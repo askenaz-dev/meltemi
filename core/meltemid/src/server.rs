@@ -366,6 +366,81 @@ async fn dispatch_request(
         methods::SESSION_LOG => handle_session_log(params, state).await,
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
+        methods::FORGE_PROFILES => {
+            let root = params
+                .get("projectRoot")
+                .and_then(Value::as_str)
+                .map(std::path::Path::new)
+                .filter(|p| p.is_absolute() && p.is_dir())
+                .ok_or_else(|| {
+                    RpcError::invalid_params("expected an existing absolute projectRoot")
+                })?;
+            serde_json::to_value(
+                crate::forge::profiles(root)
+                    .await
+                    .map_err(RpcError::internal)?,
+            )
+            .map_err(RpcError::internal)
+        }
+        methods::FORGE_SESSION | methods::FORGE_CAPTURE | methods::FORGE_DRAWING => {
+            let field = |name| {
+                params
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .ok_or_else(|| RpcError::invalid_params(format!("missing {name}")))
+            };
+            let id = field("sessionId")?;
+            if !is_safe_session_id(id) {
+                return Err(RpcError::invalid_params("invalid session id"));
+            }
+            let record = find_session_record(
+                &state.data_dir,
+                params.get("projectRoot").and_then(Value::as_str),
+                id,
+            )
+            .ok_or_else(|| not_directable(id, "unknown IDE session".into()))?;
+            let root = std::path::Path::new(&record.project_root);
+            if !crate::forge::marker(&state.data_dir, &crate::worktrees::log_key(root), id)
+                .try_exists()
+                .map_err(RpcError::internal)?
+            {
+                return if method == methods::FORGE_SESSION {
+                    if state.sessions.is_running(id).await {
+                        Ok(Value::Null)
+                    } else {
+                        crate::forge::observe(&record)
+                            .await
+                            .map_err(RpcError::internal)
+                    }
+                } else {
+                    Err(RpcError::invalid_params("session has no Forge profile"))
+                };
+            }
+            match method {
+                methods::FORGE_CAPTURE => {
+                    crate::forge::capture(
+                        root,
+                        id,
+                        field("phase")?,
+                        field("path")?,
+                        field("diagram")?,
+                        params
+                            .get("revision")
+                            .map(|v| {
+                                v.as_u64().ok_or_else(|| {
+                                    RpcError::invalid_params("expected numeric revision")
+                                })
+                            })
+                            .transpose()?,
+                    )
+                    .await
+                }
+                methods::FORGE_DRAWING => crate::forge::drawing(root, id, field("phase")?).await,
+                _ => crate::forge::session(root, id).await,
+            }
+            .map_err(RpcError::internal)
+        }
         methods::SESSION_START => {
             crate::free_session::handle_session_start(params, state, peer).await
         }
@@ -1078,6 +1153,7 @@ async fn handle_worktree_dispatch(
         // Declared per session at start; these flows declare none.
         mode: None,
         pending: state.pending.clone(),
+        forge: None,
         load_session_id: None,
         mcp_servers: config.mcp_servers.clone(),
         env: resolved.env.clone(),
@@ -2051,6 +2127,7 @@ async fn handle_sdd_implement(
             // Declared per session at start; these flows declare none.
             mode: None,
             pending: state.pending.clone(),
+            forge: None,
             load_session_id: None,
             mcp_servers: config.mcp_servers.clone(),
             env: resolved.env.clone(),
@@ -2559,6 +2636,41 @@ async fn resume_with_instruction(
     let owner = crate::worktrees::owning_project(&project_root);
     crate::projects::touch(&state.data_dir, owner.as_deref().unwrap_or(&project_root));
 
+    let config = crate::config::Config::load(&state.config_dir, Some(&project_root));
+    let previous = crate::forge::marker(&state.data_dir, &project_key, &record.session_id);
+    let forge = if previous.try_exists().map_err(RpcError::internal)? {
+        crate::forge::Launch::new(
+            &project_root,
+            &agent_command,
+            None,
+            None,
+            Some(&record.session_id),
+            None,
+        )
+        .await
+        .map_err(RpcError::internal)?
+    } else {
+        None
+    };
+    let mut env = Vec::new();
+    if forge.is_some()
+        && let Some(name) = &record.profile
+    {
+        let resolved = crate::levels::resolve_session_agent(
+            &config,
+            Some(name),
+            &std::env::var_os("PATH").unwrap_or_default(),
+            crate::fleet::bundled_dir().as_deref(),
+        )?;
+        if resolved.profile.as_ref() != Some(name) || resolved.agent_id != record.agent_id {
+            return Err(RpcError::invalid_params(
+                "the original launch account is unavailable",
+            ));
+        }
+        env = resolved
+            .with_session_levers(record.model.as_deref(), record.effort.as_deref())
+            .env;
+    }
     let session_id = uuid::Uuid::new_v4().to_string();
     let reg = state
         .sessions
@@ -2624,9 +2736,6 @@ async fn resume_with_instruction(
         &state.config_dir,
         Some(&project_root),
     ));
-    // Only the wait policy is read here: a resumed session deliberately
-    // carries its prior MCP set, not a fresh config.
-    let config = crate::config::Config::load(&state.config_dir, Some(&project_root));
 
     let edit_scope = state.edits.enter(&project_root, &session_id, log.clone());
     let outcome = crate::acp::run_session(crate::acp::SessionParams {
@@ -2659,10 +2768,11 @@ async fn resume_with_instruction(
         pending: state.pending.clone(),
         // The heart of resume: load the agent's prior session instead of a new
         // one (only honored if the agent re-announces load support).
+        forge,
         load_session_id: record.agent_session_id.clone(),
-        // MCP is injected on new-session only; a load carries the prior server set.
+        // A managed load adds its locked Diagrams destination in the ACP projection.
         mcp_servers: Vec::new(),
-        env: Vec::new(),
+        env,
         // The resumed session is itself directable.
         instruction_queue,
         edit_scope: Some(edit_scope.handle()),

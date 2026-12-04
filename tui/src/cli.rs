@@ -39,6 +39,8 @@ pub const FLAGS: &[&str] = &[
     "--mode",
     "--model",
     "--effort",
+    "--forge-profile",
+    "--forge-installation",
     "--branch",
     "--unique",
     "--option",
@@ -66,13 +68,18 @@ SUBCOMMANDS:
     status              show daemon version, uptime and active sessions
     propose <idea> [project-root] [--agent <id|profile>]
                         scaffold a change proposal and delegate it to an agent
+    forge profiles [project-root]
+    forge session <id>
+    forge drawing <id> <input|output>
+    forge capture <id> <input|output> <file> <diagram> [revision]
+                        inspect a session or its saved drawing with the IDE daemon
     fleet               list the agent fleet catalog (detection and levels)
     link <agent> <name> link a subscription of a catalog agent: creates the
                         launch profile and prints the login gesture to run
     unlink <name>       unlink a subscription; its auth context is not deleted
     project             regenerate the projected context (AGENTS.md, ...)
     session <instruction> [project-root] [--agent <id|profile>] [--mode <mode>]
-            [--model <name>] [--effort <level>]
+            [--model <name>] [--effort <level>] [--forge-profile <id|lock> | --forge-installation <id>]
                         start a free session on that project: no change, no
                         spec and no gate, and nothing of the government
                         relaxed — the fleet resolves the agent, permissions go
@@ -275,6 +282,11 @@ pub fn reference() -> String {
 pub enum Command {
     /// Query daemon status.
     Status,
+    /// Inspect Forge profiles, bound sessions and their archived drawings.
+    Forge {
+        method: &'static str,
+        params: serde_json::Value,
+    },
     /// Scaffold a change proposal and delegate it to an agent.
     Propose {
         idea: String,
@@ -286,6 +298,8 @@ pub enum Command {
     /// Start a free session on a project (`session/start`): an instruction and
     /// a root, with no change, no spec and no gate.
     Session {
+        forge_profile: Option<String>,
+        forge_installation: Option<String>,
         instruction: String,
         project_root: Option<String>,
         agent: Option<String>,
@@ -571,8 +585,21 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             // own parser to read. Declared here because the global parser is
             // strict about unknown flags — and a rejected flag would have made
             // the advertised `usage --all` unusable.
-            "--all" | "--project" | "--since" | "--until" | "--agent" | "--mode" | "--model"
-            | "--effort" | "--branch" | "--unique" | "--option" | "--follow" | "--hostname" => {
+            "--all"
+            | "--project"
+            | "--since"
+            | "--until"
+            | "--agent"
+            | "--mode"
+            | "--model"
+            | "--effort"
+            | "--forge-profile"
+            | "--forge-installation"
+            | "--branch"
+            | "--unique"
+            | "--option"
+            | "--follow"
+            | "--hostname" => {
                 positionals.push(arg.as_str());
             }
             flag if flag.starts_with('-') && flag != "-" => {
@@ -658,6 +685,19 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
         }
     };
 
+    let (forge_profile, forge_installation) = match (
+        take_string_flag(&mut positionals, "--forge-profile"),
+        take_string_flag(&mut positionals, "--forge-installation"),
+    ) {
+        (Ok(profile), Ok(installation)) => (profile, installation),
+        (Err(message), _) | (_, Err(message)) => {
+            return Plan {
+                action: Action::Usage(message),
+                format,
+                no_color,
+            };
+        }
+    };
     // `--option` names one of the options an agent offered for a request; it
     // is read like the others, and only `approve` and `deny` take it.
     let option = match take_option(&mut positionals) {
@@ -686,6 +726,8 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             subcommand,
             rest,
             Local {
+                forge_profile,
+                forge_installation,
                 exec,
                 agent,
                 mode,
@@ -806,6 +848,8 @@ fn take_mode(positionals: &mut Vec<&str>) -> Result<Option<AutonomyMode>, String
 
 /// The subcommand-local flags, read once wherever they were written.
 struct Local {
+    forge_profile: Option<String>,
+    forge_installation: Option<String>,
     /// `--exec`: only `tunnel` consumes it.
     exec: bool,
     /// `--agent`: only the session-starting verbs consume it.
@@ -824,6 +868,8 @@ struct Local {
 /// subcommand-local flag where it means nothing.
 fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
     let Local {
+        forge_profile,
+        forge_installation,
         exec,
         agent,
         mode,
@@ -841,10 +887,18 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
     // Same reasoning as the flags above: a verb that starts no session has
     // nothing to do with a model, and swallowing it would be a lie about what
     // ran.
-    for (value, flag) in [(&model, "--model"), (&effort, "--effort")] {
+    for (value, flag) in [
+        (&model, "--model"),
+        (&effort, "--effort"),
+        (&forge_profile, "--forge-profile"),
+        (&forge_installation, "--forge-installation"),
+    ] {
         if value.is_some() && !matches!(subcommand, "session") {
             return Action::Usage(format!("`{flag}` applies to `session`, not `{subcommand}`"));
         }
+    }
+    if forge_profile.is_some() && forge_installation.is_some() {
+        return Action::Usage("Choose `--forge-profile` or `--forge-installation`.".into());
     }
     // Same reasoning as `--agent`: a subcommand that starts no session has
     // nothing to do with a mode, and swallowing it would be a lie about how the
@@ -865,6 +919,26 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
         "version" => Action::Version,
         "status" if rest.is_empty() => Action::Run(Command::Status),
         "status" => Action::Usage("`status` takes no arguments".into()),
+        "forge" => {
+            use meltemi_proto::methods;
+            use serde_json::json;
+            let (method, params) = match rest {
+                ["profiles"] => (methods::FORGE_PROFILES,json!({})),
+                ["profiles", root] => (methods::FORGE_PROFILES,json!({"projectRoot":root})),
+                ["session", id] => (methods::FORGE_SESSION,json!({"sessionId":id})),
+                ["drawing", id, phase @ ("input" | "output")] => (methods::FORGE_DRAWING,json!({"sessionId":id,"phase":phase})),
+                ["capture",id,phase @ ("input" | "output"),path,diagram,tail @ ..] if tail.len() <= 1 => {
+                    let mut p = json!({"sessionId":id,"phase":phase,"path":path,"diagram":diagram});
+                    if let Some(rev) = tail.first() {
+                        let Ok(revision) = rev.parse::<u64>() else { return Action::Usage("expected an integer preview revision".into()); };
+                        p["revision"] = json!(revision);
+                    }
+                    (methods::FORGE_CAPTURE,p)
+                }
+                _ => return Action::Usage("use meltemi forge profiles, session, capture or drawing".into())
+            };
+            Action::Run(Command::Forge { method, params })
+        }
         "fleet" if rest.is_empty() => Action::Run(Command::Fleet),
         "fleet" => Action::Usage("`fleet` takes no arguments".into()),
         // The link name travels verbatim: positionals are never case-folded.
@@ -929,6 +1003,8 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
                     .into(),
             ),
             [instruction] => Action::Run(Command::Session {
+                forge_profile,
+                forge_installation,
                 instruction: (*instruction).to_string(),
                 project_root: None,
                 agent,
@@ -937,6 +1013,8 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
                 effort,
             }),
             [instruction, root] => Action::Run(Command::Session {
+                forge_profile,
+                forge_installation,
                 instruction: (*instruction).to_string(),
                 project_root: Some((*root).to_string()),
                 agent,
@@ -2571,6 +2649,8 @@ mod tests {
                 "--mode",
                 "--model",
                 "--effort",
+                "--forge-profile",
+                "--forge-installation",
                 "--branch",
                 "--unique",
                 "--option",
@@ -2608,11 +2688,36 @@ mod tests {
     }
 
     #[test]
+    fn a_session_selects_one_exact_forge_installation() {
+        assert!(matches!(
+            plan_of(&["session", "review", "--forge-installation", "abc"], false).action,
+            Action::Run(Command::Session { forge_installation: Some(id), forge_profile: None, .. }) if id == "abc"
+        ));
+        assert!(matches!(
+            plan_of(
+                &[
+                    "session",
+                    "review",
+                    "--forge-profile",
+                    "standard",
+                    "--forge-installation",
+                    "abc"
+                ],
+                false
+            )
+            .action,
+            Action::Usage(_)
+        ));
+    }
+
+    #[test]
     fn the_free_session_verb_takes_an_instruction_and_an_optional_root() {
         // Scenario: El arranque de sesión libre tiene su subcomando
         assert_eq!(
             plan_of(&["session", "look at the failing build"], false).action,
             Action::Run(Command::Session {
+                forge_profile: None,
+                forge_installation: None,
                 instruction: "look at the failing build".into(),
                 project_root: None,
                 agent: None,
@@ -2624,6 +2729,8 @@ mod tests {
         assert_eq!(
             plan_of(&["session", "look at the failing build", "/repo"], false).action,
             Action::Run(Command::Session {
+                forge_profile: None,
+                forge_installation: None,
                 instruction: "look at the failing build".into(),
                 project_root: Some("/repo".into()),
                 agent: None,
@@ -2690,6 +2797,8 @@ mod tests {
         // Scenario: Arranque con agente nombrado desde la CLI
         let expected = |agent: &str| {
             Action::Run(Command::Session {
+                forge_profile: None,
+                forge_installation: None,
                 instruction: "ship it".into(),
                 project_root: None,
                 agent: Some(agent.to_string()),

@@ -357,6 +357,21 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
         "required": true
       },
       {
+        "name": "forgeDrawing",
+        "kind": "object",
+        "required": false
+      },
+      {
+        "name": "forgeProfile",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "forgeInstallation",
+        "kind": "string",
+        "required": false
+      },
+      {
         "name": "instruction",
         "kind": "string",
         "required": true

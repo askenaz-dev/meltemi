@@ -300,6 +300,13 @@ pub fn user_message(text: &str) -> serde_json::Value {
 /// clever there would silently drop exactly the field the surface check reads.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct InitEvent {
+    #[serde(default)]
+    pub session_id: Option<String>,
+    /// The plugin paths and MCP statuses acknowledged by the native CLI.
+    #[serde(default)]
+    pub plugins: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub mcp_servers: Vec<serde_json::Value>,
     /// The model the session will run.
     #[serde(default)]
     pub model: Option<String>,

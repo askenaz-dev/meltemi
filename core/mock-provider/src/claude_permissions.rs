@@ -118,62 +118,14 @@ impl Handed {
         let (server_name, tool_name) = split_reference(reference)
             .ok_or_else(|| format!("`{reference}` is not an `mcp__server__tool` reference"))?;
 
-        let document: Value = serde_json::from_str(
-            &std::fs::read_to_string(config)
-                .map_err(|error| format!("the MCP configuration cannot be read: {error}"))?,
-        )
-        .map_err(|error| format!("the MCP configuration is not JSON: {error}"))?;
-        let server = &document["mcpServers"][&server_name];
-        let command = server["command"]
-            .as_str()
-            .ok_or_else(|| format!("no server `{server_name}` in the configuration"))?;
-        let args: Vec<String> = server["args"]
-            .as_array()
-            .map(|args| {
-                args.iter()
-                    .filter_map(|arg| arg.as_str().map(str::to_string))
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        let mut child = Command::new(command)
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit())
-            .spawn()
-            .map_err(|error| format!("the permission server could not be launched: {error}"))?;
-        let mut writing = child.stdin.take().ok_or("no input to the server")?;
-        let mut reading = BufReader::new(child.stdout.take().ok_or("no output from the server")?);
-
-        // The handshake the protocol requires, then the call itself.
-        say(
-            &mut writing,
-            &json!({
-                "jsonrpc": "2.0", "id": 1, "method": "initialize",
-                "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                           "clientInfo": {"name": "mock-claude-wire", "version": "0"}},
-            }),
+        let answered = call_server(
+            config,
+            &server_name,
+            "tools/call",
+            json!({"name":tool_name,"arguments":{
+                "tool_name":tool,"tool_use_id":tool_use_id,"input":input
+            }}),
         )?;
-        let _ = hear(&mut reading)?;
-        say(
-            &mut writing,
-            &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
-        )?;
-        say(
-            &mut writing,
-            &json!({
-                "jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": {"name": tool_name, "arguments": {
-                    "tool_name": tool, "tool_use_id": tool_use_id, "input": input,
-                }},
-            }),
-        )?;
-        let answered = hear(&mut reading)?;
-
-        drop(writing);
-        let _ = child.wait();
-
         let said = answered["result"]["content"][0]["text"]
             .as_str()
             .ok_or_else(|| format!("the tool answered nothing readable: {answered}"))?;
@@ -181,6 +133,70 @@ impl Handed {
             .map_err(|error| format!("the tool's answer is not JSON ({error}): {said}"))?;
         Ok(read_prompt_tool_answer(&decision))
     }
+}
+
+/// Call the MCP program handed to this fixture for this session.
+pub fn call_server(
+    config: &Path,
+    server_name: &str,
+    method: &str,
+    params: Value,
+) -> Result<Value, String> {
+    let document: Value = serde_json::from_str(
+        &std::fs::read_to_string(config)
+            .map_err(|error| format!("the MCP configuration cannot be read: {error}"))?,
+    )
+    .map_err(|error| format!("the MCP configuration is not JSON: {error}"))?;
+    let server = &document["mcpServers"][server_name];
+    let command = server["command"]
+        .as_str()
+        .ok_or_else(|| format!("no server `{server_name}` in the configuration"))?;
+    let args: Vec<String> = server["args"]
+        .as_array()
+        .map(|args| {
+            args.iter()
+                .filter_map(|arg| arg.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let mut child = Command::new(command)
+        .args(&args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .spawn()
+        .map_err(|error| format!("the permission server could not be launched: {error}"))?;
+    let mut writing = child.stdin.take().ok_or("no input to the server")?;
+    let mut reading = BufReader::new(child.stdout.take().ok_or("no output from the server")?);
+
+    // The handshake the protocol requires, then the call itself.
+    say(
+        &mut writing,
+        &json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                       "clientInfo": {"name": "mock-claude-wire", "version": "0"}},
+        }),
+    )?;
+    let _ = hear(&mut reading)?;
+    say(
+        &mut writing,
+        &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    )?;
+    say(
+        &mut writing,
+        &json!({
+            "jsonrpc": "2.0", "id": 2, "method": method,
+            "params": params,
+        }),
+    )?;
+    let answered = hear(&mut reading)?;
+
+    drop(writing);
+    let _ = child.wait();
+
+    Ok(answered)
 }
 
 /// The events the CLI emits for a tool call it decided about: the call itself,

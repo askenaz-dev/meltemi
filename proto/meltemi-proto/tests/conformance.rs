@@ -1113,6 +1113,9 @@ fn session_start_conforms() {
         "session-start",
         "params",
         &SessionStartParams {
+            forge_drawing: None,
+            forge_profile: Some("standard".into()),
+            forge_installation: None,
             project_root: "C:\\repos\\fixture".into(),
             instruction: "find out why the build is slow".into(),
             agent: Some("claude-code".into()),
@@ -1127,6 +1130,11 @@ fn session_start_conforms() {
         "session-start",
         "params",
         &SessionStartParams {
+            forge_drawing: None,
+            forge_profile: None,
+            forge_installation: Some(
+                "8c1fb3f9028bf29fa803d39600f51712c2ea25bc28285ec24c5be8c40e0ec0ef".into(),
+            ),
             project_root: "/repos/fixture".into(),
             instruction: "find out why the build is slow".into(),
             agent: None,
@@ -1142,6 +1150,9 @@ fn session_start_conforms() {
     // existed — the only one of the three that can actually break somebody, and
     // therefore the only one worth asserting on bytes.
     let staying = SessionStartParams {
+        forge_drawing: None,
+        forge_profile: None,
+        forge_installation: None,
         project_root: "/repos/fixture".into(),
         instruction: "keep me alive".into(),
         agent: None,
@@ -1151,6 +1162,14 @@ fn session_start_conforms() {
         effort: None,
     };
     assert_conforms("session-start", "params", &staying);
+    assert_rejected(
+        "session-start",
+        "params",
+        &json!({
+            "projectRoot": "/repos/fixture", "instruction": "review the guide",
+            "forgeInstallation": "one-installation", "forgeProfile": "editorial"
+        }),
+    );
     assert_eq!(
         serde_json::to_value(&staying).expect("serializes")["detach"],
         serde_json::json!(true),

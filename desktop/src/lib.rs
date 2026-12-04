@@ -501,6 +501,7 @@ pub fn run() {
             fsops::tree_read,
             fsops::tree_search,
             fsops::open_with,
+            fsops::open_diagrams_project,
             lsp::lsp_ensure,
             lsp::lsp_open,
             lsp::lsp_change,

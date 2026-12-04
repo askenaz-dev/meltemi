@@ -122,6 +122,17 @@ pub async fn handle_session_start(
         resolved.with_session_levers(params.model.as_deref(), params.effort.as_deref());
     let announced_levers = crate::levels::route_levers(&mut resolved, &agent_command)?;
 
+    let mut forge = crate::forge::Launch::new(
+        &project_root,
+        &agent_command,
+        params.forge_profile.as_deref(),
+        params.forge_installation.as_deref(),
+        None,
+        params.forge_drawing.as_ref(),
+    )
+    .await
+    .map_err(RpcError::internal)?;
+
     // Open the session and its log.
     let session_id = uuid::Uuid::new_v4().to_string();
     let reg = state
@@ -274,11 +285,20 @@ pub async fn handle_session_start(
 
     // `@` references in the instruction are expanded against the repo and the
     // expansion audited, exactly as `propose` does with an idea.
-    let (prompt, expansions) = crate::repo_map::expand_refs(
+    let (mut prompt, expansions) = crate::repo_map::expand_refs(
         &project_root,
         &params.instruction,
         crate::repo_map::ExpandLimits::default(),
     );
+    if let Some(input) = forge
+        .as_mut()
+        .and_then(|launch| launch.input_context.take())
+    {
+        prompt.push_str(
+            "\n\nMeltemi Diagrams input snapshot (the path is the editable destination):\n",
+        );
+        prompt.push_str(&input);
+    }
     if !expansions.is_empty() {
         append(&log, SessionEventKind::RefsExpanded { expansions }).await;
     }
@@ -332,6 +352,7 @@ pub async fn handle_session_start(
                 rules,
                 pending: state.pending.clone(),
                 // A free session always opens fresh; resuming one is `session/direct`.
+                forge,
                 load_session_id: None,
                 mcp_servers: config.mcp_servers.clone(),
                 env: resolved.env.clone(),

@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: Apache-2.0
+// Run with CHROME_BIN set to the installed Chromium browser to exercise.
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "vite";
+import { svelte } from "@sveltejs/vite-plugin-svelte";
+
+const chrome = process.env.CHROME_BIN;
+if (!chrome) throw Error("Set CHROME_BIN to an installed Chromium browser.");
+const root = fileURLToPath(new URL("../", import.meta.url));
+const server = await createServer({
+  root, configFile: false, logLevel: "error", plugins: [svelte(), {
+    name: "forge-smoke",
+    configureServer(vite) {
+      vite.middlewares.use("/forge-smoke", (_, res) => {
+        res.setHeader("Content-Type", "text/html");
+        res.end('<!doctype html><html lang="en"><body><div id="home"></div><div id="session"></div><p id="result"></p><script type="module" src="/tests/forge-browser.mjs"></script></body></html>');
+      });
+    },
+  }], server: { host: "127.0.0.1", port: 0 },
+});
+const userData = await mkdtemp(join(tmpdir(), "forge-ui-browser-"));
+try {
+  await server.listen();
+  const { port } = server.httpServer.address();
+  const browser = spawn(chrome, ["--headless", "--disable-background-networking", "--no-first-run", "--disable-gpu",
+    "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=5000", "--dump-dom",
+    "http://127.0.0.1:" + port + "/forge-smoke"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
+  let html = "";
+  browser.stdout.on("data", (chunk) => { html += chunk; });
+  const timer = setTimeout(() => browser.kill(), 60000);
+  try {
+    const code = await new Promise((resolve, reject) => { browser.once("error", reject); browser.once("exit", resolve); });
+    if (code || !html.includes('id="result">FORGE-BROWSER-PASS')) {
+      throw Error(html.match(/id="result">([^<]*)/)?.[1] || "The browser did not complete the scenario.");
+    }
+    console.log("Passed profile selection, session start, history preview and revision-bound capture.");
+  } finally { clearTimeout(timer); }
+} finally {
+  await server.close();
+  if (dirname(resolve(userData)) !== resolve(tmpdir()) || !basename(userData).startsWith("forge-ui-browser-")) throw Error("Unexpected temp browser directory");
+  await rm(userData, { recursive: true, force: true, maxRetries: 4, retryDelay: 250 });
+}

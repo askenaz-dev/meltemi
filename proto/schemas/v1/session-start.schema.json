@@ -17,11 +17,28 @@
     "params": {
       "type": "object",
       "required": ["projectRoot", "instruction"],
+      "not": { "required": ["forgeProfile", "forgeInstallation"] },
       "properties": {
         "projectRoot": {
           "type": "string",
           "minLength": 1,
           "description": "Absolute path to the root of the repository the session works in. It is registered as a project by the start itself; the user need do nothing else."
+        },
+        "forgeDrawing": {
+          "type": "object",
+          "required": ["path", "diagram"],
+          "properties": {"path":{"type":"string","minLength":1},"diagram":{"type":"string","minLength":1},"revision":{"type":"integer","minimum":0}},
+          "description": "An input file and named diagram from the session's configured Diagrams destination."
+        },
+        "forgeProfile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Installed Forge profile to pin to this session. When omitted an initialized project uses its default compatible profile."
+        },
+        "forgeInstallation": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Exact Forge installation ID from the project profile list. It includes the Diagrams destination."
         },
         "instruction": {
           "type": "string",
