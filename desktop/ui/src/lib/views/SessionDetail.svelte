@@ -29,13 +29,11 @@
 
   let {
     sessionId,
-    onBack,
     onOpenSession,
     active = true,
     onActivity = () => {},
   }: {
     sessionId: string;
-    onBack: () => void;
     /** Resuming makes a NEW session; the conversation follows it there. */
     onOpenSession: (sessionId: string) => void;
     /** Whether this session is the tab in front. Alone, it is always true. */
@@ -831,10 +829,22 @@
 
 <section aria-label={$t("sessions.detail.transcript")}>
   <header>
+  <div class="row">
     <div class="who">
       {#if session}
         <Avatar id={agentLabelOf(session)} name={agentLabelOf(session)} size={26} />
-        <div class="ids">
+        <!-- What the row may have to give up is still here, whole. -->
+        <div
+          class="ids"
+          title={[
+            sessionId,
+            binaryName(session.agentCommand),
+            session.profile,
+            absoluteTime(session.startedAt, $locale),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
           <code>{sessionId.slice(0, 8)}</code>
           <span class="faint">
             {agentLabelOf(session)} · <span class="mono">{binaryName(session.agentCommand)}</span>
@@ -846,15 +856,19 @@
         <StatusBadge state={session.state} />
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
         <span
-          class="faint"
+          class="faint since"
           title={absoluteTime(session.startedAt, $locale)}>{clockTime(session.startedAt)}</span
         >
       {:else}
-        <code>{sessionId.slice(0, 8)}</code>
+        <!-- Two lines from the start: the second one is on its way. -->
+        <div class="ids">
+          <code>{sessionId.slice(0, 8)}</code>
+          <span class="faint"><span class="mono">{" "}</span></span>
+        </div>
       {/if}
     </div>
 
-    <div class="tools">
+    <div class="tools" class:searching={searchOpen}>
       {#if searchOpen}
         <input
           bind:value={search}
@@ -917,25 +931,32 @@
       </button>
       <!-- The same number in both readings, on screen: the invariant is not a
            claim in a design note, it is something the user can count. -->
-      <span class="faint count">{$t("conv.events", { n: String(events.length) })}</span>
+      <span class="faint count total">{$t("conv.events", { n: String(events.length) })}</span>
+      {#if reading === "log"}
+        <button
+          class="ghost times"
+          aria-pressed={showTimestamps}
+          onclick={() => (showTimestamps = !showTimestamps)}
+        >
+          {$t("transcript.timestamps")}
+        </button>
+      {/if}
       <button
-        class="ghost"
-        aria-pressed={showTimestamps}
-        onclick={() => (showTimestamps = !showTimestamps)}
+        class="ghost copyAll"
+        aria-label={$t("transcript.copyAll")}
+        title={$t("transcript.copyAll")}
+        onclick={() => void copyAll()}
       >
-        {$t("transcript.timestamps")}
-      </button>
-      <button class="ghost" onclick={() => void copyAll()}>
         <Icon name="copy" size={14} />
-        {$t("transcript.copyAll")}
+        <span class="label">{$t("transcript.copyAll")}</span>
       </button>
       {#if session && LIVE.includes(session.state)}
         <button class="ghost destructive" onclick={() => (confirmCancel = true)}>
           {$t("sessions.cancelShort")}
         </button>
       {/if}
-      <button class="ghost" onclick={onBack}>{$t("common.back")}</button>
     </div>
+  </div>
   </header>
 
   {#if gone}
@@ -1210,6 +1231,11 @@
           ? $t("conv.ask.relayPlaceholder")
           : $t("conv.placeholder")}
       ></textarea>
+    {:else if !session && !gone}
+      <!-- A session just started is not in the list yet. Its field will be, so
+           the room is already taken and the transcript does not give it up in
+           front of the reader. -->
+      <div class="fieldRoom"></div>
     {/if}
 
     <div class="composerRow">
@@ -1415,20 +1441,49 @@
   section > :not(.transcript) {
     flex: 0 0 auto;
   }
+  /* One row at every width the window allows: pieces arrive late — the state,
+     the clock, a longer badge — and a row that could become two moved the whole
+     transcript each time. What yields, yields by the header's own width. Nothing
+     here clips: a menu may hang from the header (pantalla-quieta D7). */
   header {
+    container-type: inline-size;
+    position: relative;
+    z-index: 1;
+  }
+  .row {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: var(--sp-3);
-    flex-wrap: wrap;
   }
   .who {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
+    min-width: 0;
+    white-space: nowrap;
   }
-  .ids {
+  .who > :global(*) {
+    flex: none;
+  }
+  .who > .ids,
+  .who > .pill {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .who > .pill {
+    display: block;
+  }
+  /* Never narrower than the short id it opens with. */
+  .who > .ids {
     display: grid;
+    min-width: 8ch;
+  }
+  .ids > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .ids .faint {
     font-size: var(--fs-caption);
@@ -1437,7 +1492,32 @@
     display: flex;
     align-items: center;
     gap: var(--sp-1);
-    flex-wrap: wrap;
+    flex: none;
+    white-space: nowrap;
+  }
+  @container (max-width: 1000px) {
+    .since {
+      display: none;
+    }
+  }
+  @container (max-width: 800px) {
+    .copyAll .label {
+      display: none;
+    }
+    .searching .total,
+    .searching .times,
+    .searching .copyAll {
+      display: none;
+    }
+  }
+  /* The narrowest window, with the sidebar open. Who it is and how it stands
+     remain; the rest is in the tooltip of the id. */
+  @container (max-width: 700px) {
+    .who > :global(.avatar),
+    .who > .pill,
+    .total {
+      display: none;
+    }
   }
   .tools button {
     font-size: var(--fs-caption);
@@ -1836,6 +1916,10 @@
     font-family: var(--font-ui);
     font-size: var(--fs-body);
   }
+  .fieldRoom {
+    height: calc(2lh + 2 * var(--sp-1));
+    font-size: var(--fs-body);
+  }
   .composer textarea:focus-visible {
     outline: none;
   }
@@ -1843,7 +1927,8 @@
     display: flex;
     align-items: center;
     gap: var(--sp-2);
-    min-height: 26px;
+    /* As tall as the buttons it will hold, before it holds them. */
+    min-height: calc(1.45 * var(--fs-dense) + 2 * var(--sp-1) + 2px);
   }
   .state {
     flex: 1;

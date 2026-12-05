@@ -606,7 +606,6 @@
                 <SessionDetail
                   sessionId={tab.sessionId}
                   active={tab.sessionId === activeSession}
-                  onBack={() => (activeSession = null)}
                   onOpenSession={(id) => openSessionTab(id)}
                   onActivity={() => (openSessions = markUnread(openSessions, tab.sessionId))}
                 />

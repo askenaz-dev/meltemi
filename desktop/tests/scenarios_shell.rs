@@ -6895,3 +6895,36 @@ fn the_reading_position_belongs_to_the_reader() {
         "growth alone never unpins the end"
     );
 }
+
+// Scenario: La cabecera cabe en una fila
+// Scenario: El compositor nace con su alto
+#[test]
+fn the_session_screen_keeps_its_measures() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    let styles = detail.split("<style>").nth(1).expect("the styles");
+    let header = styles
+        .split("\n  header {")
+        .nth(1)
+        .expect("the header's rule")
+        .split("\n  .transcript {")
+        .next()
+        .expect("the header's block");
+    assert!(
+        !header.contains("flex-wrap"),
+        "a row that could become two moved the transcript every time a piece arrived"
+    );
+    assert!(
+        header.contains("container-type: inline-size;") && header.contains("@container"),
+        "what yields, yields by the header's own width"
+    );
+    for never in [".badge", ".clock", ".destructive"] {
+        assert!(
+            !header.contains(never),
+            "the state, the clock and Cancel never yield: {never}"
+        );
+    }
+    assert!(
+        detail.contains("{:else if !session && !gone}") && detail.contains("class=\"fieldRoom\""),
+        "the field's room is taken before the session is known"
+    );
+}
