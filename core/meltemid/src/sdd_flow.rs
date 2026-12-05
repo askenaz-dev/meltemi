@@ -608,6 +608,7 @@ async fn run_turn(
         // Authoring turns carry their own rule posture and declare no mode.
         mode: None,
         pending: state.pending.clone(),
+        forge: None,
         load_session_id: None,
         mcp_servers: config.mcp_servers.clone(),
         // The profile's auth context, when a profile resolved it (§2: never

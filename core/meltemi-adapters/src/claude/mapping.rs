@@ -89,6 +89,7 @@ pub struct Mapper {
     /// Everything that has reached the session as deltas since the last whole
     /// message. What a completed message repeats of it is not shown again.
     streamed: String,
+    previews: std::collections::HashMap<String, (String, String)>,
 }
 
 impl Mapper {
@@ -164,7 +165,19 @@ impl Mapper {
                         updates.push(SessionUpdate::AgentThoughtChunk(chunk(&text)));
                     }
                 }
-                Some(wire::TOOL_USE) => updates.push(tool_call(block)),
+                Some(wire::TOOL_USE) => {
+                    if block["name"] == "mcp__meltemi-diagrams__preview"
+                        && let (Some(id), Some(path), Some(diagram)) = (
+                            block["id"].as_str(),
+                            block["input"]["path"].as_str(),
+                            block["input"]["diagram"].as_str(),
+                        )
+                    {
+                        self.previews
+                            .insert(id.into(), (path.into(), diagram.into()));
+                    }
+                    updates.push(tool_call(block));
+                }
                 _ => {}
             }
         }
@@ -218,6 +231,15 @@ impl Mapper {
                 } else {
                     ToolCallStatus::Completed
                 });
+                if let Some((path,diagram)) = self.previews.remove(id)
+                    && !failed
+                {
+                    let revision = [event.get("tool_use_result"), block.get("tool_use_result"), Some(block)]
+                        .into_iter().flatten().find_map(preview_revision);
+                    if let Some(revision) = revision {
+                        fields = fields.raw_output(serde_json::json!({"meltemiDiagramPreview":{"path":path,"diagram":diagram,"revision":revision}}));
+                    }
+                }
                 if !said.is_empty() {
                     fields = fields.content(vec![text_content(&said)]);
                 }
@@ -356,6 +378,29 @@ pub fn kind_of(name: &str) -> ToolKind {
     }
 }
 
+/// Read the official renderer report from either form of the native MCP result.
+fn preview_revision(result: &Value) -> Option<u64> {
+    fn from_report(text: &str) -> Option<u64> {
+        let report: Value = serde_json::from_str(text.trim()).ok()?;
+        report.get("revision")?.as_u64()
+    }
+    if let Some(revision) = result
+        .pointer("/structuredContent/revision")
+        .and_then(Value::as_u64)
+    {
+        return Some(revision);
+    }
+    let content = result.get("content").unwrap_or(result);
+    if let Some(text) = content.as_str() {
+        return from_report(text);
+    }
+    content
+        .as_array()?
+        .iter()
+        .filter_map(|part| part.get("text")?.as_str())
+        .find_map(from_report)
+}
+
 /// What a tool result said, whether it came as text or as blocks.
 fn result_text(content: &Value) -> String {
     match content {
@@ -415,6 +460,11 @@ fn text_content(text: &str) -> ToolCallContent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_media_preview_keeps_the_revision_from_its_separate_text_report() {
+        let reply = serde_json::json!({"content":[{"type":"image","data":"test"},{"type":"text","text":"<svg/>"},{"type":"text","text":"{\"format\":\"svg\",\"revision\":9}"}]});
+        assert_eq!(super::preview_revision(&reply), Some(9));
+    }
     use super::*;
     use serde_json::json;
 

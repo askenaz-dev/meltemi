@@ -50,6 +50,12 @@ fn main() {
         println!("{VERSION}");
         return;
     }
+    if std::env::var_os("MELTEMI_MOCK_FORGE").is_some_and(|v| v == "1") {
+        if let Err(error) = forge_fixture(&args) {
+            fail(&error);
+        }
+        return;
+    }
     let embedded = if args.iter().any(|a| a == "--api-key-mode") {
         API_KEY
     } else {
@@ -136,4 +142,91 @@ fn check_input(line: &str) -> Result<(), String> {
 fn fail(error: &str) -> ! {
     let _ = writeln!(std::io::stderr(), "mock-claude-wire: {error}");
     std::process::exit(2)
+}
+
+/// Opt-in synthetic Guides fixture. Read the adapter's arguments, list tools
+/// and preview the fixture through its real Diagrams relay after permission.
+fn forge_fixture(args: &[String]) -> Result<(), String> {
+    use serde_json::json;
+    use std::io::BufRead;
+    let option = |flag: &str| {
+        args.windows(2)
+            .find(|pair| pair[0] == flag)
+            .map(|pair| pair[1].as_str())
+    };
+    let plugin = option("--plugin-dir").ok_or("missing native plugin path")?;
+    let manifest: Value = serde_json::from_slice(
+        &std::fs::read(std::path::Path::new(plugin).join(".claude-plugin/plugin.json"))
+            .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let native = option("--resume")
+        .or_else(|| option("--session-id"))
+        .ok_or("missing native session id")?;
+    let handed = claude_permissions::Handed::from_args(args);
+    let config = handed
+        .mcp_config
+        .as_ref()
+        .ok_or("missing native MCP configuration")?;
+    let mut lines = std::io::stdin().lock().lines();
+    let Some(first) = lines.next() else {
+        return Err("missing first turn".into());
+    };
+    check_input(&first.map_err(|e| e.to_string())?)?;
+    let listing =
+        claude_permissions::call_server(config, "meltemi-diagrams", "tools/list", json!({}))?;
+    if !listing["result"]["tools"]
+        .as_array()
+        .is_some_and(|tools| tools.iter().any(|t| t["name"] == "preview"))
+    {
+        return Err("the scoped MCP server did not announce preview".into());
+    }
+    println!(
+        "{}",
+        json!({"type":"system","subtype":"init","session_id":native,"model":"fixture",
+        "apiKeySource":"none","permissionMode":"default","plugins":[{"path":plugin,"name":manifest["name"]}],
+        "mcp_servers":[{"name":"meltemi-diagrams","status":"connected"}]})
+    );
+    let arguments =
+        json!({"path":"diagrams/onboarding.meltemi","diagram":"onboarding","format":"svg"});
+    let name = "mcp__meltemi-diagrams__preview";
+    let decision = handed.ask_hook(name, "forge-preview", &arguments);
+    if !decision.allowed {
+        return Err(format!("preview refused by IDE: {}", decision.reason));
+    }
+    let reply = claude_permissions::call_server(
+        config,
+        "meltemi-diagrams",
+        "tools/call",
+        json!({"name":"preview","arguments":arguments}),
+    )?;
+    let report = reply["result"]["content"]
+        .as_array()
+        .and_then(|parts| {
+            parts
+                .iter()
+                .filter_map(|p| p.get("text")?.as_str())
+                .filter_map(|text| serde_json::from_str::<Value>(text).ok())
+                .find(|doc| doc["revision"].is_u64())
+        })
+        .or_else(|| reply["result"].get("structuredContent").cloned())
+        .filter(|value| value["revision"].is_u64())
+        .ok_or("missing real preview revision")?;
+    println!(
+        "{}",
+        json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"forge-preview","name":name,"input":arguments}]}})
+    );
+    println!(
+        "{}",
+        json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"forge-preview","content":[{"type":"text","text":report.to_string()}]}]}})
+    );
+    println!(
+        "{}",
+        json!({"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Fixture preview verified."}}})
+    );
+    println!(
+        "{}",
+        json!({"type":"result","subtype":"success","result":"Fixture preview verified."})
+    );
+    Ok(())
 }

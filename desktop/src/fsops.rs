@@ -199,6 +199,37 @@ fn spawn_detached(program: &str, args: &[String]) -> Result<(), BridgeError> {
         .map_err(|e| refused(format!("{program}: {e}")))
 }
 
+fn diagrams_project_url(reference: &str) -> Result<String, BridgeError> {
+    const SITE: &str = "https://diagrams.meltemi.dev/";
+    let project = reference
+        .strip_prefix("https://diagrams.meltemi.dev/?project=")
+        .filter(|id| {
+            !id.is_empty()
+                && id.len() <= 100
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        })
+        .ok_or_else(|| refused("expected an official private Meltemi Diagrams project link"))?;
+    Ok(format!("{SITE}?project={project}"))
+}
+
+/// Opens the live private project URL, with the browser's existing Meltemi sign-in.
+#[tauri::command]
+pub fn open_diagrams_project(url: String) -> Result<(), BridgeError> {
+    let url = diagrams_project_url(&url)?;
+    #[cfg(windows)]
+    spawn_detached(
+        "cmd",
+        &["/D".into(), "/C".into(), "start".into(), String::new(), url],
+    )?;
+    #[cfg(target_os = "macos")]
+    spawn_detached("open", &[url])?;
+    #[cfg(all(unix, not(target_os = "macos")))]
+    spawn_detached("xdg-open", &[url])?;
+    Ok(())
+}
+
 /// Finds a program on PATH (the BYO detection primitive).
 pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let path_var = std::env::var_os("PATH")?;
@@ -214,6 +245,21 @@ pub fn find_on_path(name: &str) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_diagrams_opener_accepts_only_an_official_project_address() {
+        let project = "https://diagrams.meltemi.dev/?project=11111111-1111-4111-8111-111111111111";
+        assert_eq!(diagrams_project_url(project).unwrap(), project);
+        for link in [
+            "http://diagrams.meltemi.dev/?project=project-a",
+            "https://diagrams.meltemi.dev@elsewhere.test/?project=project-a",
+            "https://diagrams.meltemi.dev/?project=a&token=x",
+            "https://diagrams.meltemi.dev/?project=a%20b",
+            "https://diagrams.meltemi.dev/p/share-token",
+        ] {
+            assert!(diagrams_project_url(link).is_err(), "{link}");
+        }
+    }
 
     #[test]
     fn reads_are_contained_to_the_tree() {

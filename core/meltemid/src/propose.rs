@@ -262,6 +262,7 @@ pub async fn handle_propose(
         rules,
         pending: state.pending.clone(),
         // `propose` always opens a fresh session; resume is a separate flow.
+        forge: None,
         load_session_id: None,
         mcp_servers: config.mcp_servers.clone(),
         // The profile's auth context, when a profile resolved it. Values are

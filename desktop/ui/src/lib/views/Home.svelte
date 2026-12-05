@@ -79,6 +79,15 @@
   let mode: Mode = $state(untrack(() => initialMode));
   /** The chosen fleet entry id, or "" for the project's configured agent. */
   let agent = $state("");
+  type ForgeProfile = {
+    installation: string; profile: string; version: string; lock: string; harness: string; default: boolean;
+    diagrams: { mode: "folder"; root: string } | { mode: "account"; project?: string };
+  };
+  let profiles = $state<ForgeProfile[]>([]);
+  let selectedInstallation = $state("");
+  let inputPath = $state("");
+  let inputDiagram = $state("");
+  let forgeMenu = $state(false);
   let text = $state("");
   let running = $state(false);
   let box: HTMLTextAreaElement | undefined = $state();
@@ -148,6 +157,26 @@
   );
 
   const chosen = $derived(launchable.find((entry) => entry.id === agent));
+  const effectiveAgent = $derived(chosen ?? $fleet.find((entry) => entry.configured));
+  const compatible = $derived(profiles.filter((row) => !effectiveAgent || row.harness === (effectiveAgent.underlyingAgent ?? effectiveAgent.id)));
+  const selected = $derived(compatible.find((row) => row.installation === selectedInstallation) ?? compatible.find((row) => row.default));
+  function destination(profile: ForgeProfile): string {
+    return $t(profile.diagrams.mode === "folder" ? "forge.destination.folder" : "forge.destination.account");
+  }
+  $effect(() => {
+    const projectRoot = root;
+    let current = true;
+    profiles = [];
+    selectedInstallation = "";
+    inputPath = "";
+    inputDiagram = "";
+    if (projectRoot) {
+      void request<ForgeProfile[]>("forge/profiles", { projectRoot }).then((rows) => {
+        if (current) profiles = rows;
+      }).catch(() => {});
+    }
+    return () => { current = false; };
+  });
 
   /**
    * Nothing launchable at all. The face of the chip says so BEFORE the send is
@@ -293,11 +322,18 @@
     if (autonomy && mode === "free") params.mode = autonomy;
     // Opaque, and only where a session takes one.
     if (model && mode === "free") params.model = model;
+    if (selected && mode === "free") {
+      params.forgeInstallation = selected.installation;
+      if (inputPath.trim() && inputDiagram.trim()) params.forgeDrawing = { path: inputPath.trim(), diagram: inputDiagram.trim() };
+    }
     return params;
   }
 
   async function send(): Promise<void> {
     if (!ready) return;
+    if (mode === "free" && selected && !!inputPath.trim() !== !!inputDiagram.trim()) {
+      pushNotice($t("forge.incomplete"), "danger"); return;
+    }
     if (!root) {
       pushNotice($t("session.new.noProject"), "danger");
       return;
@@ -418,6 +454,21 @@
           {/snippet}
         </Chip>
 
+        {#if mode === "free" && compatible.length}
+          <Chip label={$t("forge.profile")} value={selected ? selected.profile + " · " + destination(selected) : $t("forge.choose")} bind:open={forgeMenu}>
+            {#snippet menu(close)}
+              {#each compatible as row (row.installation)}
+                <button class="item" aria-current={selected?.installation === row.installation ? "true" : undefined}
+                  onclick={() => { selectedInstallation = row.installation; close(); }}>
+                  <span class="itemName">{row.profile} · {row.version}</span>
+                  <span class="itemMeta">{destination(row)}{row.diagrams.mode === "account" && row.diagrams.project ? " · " + row.diagrams.project : ""}</span>
+                </button>
+              {/each}
+              <label>{$t("forge.inputPath")} <input class="modelSearch" bind:value={inputPath} /></label>
+              <label>{$t("forge.diagramName")} <input class="modelSearch" bind:value={inputDiagram} /></label>
+            {/snippet}
+          </Chip>
+        {/if}
         <!-- How much this session decides on its own, chosen before it starts.
              Absent is offered first and by name, because "your rules decide" is
              a real answer and not the lack of one. -->

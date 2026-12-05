@@ -63,6 +63,14 @@ pub mod methods {
     /// `worktree/dispatch` demands a change and a task. The government is the
     /// same as any other session's (lanzador-conversacional D1).
     pub const SESSION_START: &str = "session/start";
+    /// List the Forge profiles installed for a project.
+    pub const FORGE_PROFILES: &str = "forge/profiles";
+    /// Read the bound profile and drawing references of one IDE session.
+    pub const FORGE_SESSION: &str = "forge/session";
+    /// Snapshot a drawing from that session's configured private destination.
+    pub const FORGE_CAPTURE: &str = "forge/capture";
+    /// Read a captured drawing as text, pinned to the session's evidence.
+    pub const FORGE_DRAWING: &str = "forge/drawing";
     /// Notification (client -> daemon): cancel an active session.
     pub const SESSION_CANCEL: &str = "session/cancel";
     /// Request (client -> daemon): direct an instruction to an existing session
@@ -1833,12 +1841,30 @@ pub struct SessionWatchResult {
     pub watching: bool,
 }
 
+/// A diagram file and the named drawing inside it in the configured destination.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ForgeDrawing {
+    pub path: String,
+    pub diagram: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<u64>,
+}
+
 /// Params of `session/start`: an instruction and the project to run it on.
 /// No change, no task, no specification — the free session's whole point
 /// (lanzador-conversacional D1).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStartParams {
+    /// Installed Forge profile for this session. Absent resolves the project default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge_profile: Option<String>,
+    /// Exact installation ID from the Forge profile list, including its Diagrams destination.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge_installation: Option<String>,
+    /// Private input drawing revision to attach when the native harness activates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub forge_drawing: Option<ForgeDrawing>,
     /// Absolute path to the root of the repository the session works in. The
     /// free session operates on that root, like every other human-attended
     /// path; it creates no worktree (design D2).

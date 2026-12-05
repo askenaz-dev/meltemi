@@ -188,6 +188,7 @@ pub struct ClaudeSession {
     /// Whether the CLI's initial event has already been read. It arrives on the
     /// first turn — see [`ClaudeSession::announcement`].
     announced: AtomicBool,
+    forge: Option<ForgeProfile>,
 }
 
 impl ProviderSession for ClaudeSession {
@@ -306,15 +307,29 @@ impl ClaudeSession {
         if self.announced.swap(true, Ordering::Relaxed) {
             return Ok(());
         }
-        let announced = Surface::of(&handshake(reader).await?);
+        let init = handshake(reader).await?;
+        let announced = Surface::of(&init);
         // Before anything of this turn is mapped: the guard exists to stop a
         // session, not to annotate one that already ran.
         announced.check(SPEC.provider_layer)?;
         if let Some(note) = announced.note() {
             self.stream.note(&note);
         }
+        let mut meta = announced.meta();
+        if let Some(forge) = &self.forge {
+            if init.session_id.as_deref() != Some(self.stream.session_id.0.as_ref()) {
+                return Err(handshake_failed(
+                    "Claude announced a different native session id",
+                ));
+            }
+            forge.verify(&init)?;
+            meta.insert(
+                "dev.meltemi/forge-profile".into(),
+                json!({"activated":true}),
+            );
+        }
         self.stream.emit(SessionUpdate::SessionInfoUpdate(
-            SessionInfoUpdate::new().meta(announced.meta()),
+            SessionInfoUpdate::new().meta(meta),
         ));
         Ok(())
     }
@@ -719,6 +734,10 @@ impl ProviderDialect for ClaudeDialect {
     /// dialect names its ACP sessions after them.
     fn capabilities(&self) -> AgentCapabilities {
         AgentCapabilities::new()
+            .meta(Meta::from_iter([(
+                "dev.meltemi/forge-profile".into(),
+                json!(1),
+            )]))
             .load_session(true)
             .mcp_capabilities(McpCapabilities::new().http(true).sse(true))
     }
@@ -740,6 +759,7 @@ impl ProviderDialect for ClaudeDialect {
             Start {
                 session_id: SessionId::new(uuid::Uuid::new_v4().to_string()),
                 cwd: request.cwd,
+                forge: ForgeProfile::read(request.meta.as_ref())?,
                 mcp_servers: request.mcp_servers,
                 resume: None,
             },
@@ -769,6 +789,7 @@ impl ProviderDialect for ClaudeDialect {
                 Start {
                     session_id: request.session_id,
                     cwd: request.cwd,
+                    forge: ForgeProfile::read(request.meta.as_ref())?,
                     mcp_servers: request.mcp_servers,
                     resume: Some(previous),
                 },
@@ -776,6 +797,78 @@ impl ProviderDialect for ClaudeDialect {
             )
             .await?;
         Ok(opened.session)
+    }
+}
+
+/// The only two additional launch arguments a managed profile can contribute.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ForgeProfile {
+    plugin: Option<PathBuf>,
+    system_prompt: Option<String>,
+}
+
+impl ForgeProfile {
+    fn read(meta: Option<&Meta>) -> Result<Option<Self>, Refusal> {
+        let Some(value) = meta.and_then(|m| m.get("dev.meltemi/forge-profile")) else {
+            return Ok(None);
+        };
+        let refused = || {
+            Refusal::new(
+                "forge_profile_invalid",
+                SPEC.provider_layer,
+                "The native Forge profile projection is invalid.".to_owned(),
+                "Rebuild the installed profile with meltemi-forge.".to_owned(),
+            )
+        };
+        let profile: Self = serde_json::from_value(value.clone()).map_err(|_| refused())?;
+        if profile
+            .plugin
+            .as_ref()
+            .is_some_and(|p| !p.is_absolute() || !p.is_dir())
+        {
+            return Err(refused());
+        }
+        Ok(Some(profile))
+    }
+
+    fn verify(&self, init: &wire::InitEvent) -> Result<(), Refusal> {
+        if let Some(plugin) = &self.plugin {
+            let matches = plugin.canonicalize().ok().is_some_and(|expected| {
+                init.plugins.iter().any(|entry| {
+                    entry
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .and_then(|p| Path::new(p).canonicalize().ok())
+                        .as_ref()
+                        == Some(&expected)
+                })
+            });
+            if !matches {
+                return Err(handshake_failed(
+                    "Claude did not load the locked Forge plugin",
+                ));
+            }
+        }
+        if !init
+            .mcp_servers
+            .iter()
+            .any(|server| server["name"] == "meltemi-diagrams" && server["status"] == "connected")
+        {
+            return Err(handshake_failed(
+                "Claude did not connect the session's Meltemi Diagrams MCP server",
+            ));
+        }
+        Ok(())
+    }
+
+    fn append_args(&self, args: &mut Vec<String>) {
+        if let Some(plugin) = &self.plugin {
+            args.extend(["--plugin-dir".into(), plugin.to_string_lossy().into_owned()]);
+        }
+        if let Some(prompt) = &self.system_prompt {
+            args.extend(["--append-system-prompt".into(), prompt.clone()]);
+        }
     }
 }
 
@@ -788,6 +881,7 @@ struct Start {
     cwd: PathBuf,
     /// The MCP servers the daemon projected onto this session.
     mcp_servers: Vec<McpServer>,
+    forge: Option<ForgeProfile>,
     /// The CLI session to continue, when this is a resume.
     resume: Option<String>,
 }
@@ -825,6 +919,9 @@ impl ClaudeDialect {
         let governed = Governed::open(&start.session_id, &start.mcp_servers)?;
 
         let mut args = wire::session_args();
+        if let Some(profile) = &start.forge {
+            profile.append_args(&mut args);
+        }
         args.extend(wire::permission_args(
             &governed.config,
             &permission::prompt_tool_reference(),
@@ -889,6 +986,7 @@ impl ClaudeDialect {
                 stream: AcpStream { session_id, cx },
                 shutdown: self.shutdown,
                 announced: AtomicBool::new(false),
+                forge: start.forge,
             },
         })
     }
@@ -1195,6 +1293,30 @@ fn handshake_failed(detail: &str) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forge_acknowledges_only_the_loaded_plugin_and_connected_diagrams() {
+        let plugin = std::env::temp_dir();
+        let profile = ForgeProfile {
+            plugin: Some(plugin.clone()),
+            system_prompt: Some("literal \"rule\"".into()),
+        };
+        let mut argv = Vec::new();
+        profile.append_args(&mut argv);
+        assert_eq!(argv[0], "--plugin-dir");
+        assert_eq!(argv[3], "literal \"rule\"");
+        let mut init = wire::InitEvent {
+            plugins: vec![json!({"path":plugin})],
+            mcp_servers: vec![json!({"name":"meltemi-diagrams","status":"connected"})],
+            ..Default::default()
+        };
+        assert!(profile.verify(&init).is_ok());
+        init.mcp_servers[0]["status"] = json!("failed");
+        assert!(profile.verify(&init).is_err());
+        init.mcp_servers[0]["status"] = json!("connected");
+        init.plugins.clear();
+        assert!(profile.verify(&init).is_err());
+    }
 
     /// Runs a handshake against a CLI that says exactly `lines`.
     ///

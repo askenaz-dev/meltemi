@@ -29,6 +29,7 @@
   import { eventDetail, ruleCovers, toolLabel } from "../event-words";
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
+  import ForgeSession from "../components/ForgeSession.svelte";
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
@@ -162,6 +163,14 @@
    * the count the invariant is about.
    */
   const events = $derived(lines.filter((line) => !line.cut));
+  const latestPreview = $derived.by(() => {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (lines[i].kind !== "agent_update") continue;
+      const update = (lines[i].payload as { update?: { rawOutput?: { meltemiDiagramPreview?: {path: string; diagram: string; revision: number} } } })?.update;
+      if (update?.rawOutput?.meltemiDiagramPreview) return update.rawOutput.meltemiDiagramPreview;
+    }
+    return null;
+  });
 
   /** The catalogue's word for `key`, or `null` when it has none. */
   function word(key: string): string | null {
@@ -952,6 +961,7 @@
         {#if session.profile}
           <span class="pill" title={$t("sessions.subscription")}>{session.profile}</span>
         {/if}
+        <ForgeSession {sessionId} projectRoot={session.projectRoot} {latestPreview} />
         <StatusBadge state={session.state} />
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
         <span

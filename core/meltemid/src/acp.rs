@@ -24,7 +24,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{Mutex, Notify};
 
 use agent_client_protocol::schema::ProtocolVersion;
@@ -95,6 +95,8 @@ pub struct SessionParams {
     /// When resuming, the agent session id to load instead of opening a new
     /// one (requires the agent to support session load; sesiones-reanudables).
     pub load_session_id: Option<String>,
+    /// The profile and Diagrams connection pinned for a managed session.
+    pub forge: Option<crate::forge::Launch>,
     /// Declared MCP servers to inject when the agent announces support
     /// (mcp-passthrough D2).
     pub mcp_servers: Vec<crate::config::McpServerConfig>,
@@ -191,7 +193,8 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         mode,
         pending,
         load_session_id,
-        mcp_servers,
+        forge,
+        mut mcp_servers,
         env,
         instruction_queue,
         idle_timeout,
@@ -200,6 +203,16 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         announced_levers,
         lever_wait,
     } = params;
+
+    let forge = forge.map(Arc::new);
+    if let Some(launch) = &forge {
+        launch.add_server(&mut mcp_servers)?;
+    }
+    let session_end = (forge.clone(), meltemi_session_id.clone());
+    let did_bind = Arc::new(AtomicBool::new(false));
+    let bound = Arc::clone(&did_bind);
+    let launch_ack = forge.clone();
+    let (bind_error_tx, mut bind_error_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
     // The env overlay rides as leading `NAME=value` tokens: the ACP crate parses
     // them into the subprocess environment (verified in acp_agent.rs). The
@@ -314,6 +327,21 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         .builder()
         .on_receive_notification(
             async move |notification: SessionNotification, _cx| {
+                if let (Some(launch), SessionUpdate::SessionInfoUpdate(info)) = (&launch_ack, &notification.update)
+                    && info.meta.as_ref().and_then(|m| m.get(crate::forge::EXTENSION)).is_some_and(|f| f["activated"] == true)
+                    && !bound.load(Ordering::SeqCst)
+                {
+                    let marker = notif.log.lock().await.path().with_extension("forge");
+                    let activation = async {
+                        std::fs::write(marker, b"1\n")?;
+                        launch.bind(&notif.session_id, &notification.session_id.0).await
+                    }.await;
+                    if let Err(error) = activation {
+                        let _ = bind_error_tx.send(error.to_string());
+                        return Ok(());
+                    }
+                    bound.store(true, Ordering::SeqCst);
+                }
                 forward_update(&notif, notification).await;
                 Ok(())
             },
@@ -351,15 +379,30 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
                 // announces its modes by the older field and would otherwise
                 // look like an agent with nothing to offer
                 // (apagado-entero-y-modos design D6).
+                let fail = |detail: &str| agent_client_protocol::Error::internal_error().data(json!(detail));
+                let meta = forge.as_ref().map(|launch| launch.meta());
+                if forge.is_some() && (!init.agent_capabilities.meta.as_ref().is_some_and(|m|
+                    m.get(crate::forge::EXTENSION).and_then(Value::as_u64) == Some(1)
+                ) || (load_session_id.is_some() && !supports_load)) {
+                    return Err(fail("The installed adapter cannot activate the locked Forge profile. Update meltemi-claude-acp."));
+                }
+                let mut servers = Vec::new();
+                if !mcp_servers.is_empty() {
+                    let mut log = log.lock().await;
+                    if crate::mcp::announces_mcp(&init.agent_capabilities.mcp_capabilities) {
+                        servers = mcp_servers.iter().map(crate::mcp::to_acp).collect();
+                        let _ = log.append(SessionEventKind::McpInjected { servers: crate::mcp::names(&mcp_servers) });
+                    } else if forge.is_some() {
+                        return Err(fail("The installed adapter cannot deliver the required Diagrams connection."));
+                    } else {
+                        let _ = log.append(SessionEventKind::McpNotDelivered { reason: "the agent does not announce MCP support".into() });
+                    }
+                }
                 let (acp_session_id, announced_options) = match &load_session_id {
                     Some(prev) if supports_load => {
                         let loaded = connection
-                            .send_request(LoadSessionRequest::new(
-                                prev.clone(),
-                                project_root.clone(),
-                            ))
-                            .block_task()
-                            .await?;
+                            .send_request(LoadSessionRequest::new(prev.clone(), project_root.clone()).meta(meta).mcp_servers(servers))
+                            .block_task().await?;
                         let announced = crate::session_config::announced(
                             loaded.config_options.as_deref().unwrap_or_default(),
                             loaded.modes.as_ref(),
@@ -367,27 +410,7 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
                         (SessionId::new(prev.clone()), announced)
                     }
                     _ => {
-                        // Inject declared MCP servers only when the agent announced
-                        // support; otherwise open the session without them and
-                        // record the omission (mcp-passthrough D2/D3).
-                        let mut request = NewSessionRequest::new(project_root.clone());
-                        if !mcp_servers.is_empty() {
-                            if crate::mcp::announces_mcp(&init.agent_capabilities.mcp_capabilities)
-                            {
-                                request = request.mcp_servers(
-                                    mcp_servers.iter().map(crate::mcp::to_acp).collect(),
-                                );
-                                let mut log = log.lock().await;
-                                let _ = log.append(SessionEventKind::McpInjected {
-                                    servers: crate::mcp::names(&mcp_servers),
-                                });
-                            } else {
-                                let mut log = log.lock().await;
-                                let _ = log.append(SessionEventKind::McpNotDelivered {
-                                    reason: "the agent does not announce MCP support".into(),
-                                });
-                            }
-                        }
+                        let request = NewSessionRequest::new(project_root.clone()).meta(meta).mcp_servers(servers);
                         let opened = connection.send_request(request).block_task().await?;
                         let announced = crate::session_config::announced(
                             opened.config_options.as_deref().unwrap_or_default(),
@@ -397,6 +420,7 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
                     }
                 };
                 let agent_session_id = session_id_string(&acp_session_id);
+
 
                 // The connection is kept so a configuration change can travel over
                 // it without relaunching the agent, and the announcement is
@@ -666,6 +690,7 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
     tokio::pin!(connecting);
     let result = tokio::select! {
         biased;
+        Some(error) = bind_error_rx.recv() => Err(agent_client_protocol::Error::internal_error().data(json!(error))),
         outcome = &mut connecting => outcome,
         status = child.status() => Err(agent_client_protocol::Error::internal_error().data(
             serde_json::json!({
@@ -688,6 +713,29 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
     let _ = child.try_status();
     stderr_drain.abort();
 
+    let session_end_required = session_end.0.is_some();
+    if let (Some(launch), ide) = session_end
+        && did_bind.load(Ordering::SeqCst)
+    {
+        let status = match &result {
+            Ok(Closing::Ran(t))
+                if t.status == TurnStatus::Cancelled || t.idle_reason == Some("cancelled") =>
+            {
+                "cancelled"
+            }
+            Ok(Closing::Ran(t)) if t.status == TurnStatus::Completed && !t.last_turn_empty => {
+                "completed"
+            }
+            _ => "failed",
+        };
+        launch.finish(&ide, status).await?;
+    }
+    if session_end_required
+        && matches!(&result, Ok(Closing::Ran(t)) if t.status != TurnStatus::Cancelled)
+        && !did_bind.load(Ordering::SeqCst)
+    {
+        anyhow::bail!("the native harness did not confirm Forge profile activation");
+    }
     let turns = match result.map_err(|e| anyhow::anyhow!("acp session failed: {e:?}"))? {
         Closing::Ran(turns) => turns,
         Closing::LeverRefused(refusal) => return Ok(SessionRun::LeverRefused(refusal)),

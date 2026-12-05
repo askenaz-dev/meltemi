@@ -47,7 +47,9 @@ export interface RegistryEntry {
 
 /** The group a method belongs to, derived from its contract family. */
 export function groupOf(method: string): MethodGroup {
-  if (method.startsWith("session/") || method === "propose") return "session";
+  if (method.startsWith("session/") || method.startsWith("forge/") || method === "propose") {
+    return "session";
+  }
   if (method.startsWith("sdd/")) return "sdd";
   if (method.startsWith("worktree/")) return "worktree";
   if (method.startsWith("checkpoint/") || method === "commit/task") {
@@ -64,7 +66,7 @@ const R = (
 ): RegistryEntry => ({ method, descKey, kind: "request", ...extra });
 
 /**
- * One entry per client-invocable contract method (46 today; `initialize` is
+ * One entry per client-invocable contract method (`initialize` is
  * the connection handshake and lives in the bridge). Daemon-initiated traffic
  * (session/event, permission/request, permission/timeout, permission/changed)
  * arrives through the `daemon:incoming` event, not through here.
@@ -97,6 +99,22 @@ export const REGISTRY: RegistryEntry[] = [
   }),
   R("session/log", "palette.m.session.log", {
     template: { projectRoot: "", sessionId: "" },
+    injectRoot: "projectRoot",
+  }),
+  R("forge/profiles", "palette.m.forge.profiles", {
+    template: { projectRoot: "" },
+    injectRoot: "projectRoot",
+  }),
+  R("forge/session", "palette.m.forge.session", {
+    template: { projectRoot: "", sessionId: "" },
+    injectRoot: "projectRoot",
+  }),
+  R("forge/drawing", "palette.m.forge.drawing", {
+    template: { projectRoot: "", sessionId: "", phase: "output" },
+    injectRoot: "projectRoot",
+  }),
+  R("forge/capture", "palette.m.forge.capture", {
+    template: { projectRoot: "", sessionId: "", phase: "output", path: "", diagram: "" },
     injectRoot: "projectRoot",
   }),
   R("identity/status", "palette.m.identity.status", { view: "settings" }),

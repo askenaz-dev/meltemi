@@ -62,6 +62,8 @@ pub async fn execute(
             agent,
         } => propose(idea, project_root, agent, endpoint).await,
         Command::Session {
+            forge_profile,
+            forge_installation,
             instruction,
             project_root,
             agent,
@@ -70,15 +72,34 @@ pub async fn execute(
             effort,
         } => {
             session(
-                instruction,
-                project_root,
-                agent,
-                mode,
-                model,
-                effort,
+                meltemi_proto::SessionStartParams {
+                    forge_profile,
+                    forge_installation,
+                    forge_drawing: None,
+                    instruction,
+                    project_root: cwd_or(project_root)?,
+                    agent,
+                    mode,
+                    model,
+                    effort,
+                    detach: false,
+                },
                 endpoint,
             )
             .await
+        }
+        Command::Forge { method, mut params } => {
+            if method == methods::FORGE_PROFILES && params.get("projectRoot").is_none() {
+                params["projectRoot"] = json!(cwd_or(None)?);
+            }
+            let (peer, background) = connect_and_init(endpoint).await?;
+            let response = peer.request(method, &params).await;
+            background.finish(&peer).await;
+            let value = response.map_err(CliError::from_rpc)?;
+            Ok(Outcome {
+                human: serde_json::to_string_pretty(&value).map_err(CliError::internal)?,
+                json: value,
+            })
         }
         Command::Fleet => fleet(endpoint).await,
         Command::Link { agent, name } => link(agent, name, endpoint).await,
@@ -397,33 +418,11 @@ async fn propose(
 /// ended, how many permissions were denied, and the restore point or the reason
 /// there is none.
 async fn session(
-    instruction: String,
-    project_root: Option<String>,
-    agent: Option<String>,
-    mode: Option<meltemi_proto::AutonomyMode>,
-    model: Option<String>,
-    effort: Option<String>,
+    params: meltemi_proto::SessionStartParams,
     endpoint: &str,
 ) -> Result<Outcome, CliError> {
-    let project_root = cwd_or(project_root)?;
     let (peer, background) = connect_and_init(endpoint).await?;
-    let response = peer
-        .request(
-            methods::SESSION_START,
-            &meltemi_proto::SessionStartParams {
-                // The scriptable verb waits for the outcome, so it is not
-                // staying: the session ends with its turn, exactly as before
-                // (sesion-que-espera design D3).
-                detach: false,
-                mode,
-                model,
-                effort,
-                project_root,
-                instruction,
-                agent,
-            },
-        )
-        .await;
+    let response = peer.request(methods::SESSION_START, &params).await;
     background.finish(&peer).await;
 
     let value = response.map_err(CliError::from_rpc)?;

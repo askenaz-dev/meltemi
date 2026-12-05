@@ -162,6 +162,7 @@ mod tests {
             api_key_source: source.map(str::to_string),
             model: Some("mock-sonnet".into()),
             permission_mode: Some("default".into()),
+            ..Default::default()
         }
     }
 

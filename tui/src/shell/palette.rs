@@ -73,6 +73,18 @@ pub const ENTRIES: &[Entry] = &[
         desc_en: "a free session on the project: no change, no spec, no gate",
     },
     Entry {
+        name: "forge",
+        reserved: true,
+        methods: &[
+            m::FORGE_PROFILES,
+            m::FORGE_SESSION,
+            m::FORGE_DRAWING,
+            m::FORGE_CAPTURE,
+        ],
+        desc_es: "consultar perfiles y guardar o leer dibujos de la sesión con meltemi forge",
+        desc_en: "inspect profiles and save or read session drawings with meltemi forge",
+    },
+    Entry {
         name: "permissions",
         reserved: false,
         methods: &[m::PERMISSION_PENDING, m::PERMISSION_DECIDE],
