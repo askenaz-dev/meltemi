@@ -6431,11 +6431,12 @@ fn sending_walks_in_and_every_entry_point_arrives_at_the_composer() {
     // One door, and every entry point goes through it.
     assert_eq!(
         app.matches("openComposer(").count(),
-        8,
-        "the definition plus its seven call sites: the shortcut, the chrome's \
+        9,
+        "the definition plus its eight call sites: the shortcut, the chrome's \
          primary action, the empty state of Sessions, the Project view's \
-         Propose, a project node of the nav, and the two arrivals — a \
-         remembered `home` and a profile that remembered nothing"
+         Propose, a project node of the nav, the `home` entry of the nav and \
+         the palette, and the two arrivals — a remembered `home` and a profile \
+         that remembered nothing"
     );
     for entry in [
         "openComposer();\n      return;",              // the shortcut
@@ -6926,5 +6927,50 @@ fn the_session_screen_keeps_its_measures() {
     assert!(
         detail.contains("{:else if !session && !gone}") && detail.contains("class=\"fieldRoom\""),
         "the field's room is taken before the session is known"
+    );
+}
+
+// Scenario: El documento no se desplaza
+// Scenario: El arranque no pasa por otra vista
+#[test]
+fn the_shell_neither_scrolls_nor_opens_on_another_view() {
+    let app = app();
+    let styles = app.split("<style>").nth(1).expect("the shell's styles");
+    for region in ["\n  .shell {", "\n  main {"] {
+        let rule = styles
+            .split(region)
+            .nth(1)
+            .unwrap_or_else(|| panic!("missing rule: {region}"))
+            .split("\n  }")
+            .next()
+            .expect("body");
+        assert!(
+            rule.contains("overflow: clip;"),
+            "a hidden box still scrolls when a control inside is focused: {rule}"
+        );
+    }
+    let bar = read("desktop/ui/src/lib/components/StatusBar.svelte");
+    assert!(
+        bar.contains("container-type: inline-size;") && !bar.contains("@media (max-width"),
+        "the bar yields by its own width, not by the window's"
+    );
+
+    // `home` is where `view` waits until the remembered one is known. Falling
+    // through to Settings showed it for an instant on every launch — and for
+    // good when the sidebar's own "New session" navigated there.
+    assert!(
+        main_region(&app).contains("{:else if view !== \"home\"}"),
+        "the waiting state draws no other view"
+    );
+    let navigate = app
+        .split("function navigate(target: ViewId) {")
+        .nth(1)
+        .expect("navigate")
+        .split("leaveEditor(")
+        .next()
+        .expect("its first branch");
+    assert!(
+        navigate.contains("if (target === \"home\") {") && navigate.contains("openComposer();"),
+        "and the door opens the composer, whoever knocks"
     );
 }
