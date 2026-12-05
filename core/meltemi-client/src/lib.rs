@@ -19,8 +19,12 @@
 //!   configuration and from nowhere else (maquinas-remotas).
 //! - [`bridge`]: the connection actor every graphical surface runs — one
 //!   loop, and a [`bridge::Dialer`] per surface (companero-que-conecta).
+//! - [`updates`]: what is installed, whether a newer release exists and how
+//!   to apply it, asked through the system's `curl` (actualizar-desde-el-cliente).
 //!
-//! The daemon never opens a network port; neither does this crate.
+//! The daemon never opens a network port; neither does this crate. The one
+//! outbound request it can make is the updater's, through the system's own
+//! `curl`, and only from a client.
 
 pub mod bootstrap;
 pub mod bridge;
@@ -31,3 +35,4 @@ pub mod notices;
 pub mod paths;
 pub mod rpc;
 pub mod transport;
+pub mod updates;
