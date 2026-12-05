@@ -562,6 +562,7 @@ versión nueva. Cada fila es una change con su PR.
 | ✅ | `conversacion-en-calma` | rápida | una fila por herramienta, el permiso junto a ella, menos texto |
 | ✅ | `abiertas-plegadas` | completa | «Abiertas (n)» plegable en la barra lateral |
 | 4º, adelantada | `actualizacion-de-la-familia` (paraguas) | completa | aviso y actualización de todo lo que Meltemi instala: IDE, paquete de Forge, perfiles y skills, CLI de Diagrams; enmienda `distribucion-y-actualizacion` |
+| 4º-a | `actualizar-desde-el-cliente` | completa | la parte del IDE: `meltemi update`, el aviso del escritorio, el núcleo, el escritorio y el CLI de Diagrams; el escritorio de Windows sin instalador en la release |
 | 5º | `palancas-en-el-compositor` | completa | modelo y esfuerzo desde el compositor, con los adaptadores propios |
 | 6º | `extension-acp-usage` (ya propuesta) | completa | el uso llega por ACP, y un medidor de contexto en el compositor |
 | ✅ | `markdown-que-se-lee` | rápida | Markdown renderizado; sale de `buscar-y-leer` |

@@ -58,14 +58,16 @@ Hoy nada de lo que Meltemi instala sabe que existe una versión nueva:
 
 - `update-channel`: cómo el cliente se entera de una versión nueva de cada pieza
   instalada, qué consulta, cuándo, con qué consentimiento y cómo aplica según la
-  forma de instalación.
+  forma de instalación. La crea la change hija `actualizar-desde-el-cliente`, que
+  lleva los requisitos del IDE; este paraguas conserva los del paquete de Forge y
+  los skills.
 
 ### Modified Capabilities
 
 - `release-distribution`: la actualización deja de ser solo del gestor de
   paquetes; la decisión D5 de `distribucion-y-actualizacion` se enmienda.
 - `gui-shell` y `cli-contract`: el aviso, la lista de lo actualizable y la orden
-  de actualizar.
+  de actualizar. Sus requisitos están en `actualizar-desde-el-cliente`.
 
 ## Impact
 
