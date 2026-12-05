@@ -26,6 +26,8 @@ export interface UiState {
   navCollapsed: boolean;
   /** Navigation height in px; null means "as the browser lays it out". */
   navSplit: number | null;
+  /** Whether the sidebar lists the open tabs, or only says how many there are. */
+  navOpenExpanded: boolean;
   /**
    * Whether the composer has already acknowledged the detected fleet once.
    * Once said, never again: the recognition is a greeting, not a badge
@@ -49,6 +51,7 @@ const EMPTY: UiState = {
   activeProject: null,
   navCollapsed: false,
   navSplit: null,
+  navOpenExpanded: false,
   fleetGreeted: false,
   noticesEnabled: true,
 };
@@ -119,6 +122,11 @@ export function setNavCollapsed(collapsed: boolean): void {
     with its own load-modify-save of the window geometry (D3). */
 export function setNavSplit(px: number | null): void {
   persist({ ...get(store), navSplit: px });
+}
+
+/** Remembers whether the sidebar's open tabs are unfolded. */
+export function setNavOpenExpanded(expanded: boolean): void {
+  persist({ ...get(store), navOpenExpanded: expanded });
 }
 
 export function setActiveProject(root: string | null): void {

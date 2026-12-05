@@ -7110,3 +7110,34 @@ fn a_long_title_ends_in_its_own_place() {
         "and so can a row of the sidebar"
     );
 }
+
+// ---- abiertas-plegadas --------------------------------------------------------
+
+// Scenario: La sección nace plegada y recuerda la elección
+#[test]
+fn the_open_tabs_start_as_a_title_and_a_count() {
+    let sidebar = read("desktop/ui/src/lib/components/Sidebar.svelte");
+    let section = sidebar
+        .split("<div class=\"tabs\">")
+        .nth(1)
+        .expect("the section")
+        .split("{#each openRows as row")
+        .next()
+        .expect("what comes before its rows");
+    assert!(
+        section.contains("aria-expanded={$uiState.navOpenExpanded}")
+            && section.contains("nav.open.title"),
+        "the title folds the section and keeps the count: {section}"
+    );
+    assert!(
+        section.contains("{#if $uiState.navOpenExpanded}"),
+        "and the rows are drawn only when it is open"
+    );
+    // Both halves of the persisted state know the field: the host writes the whole
+    // object, and drops what it does not declare.
+    assert!(
+        read("desktop/ui/src/lib/ui-state.ts").contains("navOpenExpanded: false,")
+            && read("desktop/src/uistate.rs").contains("pub nav_open_expanded: bool,"),
+        "the choice is remembered, and absent means folded"
+    );
+}
