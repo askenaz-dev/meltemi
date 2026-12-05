@@ -9,6 +9,7 @@
 //! workspace, and this module does not ask it to change (umbrella D2).
 //! Nothing is downloaded or installed without the user's gesture.
 
+pub mod apply;
 pub mod check;
 pub mod installed;
 pub mod prefs;
@@ -17,6 +18,7 @@ pub mod source;
 pub mod verify;
 pub mod version;
 
+pub use apply::{ApplyError, Outcome, apply_now};
 pub use check::{Action, Report, Row, State, check_now, remembered};
 pub use installed::{Channel, Installed, Piece, Surface};
 pub use prefs::Memory;
