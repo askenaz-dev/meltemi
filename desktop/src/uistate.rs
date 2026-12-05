@@ -80,6 +80,11 @@ pub struct UiState {
     /// turn notices off for every profile written before the field existed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notices_enabled: Option<bool>,
+
+    /// Whether the sidebar lists the open tabs (abiertas-plegadas). Absent means
+    /// folded: the tabs are already in the strip and in the tree.
+    #[serde(default)]
+    pub nav_open_expanded: bool,
 }
 
 /// The command the user configured for a language, if any.
