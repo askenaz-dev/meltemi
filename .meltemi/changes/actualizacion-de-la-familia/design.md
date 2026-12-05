@@ -106,8 +106,8 @@ Lo hace una change en `meltemi-forge`:
   Diagrams y la rueda de Forge del mismo commit. Nada local.
 - **Lleva un manifiesto**, `bundle.json`: la versión del paquete, la de cada
   pieza con su release de origen y los checksums. Es lo que consulta D3.
-- **Se descarga sin token.** Hoy el repositorio es privado (decisión del
-  propietario, abajo).
+- **Se descarga sin token**, desde un repositorio público solo de releases
+  (decisión 1).
 - **Se actualiza en su carpeta**, con un guion que viaja dentro del paquete:
   1. detiene el escritorio y el daemon de ese paquete (`meltemi stop` con su
      propio endpoint);
@@ -156,18 +156,15 @@ Hacen falta dos piezas nuevas en las releases:
 La 1ª ya sirve a quien instaló el IDE por su instalador o por script. El paquete
 de Forge se actualiza desde la 5ª.
 
-## Preguntas para el propietario
+## Decisiones del propietario (2026-12-05)
 
-1. **La descarga del paquete de Forge.** El repositorio es privado. Las salidas:
-   hacer público el repositorio de Forge; publicar sus releases en un
-   repositorio público aparte (solo releases, sin código); o servirlas desde
-   meltemi.dev. La recomendación es el repositorio público aparte: no cambia la
-   visibilidad del código y deja el mismo redirector `releases/latest`.
-2. **La adopción de perfiles.** La recomendación es preguntar por proyecto
-   (D6). La alternativa es adoptar sola la versión nueva en las sesiones nuevas,
-   que cambia lo que se le dice al agente sin que nadie lo decida.
-3. **El programa de red (D2).** La recomendación es `curl` del sistema. Si se
-   prefiere una dependencia, hay que escribir la excepción de `deny.toml`.
+1. **El paquete de Forge se publica en un repositorio público solo de releases**,
+   sin código. CI de `meltemi-forge` publica ahí cada paquete; el código sigue
+   privado y el redirector `releases/latest` funciona sin token. Crear el
+   repositorio y la credencial de publicación es un paso del propietario.
+2. **Los perfiles se adoptan por proyecto, preguntando** (D6).
+3. **El actualizador descarga con el `curl` del sistema** (D2). `deny.toml` no
+   cambia.
 
 ## Risks / Trade-offs
 

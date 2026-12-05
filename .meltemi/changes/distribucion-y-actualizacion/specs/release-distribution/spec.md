@@ -33,10 +33,11 @@ de Homebrew MUST NOT publicarse.
 - **AND** el paso SHALL declarar por qué
 
 ### Requirement: La actualización la hace el gestor del usuario
-Meltemi MUST NOT consultar por red si existe una versión nueva, desde el daemon
-ni desde ningún cliente. La actualización SHALL quedar en manos del gestor por
-el que el usuario instaló, y la documentación de releases SHALL decir el
-comando de cada gestor junto a los instaladores directos.
+El daemon MUST NOT consultar por red si existe una versión nueva. Lo instalado
+por un gestor SHALL actualizarse con ese gestor, y la documentación de releases
+SHALL decir el comando de cada gestor junto a los instaladores directos. Cómo
+consulta y aplica el cliente lo demás lo define `update-channel`
+(`actualizacion-de-la-familia`).
 
 #### Scenario: Ningún cliente HTTP en el árbol
 - **WHEN** la auditoría de dependencias corre en la integración continua

@@ -132,6 +132,10 @@ cortesía, como en `abrir-con-lo-tuyo`.
 
 ### D5 — Ninguna comprobación de versión por red, por escrito
 
+> **Sustituida el 2026-12-05** por `actualizacion-de-la-familia` (D1–D3): el
+> cliente consulta la última release con el `curl` del sistema, y lo instalado
+> por un gestor lo sigue actualizando el gestor. El daemon sigue sin red.
+
 El requisito lo dice, y `deny.toml` ya lo hace cumplir. La propuesta lo escribe
 para que nadie lo «arregle» con un cliente HTTP. La pregunta «¿hay versión
 nueva?» la contesta el gestor del usuario (`brew outdated`, `scoop status`,
