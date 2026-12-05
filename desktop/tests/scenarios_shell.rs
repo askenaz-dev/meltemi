@@ -1843,7 +1843,7 @@ fn a_background_tab_keeps_its_reading_its_draft_and_its_own_stream() {
     );
 
     let append = detail
-        .split("function append(line: Omit<Line, \"id\">)")
+        .split("function append(added: Line[])")
         .nth(1)
         .expect("the append")
         .split("\n  }")
@@ -6807,4 +6807,91 @@ fn settings_shows_the_diagnosis_and_copies_it() {
             "and nothing is sent anywhere: `{forbidden}` in Settings"
         );
     }
+}
+
+// ---- pantalla-quieta --------------------------------------------------------
+
+// Scenario: Refrescar la lista no toca el transcript
+// Scenario: Una sesión larga se lee entera
+// Scenario: Un corte no deja huecos ni repite eventos
+#[test]
+fn the_transcript_is_read_once_and_only_grows() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    // One reader, and it is the only thing that asks for the log. What it does
+    // with pages, bells and cuts runs in tests/log-tail.test.ts.
+    assert_eq!(
+        detail.matches("\"session/log\"").count(),
+        1,
+        "the log has one reader"
+    );
+    assert!(
+        detail.contains("const tail = tailLog({") && detail.contains("$effect(() => tail.stop);"),
+        "and the reader lives as long as the panel"
+    );
+    // The daemon answers a page at a time, and one page was all the transcript of
+    // a long session ever showed.
+    let reader = read("desktop/ui/src/lib/log-tail.ts");
+    assert!(
+        reader.contains("read(held + missing.length, PAGE)")
+            && reader.contains("held + missing.length >= page.total) break;"),
+        "pages are asked for until the log's own total"
+    );
+    // What re-reads it is a string and a boolean: the session object is replaced
+    // every few seconds by the list's own polling, and depending on it was what
+    // reloaded the transcript with nothing having happened.
+    let watching = detail
+        .split("if (!projectRoot || !linked) return;")
+        .nth(1)
+        .expect("the subscription")
+        .split("\n  });")
+        .next()
+        .expect("body");
+    assert!(
+        watching.contains("session/watch") && watching.contains(".then(() => tail.pull())"),
+        "interest comes before the read, so nothing falls between them: {watching}"
+    );
+    assert!(
+        detail.contains("const projectRoot = $derived(session?.projectRoot ?? null);")
+            && detail.contains("const linked = $derived($conn.state === \"connected\");"),
+        "a refresh that says the same thing re-runs nothing"
+    );
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(
+        stores.contains("keepUnchanged(get(allSessions), result.sessions)"),
+        "and the list keeps the object of a session that did not change"
+    );
+}
+
+// Scenario: Quien está al final sigue al final
+// Scenario: Quien lee más arriba no se mueve
+#[test]
+fn the_reading_position_belongs_to_the_reader() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    // Every move to the end asks first whether the reader was there, except the
+    // two gestures that go there on purpose.
+    let observer = detail
+        .split("new ResizeObserver(() => {")
+        .nth(1)
+        .expect("the end pin")
+        .split("\n    });")
+        .next()
+        .expect("body");
+    assert!(
+        observer.contains("if (atBottom) box.scrollTo({ top: box.scrollHeight });"),
+        "only a reader at the end is kept there: {observer}"
+    );
+    assert!(
+        detail.contains("watch.observe(box);") && detail.contains("watch.observe(content);"),
+        "whether the transcript grew or the panel shrank"
+    );
+    assert!(
+        detail.contains("if (!atBottom) newLines += added.length;"),
+        "a reader further up is told how much arrived"
+    );
+    // Being short of the end is also what a transcript that just grew looks
+    // like, so only going up lets go of it.
+    assert!(
+        detail.contains("} else if (top < lastTop) {"),
+        "growth alone never unpins the end"
+    );
 }

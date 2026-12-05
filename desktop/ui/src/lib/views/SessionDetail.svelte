@@ -20,6 +20,7 @@
   } from "../stores";
   import { agentLabelOf } from "../tree";
   import { fold, type LeverRefused } from "../conversation";
+  import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
@@ -44,6 +45,7 @@
   } = $props();
 
   interface Line {
+    /** Its position in the session's log, from 1; negative for a cut marker. */
     id: number;
     ts: string;
     kind: string;
@@ -107,7 +109,9 @@
     error: { glyph: "▲", tone: "danger" },
   };
 
-  let lines: Line[] = $state([]);
+  // Replaced, never mutated: the whole log lives here, and observing each field
+  // of each event would cost more than drawing it (pantalla-quieta D3).
+  let lines: Line[] = $state.raw([]);
   /**
    * Which reading is on screen. The log is the truth and the conversation is a
    * view of it (design D4), so the switch is always here and neither reading
@@ -129,15 +133,20 @@
   let atBottom = $state(true);
   let newLines = $state(0);
   let scroller: HTMLDivElement | undefined = $state();
-  let seq = 0;
+  let content: HTMLDivElement | undefined = $state();
   let wasStreaming = false;
   let wasUnreachable = false;
+  let cuts = 0;
 
   // Looked up in EVERY session, not in the project-scoped list: the sidebar
   // tree offers sessions of every known project, and the composer can launch on
   // a project without moving the scope — either way the drill-in would have
   // rendered a bare id for a session the shell was holding all along.
   const session = $derived($allSessions.find((s) => s.sessionId === sessionId));
+  // Strings and booleans, so a refreshed session that says the same thing does
+  // not re-run what depends on it.
+  const projectRoot = $derived(session?.projectRoot ?? null);
+  const linked = $derived($conn.state === "connected");
 
   /**
    * The events actually received. The "cut" marker the surface injects when the
@@ -335,72 +344,80 @@
     return { short: json.length > 140 ? `${json.slice(0, 140)}…` : json, full: JSON.stringify(payload, null, 2) };
   }
 
-  function append(line: Omit<Line, "id">) {
-    seq += 1;
-    lines = [...lines, { ...line, id: seq }];
-    // Off screen, the tab is the only place this can be reported.
-    if (!active) onActivity();
-    if (atBottom) {
-      queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
-    } else {
-      newLines += 1;
+  /** One line of the log, as the transcript holds it. */
+  function lineOf(raw: string, id: number): Line {
+    try {
+      const event = JSON.parse(raw) as { ts?: string; type?: string; payload?: unknown };
+      const { short, full } = payloadText(event.payload);
+      return {
+        id,
+        ts: event.ts ?? "",
+        kind: event.type ?? "event",
+        text: short,
+        full: full || raw,
+        payload: event.payload,
+      };
+    } catch {
+      return { id, ts: "", kind: "raw", text: raw, full: raw };
     }
   }
 
-  // A hidden subtree reports scrollHeight 0, so the tail pin inside `append` is
-  // a silent no-op while this tab is in the background — and the tab would open
-  // at line 1. Re-pin when it comes to the front, and only then.
+  function append(added: Line[]) {
+    // The first lines are the log being opened, not something arriving.
+    const opening = lines.length === 0;
+    lines = [...lines, ...added];
+    if (opening) return;
+    // Off screen, the tab is the only place this can be reported.
+    if (!active) onActivity();
+    if (!atBottom) newLines += added.length;
+  }
+
+  // A hidden subtree reports scrollHeight 0, so the tail pin below is a silent
+  // no-op while this tab is in the background — and the tab would open at line
+  // 1. Re-pin when it comes to the front, and only then.
   $effect(() => {
     if (!active || !atBottom || !scroller) return;
     queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
 
-  // The persisted log seeds the transcript.
+  // A reader at the end stays at the end, whatever changed height: a new turn, a
+  // thought folding, or the composer taking room from the transcript. Nobody
+  // else is moved (pantalla-quieta D6).
   $effect(() => {
-    const info = session;
-    if (!info) return;
-    void request<{ lines: string[] }>("session/log", {
-      projectRoot: info.projectRoot,
-      sessionId,
-    })
-      .then((result) => {
-        seq = 0;
-        lines = result.lines.map((raw, index) => {
-          try {
-            const event = JSON.parse(raw) as { ts?: string; type?: string; payload?: unknown };
-            const { short, full } = payloadText(event.payload);
-            return {
-              id: index + 1,
-              ts: event.ts ?? "",
-              kind: event.type ?? "event",
-              text: short,
-              full: full || raw,
-              payload: event.payload,
-            };
-          } catch {
-            return { id: index + 1, ts: "", kind: "raw", text: raw, full: raw };
-          }
-        });
-        seq = lines.length;
-        queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
-      })
-      .catch(() => {
-        // A session mid-start may have no log yet; live events fill it in.
-      });
+    if (!scroller || !content) return;
+    const box = scroller;
+    const watch = new ResizeObserver(() => {
+      if (atBottom) box.scrollTo({ top: box.scrollHeight });
+    });
+    watch.observe(box);
+    watch.observe(content);
+    return () => watch.disconnect();
   });
 
-  // Ask the daemon for this session's live stream. The connection that
-  // started the session already receives it; for any other — a second window,
-  // a tunnelled phone — this is what turns the detail view live instead of a
-  // snapshot (eventos-para-tardios).
+  // The transcript IS the log, read from where the last read ended. Live events
+  // only say there is more of it (pantalla-quieta D1).
+  const tail = tailLog({
+    read: (offset, limit) => request("session/log", { projectRoot, sessionId, offset, limit }),
+    admit: (raw, first) => append(raw.map((line, at) => lineOf(line, first + at))),
+    // A tab behind another one catches up without hurry.
+    pause: () => (active ? 80 : 1000),
+    growing: () => session !== undefined && isLive(session.state),
+  });
+  $effect(() => tail.stop);
+
+  // Ask the daemon for this session's live stream, and only then read. The
+  // connection that started the session already receives it; for any other — a
+  // second window, a tunnelled phone — this is what turns the detail view live
+  // instead of a snapshot (eventos-para-tardios). Interest belongs to a
+  // connection, so a new one asks again and reads what it missed.
   $effect(() => {
+    if (!projectRoot || !linked) return;
     const watched = sessionId;
-    void request("session/watch", { sessionId: watched, watch: true }).catch(
-      () => {
-        // A daemon that cannot be reached will be retried by the shell; the
-        // log already fetched above remains the honest fallback.
-      },
-    );
+    void request("session/watch", { sessionId: watched, watch: true })
+      .catch(() => {
+        // The log is still readable; it is only not live.
+      })
+      .then(() => tail.pull());
     return () => {
       void request("session/watch", {
         sessionId: watched,
@@ -413,15 +430,7 @@
     onSessionEvent((message) => {
       if (message.sessionId !== sessionId) return;
       wasStreaming = true;
-      const payload = (message.event as { payload?: unknown }).payload;
-      const { short, full } = payloadText(payload);
-      append({
-        ts: new Date().toISOString(),
-        kind: message.event.type,
-        text: short,
-        full,
-        payload,
-      });
+      if (projectRoot) tail.ring();
     }),
   );
 
@@ -431,7 +440,17 @@
     if (state === "unreachable" && !wasUnreachable) {
       wasUnreachable = true;
       if (wasStreaming) {
-        append({ ts: new Date().toISOString(), kind: "cut", text: $t("sessions.detail.cut"), full: "", cut: true });
+        cuts += 1;
+        append([
+          {
+            id: -cuts,
+            ts: new Date().toISOString(),
+            kind: "cut",
+            text: $t("sessions.detail.cut"),
+            full: "",
+            cut: true,
+          },
+        ]);
       }
     } else if (state === "connected" && wasUnreachable) {
       wasUnreachable = false;
@@ -441,12 +460,19 @@
     }
   });
 
+  let lastTop = 0;
   function onScroll() {
     if (!scroller) return;
-    const nearBottom =
-      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8;
-    atBottom = nearBottom;
-    if (nearBottom) newLines = 0;
+    const top = scroller.scrollTop;
+    if (top + scroller.clientHeight >= scroller.scrollHeight - 8) {
+      atBottom = true;
+      newLines = 0;
+    } else if (top < lastTop) {
+      // Only going up lets go of the end. Being short of it is also what a
+      // transcript that just grew looks like, before the pin catches up.
+      atBottom = false;
+    }
+    lastTop = top;
   }
 
   /**
@@ -924,6 +950,9 @@
     role="log"
     aria-live="polite"
   >
+  <!-- What the end pin measures: the box above keeps its height while this one
+       grows inside it. -->
+  <div bind:this={content}>
     {#if reading === "conversation"}
       {#each conversation as item (item.id)}
         {#if item.kind === "human"}
@@ -1123,6 +1152,7 @@
         <p class="faint empty">{$t("transcript.empty")}</p>
       {/if}
     {/if}
+  </div>
   </div>
 
   <!-- The persistent composer: the conversation is where the next instruction
@@ -1561,6 +1591,9 @@
     overflow-wrap: anywhere;
   }
   .line {
+    /* The log is listed whole, and only the rows in view are laid out. */
+    content-visibility: auto;
+    contain-intrinsic-height: auto calc(1.45em + 2px);
     display: flex;
     gap: var(--sp-2);
     align-items: baseline;
