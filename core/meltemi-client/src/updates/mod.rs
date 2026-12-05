@@ -14,6 +14,7 @@ pub mod installed;
 pub mod prefs;
 pub mod run;
 pub mod source;
+pub mod verify;
 pub mod version;
 
 pub use check::{Action, Report, Row, State, check_now, remembered};

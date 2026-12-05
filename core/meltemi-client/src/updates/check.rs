@@ -306,6 +306,7 @@ pub fn check_now(surface: Surface, data_dir: &Path) -> Report {
     let mut memory = Memory::load(data_dir);
     remember(&mut memory, &seen, at);
     memory.save(data_dir);
+    super::verify::sweep(data_dir, &installed);
     compose(&installed, &seen, &sources, memory.checked_at)
 }
 
