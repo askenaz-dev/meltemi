@@ -487,6 +487,10 @@
     background: transparent;
     font-size: var(--fs-dense);
   }
+  /* Its label gives up the width, so a long title ends inside its own tab. */
+  .tab [role="tab"] {
+    min-width: 0;
+  }
   .text {
     overflow: hidden;
     text-overflow: ellipsis;

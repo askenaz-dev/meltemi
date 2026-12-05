@@ -19,7 +19,14 @@
     type SessionState,
   } from "../stores";
   import { agentLabelOf } from "../tree";
-  import { fold, type LeverRefused } from "../conversation";
+  import {
+    fold,
+    openPermissions,
+    type LeverRefused,
+    type Permission,
+    type SystemLine,
+  } from "../conversation";
+  import { eventDetail, ruleCovers, toolLabel } from "../event-words";
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import Avatar from "../components/Avatar.svelte";
@@ -153,37 +160,65 @@
    */
   const events = $derived(lines.filter((line) => !line.cut));
 
+  /** The catalogue's word for `key`, or `null` when it has none. */
+  function word(key: string): string | null {
+    const said = $t(key as MessageKey);
+    return said === key ? null : said;
+  }
+
   /**
-   * A system line's own words, translated where the payload carries an
-   * identifier rather than prose.
+   * What a system line says after its name: the data worth saying, in words when
+   * the payload carries an identifier rather than prose.
    *
    * `session_ended` carries a stable English reason — `idle_timeout`,
    * `no_client`, `completed` — because the contract needs one word that does
    * not change with the reader's language. Printing it raw is what the
    * transcript did before there was more than one reason, and §11 asks for
-   * better (sesion-que-espera design D5). An unknown reason falls through
-   * verbatim: an untranslated fact beats a swallowed one.
+   * better (sesion-que-espera design D5). An unknown reason, like an unknown
+   * event, falls through verbatim: an untranslated fact beats a swallowed one.
    */
-  function systemText(type: string, text: string): string {
+  function systemText({ type, text, payload }: SystemLine): string {
     // What the agent confirmed on its announcement, in the surface's words
-    // (modelo-por-opcion-anunciada design D6). The line's text is its payload
-    // flattened, which for this event is the payload itself.
-    if (type === "levers_applied" && text) {
-      try {
-        const set = JSON.parse(text) as { model?: string; effort?: string };
-        const said = [
-          set.model ? `${$t("model.label")}: ${set.model}` : null,
-          set.effort ? `${$t("effort.label")}: ${set.effort}` : null,
-        ].filter((part) => part !== null);
-        return said.length > 0 ? said.join(" · ") : text;
-      } catch {
-        return text;
-      }
+    // (modelo-por-opcion-anunciada design D6).
+    if (type === "levers_applied") {
+      const set = (payload ?? {}) as { model?: string; effort?: string };
+      return [
+        set.model ? `${$t("model.label")}: ${set.model}` : null,
+        set.effort ? `${$t("effort.label")}: ${set.effort}` : null,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ");
     }
-    if (type !== "session_ended" || !text) return text;
-    const key = `end.${text}` as MessageKey;
-    const translated = $t(key);
-    return translated === key ? text : translated;
+    if (type === "session_ended") return word(`end.${text}`) ?? text;
+    return eventDetail(type, payload) ?? text;
+  }
+
+  /** How a tool call stands: the glyph, and the word that says the same. */
+  const TOOL_STATE: Record<string, string> = {
+    pending: "○",
+    in_progress: "◔",
+    completed: "✓",
+    failed: "✕",
+  };
+
+  /** A tool call's title in one sentence, for where it stands alone. */
+  function toolText(title: string): string {
+    const { name, target, server } = toolLabel(title, projectRoot);
+    return [name, target, server && `(${server})`].filter(Boolean).join(" ");
+  }
+
+  /** Who decided a permission, in words; an unknown decider keeps its own. */
+  function decider(by: string): string {
+    return word(`conv.by.${by}`) ?? by;
+  }
+
+  /** Whether the agent was already speaking: its name is said once per stretch. */
+  function goesOn(at: number): boolean {
+    for (let index = at - 1; index >= 0; index -= 1) {
+      if (conversation[index].kind === "agent") return true;
+      if (conversation[index].kind === "human") return false;
+    }
+    return false;
   }
 
   /**
@@ -570,9 +605,7 @@
    */
   const liveCard = $derived.by<number | null>(() => {
     if (!waitingOn || waitingOn.expired) return null;
-    const open = conversation.filter(
-      (item) => item.kind === "permission" && item.decided === null,
-    );
+    const open = openPermissions(conversation);
     return open.length > 0 ? open[open.length - 1].id : null;
   });
 
@@ -827,6 +860,67 @@
   }
 </script>
 
+<!-- A permission being asked, or one with no tool in view to be read with. -->
+{#snippet asked(permission: Permission)}
+  {@const live = permission.id === liveCard}
+  <div class="card" class:resolved={permission.decided !== null || !live}>
+    <span class="cardHead">
+      <span aria-hidden="true">●</span>
+      {$t("conv.permission")}
+    </span>
+    <p class="prose">
+      {toolText(permission.title) || (live && waitingOn ? waitingOn.summary : "")}
+    </p>
+    {#if permission.decided}
+      {@render resolved(permission, permission.title)}
+    {:else if live && waitingOn}
+      <div class="cardOptions">
+        {#each waitingOn.options as option (option.optionId)}
+          <button onclick={() => void decide(option.optionId)}>{option.name}</button>
+        {/each}
+      </div>
+      <p class="cardMeta">{$t("conv.alsoInTray")}</p>
+    {:else}
+      <!-- Decided elsewhere, expired, or denied for want of a client: the card says
+           so and offers nothing that no longer decides. -->
+      <p class="cardMeta">{$t("conv.permissionStale")}</p>
+    {/if}
+  </div>
+{/snippet}
+
+<!-- A resolved permission: what came of it and who decided, in one line. It names
+     what it granted when that is not the call beside it, because the two can differ. -->
+{#snippet resolved(permission: Permission, beside: string)}
+  {@const decided = permission.decided}
+  {#if decided}
+    {@const covers = decided.rule ? ruleCovers(decided.rule, projectRoot) : ""}
+    <span class="outcome" class:denied={decided.denied === true}>
+      {#if permission.title && permission.title !== beside}
+        {toolText(permission.title)} ·
+      {/if}
+      {#if decided.denied !== null}
+        {decided.denied ? $t("conv.denied") : $t("conv.allowed")} ·
+      {/if}
+      {#if decided.rule}
+        <details>
+          <summary>{decider(decided.by)}</summary>
+          {word(`conv.rule.${decided.rule.scope}`) ?? decided.rule.scope}{covers ? `: ${covers}` : ""}
+        </details>
+      {:else}
+        {decider(decided.by)}
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet systemLine(line: SystemLine)}
+  <span class="sysText">
+    <span class="glyph" aria-hidden="true">{EVENT_STYLE[line.type]?.glyph ?? "·"}</span>
+    <span class="kind">{word(`event.${line.type}`) ?? line.type}</span>
+    <span class="text">{systemText(line)}</span>
+  </span>
+{/snippet}
+
 <section aria-label={$t("sessions.detail.transcript")}>
   <header>
   <div class="row">
@@ -838,6 +932,7 @@
           class="ids"
           title={[
             sessionId,
+            session.projectRoot,
             binaryName(session.agentCommand),
             session.profile,
             absoluteTime(session.startedAt, $locale),
@@ -845,9 +940,10 @@
             .filter(Boolean)
             .join(" · ")}
         >
-          <code>{sessionId.slice(0, 8)}</code>
+          <span class="title">{session.title ?? agentLabelOf(session)}</span>
           <span class="faint">
-            {agentLabelOf(session)} · <span class="mono">{binaryName(session.agentCommand)}</span>
+            {#if session.title}{agentLabelOf(session)} ·{/if}
+            <code>{sessionId.slice(0, 8)}</code>
           </span>
         </div>
         {#if session.profile}
@@ -862,8 +958,8 @@
       {:else}
         <!-- Two lines from the start: the second one is on its way. -->
         <div class="ids">
-          <code>{sessionId.slice(0, 8)}</code>
-          <span class="faint"><span class="mono">{" "}</span></span>
+          <span class="title">{"\u00a0"}</span>
+          <span class="faint"><code>{sessionId.slice(0, 8)}</code></span>
         </div>
       {/if}
     </div>
@@ -929,10 +1025,10 @@
       >
         {reading === "log" ? $t("conv.reading.log") : $t("conv.reading.conversation")}
       </button>
-      <!-- The same number in both readings, on screen: the invariant is not a
-           claim in a design note, it is something the user can count. -->
-      <span class="faint count total">{$t("conv.events", { n: String(events.length) })}</span>
       {#if reading === "log"}
+        <!-- What the log holds is what was received: the invariant is not a claim
+             in a design note, it is something the user can count. -->
+        <span class="faint count total">{$t("conv.events", { n: String(events.length) })}</span>
         <button
           class="ghost times"
           aria-pressed={showTimestamps}
@@ -975,7 +1071,7 @@
        grows inside it. -->
   <div bind:this={content}>
     {#if reading === "conversation"}
-      {#each conversation as item (item.id)}
+      {#each conversation as item, at (item.id)}
         {#if item.kind === "human"}
           <div class="turn human arrive">
             <span class="who">{$t("conv.you")}</span>
@@ -989,7 +1085,9 @@
         {:else if item.kind === "agent"}
           {@const flowing = signal.kind === "streaming" && signal.itemId === item.id}
           <div class="turn agent arrive">
-            <span class="who">{session ? agentLabelOf(session) : $t("conv.agent")}</span>
+            {#if !goesOn(at)}
+              <span class="who">{session ? agentLabelOf(session) : $t("conv.agent")}</span>
+            {/if}
             <div class="bubble">
               {#each item.parts as part, index (index)}
                 {#if part.kind === "text"}
@@ -1014,9 +1112,20 @@
                     <p class="prose">{part.text}</p>
                   </details>
                 {:else if part.kind === "tool"}
-                  <span class="pill tool">
-                    {part.title || part.toolCallId}{part.status ? ` · ${part.status}` : ""}
-                  </span>
+                  {@const label = toolLabel(part.title, projectRoot)}
+                  {@const state = part.status ?? "pending"}
+                  <div class="tool" class:failed={state === "failed"}>
+                    <span class="glyph" aria-hidden="true">{TOOL_STATE[state] ?? "·"}</span>
+                    <span class="toolName" class:sentence={!label.target}>{label.name || $t("conv.tool")}</span>
+                    {#if label.target}<span class="target" title={label.target}>{label.target}</span>{/if}
+                    {#if label.server}<span class="faint">{label.server}</span>{/if}
+                    <span class={state === "failed" ? "" : "spoken"}>
+                      {word(`conv.tool.${state}`) ?? state}{part.reason ? `: ${part.reason}` : ""}
+                    </span>
+                    {#if part.permission?.decided}
+                      {@render resolved(part.permission, part.title)}
+                    {/if}
+                  </div>
                 {:else}
                   <ul class="plan">
                     {#each part.entries as entry, at (at)}
@@ -1034,12 +1143,17 @@
                 <p class="prose faint">{$t("conv.noOutput")}</p>
               {/if}
             </div>
-            {#if item.closed}
+            {#if item.closed && item.stopReason}
               <span class="stop">
-                {$t("conv.turnEnded", { reason: item.stopReason ?? $t("conv.stop.unknown") })}
+                {word(`conv.stop.${item.stopReason}`) ?? item.stopReason}
               </span>
             {/if}
           </div>
+          <!-- After the turn and not inside it: turns fade in, and where a decision
+               is made nothing moves (conversacion-en-calma D2). -->
+          {#each openPermissions([item]) as permission (permission.id)}
+            {@render asked(permission)}
+          {/each}
         {:else if item.kind === "empty"}
           <!-- The agent closed its turn having said and done nothing: a state
                of the turn, told with a glyph and a word, never colour alone,
@@ -1077,42 +1191,18 @@
             </div>
           </div>
         {:else if item.kind === "permission"}
-          {@const live = item.id === liveCard}
-          <div class="card" class:resolved={item.decided !== null || !live}>
-            <span class="cardHead">
-              <span aria-hidden="true">●</span>
-              {$t("permissions.title")}
-            </span>
-            <p class="prose">{item.title || (live && waitingOn ? waitingOn.summary : "")}</p>
-            {#if item.decided}
-              <p class="cardMeta">
-                {$t("conv.decidedBy", { by: item.decided.by })}
-                {#if item.decided.denied !== null}
-                  · {item.decided.denied ? $t("conv.denied") : $t("conv.allowed")}
-                {/if}
-                {#if item.decided.rule}
-                  · {item.decided.rule}
-                {/if}
-              </p>
-            {:else if live && waitingOn}
-              <div class="cardOptions">
-                {#each waitingOn.options as option (option.optionId)}
-                  <button onclick={() => void decide(option.optionId)}>{option.name}</button>
-                {/each}
-              </div>
-              <p class="cardMeta">{$t("conv.alsoInTray")}</p>
-            {:else}
-              <!-- Decided elsewhere, expired, or denied for want of a client:
-                   the card says so and offers nothing that no longer decides. -->
-              <p class="cardMeta">{$t("conv.permissionStale")}</p>
-            {/if}
-          </div>
+          {@render asked(item)}
+        {:else if item.kind === "facts"}
+          <details class="facts">
+            <summary>{$t("conv.facts")}</summary>
+            {#each item.lines as line (line.id)}
+              {@render systemLine(line)}
+            {/each}
+          </details>
         {:else}
           {@const style = EVENT_STYLE[item.type] ?? { glyph: "·", tone: "faint" }}
           <div class="sysLine arrive tone-{style.tone}">
-            <span class="glyph" aria-hidden="true">{style.glyph}</span>
-            <span class="kind">{item.type}</span>
-            <span class="text">{systemText(item.type, item.text)}</span>
+            {@render systemLine(item)}
           </div>
         {/if}
       {/each}
@@ -1557,6 +1647,8 @@
   }
   .bubble {
     display: grid;
+    /* Its rows shorten before they widen it. */
+    grid-template-columns: minmax(0, auto);
     gap: var(--sp-1);
     justify-items: start;
     border-radius: var(--radius-panel);
@@ -1591,8 +1683,95 @@
     cursor: pointer;
     color: var(--text-faint);
   }
-  .pill.tool {
+  /* One line per call: what it acts on gives up its width first, and how it
+     stands never does. */
+  .tool {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    width: 100%;
+    font-size: var(--fs-dense);
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .tool > * {
+    flex: none;
+  }
+  .toolName {
+    color: var(--text);
+  }
+  .tool .target {
+    flex: 0 1 auto;
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A title that names no target is the agent's own sentence: what an adapter
+     says it cannot gate is said this way, and it is read whole. */
+  .tool .sentence {
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .target {
     font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+  }
+  /* A failure is read whole, however long its reason. */
+  .tool.failed {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--danger);
+  }
+  .tool.failed > * {
+    flex: 0 1 auto;
+  }
+  /* Said by the glyph to the eye, and by the word to everyone else. */
+  .spoken {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .outcome {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.5ch;
+    width: fit-content;
+    border: 1px solid var(--hair);
+    border-radius: var(--radius-control);
+    padding: 0 var(--sp-1);
+    font-size: var(--fs-caption);
+    color: var(--text-faint);
+  }
+  .outcome.denied {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  /* Opens to the rule, and says so without a marker on every row. */
+  .outcome summary {
+    cursor: pointer;
+    list-style: none;
+    text-decoration: underline dotted;
+  }
+  .outcome summary::-webkit-details-marker {
+    display: none;
+  }
+  .facts {
+    padding: 0 var(--sp-3);
+    font-size: var(--fs-caption);
+    color: var(--text-faint);
+  }
+  .facts summary {
+    cursor: pointer;
+  }
+  .sysText {
+    display: flex;
+    gap: var(--sp-2);
+    align-items: baseline;
+    min-width: 0;
   }
   .plan {
     margin: 0;
@@ -1664,7 +1843,6 @@
     gap: var(--sp-2);
     align-items: baseline;
     padding: 1px var(--sp-3);
-    font-family: var(--font-mono);
     font-size: var(--fs-caption);
     color: var(--text-muted);
     white-space: pre-wrap;

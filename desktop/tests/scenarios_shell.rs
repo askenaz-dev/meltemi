@@ -6974,3 +6974,139 @@ fn the_shell_neither_scrolls_nor_opens_on_another_view() {
         "and the door opens the composer, whoever knocks"
     );
 }
+
+// ---- conversacion-en-calma ----------------------------------------------------
+
+// Scenario: Una herramienta con permiso sigue siendo una fila
+// Scenario: El fallo dice su motivo
+// Scenario: Un permiso decidido por una regla ocupa una línea
+// Scenario: Un permiso pendiente ofrece sus opciones
+#[test]
+fn a_tool_and_its_permission_read_as_one_row() {
+    // The grammar is executed (`npm test --prefix desktop/ui`); this pins the cases
+    // and that the view draws what the fold produces.
+    let tests = read("desktop/ui/tests/conversation.test.ts");
+    for case in [
+        "Una herramienta con permiso sigue siendo una fila",
+        "El fallo dice su motivo",
+        "Un permiso decidido por una regla ocupa una linea",
+        "Un permiso pendiente ofrece sus opciones",
+    ] {
+        assert!(tests.contains(case), "the fold has a case for: {case}");
+    }
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    let row = detail
+        .split("<div class=\"tool\"")
+        .nth(1)
+        .expect("a tool call is a row")
+        .split("</div>")
+        .next()
+        .expect("the row closes");
+    assert!(
+        !row.contains("toolCallId"),
+        "the call's identifier is the log's, not the reader's: {row}"
+    );
+    assert!(
+        row.contains("conv.tool.${state}") && row.contains("part.reason"),
+        "how it stands is a word beside the glyph, and a failure says why"
+    );
+    assert!(
+        row.contains("{@render resolved(part.permission, part.title)}"),
+        "a decided permission is read with the call that asked for it"
+    );
+    // The pending one is drawn after the turn: turns fade in, and where a decision
+    // is made nothing moves.
+    let after = detail
+        .split("{#each openPermissions([item]) as permission")
+        .next()
+        .expect("text before");
+    let turn = after
+        .rfind("<div class=\"turn agent arrive\">")
+        .expect("the turn");
+    let inside = &after[turn..];
+    assert_eq!(
+        inside.matches("<div").count(),
+        inside.matches("</div>").count(),
+        "the turn is closed before its pending permission is drawn"
+    );
+}
+
+// Scenario: La apertura de la sesión ocupa una línea
+// Scenario: Un error nunca se pliega
+// Scenario: El log de operador conserva todo
+#[test]
+fn system_events_are_said_in_words_and_the_log_keeps_them_whole() {
+    let tests = read("desktop/ui/tests/conversation.test.ts");
+    for case in [
+        "La apertura de la sesion ocupa una linea",
+        "Un error nunca se pliega",
+    ] {
+        assert!(tests.contains(case), "the fold has a case for: {case}");
+    }
+    let fold = read("desktop/ui/src/lib/conversation.ts");
+    let facts = fold
+        .split("const FACTS = new Set([")
+        .nth(1)
+        .expect("the facts are a closed list")
+        .split("]);")
+        .next()
+        .expect("the list closes");
+    for never in [
+        "error",
+        "session_ended",
+        "session_cancelled",
+        "mcp_not_delivered",
+        "checkpoint",
+        "lever_refused",
+    ] {
+        assert!(!facts.contains(never), "`{never}` is never folded away");
+    }
+
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    // Every type the transcript styles has a word, unless an item of its own says it.
+    let words = read("desktop/ui/src/lib/messages.ts");
+    let style = detail
+        .split("const EVENT_STYLE")
+        .nth(1)
+        .expect("the transcript styles its events")
+        .split("};")
+        .next()
+        .expect("the map closes");
+    let own = [
+        "prompt_sent",
+        "agent_update",
+        "permission_requested",
+        "instruction_queued",
+        "turn_empty",
+        "lever_refused",
+    ];
+    for line in style.lines().filter(|line| line.contains(": { glyph")) {
+        let kind = line.trim().split(':').next().expect("a type");
+        assert!(
+            own.contains(&kind) || words.matches(&format!("\"event.{kind}\"")).count() == 2,
+            "event type `{kind}` has no word in both languages"
+        );
+    }
+    // And the operator log goes on naming each event as the contract does.
+    assert!(
+        detail.contains("<span class=\"kind\">{line.kind}</span>")
+            && detail.contains("{expanded[line.id] && line.full ? line.full : line.text}"),
+        "the log keeps the raw name and the whole payload"
+    );
+}
+
+// Scenario: El título no invade la vista
+#[test]
+fn a_long_title_ends_in_its_own_place() {
+    let strip = read("desktop/ui/src/lib/components/TabStrip.svelte");
+    assert!(
+        strip.contains(".tab [role=\"tab\"] {\n    min-width: 0;"),
+        "a tab's label can be narrower than its words"
+    );
+    let sidebar = read("desktop/ui/src/lib/components/Sidebar.svelte");
+    assert!(
+        sidebar.contains("grid-template-columns: minmax(0, 1fr);")
+            && sidebar.contains(".leaf {\n    display: flex;\n    min-width: 0;"),
+        "and so can a row of the sidebar"
+    );
+}
