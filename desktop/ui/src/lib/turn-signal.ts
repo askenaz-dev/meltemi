@@ -7,7 +7,7 @@
 // answer needs whether the agent is working right now, which the caller knows
 // from the session's state.
 
-import type { ConversationItem } from "./conversation";
+import { openPermissions, type ConversationItem } from "./conversation.ts";
 
 export type LifeSignal =
   | { kind: "none" }
@@ -19,6 +19,8 @@ export type LifeSignal =
 /** What the transcript shows of a turn in flight, given the agent's state. */
 export function lifeSignal(items: ConversationItem[], working: boolean): LifeSignal {
   if (!working) return { kind: "none" };
+  // A decision is the user's turn, wherever in the conversation it is asked.
+  if (openPermissions(items).length > 0) return { kind: "none" };
   // An instruction queued behind the turn is not what the agent is doing.
   const settled = items.filter((item) => !(item.kind === "human" && item.pending));
   const last = settled[settled.length - 1];
@@ -27,12 +29,13 @@ export function lifeSignal(items: ConversationItem[], working: boolean): LifeSig
     // just ended and the session's state has not caught up yet.
     return last.closed ? { kind: "none" } : { kind: "streaming", itemId: last.id };
   }
-  // A turn that closed empty, or a card still waiting on the user: nothing is
-  // running, whatever a lagging state says.
-  if (last?.kind === "empty" || (last?.kind === "permission" && last.decided === null)) {
-    return { kind: "none" };
-  }
-  const prompt = [...settled].reverse().find((item) => item.kind === "human");
+  // A turn that closed empty: nothing is running, whatever a lagging state says.
+  if (last?.kind === "empty") return { kind: "none" };
+  const asked = settled.map((item) => item.kind).lastIndexOf("human");
+  const prompt = settled[asked];
+  // Ended, though something came after its last word.
+  const turns = settled.slice(asked + 1).filter((item) => item.kind === "agent");
+  if (turns[turns.length - 1]?.closed) return { kind: "none" };
   return { kind: "waiting", since: prompt?.ts ?? null };
 }
 

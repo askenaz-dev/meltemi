@@ -530,7 +530,7 @@ meltemi-web están en `openspec/changes/` de ese repositorio.
 | 2º | `version-que-propone-ci` | IDE | completa | la versión según la política, en una PR de release; el merge publica; el aviso a la web con la App | 1º |
 | 3º | `estado-que-publica-la-release` | IDE | completa | `capabilities.json` atestado en cada release | — |
 | 4º | `ide-state-from-release` | meltemi-web | completa | la tabla del sitio sale de la release, verificada | 3º en una release |
-| 5º-a | `companero-que-conecta` | IDE | completa | el compañero se empareja desde la app: un actor de puente compartido con un marcador por superficie, estado `refused`, la clave sellada por el almacén de Android, y `core/mock-sshd` para probar el canal contra un daemon real en bucle local y en el emulador · **implementada** (2026-11-12) | — |
+| 5º-a | `companero-que-conecta` | IDE | completa | el compañero se empareja desde la app: un actor de puente compartido con un marcador por superficie, estado `refused`, la clave sellada por el almacén de Android, y `core/mock-sshd` para probar el canal contra un daemon real en bucle local y en el emulador · **implementada** (2026-11-12) · en `main` desde v0.2.32 y **archivada** el 2026-11-24 (verify 10/10) | — |
 | 5º | `apk-en-la-release` | IDE | completa | el APK compilado en CI con su techo de 25 MB; publicado solo firmado | 5º-a (una app que no conecta no se publica) |
 | 6º | `firma-de-plataforma` | IDE | completa | la enmienda; MSI, DMG y APK firmados en jobs aislados y verificados contra identidades fijadas | 1º, 5º, certificados |
 | 7º | `contrato-publicado` | IDE | rápida | los JSON Schemas del contrato como asset de cada release; el índice completo | — |
@@ -548,6 +548,24 @@ meltemi-web están en `openspec/changes/` de ese repositorio.
 - confirmar la lectura de 1.0 (`entrega-sin-huecos` 3.3);
 - correr la prueba de un desarrollador, que es lo que convierte la PR de
   release en la 0.3.0.
+
+#### La pantalla de sesión — tanda aprobada el 2026-12-04
+
+El propietario abrió una sesión en el escritorio y reportó componentes que se
+mueven solos, demasiado texto y cuatro ausencias frente a Codex y Claude Code:
+elegir modelo y esfuerzo, ver la ventana de contexto, dictar y enterarse de una
+versión nueva. Cada fila es una change con su PR.
+
+| Orden | Change | Vía | Entrega |
+|---|---|---|---|
+| 1º | `pantalla-quieta` | rápida | nada se mueve solo; el registro se lee entero y una vez |
+| 2º | `conversacion-en-calma` | rápida | una fila por herramienta, el permiso junto a ella, menos texto |
+| 3º | `abiertas-plegadas` | completa | «Abiertas (n)» plegable en la barra lateral |
+| 4º | `palancas-en-el-compositor` | completa | modelo y esfuerzo desde el compositor, con los adaptadores propios |
+| 5º | `extension-acp-usage` (ya propuesta) | completa | el uso llega por ACP, y un medidor de contexto en el compositor |
+| 6º | `markdown-que-se-lee` | rápida | Markdown renderizado; sale de `buscar-y-leer` |
+| 7º | `dictado-del-sistema` | completa | botón que abre el dictado del sistema operativo |
+| 8º | `aviso-de-version` | completa | aviso y actualización desde el escritorio; enmienda `distribucion-y-actualizacion` |
 
 ### `motor-propio-byok` — propuesta activa desde el 2026-07-25
 

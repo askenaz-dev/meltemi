@@ -5,6 +5,8 @@
 // card, or as a neutral system line in its own position — and nothing is
 // invented that the log does not carry.
 
+import type { DecidingRule } from "./event-words.ts";
+
 /** One event of the transcript, as the surface holds it. */
 export interface FoldEvent {
   id: number;
@@ -26,6 +28,10 @@ export interface AgentTool {
   toolCallId: string;
   title: string;
   status: string | null;
+  /** Why it failed, in the agent's words, when it failed and said so. */
+  reason?: string;
+  /** The permission this call asked for, read with it and not apart. */
+  permission?: Permission;
 }
 export interface AgentPlan {
   kind: "plan";
@@ -62,15 +68,19 @@ export interface AgentTurn extends Accounted {
   closed: boolean;
 }
 
-export interface PermissionCard extends Accounted {
-  kind: "permission";
+export interface Permission {
   id: number;
-  ts: string;
   /** What the agent asked to do, in the tool call's own words. */
   title: string;
   options: { optionId: string; name: string; kind?: string }[];
   /** Filled by a later `permission_decided`; until then the card is live. */
-  decided: { by: string; denied: boolean | null; rule: string | null } | null;
+  decided: { by: string; denied: boolean | null; rule: DecidingRule | null } | null;
+}
+
+/** A permission with no tool call in view to be read with. */
+export interface PermissionCard extends Accounted, Permission {
+  kind: "permission";
+  ts: string;
 }
 
 export interface SystemLine extends Accounted {
@@ -79,6 +89,19 @@ export interface SystemLine extends Accounted {
   ts: string;
   type: string;
   text: string;
+  payload: unknown;
+}
+
+/**
+ * What describes the session rather than happens in it: which binary, which
+ * process, which servers, what the agent announces about itself. One item
+ * gathers them, so none of them splits a turn (conversacion-en-calma D3).
+ */
+export interface SessionFacts extends Accounted {
+  kind: "facts";
+  id: number;
+  ts: string;
+  lines: SystemLine[];
 }
 
 /**
@@ -128,10 +151,31 @@ export type ConversationItem =
   | PermissionCard
   | EmptyTurn
   | LeverRefused
+  | SessionFacts
   | SystemLine;
 
 /** The events that close an agent turn. `turn_completed` carries its reason. */
 const CLOSERS = new Set(["turn_completed", "session_cancelled", "session_ended", "error"]);
+
+/** Events that are facts of the session. Never an error, an ending, something
+ *  not delivered, a restore point, or a type nobody knows. */
+const FACTS = new Set([
+  "session_started",
+  "agent_resolved",
+  "agent_process",
+  "mcp_injected",
+  "config_options_announced",
+  "levers_applied",
+]);
+
+/** The same, among what an agent says about itself through `agent_update`. */
+const FACT_UPDATES = new Set([
+  "session_info_update",
+  "available_commands_update",
+  "config_option_update",
+  "current_mode_update",
+  "usage_update",
+]);
 
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
@@ -151,6 +195,37 @@ export function flatten(payload: unknown): string {
     if (value) return value.replaceAll(/\s+/g, " ").trim();
   }
   return JSON.stringify(payload);
+}
+
+/** The first words of a tool call's content, flat. */
+function saidText(content: unknown): string | null {
+  for (const block of Array.isArray(content) ? content : []) {
+    const said = str(record(record(block).content).text);
+    if (said) return said.replaceAll(/\s+/g, " ").trim();
+  }
+  return null;
+}
+
+function ruleOf(value: unknown): DecidingRule | null {
+  if (!value) return null;
+  const rule = record(value);
+  return {
+    scope: str(rule.scope),
+    tool: str(rule.tool),
+    commandPrefix: str(rule.commandPrefix),
+    pathPrefix: str(rule.pathPrefix),
+  };
+}
+
+/** Every permission still waiting for a decision, in order. */
+export function openPermissions(items: ConversationItem[]): Permission[] {
+  return items.flatMap((item) => {
+    if (item.kind === "permission") return item.decided ? [] : [item];
+    if (item.kind !== "agent") return [];
+    return item.parts.flatMap((part) =>
+      part.kind === "tool" && part.permission && !part.permission.decided ? [part.permission] : [],
+    );
+  });
 }
 
 /**
@@ -184,7 +259,11 @@ export function classifyUpdate(payload: unknown): AgentPart | null {
     // in for a missing title.
     const title = str(fields.title) ?? str(fields.kind) ?? "";
     if (!id && !title) return null;
-    return { kind: "tool", toolCallId: id || title, title, status: str(fields.status) };
+    const status = str(fields.status);
+    const tool: AgentTool = { kind: "tool", toolCallId: id || title, title, status };
+    const reason = status === "failed" ? saidText(fields.content) : null;
+    if (reason) tool.reason = reason;
+    return tool;
   }
   if (sessionUpdate === "plan") {
     const entries = Array.isArray(fields.entries) ? fields.entries : [];
@@ -207,21 +286,47 @@ export function classifyUpdate(payload: unknown): AgentPart | null {
 export function fold(events: FoldEvent[]): ConversationItem[] {
   const items: ConversationItem[] = [];
   let open: AgentTurn | null = null;
+  let facts: SessionFacts | null = null;
+  // One call is one row for as long as the session lasts, whatever came between
+  // its announcement and its end.
+  const tools = new Map<string, { part: AgentTool; turn: AgentTurn }>();
+  const undecided: { permission: Permission; owner: Accounted }[] = [];
+  /** The agent's turns since the last instruction: what a close closes. */
+  let since: AgentTurn[] = [];
+
+  const line = (event: FoldEvent): SystemLine => ({
+    kind: "system",
+    id: event.id,
+    ts: event.ts,
+    type: event.type,
+    text: flatten(event.payload),
+    payload: event.payload,
+    eventIds: [event.id],
+  });
 
   const system = (event: FoldEvent) => {
     open = null;
-    items.push({
-      kind: "system",
-      id: event.id,
-      ts: event.ts,
-      type: event.type,
-      text: flatten(event.payload),
-      eventIds: [event.id],
-    });
+    items.push(line(event));
   };
 
   for (const event of events) {
     const payload = record(event.payload);
+
+    const said = str(record(payload.update).sessionUpdate);
+    if (FACTS.has(event.type) || (event.type === "agent_update" && said && FACT_UPDATES.has(said))) {
+      if (!facts) {
+        facts = { kind: "facts", id: event.id, ts: event.ts, lines: [], eventIds: [] };
+        items.push(facts);
+      }
+      // What the agent says about itself is named by what it says.
+      facts.lines.push(
+        event.type === "agent_update" && said
+          ? { ...line(event), type: said, payload: payload.update }
+          : line(event),
+      );
+      facts.eventIds.push(event.id);
+      continue;
+    }
 
     if (event.type === "instruction_queued") {
       open = null;
@@ -238,6 +343,7 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
 
     if (event.type === "prompt_sent") {
       open = null;
+      since = [];
       const text = str(payload.text) ?? "";
       // A queued instruction that now became the prompt resolves in place: the
       // text is the only handle the log gives, and two bubbles for one
@@ -267,6 +373,18 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
         system(event);
         continue;
       }
+      if (part.kind === "tool") {
+        const known = tools.get(part.toolCallId);
+        // A call announced again under an id of an earlier turn is another call:
+        // agents reuse them.
+        if (known && (said !== "tool_call" || known.turn === open)) {
+          known.part.title = part.title || known.part.title;
+          known.part.status = part.status ?? known.part.status;
+          if (part.reason) known.part.reason = part.reason;
+          known.turn.eventIds.push(event.id);
+          continue;
+        }
+      }
       if (!open) {
         open = {
           kind: "agent",
@@ -278,19 +396,10 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
           eventIds: [],
         };
         items.push(open);
+        since.push(open);
       }
       open.eventIds.push(event.id);
-      if (part.kind === "tool") {
-        // Updated in place by id: one tool call is one chip, not a stream of them.
-        const existing = open.parts.find(
-          (candidate) => candidate.kind === "tool" && candidate.toolCallId === part.toolCallId,
-        ) as AgentTool | undefined;
-        if (existing) {
-          existing.title = part.title || existing.title;
-          existing.status = part.status ?? existing.status;
-          continue;
-        }
-      }
+      if (part.kind === "tool") tools.set(part.toolCallId, { part, turn: open });
       if (part.kind === "text" || part.kind === "thought") {
         const last = open.parts[open.parts.length - 1];
         if (last && last.kind === part.kind) {
@@ -305,43 +414,46 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
     }
 
     if (event.type === "permission_requested") {
-      open = null;
       const request = record(payload.request);
       const toolCall = record(request.toolCall);
-      const options = Array.isArray(request.options)
-        ? (request.options as PermissionCard["options"])
-        : [];
-      items.push({
-        kind: "permission",
+      const permission: Permission = {
         id: event.id,
-        ts: event.ts,
-        title: str(toolCall.title) ?? str(toolCall.kind) ?? str(toolCall.toolCallId) ?? "",
-        options,
+        title: str(toolCall.title) ?? str(toolCall.kind) ?? "",
+        options: Array.isArray(request.options) ? (request.options as Permission["options"]) : [],
         decided: null,
+      };
+      const asker = tools.get(str(toolCall.toolCallId) ?? "");
+      if (asker && asker.turn === open && !asker.part.permission) {
+        asker.part.permission = permission;
+        asker.turn.eventIds.push(event.id);
+        undecided.push({ permission, owner: asker.turn });
+        continue;
+      }
+      open = null;
+      const card: PermissionCard = {
+        kind: "permission",
+        ...permission,
+        ts: event.ts,
         eventIds: [event.id],
-      });
+      };
+      items.push(card);
+      undecided.push({ permission: card, owner: card });
       continue;
     }
 
     if (event.type === "permission_decided") {
-      open = null;
-      const card = [...items]
-        .reverse()
-        .find((item) => item.kind === "permission" && item.decided === null) as
-        | PermissionCard
-        | undefined;
-      const decided = {
-        by: str(payload.decidedBy) ?? "",
-        denied: typeof payload.denied === "boolean" ? payload.denied : null,
-        rule: payload.rule ? flatten(payload.rule) : null,
-      };
-      if (card) {
-        card.decided = decided;
-        card.eventIds.push(event.id);
+      const last = undecided.pop();
+      if (!last) {
+        // A decision with no request in view still has to be seen.
+        system(event);
         continue;
       }
-      // A decision with no request in view still has to be seen.
-      system(event);
+      last.permission.decided = {
+        by: str(payload.decidedBy) ?? "",
+        denied: typeof payload.denied === "boolean" ? payload.denied : null,
+        rule: ruleOf(payload.rule),
+      };
+      last.owner.eventIds.push(event.id);
       continue;
     }
 
@@ -389,16 +501,21 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
     }
 
     if (CLOSERS.has(event.type)) {
-      if (event.type === "turn_completed" && open) {
-        open.stopReason = str(payload.stopReason);
-        open.closed = true;
-        open.eventIds.push(event.id);
-        open = null;
+      // A turn that a card split is still one turn, and this is its end.
+      const closing = since.filter((turn) => !turn.closed);
+      for (const turn of closing) turn.closed = true;
+      open = null;
+      const last = closing[closing.length - 1];
+      if (event.type === "turn_completed" && last) {
+        last.stopReason = str(payload.stopReason);
+        last.eventIds.push(event.id);
         continue;
       }
-      if (open) {
-        open.closed = true;
-        open = null;
+      const before = items[items.length - 1];
+      if (event.type === "turn_completed" && before?.kind === "empty") {
+        // The empty turn already says how it ended.
+        before.eventIds.push(event.id);
+        continue;
       }
       system(event);
       continue;

@@ -5,7 +5,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fold, type FoldEvent } from "../src/lib/conversation.ts";
+import { fold, openPermissions, type FoldEvent } from "../src/lib/conversation.ts";
 
 let seq = 0;
 function event(type: string, payload: unknown): FoldEvent {
@@ -283,4 +283,170 @@ test("Un turno con salida no muestra el aviso", () => {
     items.some((item) => item.kind === "empty"),
     false,
   );
+});
+
+// ---- conversacion-en-calma --------------------------------------------------
+
+const call = (toolCallId: string, title: string) =>
+  event("agent_update", {
+    update: { sessionUpdate: "tool_call", toolCallId, title, status: "in_progress" },
+  });
+const finished = (toolCallId: string, status = "completed", content?: unknown) =>
+  event("agent_update", {
+    update: { sessionUpdate: "tool_call_update", toolCallId, status, content },
+  });
+const asks = (toolCallId: string, title: string) =>
+  event("permission_requested", {
+    request: { toolCall: { toolCallId, title }, options: [{ optionId: "once", name: "Once" }] },
+  });
+const byRule = () =>
+  event("permission_decided", {
+    outcome: { outcome: "selected", optionId: "once" },
+    decidedBy: "rule",
+    denied: false,
+    rule: { effect: "allow", tool: "read", pathPrefix: "docs", scope: "project" },
+  });
+
+function accountsFor(feed: FoldEvent[]) {
+  const accounted = fold(feed).flatMap((item) => item.eventIds);
+  assert.deepEqual(
+    [...accounted].sort((a, b) => a - b),
+    feed.map((one) => one.id),
+    "every event comes out once, and none is invented",
+  );
+}
+
+test("Una herramienta con permiso sigue siendo una fila", () => {
+  // The order a real session logs: the call, its permission, the next call before
+  // the first one ends, and the ends by id alone.
+  const feed = [
+    event("prompt_sent", { text: "revisa el diagrama" }),
+    call("t1", "Read: docs/a.md"),
+    asks("t1", "Read: docs/a.md"),
+    byRule(),
+    call("t2", "ToolSearch"),
+    finished("t1"),
+    asks("t2", "ToolSearch"),
+    byRule(),
+    finished("t2"),
+    chunk("listo"),
+    event("turn_completed", { stopReason: "completed" }),
+  ];
+  const items = fold(feed);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["human", "agent"],
+    "one turn, not one piece per permission",
+  );
+  const turn = items[1];
+  if (turn.kind !== "agent") return;
+  assert.deepEqual(
+    turn.parts.map((part) => (part.kind === "tool" ? [part.title, part.status] : part.kind)),
+    [["Read: docs/a.md", "completed"], ["ToolSearch", "completed"], "text"],
+  );
+  assert.equal(turn.stopReason, "completed");
+  accountsFor(feed);
+});
+
+test("Un permiso decidido por una regla ocupa una linea", () => {
+  const items = fold([call("t1", "Read: docs/a.md"), asks("t1", "Read: docs/a.md"), byRule()]);
+  assert.equal(items.length, 1);
+  const tool = items[0].kind === "agent" ? items[0].parts[0] : null;
+  assert.deepEqual(tool?.kind === "tool" && tool.permission?.decided, {
+    by: "rule",
+    denied: false,
+    rule: { scope: "project", tool: "read", commandPrefix: null, pathPrefix: "docs" },
+  });
+  assert.equal(openPermissions(items).length, 0);
+});
+
+test("Un permiso pendiente ofrece sus opciones", () => {
+  const attached = fold([call("t1", "Edit: a.md"), asks("t1", "Edit: a.md")]);
+  assert.deepEqual(openPermissions(attached).map((one) => one.options), [
+    [{ optionId: "once", name: "Once" }],
+  ]);
+  // With no call in view it stands on its own, where it was asked.
+  const alone = fold([chunk("voy a "), asks("unseen", "Edit: a.md")]);
+  assert.deepEqual(alone.map((item) => item.kind), ["agent", "permission"]);
+  assert.equal(openPermissions(alone).length, 1);
+});
+
+test("El fallo dice su motivo", () => {
+  const items = fold([
+    call("t1", "Bash: rm -rf /"),
+    finished("t1", "failed", [{ type: "content", content: { type: "text", text: "denied by\nrule" } }]),
+  ]);
+  const tool = items[0].kind === "agent" ? items[0].parts[0] : null;
+  assert.equal(tool?.kind === "tool" && tool.reason, "denied by rule");
+});
+
+test("Un id repetido en otro turno es otra llamada", () => {
+  const feed = [
+    event("prompt_sent", { text: "uno" }),
+    call("t1", "Read: a.md"),
+    finished("t1"),
+    event("turn_completed", { stopReason: "completed" }),
+    event("prompt_sent", { text: "dos" }),
+    call("t1", "Read: b.md"),
+    finished("t1", "failed"),
+  ];
+  const tools = fold(feed).flatMap((item) => (item.kind === "agent" ? item.parts : []));
+  assert.deepEqual(
+    tools.map((part) => part.kind === "tool" && [part.title, part.status]),
+    [["Read: a.md", "completed"], ["Read: b.md", "failed"]],
+  );
+  accountsFor(feed);
+});
+
+test("La apertura de la sesion ocupa una linea", () => {
+  const feed = [
+    event("session_started", { sessionId: "s1" }),
+    event("agent_resolved", { binary: "agent" }),
+    event("checkpoint_created", { gitRef: "refs/x" }),
+    event("agent_process", { pid: 1 }),
+    event("prompt_sent", { text: "hola" }),
+    chunk("uno "),
+    // What the agent says about itself mid-turn does not cut the turn.
+    event("agent_update", { update: { sessionUpdate: "usage_update", used: 1, size: 2 } }),
+    chunk("dos"),
+    event("error", { kind: "x", detail: "boom" }),
+  ];
+  const items = fold(feed);
+  assert.deepEqual(
+    items.map((item) => item.kind),
+    ["facts", "system", "human", "agent", "system"],
+  );
+  assert.equal(items[0].kind === "facts" && items[0].lines.length, 4);
+  assert.deepEqual(items[3].kind === "agent" && items[3].parts, [{ kind: "text", text: "uno dos" }]);
+  accountsFor(feed);
+});
+
+test("Un error nunca se pliega", () => {
+  const items = fold([
+    event("session_started", {}),
+    event("mcp_not_delivered", { reason: "no support" }),
+    event("error", { detail: "boom" }),
+    event("session_ended", { reason: "completed" }),
+  ]);
+  assert.deepEqual(
+    items.map((item) => (item.kind === "system" ? item.type : item.kind)),
+    ["facts", "mcp_not_delivered", "error", "session_ended"],
+  );
+});
+
+test("El cierre alcanza al turno que una tarjeta partio", () => {
+  const feed = [
+    event("prompt_sent", { text: "hola" }),
+    chunk("voy"),
+    asks("unseen", "rm"),
+    byRule(),
+    chunk("hecho"),
+    event("turn_completed", { stopReason: "completed" }),
+  ];
+  const turns = fold(feed).filter((item) => item.kind === "agent");
+  assert.deepEqual(
+    turns.map((turn) => turn.kind === "agent" && [turn.closed, turn.stopReason]),
+    [[true, null], [true, "completed"]],
+  );
+  accountsFor(feed);
 });

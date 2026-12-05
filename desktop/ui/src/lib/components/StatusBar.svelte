@@ -137,9 +137,20 @@
     background: var(--panel);
     font-size: var(--fs-caption);
     color: var(--text-muted);
+    white-space: nowrap;
+    container-type: inline-size;
+  }
+  /* Connection and pending decisions keep their width; the rest shortens
+     before anything can push the bar past its own edge. */
+  footer > .ok,
+  footer > .info,
+  footer > .danger,
+  .right > .warn {
+    flex: none;
   }
   .right {
     margin-left: auto;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--sp-1);
@@ -171,23 +182,24 @@
   /* The declared order in which width is given up: the endpoint first, then
      the version, then the project's name. Connection and pending decisions
      never yield — the same priority the terminal's size floor applies
-     (design D6). */
-  @media (max-width: 1100px) {
+     (design D6). Measured on the bar itself: the sidebar takes its share of the
+     window, and how much depends on whether it is folded. */
+  @container (max-width: 880px) {
     .endpoint {
       display: none;
     }
   }
-  @media (max-width: 980px) {
+  @container (max-width: 760px) {
     .version {
       display: none;
     }
   }
-  @media (max-width: 940px) {
+  @container (max-width: 720px) {
     .usage {
       display: none;
     }
   }
-  @media (max-width: 900px) {
+  @container (max-width: 684px) {
     .project {
       display: none;
     }

@@ -27,7 +27,7 @@
   import Avatar from "./Avatar.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
-  import { setNavCollapsed, setNavSplit, uiState } from "../ui-state";
+  import { setNavCollapsed, setNavOpenExpanded, setNavSplit, uiState } from "../ui-state";
   import { NEW_SESSION_TAB } from "../session-tabs";
   import { MIN_NAV_PX, MIN_TREE_PX, STEP_PX, clampNavHeight, stepNavHeight } from "../nav-split";
 
@@ -426,10 +426,19 @@
   <!-- The open tabs, seen from the side. The same set, the same order, the same
        one in front, closed by the same function — not a second truth about what
        is open (design D3). Folded to the rail it goes with the tree, and the
-       strip stays the way to every tab. -->
+       strip stays the way to every tab. Its rows repeat that strip and the tree
+       below, so it starts as its title and count (abiertas-plegadas). -->
   {#if openRows.length > 0}
     <div class="tabs">
-      <span class="sectionTitle">{$t("nav.open.title", { n: String(openRows.length) })}</span>
+      <button
+        class="sectionTitle foldTabs ghost"
+        aria-expanded={$uiState.navOpenExpanded}
+        onclick={() => setNavOpenExpanded(!$uiState.navOpenExpanded)}
+      >
+        <Icon name={$uiState.navOpenExpanded ? "chevronDown" : "chevronRight"} size={12} />
+        {$t("nav.open.title", { n: String(openRows.length) })}
+      </button>
+      {#if $uiState.navOpenExpanded}
       <ul>
         {#each openRows as row (row.sessionId)}
           {@const current = row.sessionId === activeSession}
@@ -470,6 +479,7 @@
           </li>
         {/each}
       </ul>
+      {/if}
     </div>
   {/if}
 
@@ -956,8 +966,15 @@
   }
   .tabs {
     display: grid;
+    /* A long title shortens inside the bar instead of running over the view. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
     padding: 0 var(--sp-2);
+  }
+  .foldTabs {
+    justify-self: start;
+    gap: var(--sp-1);
+    padding: 0 4px;
   }
   .tabs ul {
     list-style: none;
@@ -974,6 +991,7 @@
   }
   .leaf {
     display: flex;
+    min-width: 0;
     /* Deliberately tighter than the skin's --sp-2 (design D1). */
     gap: 6px;
     width: 100%;

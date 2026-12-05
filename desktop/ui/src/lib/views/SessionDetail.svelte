@@ -19,23 +19,30 @@
     type SessionState,
   } from "../stores";
   import { agentLabelOf } from "../tree";
-  import { fold, type LeverRefused } from "../conversation";
+  import {
+    fold,
+    openPermissions,
+    type LeverRefused,
+    type Permission,
+    type SystemLine,
+  } from "../conversation";
+  import { eventDetail, ruleCovers, toolLabel } from "../event-words";
+  import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import ForgeSession from "../components/ForgeSession.svelte";
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
+  import Markdown from "../components/Markdown.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
 
   let {
     sessionId,
-    onBack,
     onOpenSession,
     active = true,
     onActivity = () => {},
   }: {
     sessionId: string;
-    onBack: () => void;
     /** Resuming makes a NEW session; the conversation follows it there. */
     onOpenSession: (sessionId: string) => void;
     /** Whether this session is the tab in front. Alone, it is always true. */
@@ -45,6 +52,7 @@
   } = $props();
 
   interface Line {
+    /** Its position in the session's log, from 1; negative for a cut marker. */
     id: number;
     ts: string;
     kind: string;
@@ -108,7 +116,9 @@
     error: { glyph: "▲", tone: "danger" },
   };
 
-  let lines: Line[] = $state([]);
+  // Replaced, never mutated: the whole log lives here, and observing each field
+  // of each event would cost more than drawing it (pantalla-quieta D3).
+  let lines: Line[] = $state.raw([]);
   /**
    * Which reading is on screen. The log is the truth and the conversation is a
    * view of it (design D4), so the switch is always here and neither reading
@@ -117,6 +127,8 @@
   let reading: "conversation" | "log" = $state("conversation");
   let showTimestamps = $state(true);
   let expanded: Record<number, boolean> = $state({});
+  /** The turns being read as the agent wrote them, without their formatting. */
+  let plain: Record<number, boolean> = $state({});
   let search = $state("");
   let searchOpen = $state(false);
   /** Index into the ordered match list, for next/previous navigation. */
@@ -130,15 +142,20 @@
   let atBottom = $state(true);
   let newLines = $state(0);
   let scroller: HTMLDivElement | undefined = $state();
-  let seq = 0;
+  let content: HTMLDivElement | undefined = $state();
   let wasStreaming = false;
   let wasUnreachable = false;
+  let cuts = 0;
 
   // Looked up in EVERY session, not in the project-scoped list: the sidebar
   // tree offers sessions of every known project, and the composer can launch on
   // a project without moving the scope — either way the drill-in would have
   // rendered a bare id for a session the shell was holding all along.
   const session = $derived($allSessions.find((s) => s.sessionId === sessionId));
+  // Strings and booleans, so a refreshed session that says the same thing does
+  // not re-run what depends on it.
+  const projectRoot = $derived(session?.projectRoot ?? null);
+  const linked = $derived($conn.state === "connected");
 
   /**
    * The events actually received. The "cut" marker the surface injects when the
@@ -155,37 +172,65 @@
     return null;
   });
 
+  /** The catalogue's word for `key`, or `null` when it has none. */
+  function word(key: string): string | null {
+    const said = $t(key as MessageKey);
+    return said === key ? null : said;
+  }
+
   /**
-   * A system line's own words, translated where the payload carries an
-   * identifier rather than prose.
+   * What a system line says after its name: the data worth saying, in words when
+   * the payload carries an identifier rather than prose.
    *
    * `session_ended` carries a stable English reason — `idle_timeout`,
    * `no_client`, `completed` — because the contract needs one word that does
    * not change with the reader's language. Printing it raw is what the
    * transcript did before there was more than one reason, and §11 asks for
-   * better (sesion-que-espera design D5). An unknown reason falls through
-   * verbatim: an untranslated fact beats a swallowed one.
+   * better (sesion-que-espera design D5). An unknown reason, like an unknown
+   * event, falls through verbatim: an untranslated fact beats a swallowed one.
    */
-  function systemText(type: string, text: string): string {
+  function systemText({ type, text, payload }: SystemLine): string {
     // What the agent confirmed on its announcement, in the surface's words
-    // (modelo-por-opcion-anunciada design D6). The line's text is its payload
-    // flattened, which for this event is the payload itself.
-    if (type === "levers_applied" && text) {
-      try {
-        const set = JSON.parse(text) as { model?: string; effort?: string };
-        const said = [
-          set.model ? `${$t("model.label")}: ${set.model}` : null,
-          set.effort ? `${$t("effort.label")}: ${set.effort}` : null,
-        ].filter((part) => part !== null);
-        return said.length > 0 ? said.join(" · ") : text;
-      } catch {
-        return text;
-      }
+    // (modelo-por-opcion-anunciada design D6).
+    if (type === "levers_applied") {
+      const set = (payload ?? {}) as { model?: string; effort?: string };
+      return [
+        set.model ? `${$t("model.label")}: ${set.model}` : null,
+        set.effort ? `${$t("effort.label")}: ${set.effort}` : null,
+      ]
+        .filter((part) => part !== null)
+        .join(" · ");
     }
-    if (type !== "session_ended" || !text) return text;
-    const key = `end.${text}` as MessageKey;
-    const translated = $t(key);
-    return translated === key ? text : translated;
+    if (type === "session_ended") return word(`end.${text}`) ?? text;
+    return eventDetail(type, payload) ?? text;
+  }
+
+  /** How a tool call stands: the glyph, and the word that says the same. */
+  const TOOL_STATE: Record<string, string> = {
+    pending: "○",
+    in_progress: "◔",
+    completed: "✓",
+    failed: "✕",
+  };
+
+  /** A tool call's title in one sentence, for where it stands alone. */
+  function toolText(title: string): string {
+    const { name, target, server } = toolLabel(title, projectRoot);
+    return [name, target, server && `(${server})`].filter(Boolean).join(" ");
+  }
+
+  /** Who decided a permission, in words; an unknown decider keeps its own. */
+  function decider(by: string): string {
+    return word(`conv.by.${by}`) ?? by;
+  }
+
+  /** Whether the agent was already speaking: its name is said once per stretch. */
+  function goesOn(at: number): boolean {
+    for (let index = at - 1; index >= 0; index -= 1) {
+      if (conversation[index].kind === "agent") return true;
+      if (conversation[index].kind === "human") return false;
+    }
+    return false;
   }
 
   /**
@@ -344,72 +389,80 @@
     return { short: json.length > 140 ? `${json.slice(0, 140)}…` : json, full: JSON.stringify(payload, null, 2) };
   }
 
-  function append(line: Omit<Line, "id">) {
-    seq += 1;
-    lines = [...lines, { ...line, id: seq }];
-    // Off screen, the tab is the only place this can be reported.
-    if (!active) onActivity();
-    if (atBottom) {
-      queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
-    } else {
-      newLines += 1;
+  /** One line of the log, as the transcript holds it. */
+  function lineOf(raw: string, id: number): Line {
+    try {
+      const event = JSON.parse(raw) as { ts?: string; type?: string; payload?: unknown };
+      const { short, full } = payloadText(event.payload);
+      return {
+        id,
+        ts: event.ts ?? "",
+        kind: event.type ?? "event",
+        text: short,
+        full: full || raw,
+        payload: event.payload,
+      };
+    } catch {
+      return { id, ts: "", kind: "raw", text: raw, full: raw };
     }
   }
 
-  // A hidden subtree reports scrollHeight 0, so the tail pin inside `append` is
-  // a silent no-op while this tab is in the background — and the tab would open
-  // at line 1. Re-pin when it comes to the front, and only then.
+  function append(added: Line[]) {
+    // The first lines are the log being opened, not something arriving.
+    const opening = lines.length === 0;
+    lines = [...lines, ...added];
+    if (opening) return;
+    // Off screen, the tab is the only place this can be reported.
+    if (!active) onActivity();
+    if (!atBottom) newLines += added.length;
+  }
+
+  // A hidden subtree reports scrollHeight 0, so the tail pin below is a silent
+  // no-op while this tab is in the background — and the tab would open at line
+  // 1. Re-pin when it comes to the front, and only then.
   $effect(() => {
     if (!active || !atBottom || !scroller) return;
     queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
   });
 
-  // The persisted log seeds the transcript.
+  // A reader at the end stays at the end, whatever changed height: a new turn, a
+  // thought folding, or the composer taking room from the transcript. Nobody
+  // else is moved (pantalla-quieta D6).
   $effect(() => {
-    const info = session;
-    if (!info) return;
-    void request<{ lines: string[] }>("session/log", {
-      projectRoot: info.projectRoot,
-      sessionId,
-    })
-      .then((result) => {
-        seq = 0;
-        lines = result.lines.map((raw, index) => {
-          try {
-            const event = JSON.parse(raw) as { ts?: string; type?: string; payload?: unknown };
-            const { short, full } = payloadText(event.payload);
-            return {
-              id: index + 1,
-              ts: event.ts ?? "",
-              kind: event.type ?? "event",
-              text: short,
-              full: full || raw,
-              payload: event.payload,
-            };
-          } catch {
-            return { id: index + 1, ts: "", kind: "raw", text: raw, full: raw };
-          }
-        });
-        seq = lines.length;
-        queueMicrotask(() => scroller?.scrollTo({ top: scroller.scrollHeight }));
-      })
-      .catch(() => {
-        // A session mid-start may have no log yet; live events fill it in.
-      });
+    if (!scroller || !content) return;
+    const box = scroller;
+    const watch = new ResizeObserver(() => {
+      if (atBottom) box.scrollTo({ top: box.scrollHeight });
+    });
+    watch.observe(box);
+    watch.observe(content);
+    return () => watch.disconnect();
   });
 
-  // Ask the daemon for this session's live stream. The connection that
-  // started the session already receives it; for any other — a second window,
-  // a tunnelled phone — this is what turns the detail view live instead of a
-  // snapshot (eventos-para-tardios).
+  // The transcript IS the log, read from where the last read ended. Live events
+  // only say there is more of it (pantalla-quieta D1).
+  const tail = tailLog({
+    read: (offset, limit) => request("session/log", { projectRoot, sessionId, offset, limit }),
+    admit: (raw, first) => append(raw.map((line, at) => lineOf(line, first + at))),
+    // A tab behind another one catches up without hurry.
+    pause: () => (active ? 80 : 1000),
+    growing: () => session !== undefined && isLive(session.state),
+  });
+  $effect(() => tail.stop);
+
+  // Ask the daemon for this session's live stream, and only then read. The
+  // connection that started the session already receives it; for any other — a
+  // second window, a tunnelled phone — this is what turns the detail view live
+  // instead of a snapshot (eventos-para-tardios). Interest belongs to a
+  // connection, so a new one asks again and reads what it missed.
   $effect(() => {
+    if (!projectRoot || !linked) return;
     const watched = sessionId;
-    void request("session/watch", { sessionId: watched, watch: true }).catch(
-      () => {
-        // A daemon that cannot be reached will be retried by the shell; the
-        // log already fetched above remains the honest fallback.
-      },
-    );
+    void request("session/watch", { sessionId: watched, watch: true })
+      .catch(() => {
+        // The log is still readable; it is only not live.
+      })
+      .then(() => tail.pull());
     return () => {
       void request("session/watch", {
         sessionId: watched,
@@ -422,15 +475,7 @@
     onSessionEvent((message) => {
       if (message.sessionId !== sessionId) return;
       wasStreaming = true;
-      const payload = (message.event as { payload?: unknown }).payload;
-      const { short, full } = payloadText(payload);
-      append({
-        ts: new Date().toISOString(),
-        kind: message.event.type,
-        text: short,
-        full,
-        payload,
-      });
+      if (projectRoot) tail.ring();
     }),
   );
 
@@ -440,7 +485,17 @@
     if (state === "unreachable" && !wasUnreachable) {
       wasUnreachable = true;
       if (wasStreaming) {
-        append({ ts: new Date().toISOString(), kind: "cut", text: $t("sessions.detail.cut"), full: "", cut: true });
+        cuts += 1;
+        append([
+          {
+            id: -cuts,
+            ts: new Date().toISOString(),
+            kind: "cut",
+            text: $t("sessions.detail.cut"),
+            full: "",
+            cut: true,
+          },
+        ]);
       }
     } else if (state === "connected" && wasUnreachable) {
       wasUnreachable = false;
@@ -450,12 +505,19 @@
     }
   });
 
+  let lastTop = 0;
   function onScroll() {
     if (!scroller) return;
-    const nearBottom =
-      scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8;
-    atBottom = nearBottom;
-    if (nearBottom) newLines = 0;
+    const top = scroller.scrollTop;
+    if (top + scroller.clientHeight >= scroller.scrollHeight - 8) {
+      atBottom = true;
+      newLines = 0;
+    } else if (top < lastTop) {
+      // Only going up lets go of the end. Being short of it is also what a
+      // transcript that just grew looks like, before the pin catches up.
+      atBottom = false;
+    }
+    lastTop = top;
   }
 
   /**
@@ -555,9 +617,7 @@
    */
   const liveCard = $derived.by<number | null>(() => {
     if (!waitingOn || waitingOn.expired) return null;
-    const open = conversation.filter(
-      (item) => item.kind === "permission" && item.decided === null,
-    );
+    const open = openPermissions(conversation);
     return open.length > 0 ? open[open.length - 1].id : null;
   });
 
@@ -812,15 +872,90 @@
   }
 </script>
 
+<!-- A permission being asked, or one with no tool in view to be read with. -->
+{#snippet asked(permission: Permission)}
+  {@const live = permission.id === liveCard}
+  <div class="card" class:resolved={permission.decided !== null || !live}>
+    <span class="cardHead">
+      <span aria-hidden="true">●</span>
+      {$t("conv.permission")}
+    </span>
+    <p class="prose">
+      {toolText(permission.title) || (live && waitingOn ? waitingOn.summary : "")}
+    </p>
+    {#if permission.decided}
+      {@render resolved(permission, permission.title)}
+    {:else if live && waitingOn}
+      <div class="cardOptions">
+        {#each waitingOn.options as option (option.optionId)}
+          <button onclick={() => void decide(option.optionId)}>{option.name}</button>
+        {/each}
+      </div>
+      <p class="cardMeta">{$t("conv.alsoInTray")}</p>
+    {:else}
+      <!-- Decided elsewhere, expired, or denied for want of a client: the card says
+           so and offers nothing that no longer decides. -->
+      <p class="cardMeta">{$t("conv.permissionStale")}</p>
+    {/if}
+  </div>
+{/snippet}
+
+<!-- A resolved permission: what came of it and who decided, in one line. It names
+     what it granted when that is not the call beside it, because the two can differ. -->
+{#snippet resolved(permission: Permission, beside: string)}
+  {@const decided = permission.decided}
+  {#if decided}
+    {@const covers = decided.rule ? ruleCovers(decided.rule, projectRoot) : ""}
+    <span class="outcome" class:denied={decided.denied === true}>
+      {#if permission.title && permission.title !== beside}
+        {toolText(permission.title)} ·
+      {/if}
+      {#if decided.denied !== null}
+        {decided.denied ? $t("conv.denied") : $t("conv.allowed")} ·
+      {/if}
+      {#if decided.rule}
+        <details>
+          <summary>{decider(decided.by)}</summary>
+          {word(`conv.rule.${decided.rule.scope}`) ?? decided.rule.scope}{covers ? `: ${covers}` : ""}
+        </details>
+      {:else}
+        {decider(decided.by)}
+      {/if}
+    </span>
+  {/if}
+{/snippet}
+
+{#snippet systemLine(line: SystemLine)}
+  <span class="sysText">
+    <span class="glyph" aria-hidden="true">{EVENT_STYLE[line.type]?.glyph ?? "·"}</span>
+    <span class="kind">{word(`event.${line.type}`) ?? line.type}</span>
+    <span class="text">{systemText(line)}</span>
+  </span>
+{/snippet}
+
 <section aria-label={$t("sessions.detail.transcript")}>
   <header>
+  <div class="row">
     <div class="who">
       {#if session}
         <Avatar id={agentLabelOf(session)} name={agentLabelOf(session)} size={26} />
-        <div class="ids">
-          <code>{sessionId.slice(0, 8)}</code>
+        <!-- What the row may have to give up is still here, whole. -->
+        <div
+          class="ids"
+          title={[
+            sessionId,
+            session.projectRoot,
+            binaryName(session.agentCommand),
+            session.profile,
+            absoluteTime(session.startedAt, $locale),
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        >
+          <span class="title">{session.title ?? agentLabelOf(session)}</span>
           <span class="faint">
-            {agentLabelOf(session)} · <span class="mono">{binaryName(session.agentCommand)}</span>
+            {#if session.title}{agentLabelOf(session)} ·{/if}
+            <code>{sessionId.slice(0, 8)}</code>
           </span>
         </div>
         {#if session.profile}
@@ -830,15 +965,19 @@
         <StatusBadge state={session.state} />
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
         <span
-          class="faint"
+          class="faint since"
           title={absoluteTime(session.startedAt, $locale)}>{clockTime(session.startedAt)}</span
         >
       {:else}
-        <code>{sessionId.slice(0, 8)}</code>
+        <!-- Two lines from the start: the second one is on its way. -->
+        <div class="ids">
+          <span class="title">{"\u00a0"}</span>
+          <span class="faint"><code>{sessionId.slice(0, 8)}</code></span>
+        </div>
       {/if}
     </div>
 
-    <div class="tools">
+    <div class="tools" class:searching={searchOpen}>
       {#if searchOpen}
         <input
           bind:value={search}
@@ -899,27 +1038,34 @@
       >
         {reading === "log" ? $t("conv.reading.log") : $t("conv.reading.conversation")}
       </button>
-      <!-- The same number in both readings, on screen: the invariant is not a
-           claim in a design note, it is something the user can count. -->
-      <span class="faint count">{$t("conv.events", { n: String(events.length) })}</span>
+      {#if reading === "log"}
+        <!-- What the log holds is what was received: the invariant is not a claim
+             in a design note, it is something the user can count. -->
+        <span class="faint count total">{$t("conv.events", { n: String(events.length) })}</span>
+        <button
+          class="ghost times"
+          aria-pressed={showTimestamps}
+          onclick={() => (showTimestamps = !showTimestamps)}
+        >
+          {$t("transcript.timestamps")}
+        </button>
+      {/if}
       <button
-        class="ghost"
-        aria-pressed={showTimestamps}
-        onclick={() => (showTimestamps = !showTimestamps)}
+        class="ghost copyAll"
+        aria-label={$t("transcript.copyAll")}
+        title={$t("transcript.copyAll")}
+        onclick={() => void copyAll()}
       >
-        {$t("transcript.timestamps")}
-      </button>
-      <button class="ghost" onclick={() => void copyAll()}>
         <Icon name="copy" size={14} />
-        {$t("transcript.copyAll")}
+        <span class="label">{$t("transcript.copyAll")}</span>
       </button>
       {#if session && LIVE.includes(session.state)}
         <button class="ghost destructive" onclick={() => (confirmCancel = true)}>
           {$t("sessions.cancelShort")}
         </button>
       {/if}
-      <button class="ghost" onclick={onBack}>{$t("common.back")}</button>
     </div>
+  </div>
   </header>
 
   {#if gone}
@@ -934,8 +1080,11 @@
     role="log"
     aria-live="polite"
   >
+  <!-- What the end pin measures: the box above keeps its height while this one
+       grows inside it. -->
+  <div bind:this={content}>
     {#if reading === "conversation"}
-      {#each conversation as item (item.id)}
+      {#each conversation as item, at (item.id)}
         {#if item.kind === "human"}
           <div class="turn human arrive">
             <span class="who">{$t("conv.you")}</span>
@@ -949,19 +1098,20 @@
         {:else if item.kind === "agent"}
           {@const flowing = signal.kind === "streaming" && signal.itemId === item.id}
           <div class="turn agent arrive">
-            <span class="who">{session ? agentLabelOf(session) : $t("conv.agent")}</span>
+            {#if !goesOn(at)}
+              <span class="who">{session ? agentLabelOf(session) : $t("conv.agent")}</span>
+            {/if}
             <div class="bubble">
               {#each item.parts as part, index (index)}
                 {#if part.kind === "text"}
-                  <!-- The edge of the words arriving: a fixed cursor, never a
-                       blinking one, which would be a second ambient loop in
-                       the view (senales-de-vida D4). -->
-                  <p class="prose">
-                    {part.text}{#if flowing && index === item.parts.length - 1}<span
-                        class="cursor"
-                        aria-hidden="true">▍</span
-                      >{/if}
-                  </p>
+                  {@const edge = flowing && index === item.parts.length - 1}
+                  {#if plain[item.id]}
+                    <p class="prose">
+                      {part.text}{#if edge}<span class="cursor" aria-hidden="true">▍</span>{/if}
+                    </p>
+                  {:else}
+                    <Markdown text={part.text} flowing={edge} />
+                  {/if}
                 {:else if part.kind === "thought"}
                   <!-- Open while the turn is in flight: the thinking is worth
                        seeing as it happens, not one click per turn. Svelte only
@@ -974,9 +1124,20 @@
                     <p class="prose">{part.text}</p>
                   </details>
                 {:else if part.kind === "tool"}
-                  <span class="pill tool">
-                    {part.title || part.toolCallId}{part.status ? ` · ${part.status}` : ""}
-                  </span>
+                  {@const label = toolLabel(part.title, projectRoot)}
+                  {@const state = part.status ?? "pending"}
+                  <div class="tool" class:failed={state === "failed"}>
+                    <span class="glyph" aria-hidden="true">{TOOL_STATE[state] ?? "·"}</span>
+                    <span class="toolName" class:sentence={!label.target}>{label.name || $t("conv.tool")}</span>
+                    {#if label.target}<span class="target" title={label.target}>{label.target}</span>{/if}
+                    {#if label.server}<span class="faint">{label.server}</span>{/if}
+                    <span class={state === "failed" ? "" : "spoken"}>
+                      {word(`conv.tool.${state}`) ?? state}{part.reason ? `: ${part.reason}` : ""}
+                    </span>
+                    {#if part.permission?.decided}
+                      {@render resolved(part.permission, part.title)}
+                    {/if}
+                  </div>
                 {:else}
                   <ul class="plan">
                     {#each part.entries as entry, at (at)}
@@ -993,13 +1154,27 @@
               {#if item.parts.length === 0 && item.closed}
                 <p class="prose faint">{$t("conv.noOutput")}</p>
               {/if}
+              {#if item.parts.some((part) => part.kind === "text")}
+                <button
+                  class="ghost asText"
+                  aria-pressed={plain[item.id] === true}
+                  onclick={() => (plain[item.id] = !plain[item.id])}
+                >
+                  {$t("md.asText")}
+                </button>
+              {/if}
             </div>
-            {#if item.closed}
+            {#if item.closed && item.stopReason}
               <span class="stop">
-                {$t("conv.turnEnded", { reason: item.stopReason ?? $t("conv.stop.unknown") })}
+                {word(`conv.stop.${item.stopReason}`) ?? item.stopReason}
               </span>
             {/if}
           </div>
+          <!-- After the turn and not inside it: turns fade in, and where a decision
+               is made nothing moves (conversacion-en-calma D2). -->
+          {#each openPermissions([item]) as permission (permission.id)}
+            {@render asked(permission)}
+          {/each}
         {:else if item.kind === "empty"}
           <!-- The agent closed its turn having said and done nothing: a state
                of the turn, told with a glyph and a word, never colour alone,
@@ -1037,42 +1212,18 @@
             </div>
           </div>
         {:else if item.kind === "permission"}
-          {@const live = item.id === liveCard}
-          <div class="card" class:resolved={item.decided !== null || !live}>
-            <span class="cardHead">
-              <span aria-hidden="true">●</span>
-              {$t("permissions.title")}
-            </span>
-            <p class="prose">{item.title || (live && waitingOn ? waitingOn.summary : "")}</p>
-            {#if item.decided}
-              <p class="cardMeta">
-                {$t("conv.decidedBy", { by: item.decided.by })}
-                {#if item.decided.denied !== null}
-                  · {item.decided.denied ? $t("conv.denied") : $t("conv.allowed")}
-                {/if}
-                {#if item.decided.rule}
-                  · {item.decided.rule}
-                {/if}
-              </p>
-            {:else if live && waitingOn}
-              <div class="cardOptions">
-                {#each waitingOn.options as option (option.optionId)}
-                  <button onclick={() => void decide(option.optionId)}>{option.name}</button>
-                {/each}
-              </div>
-              <p class="cardMeta">{$t("conv.alsoInTray")}</p>
-            {:else}
-              <!-- Decided elsewhere, expired, or denied for want of a client:
-                   the card says so and offers nothing that no longer decides. -->
-              <p class="cardMeta">{$t("conv.permissionStale")}</p>
-            {/if}
-          </div>
+          {@render asked(item)}
+        {:else if item.kind === "facts"}
+          <details class="facts">
+            <summary>{$t("conv.facts")}</summary>
+            {#each item.lines as line (line.id)}
+              {@render systemLine(line)}
+            {/each}
+          </details>
         {:else}
           {@const style = EVENT_STYLE[item.type] ?? { glyph: "·", tone: "faint" }}
           <div class="sysLine arrive tone-{style.tone}">
-            <span class="glyph" aria-hidden="true">{style.glyph}</span>
-            <span class="kind">{item.type}</span>
-            <span class="text">{systemText(item.type, item.text)}</span>
+            {@render systemLine(item)}
           </div>
         {/if}
       {/each}
@@ -1134,6 +1285,7 @@
       {/if}
     {/if}
   </div>
+  </div>
 
   <!-- The persistent composer: the conversation is where the next instruction
        is written, not a round trip through a modal. -->
@@ -1190,6 +1342,11 @@
           ? $t("conv.ask.relayPlaceholder")
           : $t("conv.placeholder")}
       ></textarea>
+    {:else if !session && !gone}
+      <!-- A session just started is not in the list yet. Its field will be, so
+           the room is already taken and the transcript does not give it up in
+           front of the reader. -->
+      <div class="fieldRoom"></div>
     {/if}
 
     <div class="composerRow">
@@ -1395,20 +1552,49 @@
   section > :not(.transcript) {
     flex: 0 0 auto;
   }
+  /* One row at every width the window allows: pieces arrive late — the state,
+     the clock, a longer badge — and a row that could become two moved the whole
+     transcript each time. What yields, yields by the header's own width. Nothing
+     here clips: a menu may hang from the header (pantalla-quieta D7). */
   header {
+    container-type: inline-size;
+    position: relative;
+    z-index: 1;
+  }
+  .row {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: var(--sp-3);
-    flex-wrap: wrap;
   }
   .who {
     display: flex;
     align-items: center;
     gap: var(--sp-2);
+    min-width: 0;
+    white-space: nowrap;
   }
-  .ids {
+  .who > :global(*) {
+    flex: none;
+  }
+  .who > .ids,
+  .who > .pill {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .who > .pill {
+    display: block;
+  }
+  /* Never narrower than the short id it opens with. */
+  .who > .ids {
     display: grid;
+    min-width: 8ch;
+  }
+  .ids > * {
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .ids .faint {
     font-size: var(--fs-caption);
@@ -1417,7 +1603,32 @@
     display: flex;
     align-items: center;
     gap: var(--sp-1);
-    flex-wrap: wrap;
+    flex: none;
+    white-space: nowrap;
+  }
+  @container (max-width: 1000px) {
+    .since {
+      display: none;
+    }
+  }
+  @container (max-width: 800px) {
+    .copyAll .label {
+      display: none;
+    }
+    .searching .total,
+    .searching .times,
+    .searching .copyAll {
+      display: none;
+    }
+  }
+  /* The narrowest window, with the sidebar open. Who it is and how it stands
+     remain; the rest is in the tooltip of the id. */
+  @container (max-width: 700px) {
+    .who > :global(.avatar),
+    .who > .pill,
+    .total {
+      display: none;
+    }
   }
   .tools button {
     font-size: var(--fs-caption);
@@ -1457,12 +1668,40 @@
   }
   .bubble {
     display: grid;
+    /* Its rows shorten before they widen it. */
+    grid-template-columns: minmax(0, auto);
     gap: var(--sp-1);
     justify-items: start;
     border-radius: var(--radius-panel);
     padding: var(--sp-2) var(--sp-3);
     background: var(--surface-2);
     max-width: 72ch;
+  }
+  /* Under the pointer or with the focus inside, and over the bubble's own edge: it
+     takes no room, so revealing it moves nothing. */
+  .turn.agent .bubble {
+    position: relative;
+  }
+  .asText {
+    position: absolute;
+    top: 0;
+    right: 0;
+    transform: translateY(-50%);
+    padding: 0 var(--sp-1);
+    font-size: var(--fs-caption);
+    background: var(--surface-2);
+    border-color: var(--hair);
+    opacity: 0;
+  }
+  .bubble:hover > .asText,
+  .asText:focus-visible,
+  .asText[aria-pressed="true"] {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .asText {
+      opacity: 1;
+    }
   }
   .turn.human {
     justify-items: end;
@@ -1491,8 +1730,95 @@
     cursor: pointer;
     color: var(--text-faint);
   }
-  .pill.tool {
+  /* One line per call: what it acts on gives up its width first, and how it
+     stands never does. */
+  .tool {
+    display: flex;
+    align-items: baseline;
+    gap: var(--sp-2);
+    width: 100%;
+    font-size: var(--fs-dense);
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+  .tool > * {
+    flex: none;
+  }
+  .toolName {
+    color: var(--text);
+  }
+  .tool .target {
+    flex: 0 1 auto;
+    min-width: 4ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  /* A title that names no target is the agent's own sentence: what an adapter
+     says it cannot gate is said this way, and it is read whole. */
+  .tool .sentence {
+    flex: 0 1 auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .target {
     font-family: var(--font-mono);
+    font-size: var(--fs-caption);
+  }
+  /* A failure is read whole, however long its reason. */
+  .tool.failed {
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: var(--danger);
+  }
+  .tool.failed > * {
+    flex: 0 1 auto;
+  }
+  /* Said by the glyph to the eye, and by the word to everyone else. */
+  .spoken {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .outcome {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.5ch;
+    width: fit-content;
+    border: 1px solid var(--hair);
+    border-radius: var(--radius-control);
+    padding: 0 var(--sp-1);
+    font-size: var(--fs-caption);
+    color: var(--text-faint);
+  }
+  .outcome.denied {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  /* Opens to the rule, and says so without a marker on every row. */
+  .outcome summary {
+    cursor: pointer;
+    list-style: none;
+    text-decoration: underline dotted;
+  }
+  .outcome summary::-webkit-details-marker {
+    display: none;
+  }
+  .facts {
+    padding: 0 var(--sp-3);
+    font-size: var(--fs-caption);
+    color: var(--text-faint);
+  }
+  .facts summary {
+    cursor: pointer;
+  }
+  .sysText {
+    display: flex;
+    gap: var(--sp-2);
+    align-items: baseline;
+    min-width: 0;
   }
   .plan {
     margin: 0;
@@ -1564,13 +1890,15 @@
     gap: var(--sp-2);
     align-items: baseline;
     padding: 1px var(--sp-3);
-    font-family: var(--font-mono);
     font-size: var(--fs-caption);
     color: var(--text-muted);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
   .line {
+    /* The log is listed whole, and only the rows in view are laid out. */
+    content-visibility: auto;
+    contain-intrinsic-height: auto calc(1.45em + 2px);
     display: flex;
     gap: var(--sp-2);
     align-items: baseline;
@@ -1813,6 +2141,10 @@
     font-family: var(--font-ui);
     font-size: var(--fs-body);
   }
+  .fieldRoom {
+    height: calc(2lh + 2 * var(--sp-1));
+    font-size: var(--fs-body);
+  }
   .composer textarea:focus-visible {
     outline: none;
   }
@@ -1820,7 +2152,8 @@
     display: flex;
     align-items: center;
     gap: var(--sp-2);
-    min-height: 26px;
+    /* As tall as the buttons it will hold, before it holds them. */
+    min-height: calc(1.45 * var(--fs-dense) + 2 * var(--sp-1) + 2px);
   }
   .state {
     flex: 1;

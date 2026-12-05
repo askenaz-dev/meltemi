@@ -391,7 +391,7 @@ fn without_an_active_project_the_global_views_still_answer() {
         "the session query is global, so nothing depends on a scope being set"
     );
     assert!(
-        body.contains("root ? scopedTo(root, result.sessions) : result.sessions"),
+        body.contains("root ? scopedTo(root, listed) : listed"),
         "with no scope the surface shows every session instead of nothing: {body}"
     );
 }
