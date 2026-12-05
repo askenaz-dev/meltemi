@@ -767,6 +767,10 @@ const es = {
   "palette.m.harness.effective":
     "qué harness aplica y de qué capa viene cada pieza",
   "palette.m.session.list": "listar sesiones (activas e históricas)",
+  "palette.m.forge.profiles": "listar los perfiles de Forge del proyecto",
+  "palette.m.forge.session": "consultar el perfil de Forge fijado a la sesión",
+  "palette.m.forge.drawing": "leer una revisión guardada del diagrama",
+  "palette.m.forge.capture": "guardar una revisión del diagrama en la sesión",
   "palette.m.session.log": "leer el registro JSONL de una sesión",
   "palette.m.identity.status": "quién soy en mi malla, y qué equipos hay",
   "palette.m.identity.link": "el gesto para enlazar este equipo",
@@ -1646,6 +1650,10 @@ const en: Record<MessageKey, string> = {
   "palette.m.harness.effective":
     "which harness applies, and the layer each piece comes from",
   "palette.m.session.list": "list sessions (active and historical)",
+  "palette.m.forge.profiles": "list the project's Forge profiles",
+  "palette.m.forge.session": "inspect the session's pinned Forge profile",
+  "palette.m.forge.drawing": "read a saved drawing revision",
+  "palette.m.forge.capture": "save a drawing revision to the session",
   "palette.m.session.log": "read a session's JSONL log",
   "palette.m.identity.status": "who I am on my mesh, and which machines there are",
   "palette.m.identity.link": "the gesture that links this machine",

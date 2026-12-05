@@ -26,6 +26,10 @@ future change — never a silent omission.
 | `harness/effective` | `harness` | `harness [agente]` (bajo Flota) | registry + drill-in de Flota |
 | `session/list` | `sessions` | `sessions` | registry + Sessions view |
 | `session/log` | `log` | `sessions` (drill-in) | registry + session drill-in |
+| `forge/profiles` | `forge profiles` | `forge` (reserved in the palette) | registry + session composer |
+| `forge/session` | `forge session` | `forge` (reserved in the palette) | registry + session Forge panel |
+| `forge/drawing` | `forge drawing` | `forge` (reserved in the palette) | registry + saved revision in the Forge panel |
+| `forge/capture` | `forge capture` | `forge` (reserved in the palette) | registry + revision capture in the Forge panel |
 | `identity/status` | `identity` | `identity` (palette) | Settings, the Identity section |
 | `identity/link` | `identity-link` | `identity-link` (palette) | Settings, the copyable gesture |
 | `session/watch` | `watch` | `sessions` (drill-in) | registry + session drill-in (live stream) |
