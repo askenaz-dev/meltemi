@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-import type { SessionState } from "./stores";
+import type { SessionInfo, SessionState } from "./stores";
 
 /**
  * Which states mean the session is ALIVE — it holds an agent subprocess and
@@ -29,4 +29,18 @@ export const LIVE_STATE: Record<SessionState, boolean> = {
 /** Whether a session is alive. The one question, answered in one place. */
 export function isLive(state: SessionState): boolean {
   return LIVE_STATE[state] ?? false;
+}
+
+/**
+ * The fresh list, holding on to the object of every session that says what it
+ * already said. The list is asked for every few seconds; without this, each
+ * answer made every open session look new to whatever follows it, and the screen
+ * moved with nothing having happened (pantalla-quieta).
+ */
+export function keepUnchanged(held: SessionInfo[], fresh: SessionInfo[]): SessionInfo[] {
+  const known = new Map(held.map((session) => [session.sessionId, session]));
+  return fresh.map((session) => {
+    const before = known.get(session.sessionId);
+    return before && JSON.stringify(before) === JSON.stringify(session) ? before : session;
+  });
 }

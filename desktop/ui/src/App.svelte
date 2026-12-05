@@ -285,6 +285,11 @@
   }
 
   function navigate(target: ViewId) {
+    // `home` is a door, not a view: what it opens is the composer tab.
+    if (target === "home") {
+      openComposer();
+      return;
+    }
     leaveEditor(() => {
       view = target;
       // The tabs — and which one is in front — survive: approving a permission
@@ -606,7 +611,6 @@
                 <SessionDetail
                   sessionId={tab.sessionId}
                   active={tab.sessionId === activeSession}
-                  onBack={() => (activeSession = null)}
                   onOpenSession={(id) => openSessionTab(id)}
                   onActivity={() => (openSessions = markUnread(openSessions, tab.sessionId))}
                 />
@@ -626,7 +630,9 @@
         <Fleet />
       {:else if view === "analytics"}
         <Usage />
-      {:else}
+      {:else if view !== "home"}
+        <!-- `home` is where `view` waits until the remembered one is known:
+             an empty region for a moment, never another view's. -->
         <Settings
           onEditFile={(file) => openProjectEditor(file)}
           onGuarded={(go) => leaveEditor(go)}
@@ -690,6 +696,9 @@
   .shell {
     display: flex;
     height: 100vh;
+    /* `clip`, not `hidden`: focusing or revealing a control can scroll a hidden
+       box, and then the whole shell sits sideways with no way back. */
+    overflow: clip;
     background: var(--bg);
   }
   .main {
@@ -709,7 +718,7 @@
   }
   main {
     flex: 1 1 0;
-    overflow: hidden;
+    overflow: clip;
     min-height: 0;
   }
   /* The strip sits above the panels and every panel takes the rest. `hidden`

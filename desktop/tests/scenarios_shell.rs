@@ -1843,7 +1843,7 @@ fn a_background_tab_keeps_its_reading_its_draft_and_its_own_stream() {
     );
 
     let append = detail
-        .split("function append(line: Omit<Line, \"id\">)")
+        .split("function append(added: Line[])")
         .nth(1)
         .expect("the append")
         .split("\n  }")
@@ -6431,11 +6431,12 @@ fn sending_walks_in_and_every_entry_point_arrives_at_the_composer() {
     // One door, and every entry point goes through it.
     assert_eq!(
         app.matches("openComposer(").count(),
-        8,
-        "the definition plus its seven call sites: the shortcut, the chrome's \
+        9,
+        "the definition plus its eight call sites: the shortcut, the chrome's \
          primary action, the empty state of Sessions, the Project view's \
-         Propose, a project node of the nav, and the two arrivals — a \
-         remembered `home` and a profile that remembered nothing"
+         Propose, a project node of the nav, the `home` entry of the nav and \
+         the palette, and the two arrivals — a remembered `home` and a profile \
+         that remembered nothing"
     );
     for entry in [
         "openComposer();\n      return;",              // the shortcut
@@ -6807,4 +6808,169 @@ fn settings_shows_the_diagnosis_and_copies_it() {
             "and nothing is sent anywhere: `{forbidden}` in Settings"
         );
     }
+}
+
+// ---- pantalla-quieta --------------------------------------------------------
+
+// Scenario: Refrescar la lista no toca el transcript
+// Scenario: Una sesión larga se lee entera
+// Scenario: Un corte no deja huecos ni repite eventos
+#[test]
+fn the_transcript_is_read_once_and_only_grows() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    // One reader, and it is the only thing that asks for the log. What it does
+    // with pages, bells and cuts runs in tests/log-tail.test.ts.
+    assert_eq!(
+        detail.matches("\"session/log\"").count(),
+        1,
+        "the log has one reader"
+    );
+    assert!(
+        detail.contains("const tail = tailLog({") && detail.contains("$effect(() => tail.stop);"),
+        "and the reader lives as long as the panel"
+    );
+    // The daemon answers a page at a time, and one page was all the transcript of
+    // a long session ever showed.
+    let reader = read("desktop/ui/src/lib/log-tail.ts");
+    assert!(
+        reader.contains("read(held + missing.length, PAGE)")
+            && reader.contains("held + missing.length >= page.total) break;"),
+        "pages are asked for until the log's own total"
+    );
+    // What re-reads it is a string and a boolean: the session object is replaced
+    // every few seconds by the list's own polling, and depending on it was what
+    // reloaded the transcript with nothing having happened.
+    let watching = detail
+        .split("if (!projectRoot || !linked) return;")
+        .nth(1)
+        .expect("the subscription")
+        .split("\n  });")
+        .next()
+        .expect("body");
+    assert!(
+        watching.contains("session/watch") && watching.contains(".then(() => tail.pull())"),
+        "interest comes before the read, so nothing falls between them: {watching}"
+    );
+    assert!(
+        detail.contains("const projectRoot = $derived(session?.projectRoot ?? null);")
+            && detail.contains("const linked = $derived($conn.state === \"connected\");"),
+        "a refresh that says the same thing re-runs nothing"
+    );
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(
+        stores.contains("keepUnchanged(get(allSessions), result.sessions)"),
+        "and the list keeps the object of a session that did not change"
+    );
+}
+
+// Scenario: Quien está al final sigue al final
+// Scenario: Quien lee más arriba no se mueve
+#[test]
+fn the_reading_position_belongs_to_the_reader() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    // Every move to the end asks first whether the reader was there, except the
+    // two gestures that go there on purpose.
+    let observer = detail
+        .split("new ResizeObserver(() => {")
+        .nth(1)
+        .expect("the end pin")
+        .split("\n    });")
+        .next()
+        .expect("body");
+    assert!(
+        observer.contains("if (atBottom) box.scrollTo({ top: box.scrollHeight });"),
+        "only a reader at the end is kept there: {observer}"
+    );
+    assert!(
+        detail.contains("watch.observe(box);") && detail.contains("watch.observe(content);"),
+        "whether the transcript grew or the panel shrank"
+    );
+    assert!(
+        detail.contains("if (!atBottom) newLines += added.length;"),
+        "a reader further up is told how much arrived"
+    );
+    // Being short of the end is also what a transcript that just grew looks
+    // like, so only going up lets go of it.
+    assert!(
+        detail.contains("} else if (top < lastTop) {"),
+        "growth alone never unpins the end"
+    );
+}
+
+// Scenario: La cabecera cabe en una fila
+// Scenario: El compositor nace con su alto
+#[test]
+fn the_session_screen_keeps_its_measures() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    let styles = detail.split("<style>").nth(1).expect("the styles");
+    let header = styles
+        .split("\n  header {")
+        .nth(1)
+        .expect("the header's rule")
+        .split("\n  .transcript {")
+        .next()
+        .expect("the header's block");
+    assert!(
+        !header.contains("flex-wrap"),
+        "a row that could become two moved the transcript every time a piece arrived"
+    );
+    assert!(
+        header.contains("container-type: inline-size;") && header.contains("@container"),
+        "what yields, yields by the header's own width"
+    );
+    for never in [".badge", ".clock", ".destructive"] {
+        assert!(
+            !header.contains(never),
+            "the state, the clock and Cancel never yield: {never}"
+        );
+    }
+    assert!(
+        detail.contains("{:else if !session && !gone}") && detail.contains("class=\"fieldRoom\""),
+        "the field's room is taken before the session is known"
+    );
+}
+
+// Scenario: El documento no se desplaza
+// Scenario: El arranque no pasa por otra vista
+#[test]
+fn the_shell_neither_scrolls_nor_opens_on_another_view() {
+    let app = app();
+    let styles = app.split("<style>").nth(1).expect("the shell's styles");
+    for region in ["\n  .shell {", "\n  main {"] {
+        let rule = styles
+            .split(region)
+            .nth(1)
+            .unwrap_or_else(|| panic!("missing rule: {region}"))
+            .split("\n  }")
+            .next()
+            .expect("body");
+        assert!(
+            rule.contains("overflow: clip;"),
+            "a hidden box still scrolls when a control inside is focused: {rule}"
+        );
+    }
+    let bar = read("desktop/ui/src/lib/components/StatusBar.svelte");
+    assert!(
+        bar.contains("container-type: inline-size;") && !bar.contains("@media (max-width"),
+        "the bar yields by its own width, not by the window's"
+    );
+
+    // `home` is where `view` waits until the remembered one is known. Falling
+    // through to Settings showed it for an instant on every launch — and for
+    // good when the sidebar's own "New session" navigated there.
+    assert!(
+        main_region(&app).contains("{:else if view !== \"home\"}"),
+        "the waiting state draws no other view"
+    );
+    let navigate = app
+        .split("function navigate(target: ViewId) {")
+        .nth(1)
+        .expect("navigate")
+        .split("leaveEditor(")
+        .next()
+        .expect("its first branch");
+    assert!(
+        navigate.contains("if (target === \"home\") {") && navigate.contains("openComposer();"),
+        "and the door opens the composer, whoever knocks"
+    );
 }
