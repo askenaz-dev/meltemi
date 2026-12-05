@@ -32,6 +32,7 @@
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
+  import Markdown from "../components/Markdown.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
 
   let {
@@ -125,6 +126,8 @@
   let reading: "conversation" | "log" = $state("conversation");
   let showTimestamps = $state(true);
   let expanded: Record<number, boolean> = $state({});
+  /** The turns being read as the agent wrote them, without their formatting. */
+  let plain: Record<number, boolean> = $state({});
   let search = $state("");
   let searchOpen = $state(false);
   /** Index into the ordered match list, for next/previous navigation. */
@@ -1091,15 +1094,14 @@
             <div class="bubble">
               {#each item.parts as part, index (index)}
                 {#if part.kind === "text"}
-                  <!-- The edge of the words arriving: a fixed cursor, never a
-                       blinking one, which would be a second ambient loop in
-                       the view (senales-de-vida D4). -->
-                  <p class="prose">
-                    {part.text}{#if flowing && index === item.parts.length - 1}<span
-                        class="cursor"
-                        aria-hidden="true">▍</span
-                      >{/if}
-                  </p>
+                  {@const edge = flowing && index === item.parts.length - 1}
+                  {#if plain[item.id]}
+                    <p class="prose">
+                      {part.text}{#if edge}<span class="cursor" aria-hidden="true">▍</span>{/if}
+                    </p>
+                  {:else}
+                    <Markdown text={part.text} flowing={edge} />
+                  {/if}
                 {:else if part.kind === "thought"}
                   <!-- Open while the turn is in flight: the thinking is worth
                        seeing as it happens, not one click per turn. Svelte only
@@ -1141,6 +1143,15 @@
                    open, the signal below says it is working instead. -->
               {#if item.parts.length === 0 && item.closed}
                 <p class="prose faint">{$t("conv.noOutput")}</p>
+              {/if}
+              {#if item.parts.some((part) => part.kind === "text")}
+                <button
+                  class="ghost asText"
+                  aria-pressed={plain[item.id] === true}
+                  onclick={() => (plain[item.id] = !plain[item.id])}
+                >
+                  {$t("md.asText")}
+                </button>
               {/if}
             </div>
             {#if item.closed && item.stopReason}
@@ -1655,6 +1666,32 @@
     padding: var(--sp-2) var(--sp-3);
     background: var(--surface-2);
     max-width: 72ch;
+  }
+  /* Under the pointer or with the focus inside, and over the bubble's own edge: it
+     takes no room, so revealing it moves nothing. */
+  .turn.agent .bubble {
+    position: relative;
+  }
+  .asText {
+    position: absolute;
+    top: 0;
+    right: 0;
+    transform: translateY(-50%);
+    padding: 0 var(--sp-1);
+    font-size: var(--fs-caption);
+    background: var(--surface-2);
+    border-color: var(--hair);
+    opacity: 0;
+  }
+  .bubble:hover > .asText,
+  .asText:focus-visible,
+  .asText[aria-pressed="true"] {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .asText {
+      opacity: 1;
+    }
   }
   .turn.human {
     justify-items: end;

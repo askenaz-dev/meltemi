@@ -38,10 +38,9 @@ medias o ausentes:
   sesiones, resultados en transcripts, archivos del proyecto (vía
   `lectura-por-el-daemon` cuando el daemon es remoto; disco local si no)— y
   el mismo orden por frecuencia que ya tiene.
-- **Markdown que se lee**: render sanitizado de los mensajes del agente
-  (encabezados, listas, código con botón de copiar, tablas); sin imágenes
-  remotas (CSP) y con las locales resueltas por el daemon para que sirva
-  también por túnel. Un conmutador «ver texto» conserva el crudo.
+- **Imágenes locales en los mensajes**, resueltas por el daemon para que sirva
+  también por túnel. El Markdown de los mensajes salió de aquí el 2026-12-05 y
+  lo entrega `markdown-que-se-lee`.
 - **Vista previa de imágenes en el Editor** (PNG, JPG, SVG, WebP) y del
   Markdown del repositorio renderizado; los PDF abren con «Abrir con…» del
   sistema, no se embebe visor.
@@ -58,8 +57,7 @@ medias o ausentes:
   sesión» (`session/search`).
 - `cli-contract`: + `sessions --grep`.
 - `tui-shell`: + búsqueda de sesiones en la paleta.
-- `gui-shell`: + paleta unificada; + render Markdown sanitizado con
-  conmutador a texto.
+- `gui-shell`: + paleta unificada; + imágenes locales en los mensajes.
 - `edit-surface`: + vista previa de imágenes y de Markdown del repositorio.
 
 ## Impact
@@ -69,12 +67,8 @@ medias o ausentes:
   paleta (gate de paridad), `desktop/ui/src/lib/{components/Palette.svelte,
   conversation.ts, views/SessionDetail.svelte, views/Editor.svelte}`,
   `tui/src/shell/palette.rs`, `tui/src/run.rs`, `docs/paridad-nucleo.md`.
-- Dependencia candidata: un renderizador de Markdown en el frontend. Se
-  justifica en el design contra el presupuesto de tamaño del instalador y
-  la política de dependencias (§10); si no cabe, se escribe el subconjunto
-  necesario.
-- Riesgo real: Markdown sin sanear es inyección de HTML en el webview; el
-  design fija el saneado y un test con carga hostil.
+- La vista previa del Markdown del repositorio reutiliza el lector de
+  `markdown-que-se-lee`: sin dependencia nueva y sin HTML que sanear.
 
 ## Fuera de alcance
 
