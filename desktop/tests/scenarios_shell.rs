@@ -6974,3 +6974,21 @@ fn the_shell_neither_scrolls_nor_opens_on_another_view() {
         "and the door opens the composer, whoever knocks"
     );
 }
+
+// ---- conversacion-en-calma ----------------------------------------------------
+
+// Scenario: El título no invade la vista
+#[test]
+fn a_long_title_ends_in_its_own_place() {
+    let strip = read("desktop/ui/src/lib/components/TabStrip.svelte");
+    assert!(
+        strip.contains(".tab [role=\"tab\"] {\n    min-width: 0;"),
+        "a tab's label can be narrower than its words"
+    );
+    let sidebar = read("desktop/ui/src/lib/components/Sidebar.svelte");
+    assert!(
+        sidebar.contains("grid-template-columns: minmax(0, 1fr);")
+            && sidebar.contains(".leaf {\n    display: flex;\n    min-width: 0;"),
+        "and so can a row of the sidebar"
+    );
+}

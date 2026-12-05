@@ -956,6 +956,8 @@
   }
   .tabs {
     display: grid;
+    /* A long title shortens inside the bar instead of running over the view. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 2px;
     padding: 0 var(--sp-2);
   }
@@ -974,6 +976,7 @@
   }
   .leaf {
     display: flex;
+    min-width: 0;
     /* Deliberately tighter than the skin's --sp-2 (design D1). */
     gap: 6px;
     width: 100%;
