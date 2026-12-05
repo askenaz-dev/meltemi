@@ -9,6 +9,7 @@ import { onIncoming, request } from "./daemon";
 // Imported, not only re-exported below: `export … from` creates no local
 // binding, so the push handlers in this module need the name in scope.
 import { pushNotice } from "./notices";
+import { keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
 import { decide, type Announced, type Moment } from "./attention";
 import type { IdentityStatus } from "./identity";
@@ -261,9 +262,10 @@ export function switchProject(root: string): void {
  */
 export async function refreshSessions(): Promise<void> {
   const result = await request<{ sessions: SessionInfo[] }>("session/list", {});
-  allSessions.set(result.sessions);
+  const listed = keepUnchanged(get(allSessions), result.sessions);
+  allSessions.set(listed);
   const root = get(activeProject);
-  sessions.set(root ? scopedTo(root, result.sessions) : result.sessions);
+  sessions.set(root ? scopedTo(root, listed) : listed);
 }
 
 /** The sessions of one project root, worktree sessions included. */
