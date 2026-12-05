@@ -7141,3 +7141,48 @@ fn the_open_tabs_start_as_a_title_and_a_count() {
         "the choice is remembered, and absent means folded"
     );
 }
+
+// ---- markdown-que-se-lee --------------------------------------------------------
+
+// Scenario: El mensaje se lee con su formato
+// Scenario: El HTML de un mensaje se ve como texto
+// Scenario: Un mensaje a medias se lee sin saltos
+#[test]
+fn an_agents_message_is_drawn_from_data_and_never_from_html() {
+    // The reading is executed (`npm test --prefix desktop/ui`), hostile text included.
+    let tests = read("desktop/ui/tests/markdown.test.ts");
+    for case in [
+        "El mensaje se lee con su formato",
+        "El HTML de un mensaje se ve como texto",
+        "Un mensaje a medias se lee sin saltos",
+    ] {
+        assert!(tests.contains(case), "the reader has a case for: {case}");
+    }
+    let component = read("desktop/ui/src/lib/components/Markdown.svelte");
+    let markup = component
+        .split("</script>")
+        .nth(1)
+        .expect("the component's markup")
+        .split("<style>")
+        .next()
+        .expect("before its styles");
+    for never in ["{@html", "<a ", "href=", "<img", "src="] {
+        assert!(
+            !markup.contains(never),
+            "a message can neither bring markup nor reach an origin: `{never}`"
+        );
+    }
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    assert!(
+        detail.contains("<Markdown text={part.text} flowing={edge} />")
+            && detail.contains("md.asText"),
+        "the conversation draws it, and offers it as it was written"
+    );
+    // The edge of the words arriving stays still here too.
+    let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/Markdown.svelte"));
+    let cursor = block(&css[css.find(".cursor {").expect("the cursor is styled")..]);
+    assert!(
+        component.matches("class=\"cursor\"").count() == 1 && !cursor.contains("animation"),
+        "one fixed cursor, after the last words: {cursor}"
+    );
+}
