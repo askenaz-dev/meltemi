@@ -28,13 +28,14 @@ pub enum Piece {
 }
 
 impl Piece {
-    /// The stable id the CLI and the desktop use for this piece.
+    /// The stable id the CLI and the desktop use for this piece: the same
+    /// spelling as its JSON.
     #[must_use]
     pub fn id(self) -> &'static str {
         match self {
             Self::Core => "core",
             Self::Desktop => "desktop",
-            Self::DiagramsCli => "diagrams-cli",
+            Self::DiagramsCli => "diagramsCli",
         }
     }
 
