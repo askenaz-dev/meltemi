@@ -115,7 +115,7 @@
 <style>
   .forge { position: relative; font-size: .83rem; }
   summary { cursor: pointer; }
-  .panel { position: absolute; z-index: 4; top: 100%; left: 0; display: grid; gap: .55rem; width: min(24rem, 75vw); max-height: 65vh; overflow: auto; padding: .8rem; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+  .panel { position: absolute; z-index: 4; top: 100%; left: 0; display: grid; gap: .55rem; width: min(24rem, 75vw); max-height: 65vh; overflow: auto; padding: .8rem; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-panel); }
   .panel small, pre { overflow-wrap: anywhere; white-space: pre-wrap; }
   label { display: grid; gap: .15rem; }
   img { width: 100%; max-height: 20rem; object-fit: contain; }
