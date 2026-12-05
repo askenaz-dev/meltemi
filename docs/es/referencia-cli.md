@@ -21,13 +21,18 @@ SUBCOMMANDS:
     status              show daemon version, uptime and active sessions
     propose <idea> [project-root] [--agent <id|profile>]
                         scaffold a change proposal and delegate it to an agent
+    forge profiles [project-root]
+    forge session <id>
+    forge drawing <id> <input|output>
+    forge capture <id> <input|output> <file> <diagram> [revision]
+                        inspect a session or its saved drawing with the IDE daemon
     fleet               list the agent fleet catalog (detection and levels)
     link <agent> <name> link a subscription of a catalog agent: creates the
                         launch profile and prints the login gesture to run
     unlink <name>       unlink a subscription; its auth context is not deleted
     project             regenerate the projected context (AGENTS.md, ...)
     session <instruction> [project-root] [--agent <id|profile>] [--mode <mode>]
-            [--model <name>] [--effort <level>]
+            [--model <name>] [--effort <level>] [--forge-profile <id|lock> | --forge-installation <id>]
                         start a free session on that project: no change, no
                         spec and no gate, and nothing of the government
                         relaxed — the fleet resolves the agent, permissions go
