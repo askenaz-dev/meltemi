@@ -397,6 +397,7 @@ mod tests {
         fake
     }
 
+    // Scenario: Una versión nueva se nombra con las dos versiones
     #[test]
     fn a_newer_version_is_named_with_both_versions() {
         let installed = [
@@ -420,6 +421,7 @@ mod tests {
         assert_eq!(report.self_updating.len(), 4);
     }
 
+    // Scenario: Al día no hay aviso
     #[test]
     fn up_to_date_offers_nothing() {
         let installed = [item(Piece::Core, Channel::Archive, Some("0.2.38"))];
@@ -434,6 +436,9 @@ mod tests {
         assert!(report.notice(&Memory::default()).is_empty());
     }
 
+    // Scenario: Lo que viaja es la dirección pública
+    // Scenario: Consultar sin cambiar nada
+    // Scenario: El aviso no actualiza
     #[test]
     fn only_what_is_installed_is_asked() {
         let sources = Sources::default();
@@ -453,6 +458,7 @@ mod tests {
         assert!(fake.asked.borrow().is_empty(), "a build tree asks nothing");
     }
 
+    // Scenario: Sin red se dice y se sigue
     #[test]
     fn without_an_answer_it_says_it_could_not_ask() {
         let installed = [item(Piece::Core, Channel::Archive, Some("0.2.1"))];
@@ -471,6 +477,7 @@ mod tests {
         assert!(!report.has_newer());
     }
 
+    // Scenario: Una compilación desde el código no avisa
     #[test]
     fn a_build_tree_is_named_and_never_offered() {
         let installed = [item(Piece::Desktop, Channel::Source, Some("0.2.0"))];
@@ -484,6 +491,7 @@ mod tests {
         assert!(report.notice(&Memory::default()).is_empty());
     }
 
+    // Scenario: Dentro de un paquete de Forge no se actualiza una pieza suelta
     #[test]
     fn a_piece_in_a_forge_bundle_is_never_offered_alone() {
         let installed = [item(Piece::Desktop, Channel::ForgeBundle, Some("0.2.0"))];
@@ -525,6 +533,7 @@ mod tests {
         assert!(report.notice(&Memory::default()).is_empty());
     }
 
+    // Scenario: Descartado no vuelve con la misma versión
     #[test]
     fn a_dismissed_version_does_not_come_back_but_a_new_one_does() {
         let installed = [item(Piece::Desktop, Channel::Msi, Some("0.2.35"))];

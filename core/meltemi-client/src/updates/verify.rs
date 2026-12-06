@@ -320,6 +320,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    // Scenario: Un checksum que no coincide no se abre
     #[test]
     fn a_checksum_that_does_not_match_is_refused_and_deleted() {
         let data = scratch("mismatch");
@@ -343,6 +344,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&data);
     }
 
+    // Scenario: Todos los archivos son de la misma release
     #[test]
     fn every_file_comes_from_the_tag_that_was_asked() {
         let data = scratch("tag");

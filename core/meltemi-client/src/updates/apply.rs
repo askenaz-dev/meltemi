@@ -768,6 +768,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
     }
 
+    // Scenario: `--yes` no termina sesiones
     #[test]
     fn live_sessions_stop_the_core_update_until_a_person_confirms() {
         let work = scratch("core-sessions");
@@ -854,6 +855,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
     }
 
+    // Scenario: Un reemplazo que falla a medias vuelve atrás
     #[test]
     fn a_replacement_that_fails_part_way_puts_everything_back() {
         let work = scratch("swap");
@@ -918,6 +920,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&work);
     }
 
+    // Scenario: Lo del gestor lo actualiza el gestor
     #[test]
     fn what_a_manager_installed_is_never_touched() {
         let mut daemon = FakeDaemon::default();

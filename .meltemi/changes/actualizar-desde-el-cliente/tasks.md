@@ -36,4 +36,4 @@ y sin trailers de co-autoría.
 - [x] 5.2 Probado en Windows contra una release publicada: consulta, aviso,
   núcleo reemplazado en su carpeta desde una versión vieja con sesiones vivas, y
   checksum alterado rechazado. Nota en `docs/qa/`
-- [ ] 5.3 `meltemi validate` y `verify` con daemon aislado
+- [x] 5.3 `meltemi validate` y `verify` con daemon aislado

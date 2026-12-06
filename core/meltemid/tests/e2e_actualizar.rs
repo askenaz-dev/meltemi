@@ -86,3 +86,38 @@ async fn with_nobody_answering_nothing_is_alive_and_nothing_needs_stopping() {
     assert_eq!(live, Ok(Vec::new()));
     assert_eq!(stopped, Ok(()));
 }
+
+// Scenario: Sin cliente no hay consulta
+#[test]
+fn the_daemon_never_reaches_for_a_version() {
+    // The updater lives in the client crate; the daemon must never call it, nor
+    // run curl or any other way to the network for versions.
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut stack = vec![src];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("readable source") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            if path.extension().is_none_or(|ext| ext != "rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("source text");
+            for never in [
+                "meltemi_client::updates",
+                "updates::check",
+                "updates::apply",
+                "release-manifest.json",
+                "registry.npmjs.org",
+            ] {
+                assert!(
+                    !text.contains(never),
+                    "{} reaches for versions: `{never}`",
+                    path.display()
+                );
+            }
+        }
+    }
+}
