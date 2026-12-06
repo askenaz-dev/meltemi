@@ -124,6 +124,7 @@ export function mayBecomeLatest(root, plan, latest) {
 export const REQUIRED_ASSETS = [
   'meltemi-Windows.zip', 'meltemi-macOS.tar.gz', 'meltemi-Linux.tar.gz',
   'meltemi-desktop-Windows.msi', 'meltemi-desktop-macOS.dmg', 'meltemi-desktop-Linux.deb',
+  'meltemi-desktop-Windows.zip',
   'install.sh', 'install.ps1', 'SHA256SUMS', 'attestation.sigstore.json', 'release-manifest.json',
 ];
 export function verifyPublished(release, manifest, readAsset) {

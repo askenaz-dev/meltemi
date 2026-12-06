@@ -45,6 +45,9 @@ Cada release incluye también:
 - `attestation.sigstore.json`, el archivo de atestación de la release.
 - `release-manifest.json`, que registra la versión distribuida, el SHA exacto del código fuente
   y la CI aprobada.
+- `meltemi-desktop-Windows.zip`, el ejecutable del escritorio de Windows sin instalador. Es lo
+  que usa un paquete construido a partir de releases publicadas; para instalar el escritorio,
+  usa el MSI.
 
 ## Verificar una descarga
 
