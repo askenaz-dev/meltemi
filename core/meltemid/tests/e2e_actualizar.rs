@@ -24,7 +24,10 @@ fn test_endpoint(tag: &str) -> String {
     #[cfg(unix)]
     {
         std::env::temp_dir()
-            .join(format!("meltemid-actualizar-{}-{tag}.sock", std::process::id()))
+            .join(format!(
+                "meltemid-actualizar-{}-{tag}.sock",
+                std::process::id()
+            ))
             .to_string_lossy()
             .into_owned()
     }
@@ -41,7 +44,10 @@ async fn the_updater_names_the_live_sessions_and_then_stops_the_daemon() {
         .sessions
         .register("s-live-0001", vec!["mock".into()], "/repo-a".into())
         .await;
-    state.sessions.set_state("s-live-0001", SessionState::Active).await;
+    state
+        .sessions
+        .set_state("s-live-0001", SessionState::Active)
+        .await;
     state
         .sessions
         .register("s-wait-0002", vec!["mock".into()], "/repo-b".into())
