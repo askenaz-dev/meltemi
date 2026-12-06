@@ -85,7 +85,12 @@ impl std::fmt::Display for ApplyError {
 /// The local daemon, as far as a core replacement needs it.
 pub trait Daemon {
     /// The live sessions, named for a person; empty when no daemon answers.
-    fn live_sessions(&mut self) -> Vec<String>;
+    ///
+    /// # Errors
+    ///
+    /// When a daemon answers but its sessions cannot be read: the caller must
+    /// then not stop it, since it cannot say what would end.
+    fn live_sessions(&mut self) -> Result<Vec<String>, String>;
     /// Asks it to shut down and waits until it no longer answers.
     ///
     /// # Errors
@@ -224,7 +229,11 @@ fn replace_core(row: &Row, tag: &str, ctx: &mut Context<'_>) -> Result<Outcome, 
     // Ask before downloading anything: a person who says no should not wait
     // for a download first.
     if !ctx.sessions_confirmed {
-        let live = ctx.daemon.live_sessions();
+        let live = ctx.daemon.live_sessions().map_err(|why| {
+            ApplyError::Failed(format!(
+                "the daemon's live sessions could not be read ({why}); nothing was stopped"
+            ))
+        })?;
         if !live.is_empty() {
             return Err(ApplyError::SessionsAlive(live));
         }
@@ -405,6 +414,14 @@ pub struct LocalDaemon {
 }
 
 impl LocalDaemon {
+    /// The daemon at `endpoint`, as given.
+    #[must_use]
+    pub fn at(endpoint: &str) -> Self {
+        Self {
+            endpoint: endpoint.to_string(),
+        }
+    }
+
     #[must_use]
     pub fn new() -> Self {
         let endpoint = crate::paths::endpoint();
@@ -442,13 +459,22 @@ fn block<T: Send>(future: impl std::future::Future<Output = T> + Send) -> Option
     })
 }
 
-async fn initialized(endpoint: &str) -> Option<crate::rpc::Peer> {
+/// A connection that finished its handshake. The receiver of what the daemon
+/// pushes is returned with the peer and must live as long as it: the peer stops
+/// reading the moment a push finds nobody to take it — and the daemon pushes
+/// the state of every session as soon as a client initializes.
+type Connected = (
+    crate::rpc::Peer,
+    tokio::sync::mpsc::UnboundedReceiver<crate::rpc::Incoming>,
+);
+
+async fn initialized(endpoint: &str) -> Option<Connected> {
     use meltemi_proto::{InitializeParams, PROTOCOL_VERSION, PeerInfo, methods};
     let stream = tokio::time::timeout(Duration::from_secs(3), crate::transport::connect(endpoint))
         .await
         .ok()?
         .ok()?;
-    let (peer, _incoming) = crate::rpc::Peer::start(stream);
+    let (peer, incoming) = crate::rpc::Peer::start(stream);
     peer.request(
         methods::INITIALIZE,
         &InitializeParams {
@@ -461,44 +487,73 @@ async fn initialized(endpoint: &str) -> Option<crate::rpc::Peer> {
     )
     .await
     .ok()?;
-    Some(peer)
+    Some((peer, incoming))
 }
 
 impl Daemon for LocalDaemon {
-    fn live_sessions(&mut self) -> Vec<String> {
+    fn live_sessions(&mut self) -> Result<Vec<String>, String> {
         let endpoint = self.endpoint.clone();
         block(async move {
-            use meltemi_proto::{SessionListResult, methods};
-            let peer = initialized(&endpoint).await?;
-            let answer = peer
-                .request(methods::SESSION_LIST, &serde_json::json!({}))
+            use meltemi_proto::{SessionListResult, StatusResult, methods};
+            let Some((peer, _pushed)) = initialized(&endpoint).await else {
+                // Nobody answers: no session is alive here.
+                return Ok(Vec::new());
+            };
+            // `status` holds the sessions alive in this daemon right now.
+            let status = peer
+                .request(methods::STATUS, &serde_json::json!({}))
                 .await
-                .ok();
-            peer.close();
-            let list: SessionListResult = serde_json::from_value(answer?).ok()?;
-            Some(
-                list.sessions
-                    .into_iter()
-                    .filter(|session| session.state.is_live())
-                    .map(|session| {
-                        let short: String = session.session_id.chars().take(8).collect();
-                        match session.title {
-                            Some(title) => format!("{title} ({short})"),
-                            None => short,
-                        }
+                .map_err(|e| e.to_string())
+                .and_then(|v| serde_json::from_value::<StatusResult>(v).map_err(|e| e.to_string()));
+            let status = match status {
+                Ok(status) => status,
+                Err(why) => {
+                    peer.close();
+                    return Err(why);
+                }
+            };
+            let live: Vec<_> = status
+                .sessions
+                .into_iter()
+                .filter(|session| session.state.is_live())
+                .collect();
+            // Their titles, when the index has them: a person recognises a
+            // sentence, not an id.
+            let titles: std::collections::HashMap<String, String> = if live.is_empty() {
+                std::collections::HashMap::new()
+            } else {
+                peer.request(methods::SESSION_LIST, &serde_json::json!({}))
+                    .await
+                    .ok()
+                    .and_then(|v| serde_json::from_value::<SessionListResult>(v).ok())
+                    .map(|list| {
+                        list.sessions
+                            .into_iter()
+                            .filter_map(|s| s.title.map(|title| (s.session_id, title)))
+                            .collect()
                     })
-                    .collect(),
-            )
+                    .unwrap_or_default()
+            };
+            peer.close();
+            Ok(live
+                .into_iter()
+                .map(|session| {
+                    let short: String = session.session_id.chars().take(8).collect();
+                    match titles.get(&session.session_id) {
+                        Some(title) => format!("{title} ({short})"),
+                        None => short,
+                    }
+                })
+                .collect())
         })
-        .flatten()
-        .unwrap_or_default()
+        .unwrap_or_else(|| Err("the daemon could not be asked".into()))
     }
 
     fn stop(&mut self) -> Result<(), String> {
         let endpoint = self.endpoint.clone();
         block(async move {
             use meltemi_proto::methods;
-            let Some(peer) = initialized(&endpoint).await else {
+            let Some((peer, _pushed)) = initialized(&endpoint).await else {
                 // Nobody answers: nothing to stop.
                 return Ok(());
             };
@@ -587,8 +642,8 @@ mod tests {
     }
 
     impl Daemon for FakeDaemon {
-        fn live_sessions(&mut self) -> Vec<String> {
-            self.live.clone()
+        fn live_sessions(&mut self) -> Result<Vec<String>, String> {
+            Ok(self.live.clone())
         }
         fn stop(&mut self) -> Result<(), String> {
             if self.refuse_stop {
