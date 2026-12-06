@@ -222,6 +222,9 @@ pub async fn execute(
         // verb goes through: a diagnosis that starts a daemon changes what it
         // diagnoses (meltemi-doctor design D2).
         Command::Doctor => doctor(endpoint, painting).await,
+        // Local: it asks the public releases, never the daemon, except to name
+        // the sessions a core replacement would end.
+        Command::Update { check, yes } => crate::update::run(check, yes).await,
         // The streams write each record to the process's own stdout as it
         // arrives, so the dispatcher runs them where that writer lives.
         Command::Watch { .. } | Command::Log { .. } => Err(CliError::internal(

@@ -176,6 +176,15 @@ SUBCOMMANDS:
                         each with what to do; never starts a daemon and never
                         runs an agent. Exits 14 when a row fails. Nothing is
                         sent anywhere: copy what you choose
+    update [--check | --yes]
+                        what Meltemi installed here, its version and the latest
+                        release of each piece; asks only the public releases,
+                        through the system's curl, and sends nothing of yours.
+                        `--check` only looks and exits 16 when something is
+                        newer. Without it, applies what Meltemi can apply after
+                        asking (`--yes` skips that question); the core waits for
+                        a person before ending live sessions. Exits 13 when
+                        nothing was confirmed
     version             print the client version
     help                print this help
 
@@ -218,3 +227,4 @@ GLOBAL FLAGS:
 - `13` — cancelled — the operation was cancelled
 - `14` — validation — a validation completed with findings (not an error)
 - `15` — empty turn — the agent's turn ended without saying or doing anything
+- `16` — updates available — `update --check` found a newer version of an installed piece (not an error)

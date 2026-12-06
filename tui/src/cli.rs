@@ -46,6 +46,8 @@ pub const FLAGS: &[&str] = &[
     "--option",
     "--follow",
     "--hostname",
+    "--check",
+    "--yes",
 ];
 
 /// What `approve` and `deny` answer to more than one request id: one decision
@@ -225,6 +227,15 @@ SUBCOMMANDS:
                         each with what to do; never starts a daemon and never
                         runs an agent. Exits 14 when a row fails. Nothing is
                         sent anywhere: copy what you choose
+    update [--check | --yes]
+                        what Meltemi installed here, its version and the latest
+                        release of each piece; asks only the public releases,
+                        through the system's curl, and sends nothing of yours.
+                        `--check` only looks and exits 16 when something is
+                        newer. Without it, applies what Meltemi can apply after
+                        asking (`--yes` skips that question); the core waits for
+                        a person before ending live sessions. Exits 13 when
+                        nothing was confirmed
     version             print the client version
     help                print this help
 
@@ -495,6 +506,10 @@ pub enum Command {
     /// Diagnose this installation (meltemi-doctor). Local first: it asks the
     /// daemon without ever starting one.
     Doctor,
+    /// What is installed and whether a newer release exists; with `check`
+    /// false, apply it (actualizar-desde-el-cliente design D8). `yes` skips the
+    /// question, never the one about ending live sessions.
+    Update { check: bool, yes: bool },
     /// A reserved subcommand recognized by the grammar but not yet implemented.
     Reserved(String),
 }
@@ -554,6 +569,9 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
     let mut want_help = false;
     let mut want_version = false;
     let mut exec = false;
+    // `--check` and `--yes` are `update`'s alone; elsewhere they are refused
+    // rather than read as a word (a project root, an instruction).
+    let mut update_flag: Option<&str> = None;
     let mut positionals: Vec<&str> = Vec::new();
     let mut end_of_flags = false;
 
@@ -602,6 +620,10 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             | "--hostname" => {
                 positionals.push(arg.as_str());
             }
+            "--check" | "--yes" => {
+                update_flag.get_or_insert(arg.as_str());
+                positionals.push(arg.as_str());
+            }
             flag if flag.starts_with('-') && flag != "-" => {
                 // The format so far still decides how this error is rendered:
                 // `--json --bogus` must answer with a JSON error object.
@@ -640,6 +662,19 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
     if want_version {
         return Plan {
             action: Action::Version,
+            format,
+            no_color,
+        };
+    }
+
+    if let Some(flag) = update_flag
+        && positionals.first() != Some(&"update")
+    {
+        return Plan {
+            action: Action::Usage(format!(
+                "`{flag}` belongs to `meltemi update` alone, and nothing here grants a \
+                 permission; run `meltemi help`"
+            )),
             format,
             no_color,
         };
@@ -1380,6 +1415,24 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
                 exec,
             }),
             _ => Action::Usage("`tunnel` takes at most a `user@host` target".into()),
+        },
+        "update" => match rest {
+            [] => Action::Run(Command::Update {
+                check: false,
+                yes: false,
+            }),
+            ["--check"] => Action::Run(Command::Update {
+                check: true,
+                yes: false,
+            }),
+            ["--yes"] => Action::Run(Command::Update {
+                check: false,
+                yes: true,
+            }),
+            _ => Action::Usage(
+                "`update` takes `--check` (only look) or `--yes` (apply without asking), not both"
+                    .into(),
+            ),
         },
         "doctor" if rest.is_empty() => Action::Run(Command::Doctor),
         "doctor" => Action::Usage("`doctor` takes no arguments".into()),
@@ -2661,6 +2714,11 @@ mod tests {
                 // grant: the gesture it goes into is printed, and only `--exec`
                 // runs it (identidad-propia design D3).
                 "--hostname",
+                // `update` only: look without applying, and apply without the
+                // question. Neither grants a permission nor ends a session
+                // (actualizar-desde-el-cliente design D8).
+                "--check",
+                "--yes",
             ]
         );
         // Every listed flag is one the grammar knows: none is refused.
@@ -2672,6 +2730,46 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn update_reads_check_or_yes_and_never_both() {
+        assert_eq!(
+            plan_of(&["update"], false).action,
+            Action::Run(Command::Update {
+                check: false,
+                yes: false
+            })
+        );
+        assert_eq!(
+            plan_of(&["update", "--check"], false).action,
+            Action::Run(Command::Update {
+                check: true,
+                yes: false
+            })
+        );
+        assert_eq!(
+            plan_of(&["--json", "update", "--yes"], false).action,
+            Action::Run(Command::Update {
+                check: false,
+                yes: true
+            })
+        );
+        for line in [
+            &["update", "--check", "--yes"][..],
+            &["update", "core"][..],
+            &["update", "--all"][..],
+        ] {
+            assert!(
+                matches!(plan_of(line, false).action, Action::Usage(_)),
+                "`{line:?}` must be a usage error"
+            );
+        }
+        // Elsewhere the two flags mean nothing and are refused.
+        assert!(matches!(
+            plan_of(&["status", "--yes"], false).action,
+            Action::Usage(_)
+        ));
     }
 
     #[test]
@@ -2993,8 +3091,16 @@ mod tests {
                 }
             }
         }
-        // And no flag decides in bulk: the grammar has none to offer.
-        assert!(!FLAGS.contains(&"--all-requests") && !FLAGS.contains(&"--yes"));
+        // And no flag decides in bulk: the grammar has none to offer. `--yes`
+        // exists for `update` alone, and a decision refuses it like any other
+        // extra word.
+        assert!(!FLAGS.contains(&"--all-requests"));
+        for line in [&["approve", "--yes"][..], &["deny", "perm-1", "--yes"][..]] {
+            assert!(
+                matches!(plan_of(line, false).action, Action::Usage(_)),
+                "`{line:?}` must not plan a decision"
+            );
+        }
         match plan_of(&["approve", "--all"], false).action {
             Action::Usage(message) => assert!(message.contains("never in bulk"), "{message}"),
             other => panic!("`approve --all` must not plan a decision, got {other:?}"),

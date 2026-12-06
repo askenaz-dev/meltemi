@@ -20,6 +20,7 @@ pub mod output;
 pub mod run;
 pub mod shell;
 pub mod tunnel;
+pub mod update;
 
 use std::io::Write;
 
@@ -46,6 +47,18 @@ pub fn exit_for(validates: bool, answer: &serde_json::Value) -> ExitCode {
     }
     if validates && answer.get("clean") == Some(&serde_json::Value::Bool(false)) {
         return ExitCode::Validation;
+    }
+    // `update` (actualizar-desde-el-cliente design D8): a piece that failed,
+    // then one held back for a person, then "something is newer".
+    let flag = |name: &str| answer.get(name) == Some(&serde_json::Value::Bool(true));
+    if flag("failed") {
+        return ExitCode::Internal;
+    }
+    if flag("held") {
+        return ExitCode::Cancelled;
+    }
+    if flag("updatesAvailable") {
+        return ExitCode::UpdatesAvailable;
     }
     ExitCode::Success
 }
@@ -231,6 +244,22 @@ fn close_stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_exits_by_its_answer() {
+        // Scenario: Hay versiones nuevas sale con 16
+        let newer = serde_json::json!({ "report": {}, "updatesAvailable": true });
+        assert_eq!(exit_for(false, &newer), ExitCode::UpdatesAvailable);
+        assert_eq!(exit_for(false, &newer).code(), 16);
+        let current = serde_json::json!({ "report": {}, "updatesAvailable": false });
+        assert_eq!(exit_for(false, &current), ExitCode::Success);
+        // Scenario: Sin confirmación no se aplica
+        let held = serde_json::json!({ "report": {}, "held": true });
+        assert_eq!(exit_for(false, &held).code(), 13);
+        // A failed piece outranks one held back.
+        let both = serde_json::json!({ "held": true, "failed": true });
+        assert_eq!(exit_for(false, &both), ExitCode::Internal);
+    }
 
     #[test]
     fn an_empty_turn_exits_fifteen_and_a_worked_one_zero() {
