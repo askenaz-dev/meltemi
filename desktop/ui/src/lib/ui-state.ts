@@ -38,6 +38,9 @@ export interface UiState {
       permission at the first real moment, so the default costs nothing until
       there is something to say (avisos-de-escritorio design D1). */
   noticesEnabled: boolean;
+  /** Whether the desktop looks for new versions when it opens. Absent means
+      on; config.toml can still turn it off (actualizar-desde-el-cliente D5). */
+  updatesEnabled: boolean;
 }
 
 const EMPTY: UiState = {
@@ -54,6 +57,7 @@ const EMPTY: UiState = {
   navOpenExpanded: false,
   fleetGreeted: false,
   noticesEnabled: true,
+  updatesEnabled: true,
 };
 
 const store = writable<UiState>(EMPTY);
@@ -136,6 +140,11 @@ export function setActiveProject(root: string | null): void {
 /** Turns OS notices on or off; the attention request keeps its own rule. */
 export function setNoticesEnabled(on: boolean): void {
   persist({ ...get(store), noticesEnabled: on });
+}
+
+/** Turns the automatic check for new versions on or off. */
+export function setUpdatesEnabled(on: boolean): void {
+  persist({ ...get(store), updatesEnabled: on });
 }
 
 /** Marks the fleet acknowledgement as said, so it is never said twice. */

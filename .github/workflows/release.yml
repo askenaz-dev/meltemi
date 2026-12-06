@@ -396,6 +396,14 @@ jobs:
           case "${{ runner.os }}" in
             Windows)
               for f in target/release/bundle/msi/*.msi; do normalize "$f" "meltemi-desktop-Windows.msi"; done
+              # The desktop without installer, so a bundle can be built from
+              # published releases (actualizar-desde-el-cliente D10). Not an
+              # installer: outside the budget above and not offered for download.
+              pwsh -NoProfile -NonInteractive -Command "Compress-Archive -Path target/release/meltemi-desktop.exe -DestinationPath dist-gui/meltemi-desktop-Windows.zip"
+              if [ ! -s dist-gui/meltemi-desktop-Windows.zip ]; then
+                echo "::error::the desktop without installer was not packaged"
+                exit 1
+              fi
               ;;
             macOS)
               for f in target/release/bundle/dmg/*.dmg; do normalize "$f" "meltemi-desktop-macOS.dmg"; done

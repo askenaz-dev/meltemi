@@ -1306,3 +1306,58 @@ fn one_canonical_base_names_the_repository_everywhere_a_download_starts() {
         "the workspace manifest still names a repository that is not the project's"
     );
 }
+
+// Scenario: El zip está en la release, atestiguado
+// Scenario: Sin el zip no se publica
+#[test]
+fn the_windows_desktop_is_also_published_without_an_installer() {
+    let root = repo_root();
+    let yml = read(&root, ".github/workflows/release.yml");
+    let step = yml
+        .split("Collect, normalize names and checksum")
+        .nth(1)
+        .and_then(|rest| rest.split("upload-artifact").next())
+        .expect("the normalization step exists");
+    let zipped = step
+        .find("meltemi-desktop-Windows.zip")
+        .expect("the release path packages the desktop without installer");
+    assert!(
+        step.contains("target/release/meltemi-desktop.exe"),
+        "the zip carries the executable tauri built"
+    );
+    assert!(
+        zipped < step.find("SHA256SUMS").expect("the checksum is computed"),
+        "it is zipped before the checksum, so the published SHA256SUMS and the attestation cover it"
+    );
+    assert!(
+        step.contains("the desktop without installer was not packaged"),
+        "a missing zip fails the job instead of passing unnoticed"
+    );
+    let script = read(&root, "scripts/automatic-release.mjs");
+    let required = script
+        .split("export const REQUIRED_ASSETS = [")
+        .nth(1)
+        .and_then(|rest| rest.split("];").next())
+        .expect("the required assets are declared");
+    assert!(
+        required.contains("'meltemi-desktop-Windows.zip'"),
+        "publishing refuses a release without it: {required}"
+    );
+    let build = read(&root, ".github/workflows/build.yml");
+    assert!(
+        build.contains("dist/meltemi-desktop-Windows.zip"),
+        "the integration build rehearses it under the same stable name"
+    );
+    // Not an installer: the download pages never offer it.
+    for surface in [
+        "README.md",
+        "LEEME.md",
+        "docs/quickstart.md",
+        "docs/es/quickstart.md",
+    ] {
+        assert!(
+            !read(&root, surface).contains("meltemi-desktop-Windows.zip"),
+            "{surface} does not offer the desktop without installer"
+        );
+    }
+}

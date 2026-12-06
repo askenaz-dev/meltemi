@@ -7186,3 +7186,82 @@ fn an_agents_message_is_drawn_from_data_and_never_from_html() {
         "one fixed cursor, after the last words: {cursor}"
     );
 }
+
+// Scenario: El aviso no mueve la vista
+// Scenario: El aviso dice qué y cómo
+#[test]
+fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
+    let notice = read("desktop/ui/src/lib/components/UpdateNotice.svelte");
+    let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/UpdateNotice.svelte"));
+    let card = block(&css[css.find(".updateNotice {").expect("the notice is styled")..]);
+    assert!(
+        card.contains("position: fixed"),
+        "the notice is a card over the corner, outside the document's flow: {card}"
+    );
+    for gesture in ["updates.apply", "updates.notes", "updates.later"] {
+        assert!(notice.contains(gesture), "the notice offers `{gesture}`");
+    }
+    assert!(
+        notice.contains("installed: row.installed") && notice.contains("latest: row.latest"),
+        "each line says the installed version and the new one"
+    );
+    let app = read("desktop/ui/src/App.svelte");
+    let shell = app
+        .split("<div class=\"shell\">")
+        .nth(1)
+        .and_then(|rest| rest.split("<UpdateNotice />").next())
+        .expect("the shell comes before the notice");
+    assert!(
+        !shell.contains("<UpdateNotice"),
+        "the notice is mounted outside the shell, so it never joins its layout"
+    );
+}
+
+// Scenario: Ajustes consulta cuando se le pide
+// Scenario: La configuración apaga el interruptor
+#[test]
+fn settings_checks_on_demand_and_shows_the_switch_config_toml_turned_off() {
+    let settings = read("desktop/ui/src/lib/views/Settings.svelte");
+    assert!(
+        settings.contains("checkUpdates(true)"),
+        "\"Check now\" forces the check"
+    );
+    assert!(
+        settings.contains("disabled={!!$updates?.configOff}")
+            && settings.contains("settings.updates.configOff"),
+        "config.toml turns the switch off and says why"
+    );
+    let host = read("desktop/src/updates.rs");
+    assert!(
+        host.contains("if force || (allowed && Memory::load(&data).due(prefs::now()))"),
+        "the forced check asks whatever the switch and the day say"
+    );
+}
+
+// Scenario: Apagada no se consulta sola
+// Scenario: Una consulta reciente no se repite
+#[test]
+fn the_webview_asks_the_host_and_never_the_network() {
+    let module = read("desktop/ui/src/lib/updates.ts");
+    for never in [
+        "fetch(",
+        "XMLHttpRequest",
+        "WebSocket",
+        "http://",
+        "https://",
+    ] {
+        assert!(
+            !module.contains(never),
+            "the surface's updater never reaches the network itself: `{never}`"
+        );
+    }
+    let host = read("desktop/src/updates.rs");
+    assert!(
+        host.contains("updates_enabled != Some(false)") && host.contains("prefs::config_turns_off"),
+        "the automatic check needs the switch and config.toml"
+    );
+    assert!(
+        host.contains("remembered(Surface::Desktop, &data)"),
+        "otherwise it answers from memory, with no request"
+    );
+}

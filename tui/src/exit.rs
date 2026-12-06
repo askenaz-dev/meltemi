@@ -36,6 +36,10 @@ pub enum ExitCode {
     /// error of the channel, that a script must be able to tell from success
     /// (turno-vacio-es-error design D4).
     EmptyTurn = 15,
+    /// `update --check` found a newer version of an installed piece: a
+    /// result, not an error, that a script can act on
+    /// (actualizar-desde-el-cliente design D8).
+    UpdatesAvailable = 16,
 }
 
 impl ExitCode {
@@ -77,5 +81,10 @@ pub const EXIT_CODES: &[(i32, &str)] = &[
     (
         15,
         "empty turn — the agent's turn ended without saying or doing anything",
+    ),
+    (
+        16,
+        "updates available — `update --check` found a newer version of an installed piece \
+         (not an error)",
     ),
 ];

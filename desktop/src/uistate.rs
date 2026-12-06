@@ -85,6 +85,12 @@ pub struct UiState {
     /// folded: the tabs are already in the strip and in the tree.
     #[serde(default)]
     pub nav_open_expanded: bool,
+
+    /// Whether the desktop looks for new versions on its own when it opens
+    /// (actualizar-desde-el-cliente design D5). Absent means on, like
+    /// `notices_enabled`; `config.toml` can still turn it off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updates_enabled: Option<bool>,
 }
 
 /// The command the user configured for a language, if any.
@@ -169,6 +175,7 @@ mod tests {
         assert!(declared.contains(&"fleetGreeted"), "{declared:?}");
         let kept = serde_json::to_value(super::UiState {
             notices_enabled: Some(true),
+            updates_enabled: Some(true),
             window: Some(super::WindowState {
                 x: 0,
                 y: 0,

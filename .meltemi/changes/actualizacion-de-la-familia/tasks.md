@@ -11,6 +11,9 @@ co-autoría.
 
 ## 2. IDE — `actualizar-desde-el-cliente`
 
+Se hacen en esa change, con sus propios artefactos y su PR; se marcan aquí
+cuando se archive.
+
 - [ ] 2.1 El módulo de actualización en el crate cliente: qué está instalado y cómo,
   qué hay de nuevo, descarga con el `curl` del sistema y verificación (design D1–D4)
 - [ ] 2.2 `meltemi update --check` y `meltemi update`, con `--yes` y `--json`

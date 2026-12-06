@@ -22,10 +22,25 @@
     setOpenWithTemplate,
     setStoredLocale,
     setTheme,
+    setUpdatesEnabled,
     uiState,
     type ThemeChoice,
   } from "../ui-state";
+  import {
+    checkFailed,
+    checkUpdates,
+    checking,
+    flow,
+    loadUpdates,
+    openNotes,
+    PIECE_NAME,
+    startUpdate,
+    updates,
+    type UpdateRow,
+  } from "../updates";
+  import { relativeTime } from "../time";
   import Icon from "../components/Icon.svelte";
+  import UpdateResults from "../components/UpdateResults.svelte";
   import Skeleton from "../components/Skeleton.svelte";
   import TabStrip from "../components/TabStrip.svelte";
 
@@ -88,6 +103,53 @@
     es: DoctorWords;
   };
   type DoctorView = { report: { rows: DoctorRow[] }; text: string; failing: boolean };
+  /*
+   * Updates (actualizar-desde-el-cliente design D9): the remembered answer on
+   * opening, with no request; "Check now" asks, whatever the switch says.
+   */
+  $effect(() => {
+    void loadUpdates();
+  });
+  const updateRows = $derived($updates?.report.rows ?? []);
+  const offered = $derived(updateRows.filter((row) => row.state === "newer" && row.action === "apply"));
+
+  function stateWord(row: UpdateRow): string {
+    switch (row.state) {
+      case "newer":
+        return $t("updates.state.newer", { latest: row.latest ?? "?" });
+      case "upToDate":
+        return $t("updates.state.upToDate");
+      case "unknownVersion":
+        return $t("updates.state.unknownVersion");
+      default:
+        return $t("updates.state.unchecked");
+    }
+  }
+
+  function actionWord(row: UpdateRow): string | null {
+    switch (row.action) {
+      case "withBundle":
+        return $t("updates.action.withBundle");
+      case "fromSource":
+        return $t("updates.action.fromSource");
+      case "command":
+        return row.state === "newer" ? $t("updates.action.command") : null;
+      case "releasesPage":
+        return row.state === "newer" ? $t("updates.action.releasesPage") : null;
+      default:
+        return null;
+    }
+  }
+
+  async function copyCommand(command: string) {
+    try {
+      await navigator.clipboard.writeText(command);
+      pushNotice($t("settings.updates.copied"), "info");
+    } catch {
+      // The command stays on screen to select by hand.
+    }
+  }
+
   let doctor: DoctorView | null = $state(null);
   let doctorRunning = $state(false);
   // A symbol AND a word, never one alone: the word is in the template.
@@ -603,6 +665,76 @@
         </ul>
       {/if}
     </section>
+    <section aria-labelledby="updates-heading">
+      <h2 id="updates-heading">{$t("settings.updates")}</h2>
+      <p class="hint">{$t("settings.updates.hint")}</p>
+      <label class="switch">
+        <input
+          type="checkbox"
+          checked={$uiState.updatesEnabled !== false && !$updates?.configOff}
+          disabled={!!$updates?.configOff}
+          onchange={(event) => setUpdatesEnabled(event.currentTarget.checked)}
+        />
+        {$t("settings.updates.auto")}
+      </label>
+      {#if $updates?.configOff}
+        <p class="hint">{$t("settings.updates.configOff")}</p>
+      {/if}
+      <div class="row">
+        <button onclick={() => void checkUpdates(true)} disabled={$checking}>
+          {$checking ? $t("settings.updates.checking") : $t("settings.updates.check")}
+        </button>
+        {#if offered.length > 0}
+          <button onclick={() => startUpdate(offered.map((row) => row.piece))} disabled={$flow.step === "running"}>
+            {$t("updates.apply")}
+          </button>
+        {/if}
+      </div>
+      <p class="hint">
+        {$updates?.report.checkedAt
+          ? $t("settings.updates.checkedAt", {
+              when: relativeTime(new Date($updates.report.checkedAt * 1000).toISOString(), $locale),
+            })
+          : $t("settings.updates.never")}
+      </p>
+      {#if $checkFailed}
+        <p class="hint" role="status">{$t("settings.updates.checkFailed")}</p>
+      {/if}
+      <UpdateResults />
+      {#if $updates && updateRows.length === 0}
+        <p class="hint">{$t("settings.updates.none")}</p>
+      {/if}
+      <ul class="updates">
+        {#each updateRows as row (row.piece)}
+          {@const action = actionWord(row)}
+          <!-- A build from source and a piece of a Forge bundle are never
+               offered, so they say how they update instead of what is out. -->
+          {@const offered = row.action !== "fromSource" && row.action !== "withBundle"}
+          <li class:warn={offered && row.state === "newer"}>
+            <span class="what">
+              {$t(PIECE_NAME[row.piece])}
+              <span class="mono">{row.installed ?? "?"}</span>
+            </span>
+            {#if offered}
+              <span class="word">{stateWord(row)}</span>
+            {/if}
+            {#if offered && row.state === "newer" && row.notes}
+              <button class="link" onclick={() => openNotes(row.notes ?? "")}>{$t("updates.notes")}</button>
+            {/if}
+            {#if action}
+              <span class="remedy">{action}</span>
+            {/if}
+            {#if row.command && row.state === "newer" && (row.action === "command" || row.action === "releasesPage")}
+              <code class="remedy mono">{row.command}</code>
+              <button class="ghost" aria-label={$t("settings.updates.copy")} onclick={() => void copyCommand(row.command ?? "")}>
+                <Icon name="copy" size={14} />
+              </button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+      <p class="hint">{$t("settings.updates.selfUpdating")}</p>
+    </section>
     <section aria-labelledby="privacy">
       <h2 id="privacy">{$t("settings.privacy")}</h2>
       <ul class="privacy">
@@ -695,6 +827,37 @@
   .doctor .warn .glyph,
   .doctor .warn .word {
     color: var(--warn);
+  }
+  .switch {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+  }
+  .updates {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: grid;
+    gap: var(--sp-2);
+  }
+  .updates li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sp-2);
+    min-width: 0;
+  }
+  .updates .what {
+    font-weight: 600;
+  }
+  .updates .word {
+    color: var(--text-muted);
+  }
+  .updates .warn .word {
+    color: var(--warn);
+  }
+  .updates .remedy {
+    overflow-wrap: anywhere;
   }
   .doctor .what {
     overflow-wrap: anywhere;
