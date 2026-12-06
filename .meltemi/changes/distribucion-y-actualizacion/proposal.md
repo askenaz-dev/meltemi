@@ -8,6 +8,14 @@
 > aviso de versión de D-V1). Absorbe las propuestas nombradas allí como
 > `distribucion-gestores-paquetes` y `avisos-de-version`.
 
+> **Nota 2026-12-05**, por decisión del propietario
+> (`actualizacion-de-la-familia`): el cliente sí consulta la última release y
+> ofrece actualizar lo que no instaló un gestor. La decisión D5 y el punto
+> «Auto-actualización dentro de Meltemi» de «Fuera de alcance» quedan
+> sustituidos; el daemon sigue sin red y `deny.toml` no cambia, porque la
+> descarga sale del `curl` del sistema. Los manifiestos por gestor (D1–D3) y el
+> canal de instalación (D4) siguen vigentes.
+
 > **Nota 2026-10-24**, tras la mudanza del sitio y la release automática:
 >
 > - **La firma cambió de naturaleza.** `procedencia-de-release` se retiró y la

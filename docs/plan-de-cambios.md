@@ -558,14 +558,14 @@ versión nueva. Cada fila es una change con su PR.
 
 | Orden | Change | Vía | Entrega |
 |---|---|---|---|
-| 1º | `pantalla-quieta` | rápida | nada se mueve solo; el registro se lee entero y una vez |
-| 2º | `conversacion-en-calma` | rápida | una fila por herramienta, el permiso junto a ella, menos texto |
-| 3º | `abiertas-plegadas` | completa | «Abiertas (n)» plegable en la barra lateral |
-| 4º | `palancas-en-el-compositor` | completa | modelo y esfuerzo desde el compositor, con los adaptadores propios |
-| 5º | `extension-acp-usage` (ya propuesta) | completa | el uso llega por ACP, y un medidor de contexto en el compositor |
-| 6º | `markdown-que-se-lee` | rápida | Markdown renderizado; sale de `buscar-y-leer` |
+| ✅ | `pantalla-quieta` | rápida | nada se mueve solo; el registro se lee entero y una vez |
+| ✅ | `conversacion-en-calma` | rápida | una fila por herramienta, el permiso junto a ella, menos texto |
+| ✅ | `abiertas-plegadas` | completa | «Abiertas (n)» plegable en la barra lateral |
+| 4º, adelantada | `actualizacion-de-la-familia` (paraguas) | completa | aviso y actualización de todo lo que Meltemi instala: IDE, paquete de Forge, perfiles y skills, CLI de Diagrams; enmienda `distribucion-y-actualizacion` |
+| 5º | `palancas-en-el-compositor` | completa | modelo y esfuerzo desde el compositor, con los adaptadores propios |
+| 6º | `extension-acp-usage` (ya propuesta) | completa | el uso llega por ACP, y un medidor de contexto en el compositor |
+| ✅ | `markdown-que-se-lee` | rápida | Markdown renderizado; sale de `buscar-y-leer` |
 | 7º | `dictado-del-sistema` | completa | botón que abre el dictado del sistema operativo |
-| 8º | `aviso-de-version` | completa | aviso y actualización desde el escritorio; enmienda `distribucion-y-actualizacion` |
 
 ### `motor-propio-byok` — propuesta activa desde el 2026-07-25
 
