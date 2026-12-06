@@ -707,13 +707,18 @@
       <ul class="updates">
         {#each updateRows as row (row.piece)}
           {@const action = actionWord(row)}
-          <li class:warn={row.state === "newer"}>
+          <!-- A build from source and a piece of a Forge bundle are never
+               offered, so they say how they update instead of what is out. -->
+          {@const offered = row.action !== "fromSource" && row.action !== "withBundle"}
+          <li class:warn={offered && row.state === "newer"}>
             <span class="what">
               {$t(PIECE_NAME[row.piece])}
               <span class="mono">{row.installed ?? "?"}</span>
             </span>
-            <span class="word">{stateWord(row)}</span>
-            {#if row.state === "newer" && row.notes}
+            {#if offered}
+              <span class="word">{stateWord(row)}</span>
+            {/if}
+            {#if offered && row.state === "newer" && row.notes}
               <button class="link" onclick={() => openNotes(row.notes ?? "")}>{$t("updates.notes")}</button>
             {/if}
             {#if action}
