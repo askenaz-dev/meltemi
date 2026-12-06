@@ -35,4 +35,5 @@ su propio modelo.
 - [Referencia de CLI](referencia-cli.md): comandos, opciones y códigos de salida del cliente.
 - [Preguntas y diagnóstico](faq.md): empieza con `meltemi doctor` y encuentra el siguiente paso.
 - [Descargas y verificación](release.md): elige, instala y verifica una versión publicada.
+- [Actualizaciones](actualizaciones.md): qué consulta Meltemi, qué envía, cómo se apaga y cómo se actualiza cada instalación.
 - [Versiones](versionado.md): qué significan el número de versión y el manifiesto de su fuente.

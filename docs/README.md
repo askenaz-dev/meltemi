@@ -32,4 +32,5 @@ and no telemetry. Each agent uses its own authentication and model.
 - [CLI reference](referencia-cli.md): commands, flags and exit codes from the installed client.
 - [Questions and troubleshooting](faq.md): start with `meltemi doctor` and find the next step.
 - [Downloads and verification](release.md): choose, install and verify a published release.
+- [Updates](actualizaciones.md): what Meltemi checks, what it sends, how to turn it off and how each installation is updated.
 - [Versions](versionado.md): what a release number and its source manifest mean.

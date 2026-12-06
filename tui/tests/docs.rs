@@ -693,6 +693,11 @@ const USER_GUIDES: &[(&str, &str, &str)] = &[
     ),
     ("agentes.md", "docs/agentes.md", "docs/es/agentes.md"),
     (
+        "actualizaciones.md",
+        "docs/actualizaciones.md",
+        "docs/es/actualizaciones.md",
+    ),
+    (
         "sesion-libre.md",
         "docs/sesion-libre.md",
         "docs/es/sesion-libre.md",
