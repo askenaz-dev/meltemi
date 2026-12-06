@@ -12,6 +12,7 @@ pub mod fsops;
 pub mod lsp;
 pub mod reveal;
 pub mod uistate;
+pub mod updates;
 
 use serde_json::{Value, json};
 use tauri::{Emitter, Manager};
@@ -498,6 +499,11 @@ pub fn run() {
             close_confirmed,
             uistate::ui_state_load,
             uistate::ui_state_save,
+            updates::updates_state,
+            updates::updates_check,
+            updates::updates_apply,
+            updates::updates_dismiss,
+            updates::open_release_notes,
             fsops::tree_read,
             fsops::tree_search,
             fsops::open_with,

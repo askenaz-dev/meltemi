@@ -45,6 +45,8 @@
   import TopBar from "./lib/components/TopBar.svelte";
   import StatusBar from "./lib/components/StatusBar.svelte";
   import Notices from "./lib/components/Notices.svelte";
+  import UpdateNotice from "./lib/components/UpdateNotice.svelte";
+  import { checkUpdates } from "./lib/updates";
   import Palette from "./lib/components/Palette.svelte";
   import ProjectSwitcher from "./lib/components/ProjectSwitcher.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
@@ -226,6 +228,11 @@
     };
     window.addEventListener("focus", onFocus);
     cleanups.push(Promise.resolve(() => window.removeEventListener("focus", onFocus)));
+
+    // New versions: the host asks only when the automatic check is on and the
+    // last answer is more than a day old; otherwise it answers from memory
+    // (actualizar-desde-el-cliente design D5). Never blocks anything else.
+    void checkUpdates(false);
 
     // Closing the window asks the surface first when work is unsaved.
     cleanups.push(
@@ -661,6 +668,8 @@
     onCancel={() => (discardComposer = false)}
   />
 {/if}
+
+<UpdateNotice />
 
 {#if onboardingOpen}
   <Onboarding onClose={() => (onboardingOpen = false)} />
