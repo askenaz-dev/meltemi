@@ -1630,8 +1630,10 @@ cursor mientras se decide un permiso.
 
 ### Requirement: Las pestañas abiertas se gobiernan desde la barra
 
-La barra lateral SHALL listar las pestañas de sesión abiertas en una sección
-propia, con la cuenta, en el mismo orden que la tira. Activar una fila SHALL
+La barra lateral SHALL tener una sección propia para las pestañas de sesión
+abiertas, con la cuenta siempre a la vista. La sección SHALL plegarse y desplegarse
+desde su título, SHALL nacer plegada y SHALL recordar la elección. Desplegada, SHALL
+listar las pestañas en el mismo orden que la tira. Activar una fila SHALL
 traer su pestaña al frente; cada fila SHALL ofrecer un control de cierre con
 nombre accesible, y `Delete` sobre una fila enfocada SHALL cerrarla. Cerrar
 desde la barra SHALL comportarse como cerrar desde la tira: el foco cae en la
@@ -1665,6 +1667,13 @@ dibujarse y la tira SHALL seguir siendo el camino a cada pestaña.
 - **WHEN** la barra está plegada a riel
 - **THEN** la sección de pestañas abiertas NO SHALL dibujarse
 - **AND** cada pestaña SHALL seguir alcanzable desde la tira con el teclado
+
+#### Scenario: La sección nace plegada y recuerda la elección
+
+- **WHEN** hay pestañas abiertas y el usuario nunca desplegó la sección
+- **THEN** la barra SHALL mostrar su título con la cuenta, sin las filas
+- **AND** al desplegarla SHALL seguir desplegada la próxima vez que se abra la
+  aplicación
 
 ### Requirement: Nueva sesión nace como pestaña con el cursor dentro
 
