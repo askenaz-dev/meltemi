@@ -1630,8 +1630,10 @@ cursor mientras se decide un permiso.
 
 ### Requirement: Las pestañas abiertas se gobiernan desde la barra
 
-La barra lateral SHALL listar las pestañas de sesión abiertas en una sección
-propia, con la cuenta, en el mismo orden que la tira. Activar una fila SHALL
+La barra lateral SHALL tener una sección propia para las pestañas de sesión
+abiertas, con la cuenta siempre a la vista. La sección SHALL plegarse y desplegarse
+desde su título, SHALL nacer plegada y SHALL recordar la elección. Desplegada, SHALL
+listar las pestañas en el mismo orden que la tira. Activar una fila SHALL
 traer su pestaña al frente; cada fila SHALL ofrecer un control de cierre con
 nombre accesible, y `Delete` sobre una fila enfocada SHALL cerrarla. Cerrar
 desde la barra SHALL comportarse como cerrar desde la tira: el foco cae en la
@@ -1665,6 +1667,13 @@ dibujarse y la tira SHALL seguir siendo el camino a cada pestaña.
 - **WHEN** la barra está plegada a riel
 - **THEN** la sección de pestañas abiertas NO SHALL dibujarse
 - **AND** cada pestaña SHALL seguir alcanzable desde la tira con el teclado
+
+#### Scenario: La sección nace plegada y recuerda la elección
+
+- **WHEN** hay pestañas abiertas y el usuario nunca desplegó la sección
+- **THEN** la barra SHALL mostrar su título con la cuenta, sin las filas
+- **AND** al desplegarla SHALL seguir desplegada la próxima vez que se abra la
+  aplicación
 
 ### Requirement: Nueva sesión nace como pestaña con el cursor dentro
 
@@ -2030,3 +2039,210 @@ de ellas.
 - **WHEN** el compositor de una sesión nueva está abierto
 - **THEN** la miga y la sección de abiertas SHALL nombrarlo «Nueva sesión»
 - **AND** ninguna superficie SHALL mostrar su id interno
+
+### Requirement: El transcript se lee una vez y crece por el final
+
+El transcript de una sesión abierta SHALL contener todas las líneas de su
+registro, una sola vez cada una y en su orden. Refrescar la lista de sesiones,
+cambiar el estado de la sesión o recuperar la conexión NO SHALL reemplazar lo ya
+mostrado: lo nuevo SHALL añadirse al final.
+
+#### Scenario: Refrescar la lista no toca el transcript
+
+- **WHILE** una sesión está abierta y su registro no creció
+- **WHEN** la lista de sesiones se refresca
+- **THEN** la superficie NO SHALL volver a leer el registro
+
+#### Scenario: Una sesión larga se lee entera
+
+- **WHEN** el registro ocupa más de una página del daemon
+- **THEN** el transcript SHALL contener todas sus líneas
+
+#### Scenario: Un corte no deja huecos ni repite eventos
+
+- **WHEN** la conexión se pierde y se recupera
+- **THEN** lo ocurrido durante el corte SHALL aparecer después de su marca
+- **AND** ningún evento SHALL aparecer dos veces
+
+### Requirement: La posición de lectura es del lector
+
+Mientras el lector está al final del transcript, la superficie SHALL mantener el
+final a la vista aunque cambie el alto del contenido o del panel. Mientras lee
+más arriba, la llegada de eventos NO SHALL mover su posición y SHALL decirse
+cuántos llegaron.
+
+#### Scenario: Quien está al final sigue al final
+
+- **WHILE** el lector está al final del transcript
+- **WHEN** el contenido crece o el panel cambia de alto
+- **THEN** el final SHALL seguir a la vista
+
+#### Scenario: Quien lee más arriba no se mueve
+
+- **WHILE** el lector está más arriba del final
+- **WHEN** llegan eventos
+- **THEN** su posición NO SHALL cambiar
+- **AND** la superficie SHALL decir cuántos llegaron
+
+### Requirement: La pantalla de sesión conserva sus medidas
+
+La cabecera de la sesión SHALL ocupar una sola fila en todo ancho que la ventana
+admite, cediendo primero lo menos importante. El compositor SHALL reservar su
+alto antes de conocer la sesión. El documento NO SHALL poder desplazarse, y el
+arranque NO SHALL mostrar una vista distinta de la que abre.
+
+#### Scenario: La cabecera cabe en una fila
+
+- **WHEN** la ventana tiene su ancho mínimo
+- **THEN** la cabecera SHALL ocupar una sola fila
+- **AND** el estado de la sesión y la acción de cancelar SHALL seguir a la vista
+
+#### Scenario: El compositor nace con su alto
+
+- **WHEN** se abre una sesión recién iniciada cuya ficha todavía no llegó
+- **THEN** el transcript SHALL tener el mismo alto que tendrá cuando llegue
+
+#### Scenario: El documento no se desplaza
+
+- **WHEN** un control se enfoca o se lleva a la vista
+- **THEN** el documento NO SHALL desplazarse
+
+#### Scenario: El arranque no pasa por otra vista
+
+- **WHEN** la aplicación abre y todavía no sabe qué vista recuperar
+- **THEN** NO SHALL mostrar los ajustes en su lugar
+
+### Requirement: Una herramienta se lee en una fila
+
+En la conversación, cada llamada a herramienta SHALL ocupar una sola fila desde que
+se anuncia hasta que termina, con su estado dicho por glifo y palabra, y SHALL
+nombrar la herramienta y aquello sobre lo que actúa. El identificador de la llamada
+NO SHALL mostrarse en la conversación. Una herramienta que falla SHALL decir que
+falló y el motivo que el agente dio.
+
+#### Scenario: Una herramienta con permiso sigue siendo una fila
+
+- **WHEN** una llamada a herramienta pide permiso, se decide y termina
+- **THEN** la conversación SHALL mostrar una sola fila para ella con su estado final
+- **AND** NO SHALL mostrar el identificador de la llamada
+
+#### Scenario: El fallo dice su motivo
+
+- **WHEN** una herramienta termina en fallo con un motivo
+- **THEN** su fila SHALL decir que falló y ese motivo
+
+### Requirement: El permiso se lee con la herramienta que lo pidió
+
+Una petición de permiso SHALL mostrarse junto a la herramienta que la provocó cuando
+esta está a la vista. Mientras espera una decisión SHALL ofrecer sus opciones; una
+vez resuelta SHALL reducirse a una línea con su resultado y quién la decidió, con la
+regla que la resolvió accesible en palabras. Una petición cuyo contenido difiere del
+de la herramienta SHALL nombrarlo.
+
+#### Scenario: Un permiso decidido por una regla ocupa una línea
+
+- **WHEN** una regla resuelve el permiso de una herramienta
+- **THEN** la conversación SHALL mostrar el resultado y que lo decidió una regla, en
+  una línea junto a la herramienta
+- **AND** el turno del agente NO SHALL partirse
+
+#### Scenario: Un permiso pendiente ofrece sus opciones
+
+- **WHILE** un permiso espera una decisión
+- **THEN** la conversación SHALL mostrar la petición con sus opciones
+
+### Requirement: Los eventos de sistema se dicen en palabras
+
+La conversación SHALL nombrar los eventos de sistema conocidos con palabras del
+idioma de la superficie, sin su nombre de contrato ni su contenido crudo. Los que
+solo describen la sesión SHALL reunirse en un desplegable plegado. Un evento de tipo
+desconocido SHALL conservar su nombre crudo y su posición. Los errores, los cierres y
+los avisos de algo no entregado NO SHALL plegarse.
+
+#### Scenario: La apertura de la sesión ocupa una línea
+
+- **WHEN** una sesión registra los hechos de su apertura
+- **THEN** la conversación SHALL reunirlos en un desplegable plegado
+
+#### Scenario: Un error nunca se pliega
+
+- **WHEN** la sesión registra un error o un servidor no entregado
+- **THEN** la conversación SHALL mostrarlo en su posición, fuera de todo desplegable
+
+#### Scenario: El log de operador conserva todo
+
+- **WHEN** el usuario pasa al log de operador
+- **THEN** SHALL ver cada evento con su nombre y su contenido completos
+
+### Requirement: Un título largo termina en su sitio
+
+El título de una sesión SHALL recortarse dentro de la pestaña, de la fila de la barra
+lateral y de la cabecera que lo muestran, y NO SHALL pintarse sobre lo que tienen al
+lado.
+
+#### Scenario: El título no invade la vista
+
+- **WHEN** el título de una sesión abierta no cabe en su pestaña ni en su fila
+- **THEN** SHALL recortarse dentro de ellas
+
+### Requirement: Los mensajes del agente se leen con su formato
+
+La conversación SHALL mostrar los mensajes del agente con el formato Markdown que
+traen: encabezados, énfasis, listas, citas, tablas y código, con un control para copiar
+cada bloque de código. El usuario SHALL poder ver un turno como texto sin formato. El
+HTML de un mensaje SHALL mostrarse como texto, y NO SHALL seguirse enlace alguno ni
+pedirse imagen alguna a un origen remoto.
+
+#### Scenario: El mensaje se lee con su formato
+
+- **WHEN** el agente responde en Markdown
+- **THEN** la conversación SHALL mostrarlo con su formato
+- **AND** SHALL ofrecer verlo como texto
+
+#### Scenario: El HTML de un mensaje se ve como texto
+
+- **WHEN** un mensaje contiene etiquetas HTML
+- **THEN** SHALL mostrarse escritas, sin efecto alguno
+
+#### Scenario: Un mensaje a medias se lee sin saltos
+
+- **WHILE** un mensaje todavía llega
+- **THEN** lo que aún no cerró su formato SHALL leerse como texto
+
+### Requirement: El escritorio avisa de versiones nuevas y las aplica
+
+Cuando hay versiones nuevas de lo instalado que se aplican desde la app, el
+escritorio SHALL decirlo en un aviso flotante que no desplace la vista, con una
+línea por pieza con su versión instalada y la nueva, y con un acceso a sus
+novedades. Desde el aviso el usuario SHALL poder actualizar o descartarlo; un
+aviso descartado NO SHALL volver hasta que aparezca otra versión. Ajustes SHALL
+ofrecer la lista completa —también lo que se actualiza por un gestor, con su
+comando, y lo que se actualiza solo—, la consulta manual y el interruptor que
+apaga la consulta automática. La webview NO SHALL hacer peticiones de red para
+nada de esto.
+
+#### Scenario: El aviso dice qué y cómo
+
+- **WHEN** hay versiones nuevas de lo instalado que se aplican desde la app
+- **THEN** el escritorio SHALL mostrar una línea por pieza con su versión instalada y la nueva
+- **AND** SHALL ofrecer actualizar, ver las novedades y descartarlo
+
+#### Scenario: El aviso no mueve la vista
+
+- **WHEN** el aviso aparece o desaparece
+- **THEN** ningún otro elemento de la ventana SHALL cambiar de posición
+
+#### Scenario: Descartado no vuelve con la misma versión
+
+- **WHEN** el usuario descarta el aviso y la siguiente consulta encuentra las mismas versiones
+- **THEN** el escritorio NO SHALL volver a mostrarlo
+
+#### Scenario: Ajustes consulta cuando se le pide
+
+- **WHEN** el usuario pide consultar desde Ajustes
+- **THEN** el escritorio SHALL consultar y mostrar el resultado aunque ya lo hubiera hecho ese día o la consulta automática esté apagada
+
+#### Scenario: La configuración apaga el interruptor
+
+- **WHILE** `config.toml` apaga la consulta automática
+- **THEN** Ajustes SHALL mostrar el interruptor apagado con esa razón

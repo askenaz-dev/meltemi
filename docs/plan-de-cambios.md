@@ -558,14 +558,14 @@ versión nueva. Cada fila es una change con su PR.
 
 | Orden | Change | Vía | Entrega |
 |---|---|---|---|
-| ✅ | `pantalla-quieta` | rápida | nada se mueve solo; el registro se lee entero y una vez |
-| ✅ | `conversacion-en-calma` | rápida | una fila por herramienta, el permiso junto a ella, menos texto |
-| ✅ | `abiertas-plegadas` | completa | «Abiertas (n)» plegable en la barra lateral |
+| ✅ | `pantalla-quieta` | rápida | nada se mueve solo; el registro se lee entero y una vez · en `main` desde v0.2.35 y **archivada** el 2026-12-07 |
+| ✅ | `conversacion-en-calma` | rápida | una fila por herramienta, el permiso junto a ella, menos texto · en `main` desde v0.2.35 y **archivada** el 2026-12-07 |
+| ✅ | `abiertas-plegadas` | completa | «Abiertas (n)» plegable en la barra lateral · en `main` desde v0.2.36 y **archivada** el 2026-12-07 |
 | 4º, adelantada | `actualizacion-de-la-familia` (paraguas) | completa | aviso y actualización de todo lo que Meltemi instala: IDE, paquete de Forge, perfiles y skills, CLI de Diagrams; enmienda `distribucion-y-actualizacion` |
-| 4º-a | `actualizar-desde-el-cliente` | completa | la parte del IDE: `meltemi update`, el aviso del escritorio, el núcleo, el escritorio y el CLI de Diagrams; el escritorio de Windows sin instalador en la release |
+| ✅ | `actualizar-desde-el-cliente` | completa | la parte del IDE: `meltemi update`, el aviso del escritorio, el núcleo, el escritorio y el CLI de Diagrams; el escritorio de Windows sin instalador en la release · en `main` desde v0.2.40 y **archivada** el 2026-12-07; crea la spec viva `update-channel` |
 | 5º | `palancas-en-el-compositor` | completa | modelo y esfuerzo desde el compositor, con los adaptadores propios |
 | 6º | `extension-acp-usage` (ya propuesta) | completa | el uso llega por ACP, y un medidor de contexto en el compositor |
-| ✅ | `markdown-que-se-lee` | rápida | Markdown renderizado; sale de `buscar-y-leer` |
+| ✅ | `markdown-que-se-lee` | rápida | Markdown renderizado; sale de `buscar-y-leer` · en `main` desde v0.2.37 y **archivada** el 2026-12-07 |
 | 7º | `dictado-del-sistema` | completa | botón que abre el dictado del sistema operativo |
 
 ### `motor-propio-byok` — propuesta activa desde el 2026-07-25

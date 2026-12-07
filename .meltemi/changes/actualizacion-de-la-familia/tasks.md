@@ -14,13 +14,13 @@ co-autoría.
 Se hacen en esa change, con sus propios artefactos y su PR; se marcan aquí
 cuando se archive.
 
-- [ ] 2.1 El módulo de actualización en el crate cliente: qué está instalado y cómo,
+- [x] 2.1 El módulo de actualización en el crate cliente: qué está instalado y cómo,
   qué hay de nuevo, descarga con el `curl` del sistema y verificación (design D1–D4)
-- [ ] 2.2 `meltemi update --check` y `meltemi update`, con `--yes` y `--json`
-- [ ] 2.3 El aviso del escritorio y su sección en Ajustes, con el interruptor
-- [ ] 2.4 Aplicar: MSI, DMG, deb, núcleo por script y CLI de Diagrams por npm
-- [ ] 2.5 El escritorio sin instalador como recurso de cada release
-- [ ] 2.6 Documentar qué se consulta, cómo se apaga y qué se envía (§9)
+- [x] 2.2 `meltemi update --check` y `meltemi update`, con `--yes` y `--json`
+- [x] 2.3 El aviso del escritorio y su sección en Ajustes, con el interruptor
+- [x] 2.4 Aplicar: MSI, DMG, deb, núcleo por script y CLI de Diagrams por npm
+- [x] 2.5 El escritorio sin instalador como recurso de cada release
+- [x] 2.6 Documentar qué se consulta, cómo se apaga y qué se envía (§9)
 
 ## 3. Diagrams — `runtime-portatil-y-skills-al-dia`
 
