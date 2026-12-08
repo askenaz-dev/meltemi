@@ -76,16 +76,12 @@
       return {
         sessionId,
         session,
-        // The composer's tab has a marker for an id, never shown: it is named
-        // as the strip names it. A real session the listing has not caught up
-        // with still shows its short id, the only thing known about it
-        // (pestana-nueva-con-nombre D1, D2).
         label:
           sessionId === NEW_SESSION_TAB
             ? $t("nav.open.newSession")
             : session
               ? rowLabel(session)
-              : sessionId.slice(0, 8),
+              : $t("common.loading"),
       };
     }),
   );
@@ -220,14 +216,9 @@
     stopped: "■",
   };
 
-  /**
-   * What a row says it is. The title the daemon derived when there is one, and
-   * the agent plus a short id when there is not — never a bare hash pretending
-   * to be a name.
-   */
   function rowLabel(session: { title?: string; sessionId: string; agentCommand: string[]; agentId?: string }): string {
     if (session.title) return session.title;
-    return `${agentLabelOf(session as never)} ${session.sessionId.slice(0, 8)}`;
+    return agentLabelOf(session as never);
   }
 
   /**

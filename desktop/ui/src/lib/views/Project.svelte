@@ -10,10 +10,12 @@
 
   let {
     onOpenEditor,
+    onGate,
     onOpenReview,
     onPropose,
   }: {
     onOpenEditor: () => void;
+    onGate: (name: string, artifact?: string) => void;
     onOpenReview: () => void;
     /** Opens the session launcher on its propose mode: a tool, not the centre. */
     onPropose: () => void;
@@ -143,11 +145,11 @@
               </td>
               <td>
                 {#if change.gatePending}
-                  <span class="gate">
+                  <button class="gate" onclick={() => onGate(change.name, change.gateArtifact)}>
                     {change.gateArtifact
                       ? $t("project.gateOn", { artifact: change.gateArtifact })
                       : $t("project.gateWaiting")}
-                  </span>
+                  </button>
                 {:else}
                   <span class="muted">—</span>
                 {/if}

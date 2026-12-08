@@ -84,9 +84,7 @@
       // compressing the mark costs the label nothing and the tab still says
       // what it means (design D6).
       const state = info ? $t(("state." + info.state) as MessageKey) : undefined;
-      // What the session is about, when the daemon could name it; otherwise the
-      // agent and the short hash, exactly as before (design D6, D7).
-      const named = info?.title ?? `${agent} ${tab.sessionId.slice(0, 8)}`;
+      const named = info?.title || agent;
       const scope =
         crossesProjects && info?.projectRoot ? projectName(info.projectRoot) : undefined;
       return {

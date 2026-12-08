@@ -77,6 +77,7 @@
       if (!needle) return true;
       return (
         session.sessionId.toLowerCase().includes(needle) ||
+        session.title?.toLowerCase().includes(needle) ||
         agentLabelOf(session).toLowerCase().includes(needle) ||
         (session.profile ?? "").toLowerCase().includes(needle) ||
         session.projectRoot.toLowerCase().includes(needle)
@@ -204,12 +205,8 @@
           {#each rows as session (session.sessionId)}
             <tr>
               <td>
-                <!-- Title AND id, never one instead of the other: the title
-                     says what the work is, the id is what gets copied and
-                     pasted (titulo-de-sesion design D6). -->
-                <button class="link named" onclick={() => onOpen(session.sessionId)}>
-                  <code>{session.sessionId.slice(0, 8)}</code>
-                  {#if session.title}<span class="title">{session.title}</span>{/if}
+                <button class="link named" title={session.sessionId} onclick={() => onOpen(session.sessionId)}>
+                  <span class="title">{session.title || agentLabelOf(session)}</span>
                 </button>
               </td>
               <td>
@@ -346,8 +343,6 @@
     color: var(--text-faint);
     padding: 0;
   }
-  /* The id keeps its monospace identity; the title follows it in the row's own
-     voice and yields first when the column is narrow. */
   .named {
     display: inline-flex;
     align-items: baseline;
@@ -375,10 +370,6 @@
   .binary {
     font-size: var(--fs-caption);
     color: var(--text-faint);
-  }
-  code {
-    font-family: var(--font-mono);
-    font-size: var(--fs-dense);
   }
   .right {
     text-align: right;

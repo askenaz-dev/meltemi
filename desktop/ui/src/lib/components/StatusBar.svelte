@@ -22,7 +22,7 @@
   import { projectName } from "../tree";
   import type { ViewId } from "../registry";
 
-  let { onNavigate }: { onNavigate?: (view: ViewId) => void } = $props();
+  let { onNavigate, onGate }: { onGate?: (name: string, artifact?: string) => void; onNavigate?: (view: ViewId) => void } = $props();
 
   // Split in two, because they mean different things to the person reading:
   // one is the agent working, the other is the agent waiting on them. The old
@@ -31,7 +31,7 @@
   const working = $derived(
     $sessions.filter((s) => s.state === "active" || s.state === "starting").length,
   );
-  const waiting = $derived($sessions.filter((s) => s.state === "waiting_permission").length);
+  const waiting = $derived($pending.length ? 0 : $sessions.filter((s) => s.state === "waiting_permission").length);
   // A third figure rather than a third meaning folded into an existing one.
   // A session between turns is also waiting on you, but it owes you nothing —
   // it is waiting for you to type, not to decide. Folding it into `waiting`
@@ -50,8 +50,7 @@
 
 <footer>
   {#if $conn.state === "connected"}
-    <span class="ok"><span aria-hidden="true">▸</span> {$t("conn.connected")}</span>
-    <span class="muted version">v{$conn.version}</span>
+    <span class="ok" title={$t("conn.connected") + " · v" + $conn.version}><span aria-hidden="true">●</span> {$t("desk.local")}</span>
     <!-- Which machine, when there is more than one to be on. One machine is
          not a fleet, and naming the only computer somebody has is noise. -->
     {#if worthShowing($machines.machines) && activeMachine($machines.machines)}
@@ -66,14 +65,13 @@
       <span class="seg via" title={$conn.endpoint ?? ""}
         >{$t("conn.via")} {via($conn.endpoint)}</span
       >
-    {:else}
-      <span class="mono endpoint" title={$t("conn.endpoint")}>{$conn.endpoint ?? ""}</span>
+
     {/if}
   {:else if $conn.state === "connecting"}
     <span class="info"><span aria-hidden="true">◌</span> {$t("conn.connecting")}</span>
   {:else}
     <span class="danger"><span aria-hidden="true">▲</span> {$t("conn.unreachable")}</span>
-    <span class="mono endpoint">{$conn.endpoint}</span>
+
   {/if}
 
   <!-- Context: where the work is happening. -->
@@ -86,8 +84,8 @@
   <!-- The gate belongs to a change, never to a session: it is what a person
        can act on right now, so it earns a segment of its own. -->
   {#if gate}
-    <button class="seg gate warn" onclick={() => go("project")}>
-      {gate.name} · {$t("status.gate", { artifact: gate.gateArtifact ?? "" })}
+    <button class="seg gate warn" title={[gate.name,gate.gateArtifact].filter(Boolean).join(" · ")} onclick={() => gate && onGate?.(gate.name, gate.gateArtifact)}>
+      {$t("status.gate")}
     </button>
   {:else if activeChanges > 0}
     <button class="seg" onclick={() => go("project")}>
@@ -103,24 +101,14 @@
       <button class="seg usage" onclick={() => go("analytics")}>
         {$t("status.usage", { tokens: String($usageToday.total) })}
       </button>
-      ·
-    {:else if $usageToday && $usageToday.unreported > 0}
-      <button class="seg usage faint" onclick={() => go("analytics")}>
-        {$t("status.usage.unreported")}
-      </button>
-      ·
     {/if}
-    <button class="seg" onclick={() => go("sessions")}>
-      {$t("status.working", { n: working })}
-      {#if waiting > 0}
-        · {$t("status.waiting", { n: waiting })}
-      {/if}
-      {#if idle > 0}
-        · {$t("status.idle", { n: idle })}
-      {/if}
-    </button>
+    {#if working || waiting || idle}
+      <button class="seg" onclick={() => go("sessions")}>
+        {[working && $t("status.working", { n: working }), waiting && $t("status.waiting", { n: waiting }), idle && $t("status.idle", { n: idle })].filter(Boolean).join(" · ")}
+      </button>
+    {/if}
     {#if $pending.length > 0}
-      · <button class="seg warn" onclick={() => go("permissions")}>
+      <button class="seg warn" onclick={() => go("permissions")}>
         {$t("status.permissions", { n: $pending.length })}
       </button>
     {/if}
@@ -172,28 +160,7 @@
   .seg:hover {
     color: var(--text);
   }
-  .endpoint {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 40ch;
-    color: var(--text-faint);
-  }
-  /* The declared order in which width is given up: the endpoint first, then
-     the version, then the project's name. Connection and pending decisions
-     never yield — the same priority the terminal's size floor applies
-     (design D6). Measured on the bar itself: the sidebar takes its share of the
-     window, and how much depends on whether it is folded. */
-  @container (max-width: 880px) {
-    .endpoint {
-      display: none;
-    }
-  }
-  @container (max-width: 760px) {
-    .version {
-      display: none;
-    }
-  }
+  .right { gap: var(--sp-3); }
   @container (max-width: 720px) {
     .usage {
       display: none;
@@ -219,7 +186,5 @@
   .muted {
     color: var(--text-muted);
   }
-  .faint {
-    color: var(--text-faint);
-  }
+  .ok span { font-size: 9px; vertical-align: 1px; }
 </style>

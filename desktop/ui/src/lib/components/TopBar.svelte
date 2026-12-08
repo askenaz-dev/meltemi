@@ -10,6 +10,7 @@
     meta,
     onOpenPalette,
     onNewSession,
+    composing = false,
     onOpenPermissions,
     urgent = false,
     trail = [],
@@ -24,6 +25,7 @@
     trail?: string[];
     onOpenPalette: () => void;
     onNewSession: () => void;
+    composing?: boolean;
     onOpenPermissions: () => void;
     /**
      * True when a pending permission is the TOP signal — that is, when the
@@ -55,7 +57,7 @@
   <div class="right">
     {#if children}{@render children()}{/if}
 
-    <button class="search ghost" onclick={onOpenPalette}>
+    <button class="search ghost" aria-label={$t("palette.open")} onclick={onOpenPalette}>
       <Icon name="search" size={14} />
       <span>{$t("palette.open")}</span>
       <kbd>Ctrl K</kbd>
@@ -79,19 +81,25 @@
       {/if}
     </button>
 
+    {#if !composing}
     <button class="primary" onclick={onNewSession}>
       <Icon name="plus" size={14} />
       {$t("session.new")}
     </button>
+    {/if}
   </div>
 </header>
 
 <style>
+  @media (max-width: 1080px) {
+    .crumbs > :not(:last-child), .right .search span, .right .search kbd { display: none; }
+  }
   .crumbs {
     display: flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
+    flex: 1 1 0;
     font-size: var(--fs-section);
   }
   .crumbs .crumb {
