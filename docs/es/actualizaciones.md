@@ -2,9 +2,9 @@
 
 [English](../actualizaciones.md)
 
-Meltemi te dice cuándo algo que instalaste tiene una release más nueva, y la aplica cuando se lo
-pides. Nada se descarga ni se instala por su cuenta, y el daemon nunca consulta nada: la consulta
-la hacen los clientes, la CLI y el escritorio.
+Pulsa **Actualizaciones** en la barra superior o entra en **Ajustes › Actualizaciones**.
+La consulta automática avisa de versiones nuevas. La CLI y el escritorio hacen las
+consultas. El daemon permanece sin acceso de red.
 
 ## Qué se consulta
 
@@ -47,10 +47,19 @@ archivo, su `SHA256SUMS` y, si está instalado `gh`, `attestation.sigstore.json`
 - **`meltemi update` y «Consultar ahora»** en Ajustes consultan siempre, porque lo pediste.
 - **«Ahora no»** en el aviso oculta esas versiones hasta que se publique otra.
 
+## Preparar el instalador al salir
+
+Si instalaste el IDE con el MSI de Windows o el DMG de macOS, puedes activar
+**Descargar y abrir el instalador del IDE al salir**. La opción viene desactivada.
+Al cerrar la aplicación, si ya se detectó una versión nueva, Meltemi comprueba que
+no queden sesiones activas, ediciones pendientes ni borradores. Sólo entonces descarga
+y verifica el instalador del escritorio. Completa la instalación en la ventana del sistema.
+Las copias integradas en Forge se actualizan con Forge.
+
 ## Apagarla
 
-En el escritorio: **Ajustes › Información › Actualizaciones**, y desmarca **Buscar versiones
-nuevas al abrir**.
+En **Ajustes › Actualizaciones**, desmarca **Buscar actualizaciones automáticamente al abrir**.
+Esto también desactiva la preparación del instalador al salir.
 
 Para todos los clientes a la vez, en tu `config.toml`:
 

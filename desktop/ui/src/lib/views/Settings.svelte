@@ -23,11 +23,13 @@
     setStoredLocale,
     setTheme,
     setUpdatesEnabled,
+    setUpdateOnExit,
     uiState,
     type ThemeChoice,
   } from "../ui-state";
   import {
     checkFailed,
+    installerChannel,
     checkUpdates,
     checking,
     flow,
@@ -44,19 +46,22 @@
   import Skeleton from "../components/Skeleton.svelte";
   import TabStrip from "../components/TabStrip.svelte";
 
-  let category = $state("settings-appearance");
+
   const categories = $derived([
     { id: "settings-appearance", label: $t("settings.appearance"), closable: false },
     { id: "settings-tools", label: $t("settings.tabs.tools"), closable: false },
     { id: "settings-project", label: $t("settings.tabs.project"), closable: false },
     { id: "settings-connections", label: $t("settings.tabs.connections"), closable: false },
+    { id: "settings-updates", label: $t("settings.updates"), closable: false },
     { id: "settings-about", label: $t("settings.tabs.about"), closable: false },
   ]);
 
   let {
+    category = $bindable("settings-appearance"),
     onEditFile,
     onGuarded,
   }: {
+    category?: string;
     onEditFile: (file: string) => void;
     /**
      * Runs `go` once unsaved work has been dealt with. The SAME guard that
@@ -111,6 +116,7 @@
     void loadUpdates();
   });
   const updateRows = $derived($updates?.report.rows ?? []);
+  const desktopRow = $derived(updateRows.find(row => row.piece === "desktop"));
   const offered = $derived(updateRows.filter((row) => row.state === "newer" && row.action === "apply"));
 
   function stateWord(row: UpdateRow): string {
@@ -629,42 +635,8 @@
       {/if}
     </section>
   </div>
-  <div
-    class="settingsPanel"
-    role="tabpanel"
-    id="panel-settings-about"
-    aria-labelledby="tab-settings-about"
-    tabindex="0"
-    hidden={category !== "settings-about"}
-  >
-    <section aria-labelledby="diagnosis">
-      <h2 id="diagnosis">{$t("settings.doctor")}</h2>
-      <p class="hint">{$t("settings.doctor.hint")}</p>
-      <div class="row">
-        <button onclick={runDoctor} disabled={doctorRunning}>
-          {doctorRunning ? $t("settings.doctor.running") : $t("settings.doctor.run")}
-        </button>
-        <button class="ghost" onclick={copyDoctor} disabled={!doctor}>
-          <Icon name="copy" size={14} />
-          {$t("settings.doctor.copy")}
-        </button>
-      </div>
-      {#if doctor}
-        <ul class="doctor">
-          {#each doctor.report.rows as row (row.id)}
-            {@const words = $locale === "es" ? row.es : row.en}
-            <li class={row.status}>
-              <span class="glyph" aria-hidden="true">{doctorGlyph[row.status]}</span>
-              <span class="word">{$t(doctorWord[row.status])}</span>
-              <span class="what">{words.title}: {words.found}</span>
-              {#if words.remedy}
-                <span class="remedy mono">{words.remedy}</span>
-              {/if}
-            </li>
-          {/each}
-        </ul>
-      {/if}
-    </section>
+  <div class="settingsPanel" role="tabpanel" id="panel-settings-updates" aria-labelledby="tab-settings-updates"
+    tabindex="0" hidden={category !== "settings-updates"}>
     <section aria-labelledby="updates-heading">
       <h2 id="updates-heading">{$t("settings.updates")}</h2>
       <p class="hint">{$t("settings.updates.hint")}</p>
@@ -675,8 +647,19 @@
           disabled={!!$updates?.configOff}
           onchange={(event) => setUpdatesEnabled(event.currentTarget.checked)}
         />
-        {$t("settings.updates.auto")}
+        {$t("desk.auto")}
       </label>
+      {#if installerChannel(desktopRow)}
+        <label class="switch">
+          <input type="checkbox" checked={$uiState.updateOnExit && $uiState.updatesEnabled && !$updates?.configOff}
+            disabled={!$uiState.updatesEnabled || !!$updates?.configOff}
+            onchange={e => setUpdateOnExit(e.currentTarget.checked)}/>
+          {$t("desk.exitUpdate")}
+        </label>
+        <p class="hint">{$t("desk.exitHint")}</p>
+      {:else if desktopRow}
+        <p class="hint distribution">{$t(desktopRow.action === "withBundle" || desktopRow.channel === "forgeBundle" ? "desk.bundle" : "desk.manual")}</p>
+      {/if}
       {#if $updates?.configOff}
         <p class="hint">{$t("settings.updates.configOff")}</p>
       {/if}
@@ -721,7 +704,7 @@
             {#if offered && row.state === "newer" && row.notes}
               <button class="link" onclick={() => openNotes(row.notes ?? "")}>{$t("updates.notes")}</button>
             {/if}
-            {#if action}
+            {#if action && !(row.piece === "desktop" && row.action === "withBundle")}
               <span class="remedy">{action}</span>
             {/if}
             {#if row.command && row.state === "newer" && (row.action === "command" || row.action === "releasesPage")}
@@ -734,6 +717,43 @@
         {/each}
       </ul>
       <p class="hint">{$t("settings.updates.selfUpdating")}</p>
+    </section>
+  </div>
+  <div
+    class="settingsPanel"
+    role="tabpanel"
+    id="panel-settings-about"
+    aria-labelledby="tab-settings-about"
+    tabindex="0"
+    hidden={category !== "settings-about"}
+  >
+    <section aria-labelledby="diagnosis">
+      <h2 id="diagnosis">{$t("settings.doctor")}</h2>
+      <p class="hint">{$t("settings.doctor.hint")}</p>
+      <div class="row">
+        <button onclick={runDoctor} disabled={doctorRunning}>
+          {doctorRunning ? $t("settings.doctor.running") : $t("settings.doctor.run")}
+        </button>
+        <button class="ghost" onclick={copyDoctor} disabled={!doctor}>
+          <Icon name="copy" size={14} />
+          {$t("settings.doctor.copy")}
+        </button>
+      </div>
+      {#if doctor}
+        <ul class="doctor">
+          {#each doctor.report.rows as row (row.id)}
+            {@const words = $locale === "es" ? row.es : row.en}
+            <li class={row.status}>
+              <span class="glyph" aria-hidden="true">{doctorGlyph[row.status]}</span>
+              <span class="word">{$t(doctorWord[row.status])}</span>
+              <span class="what">{words.title}: {words.found}</span>
+              {#if words.remedy}
+                <span class="remedy mono">{words.remedy}</span>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
     </section>
     <section aria-labelledby="privacy">
       <h2 id="privacy">{$t("settings.privacy")}</h2>
