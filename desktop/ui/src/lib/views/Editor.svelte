@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import { undo, redo, selectAll } from "@codemirror/commands";
   import { untrack } from "svelte";
   import { t } from "../i18n";
   import { pushNotice } from "../stores";
@@ -39,6 +40,7 @@
     target = null,
     initialFile = null,
     initialLine = null,
+    fileSelected = $bindable(false),
     onBack,
   }: {
     root: string;
@@ -46,6 +48,7 @@
     initialFile?: string | null;
     /** Line to place the cursor on, when the caller opened a specific hunk. */
     initialLine?: number | null;
+    fileSelected?: boolean;
     onBack: () => void;
   } = $props();
 
@@ -83,6 +86,7 @@
   let openedInitial = false;
 
   const active = $derived(open.find((file) => file.path === activePath) ?? null);
+  $effect(() => { fileSelected = !!active; });
   const isMethodFile = $derived((activePath ?? "").startsWith(".meltemi/"));
   const recents = $derived(recentFiles(root));
 
@@ -232,11 +236,14 @@
     closeGuard = null;
   }
 
-  async function save(confirm: boolean) {
-    const file = active;
-    if (!file) return;
+  let saving = $state(false);
+  async function save(confirm: boolean, file = active) {
+    if (!file || saving || !open.includes(file)) return;
+    const content = file.content;
+    saving = true;
     try {
-      const outcome = await saveFile(root, file.path, file.content, target, confirm);
+      const outcome = await saveFile(root, file.path, content, target, confirm);
+      if (!open.includes(file) || file.content !== content) return;
       file.dirty = false;
       markClean(file.path);
       confirmState = null;
@@ -245,10 +252,12 @@
           ? $t("editor.saved.session")
           : $t("editor.saved.project");
       pushNotice($t("editor.saved", { file: file.path, dest }), "info");
-      if (isMethodFile) void validate();
+      if (file === active && isMethodFile) void validate();
     } catch (raw) {
       const e = raw as { kind?: string; message?: string; detail?: string };
       if (e?.kind === "session_active" || e?.kind === "turn_in_flight") {
+        if (!open.includes(file)) return;
+        activePath = file.path;
         confirmState = e.kind;
       } else {
         pushNotice(
@@ -256,6 +265,8 @@
           "danger",
         );
       }
+    } finally {
+      saving = false;
     }
   }
 
@@ -422,6 +433,29 @@
     } finally {
       validating = false;
     }
+  }
+
+  async function saveOpenFiles() {
+    // Stop at the first refusal and leave that file in front for the normal guard.
+    for (const file of open.filter(file => file.dirty)) {
+      await save(false, file);
+      if (file.dirty) return;
+    }
+  }
+
+  export function fileCommand(action: string) {
+    if (action === "saveAll") { void saveOpenFiles(); return; }
+    if (action === "open") {
+      quickQuery = "";
+      quickOpen = true;
+      return;
+    }
+    if (!handle) return;
+    if (action === "save") { void save(false); return; }
+    handle.view.focus();
+    if (action === "undo") undo(handle.view);
+    if (action === "redo") redo(handle.view);
+    if (action === "selectAll") selectAll(handle.view);
   }
 
   function onHostKeydown(event: KeyboardEvent) {
