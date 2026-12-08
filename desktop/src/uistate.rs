@@ -45,6 +45,8 @@ pub struct UiState {
     pub open_with_template: Option<String>,
     /// Recently opened files per project root.
     pub editor_recents: HashMap<String, Vec<String>>,
+    /// Desktop work groups. Only session IDs, never prompts or profile data.
+    pub work_groups: HashMap<String, Vec<Vec<String>>>,
     /// Palette frecency per contract method.
     pub palette_usage: HashMap<String, Usage>,
     /// The project the surface was last scoped to.
@@ -91,6 +93,8 @@ pub struct UiState {
     /// `notices_enabled`; `config.toml` can still turn it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates_enabled: Option<bool>,
+    /// Explicit consent to prepare the desktop installer on a quiet exit.
+    pub update_on_exit: bool,
 }
 
 /// The command the user configured for a language, if any.
@@ -192,6 +196,14 @@ mod tests {
                 "the surface persists `{name}`, and the host drops it on save"
             );
         }
+    }
+
+    #[test]
+    fn preparing_an_installer_on_exit_requires_explicit_consent() {
+        let old: super::UiState = serde_json::from_str(r#"{"updatesEnabled":true}"#).unwrap();
+        assert!(!old.update_on_exit);
+        let enabled: super::UiState = serde_json::from_str(r#"{"updateOnExit":true}"#).unwrap();
+        assert_eq!(serde_json::to_value(enabled).unwrap()["updateOnExit"], true);
     }
 
     #[test]
