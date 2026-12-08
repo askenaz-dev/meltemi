@@ -9,19 +9,19 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { get } from "svelte/store";
-  import { request, type AgentCandidate, type DaemonError } from "../daemon";
+  import { scopeKey, membersOf } from "../work-groups";
+  import { conn, request, type AgentCandidate, type DaemonError } from "../daemon";
   import { t } from "../i18n";
   import type { MessageKey } from "../messages";
   import {
     activeProject,
     allSessions,
     AUTONOMY_MODES,
-    fleet,
+    type FleetAgent,
     onSessionEvent,
     pickAndRegisterProject,
     projects,
     pushNotice,
-    refreshFleet,
     refreshProjects,
     refreshSessions,
     scopedTo,
@@ -40,6 +40,7 @@
   let {
     onOpenSession,
     onOpenFleet,
+    participant = null,
     initialMode = "free",
     initialProject = null,
     focused = true,
@@ -50,6 +51,7 @@
         there (primer-arranque-del-home design D2). */
     onOpenFleet?: () => void;
     /** The mode the caller asked for: Propose routes here with it chosen. */
+    participant?: { variant: boolean; agent: string; model?: string; effort?: string; mode?: AutonomyMode; installation?: string } | null;
     initialMode?: Mode;
     /** The project the caller named, e.g. the quick action of a nav node. */
     initialProject?: string | null;
@@ -76,9 +78,32 @@
 
   // Read once: after arriving, the mode belongs to the user's chip, not to
   // whoever opened the composer.
+  let expanded = $state(untrack(() => initialMode !== "free"));
+  export function useFolder(next: string) {
+    chooseAgent("");
+    picked = next;
+  }
+  export function setLaunchMode(next: Mode) {
+    mode = next;
+    expanded = next !== "free";
+    box?.focus();
+  }
   let mode: Mode = $state(untrack(() => initialMode));
   /** The chosen fleet entry id, or "" for the project's configured agent. */
-  let agent = $state("");
+  let agent = $state(untrack(() => participant?.agent ?? ""));
+  let agents = $state<FleetAgent[]>([]);
+  let loading = $state(false);
+  let effort = $state(untrack(() => participant?.effort ?? ""));
+  let customEffort = $state("");
+  let launchError = $state("");
+
+  export function chooseAgent(id: string) {
+    if (id === agent && id) return;
+    agent = id;
+    model = null;
+    modelQuery = effort = customEffort = selectedInstallation = inputPath = inputDiagram = "";
+    launchError = "";
+  }
   type ForgeProfile = {
     installation: string; profile: string; version: string; lock: string; harness: string; default: boolean;
     diagrams: { mode: "folder"; root: string } | { mode: "account"; project?: string };
@@ -104,7 +129,7 @@
    * it declares nothing, and the daemon then composes nothing, which is what
    * every session did before modes existed (modos-de-autonomia design D3).
    */
-  let autonomy: AutonomyMode | null = $state(null);
+  let autonomy: AutonomyMode | null = $state(untrack(() => participant?.mode ?? null));
   let autonomyMenuOpen = $state(false);
   /**
    * The provider's own model name, or `null` for "the agent's own
@@ -112,7 +137,7 @@
    * existed. The string is opaque to this surface too: it is searched and
    * offered, never validated (modelo-y-esfuerzo-por-sesion design D1).
    */
-  let model: string | null = $state(null);
+  let model: string | null = $state(untrack(() => participant?.model ?? null));
   let modelMenuOpen = $state(false);
   let modelQuery = $state("");
 
@@ -126,10 +151,13 @@
    */
   const knownModels = $derived.by(() => {
     const seen = new Map<string, string>();
-    for (const entry of $fleet) {
+    for (const entry of agents) {
+      if (entry.id !== effectiveAgent?.id) continue;
       if (entry.model) seen.set(entry.model, "model.declared");
     }
     for (const session of $allSessions) {
+      if (session.projectRoot !== root || session.agentId !== harness ||
+          (session.profile ?? "") !== (effectiveAgent?.source === "profile" ? effectiveAgent.id : "")) continue;
       if (session.model && !seen.has(session.model)) {
         seen.set(session.model, "model.known");
       }
@@ -153,13 +181,18 @@
 
   /** Agents that can actually be launched: detected, or a declared profile. */
   const launchable = $derived(
-    $fleet.filter((entry) => entry.detected || entry.source === "profile"),
+    agents.filter((entry) => entry.detected || entry.source === "profile"),
   );
 
   const chosen = $derived(launchable.find((entry) => entry.id === agent));
-  const effectiveAgent = $derived(chosen ?? $fleet.find((entry) => entry.configured));
+  const effectiveAgent = $derived(chosen ?? agents.find((entry) => entry.configured));
+  const harness = $derived(effectiveAgent?.underlyingAgent ?? effectiveAgent?.id);
+  const levels = $derived(harness === "codex-cli" ? ["low", "medium", "high", "xhigh"] :
+    harness === "claude-code" ? ["low", "medium", "high", "xhigh", "max"] : []);
   const compatible = $derived(profiles.filter((row) => !effectiveAgent || row.harness === (effectiveAgent.underlyingAgent ?? effectiveAgent.id)));
-  const selected = $derived(compatible.find((row) => row.installation === selectedInstallation) ?? compatible.find((row) => row.default));
+  const selected = $derived(selectedInstallation
+    ? compatible.find(row => row.installation === selectedInstallation)
+    : compatible.find(row => row.default));
   function destination(profile: ForgeProfile): string {
     return $t(profile.diagrams.mode === "folder" ? "forge.destination.folder" : "forge.destination.account");
   }
@@ -167,13 +200,18 @@
     const projectRoot = root;
     let current = true;
     profiles = [];
-    selectedInstallation = "";
+    selectedInstallation = untrack(() => participant?.installation ?? "");
     inputPath = "";
     inputDiagram = "";
+    agents = [];
+    loading = !!projectRoot;
     if (projectRoot) {
-      void request<ForgeProfile[]>("forge/profiles", { projectRoot }).then((rows) => {
+      const catalog = request<{agents: FleetAgent[]}>("fleet/list", { projectRoot })
+        .then(result => { if (current) agents = result.agents; }).catch(() => {});
+      const bindings = request<ForgeProfile[]>("forge/profiles", { projectRoot }).then((rows) => {
         if (current) profiles = rows;
       }).catch(() => {});
+      void Promise.all([catalog, bindings]).then(() => { if (current) loading = false; });
     }
     return () => { current = false; };
   });
@@ -184,7 +222,7 @@
    * folder — promising a default that cannot resolve is the asymmetry this
    * change removes (design D1).
    */
-  const noFleet = $derived($fleet.length > 0 && launchable.length === 0);
+  const noFleet = $derived(agents.length > 0 && launchable.length === 0);
 
   /**
    * Said once, on the first arrival that has something to launch, and then
@@ -204,7 +242,7 @@
       ? $t("home.agent.unresolved")
       : chosen
         ? (chosen.displayName ?? chosen.id)
-        : noFleet
+        : effectiveAgent ? effectiveAgent.displayName : noFleet
           ? $t("home.agent.none")
           : greeting
             ? $t("home.agent.detected", { n: launchable.length })
@@ -248,14 +286,28 @@
   });
 
   /** The most recent sessions of this project: a conversation to walk back into. */
-  const recent = $derived(root ? scopedTo(root, $allSessions).slice(0, 4) : []);
+  let recentScope = $state("");
+  $effect(() => {
+    let cancelled = false;
+    recentScope = "";
+    if ($conn.state !== "connecting" && root) void scopeKey($conn.endpoint, root).then(key => {
+      if (!cancelled) recentScope = key;
+    });
+    return () => { cancelled = true; };
+  });
+  const recent = $derived.by(() => {
+    const seen = new Set<string>();
+    return scopedTo(root, $allSessions).filter(s => {
+      const key = s.projectRoot === root ? membersOf($uiState.workGroups, recentScope, s.sessionId)[0] : s.sessionId;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return !!root;
+    }).slice(0, 4);
+  });
 
-  const ready = $derived(text.trim() !== "" && root !== "" && !running);
+  const ready = $derived(text.trim() !== "" && root !== "" && !running && !loading && (!agent || !!chosen) && (!selectedInstallation || !!selected));
 
-  // Seeded once on arrival, not tracked: reading `$fleet` here would re-run the
-  // effect on its own answer and refetch the rest for nothing.
   onMount(() => {
-    if (get(fleet).length === 0) void refreshFleet().catch(() => {});
     void refreshProjects().catch(() => {});
     void refreshSessions().catch(() => {});
   });
@@ -277,7 +329,7 @@
   function grow(): void {
     if (!box) return;
     box.style.height = "auto";
-    box.style.height = `${Math.min(box.scrollHeight, 320)}px`;
+    box.style.height = `${Math.min(box.scrollHeight, participant ? 140 : 320)}px`;
   }
 
   /**
@@ -290,6 +342,7 @@
     try {
       const root = await pickAndRegisterProject();
       if (!root) return; // dismissed: nothing chosen, nothing said
+      chooseAgent("");
       picked = root;
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
@@ -322,6 +375,7 @@
     if (autonomy && mode === "free") params.mode = autonomy;
     // Opaque, and only where a session takes one.
     if (model && mode === "free") params.model = model;
+    if (effort && mode === "free") params.effort = effort;
     if (selected && mode === "free") {
       params.forgeInstallation = selected.installation;
       if (inputPath.trim() && inputDiagram.trim()) params.forgeDrawing = { path: inputPath.trim(), diagram: inputDiagram.trim() };
@@ -332,12 +386,13 @@
   async function send(): Promise<void> {
     if (!ready) return;
     if (mode === "free" && selected && !!inputPath.trim() !== !!inputDiagram.trim()) {
-      pushNotice($t("forge.incomplete"), "danger"); return;
+      launchError = $t("forge.incomplete"); return;
     }
     if (!root) {
       pushNotice($t("session.new.noProject"), "danger");
       return;
     }
+    launchError = "";
     running = true;
     const dispatched = mode;
     // A free session now answers as soon as it exists, because this surface
@@ -349,7 +404,7 @@
     // (lanzador-conversacional design D3). That is what we walk in on.
     let entered = false;
     const stop = onSessionEvent((message) => {
-      if (message.event.type !== "session_started") return;
+      if (dispatched === "free" || message.event.type !== "session_started") return;
       stop();
       entered = true;
       text = "";
@@ -358,7 +413,13 @@
       onOpenSession(message.sessionId);
     });
     try {
-      await request(METHOD[dispatched], paramsFor(dispatched));
+      const result = await request<{ sessionId?: string }>(METHOD[dispatched], paramsFor(dispatched));
+      if (dispatched === "free" && result.sessionId) {
+        text = "";
+        void refreshSessions().catch(() => {});
+        onOpenSession(result.sessionId);
+        return;
+      }
       if (!entered) {
         // No arrival event reached us: say what happened rather than pretend a
         // conversation was opened.
@@ -373,7 +434,7 @@
         refusal = { remedy: e.remedy ?? null, candidates: e.candidates };
         agentMenuOpen = true;
       } else {
-        pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");
+        launchError = e?.detail ?? e?.message ?? String(raw);
       }
     } finally {
       stop();
@@ -397,10 +458,10 @@
   }
 </script>
 
-<div class="home">
+<div class="home" class:embedded={!!participant}>
   <div class="stage">
-    <h2>{$t("home.title")}</h2>
-    <p class="promise">{$t("home.promise")}</p>
+    <h2>{participant ? $t(participant.variant ? "work.variant" : "work.add") : $t("home.title")}</h2>
+    {#if participant}<p class="promise">{$t(participant.variant ? "work.variantHint" : "work.description")}</p>{/if}
 
     <div class="composer" class:busy={running}>
       <!-- The wind along the edge while the sails work. Decorative to a screen
@@ -419,7 +480,10 @@
       ></textarea>
 
       <div class="chips">
-        <Chip label={$t("nav.project")} value={root ? projectName(root) : $t("nav.noProject")} title={root} tone={root ? "plain" : "warn"}>
+        {#if participant}
+          <strong class="folder" title={root}>{projectName(root)}</strong>
+        {:else}
+        <Chip compact label={$t("nav.project")} value={root ? projectName(root) : $t("nav.noProject")} title={root} tone={root ? "plain" : "warn"}>
           {#snippet menu(close)}
             <button
               class="item"
@@ -440,6 +504,7 @@
                 class="item"
                 aria-current={project.root === root ? "true" : undefined}
                 onclick={() => {
+                  chooseAgent("");
                   picked = project.root;
                   close();
                 }}
@@ -454,8 +519,92 @@
           {/snippet}
         </Chip>
 
+        {/if}
+
+        <Chip compact
+          bind:open={agentMenuOpen}
+          label={$t("session.new.agent")}
+          value={agentLabel}
+          title={chosen?.id ?? ""}
+          tone={refusal || noFleet ? "warn" : "plain"}
+        >
+          {#snippet lead()}
+            {#if chosen && !refusal}
+              <Avatar
+                id={chosen.underlyingAgent ?? chosen.id}
+                name={chosen.underlyingAgent ?? chosen.displayName}
+                size={16}
+              />
+            {/if}
+          {/snippet}
+          {#snippet menu(close)}
+            {#if refusal}
+              <p class="refused">{$t("home.agent.refused")}</p>
+              {#if refusal.remedy}
+                <p class="none">{refusal.remedy}</p>
+              {/if}
+            {:else if !noFleet}
+              <button
+                class="item"
+                aria-current={agent === "" ? "true" : undefined}
+                onclick={() => {
+                  chooseAgent("");
+                  close();
+                }}
+              >
+                <span class="itemName">{$t("home.agent.default")}</span>
+                <span class="itemMeta">{$t("home.agent.default.hint")}</span>
+              </button>
+            {/if}
+            {#if offered.length === 0}
+              <p class="none">{$t("session.new.noAgents")}</p>
+              <p class="none">{$t("fleet.remedy.hint")}</p>
+              <!-- The hint named the fleet view; now it opens it. A paragraph
+                   that names a place without going there leaves the gesture to
+                   the reader (design D2). -->
+              {#if onOpenFleet}
+                <button
+                  class="item"
+                  onclick={() => {
+                    close();
+                    onOpenFleet?.();
+                  }}
+                >
+                  <span class="itemName">{$t("home.agent.seeFleet")}</span>
+                </button>
+              {/if}
+            {/if}
+            {#each offered as entry (entry.id)}
+              <button
+                class="item"
+                disabled={!entry.detected}
+                aria-current={agent === entry.id ? "true" : undefined}
+                onclick={() => {
+                  chooseAgent(entry.id);
+                  refusal = null;
+                  close();
+                }}
+              >
+                <Avatar id={entry.avatar} name={entry.name} size={18} />
+                <span class="itemName">{entry.name}</span>
+                {#if entry.profile}
+                  <span class="pill" title={$t("sessions.subscription")}>{entry.profile}</span>
+                {/if}
+                {#if !entry.detected}
+                  <span class="pill warn">
+                    {$t(("fleet.state." + entry.installState) as never)}
+                  </span>
+                {/if}
+                {#if entry.remedy && !entry.detected}
+                  <span class="itemMeta">{entry.remedy}</span>
+                {/if}
+              </button>
+            {/each}
+          {/snippet}
+        </Chip>
+
         {#if mode === "free" && compatible.length}
-          <Chip label={$t("forge.profile")} value={selected ? selected.profile + " · " + destination(selected) : $t("forge.choose")} bind:open={forgeMenu}>
+          <Chip compact label={$t("forge.profile")} title={selected ? destination(selected) : undefined} value={selected?.profile ?? $t("forge.choose")} bind:open={forgeMenu}>
             {#snippet menu(close)}
               {#each compatible as row (row.installation)}
                 <button class="item" aria-current={selected?.installation === row.installation ? "true" : undefined}
@@ -464,11 +613,32 @@
                   <span class="itemMeta">{destination(row)}{row.diagrams.mode === "account" && row.diagrams.project ? " · " + row.diagrams.project : ""}</span>
                 </button>
               {/each}
-              <label>{$t("forge.inputPath")} <input class="modelSearch" bind:value={inputPath} /></label>
-              <label>{$t("forge.diagramName")} <input class="modelSearch" bind:value={inputDiagram} /></label>
+              <label class="forgeField">
+                {$t("forge.inputPath")}
+                <input bind:value={inputPath} />
+              </label>
+              <label class="forgeField">
+                {$t("forge.diagramName")}
+                <input bind:value={inputDiagram} />
+              </label>
             {/snippet}
           </Chip>
         {/if}
+        <button class="ghost adjust" aria-expanded={expanded} onclick={() => expanded = !expanded}>
+          <Icon name="adjust" size={16}/>{$t("desk.options")}
+          {#if mode !== "free"} · {$t(("session.mode." + mode) as MessageKey)}
+          {:else if !expanded && (model || effort || autonomy)}
+            <span class="changed" title={[model,effort,autonomy].filter(Boolean).join(" · ")}>{[model,effort,autonomy].filter(Boolean).join(" · ")}</span>
+          {/if}
+        </button>
+        <button class="primary send" disabled={!ready} aria-label={running ? $t("common.loading") : $t("home.send")}
+          title={$t("home.send") + " · " + $t("home.sendHint")} onclick={() => void send()}>
+          <Icon name={running ? "refresh" : "send"} size={19}/>
+        </button>
+      </div>
+      {#if expanded}
+      <div class="chips advanced">
+        {#if mode === "free"}
         <!-- How much this session decides on its own, chosen before it starts.
              Absent is offered first and by name, because "your rules decide" is
              a real answer and not the lack of one. -->
@@ -515,7 +685,7 @@
         <Chip
           bind:open={modelMenuOpen}
           label={$t("model.label")}
-          value={model ?? $t("model.default")}
+          value={model ?? effectiveAgent?.model ?? $t("model.default")}
           title={model ?? $t("model.default.hint")}
           tone="plain"
         >
@@ -523,6 +693,11 @@
             <input
               class="modelSearch"
               bind:value={modelQuery}
+              onkeydown={(e) => {
+                if (e.key === "Enter" && modelQuery.trim()) {
+                  e.preventDefault(); e.stopPropagation(); model = modelQuery.trim(); close();
+                }
+              }}
               placeholder={$t("model.search")}
               aria-label={$t("model.search")}
             />
@@ -565,88 +740,32 @@
           {/snippet}
         </Chip>
 
-        <Chip
-          bind:open={agentMenuOpen}
-          label={$t("session.new.agent")}
-          value={agentLabel}
-          title={chosen?.id ?? ""}
-          tone={refusal || noFleet ? "warn" : "plain"}
-        >
-          {#snippet lead()}
-            {#if chosen && !refusal}
-              <Avatar
-                id={chosen.underlyingAgent ?? chosen.id}
-                name={chosen.underlyingAgent ?? chosen.displayName}
-                size={16}
-              />
-            {/if}
-          {/snippet}
+        <Chip label={$t("effort.label")} value={effort || effectiveAgent?.effort || $t("model.default")}>
           {#snippet menu(close)}
-            {#if refusal}
-              <p class="refused">{$t("home.agent.refused")}</p>
-              {#if refusal.remedy}
-                <p class="none">{refusal.remedy}</p>
-              {/if}
-            {:else if !noFleet}
-              <button
-                class="item"
-                aria-current={agent === "" ? "true" : undefined}
-                onclick={() => {
-                  agent = "";
-                  close();
-                }}
-              >
-                <span class="itemName">{$t("home.agent.default")}</span>
-                <span class="itemMeta">{$t("home.agent.default.hint")}</span>
-              </button>
-            {/if}
-            {#if offered.length === 0}
-              <p class="none">{$t("session.new.noAgents")}</p>
-              <p class="none">{$t("fleet.remedy.hint")}</p>
-              <!-- The hint named the fleet view; now it opens it. A paragraph
-                   that names a place without going there leaves the gesture to
-                   the reader (design D2). -->
-              {#if onOpenFleet}
-                <button
-                  class="item"
-                  onclick={() => {
-                    close();
-                    onOpenFleet?.();
-                  }}
-                >
-                  <span class="itemName">{$t("home.agent.seeFleet")}</span>
-                </button>
-              {/if}
-            {/if}
-            {#each offered as entry (entry.id)}
-              <button
-                class="item"
-                disabled={!entry.detected}
-                aria-current={agent === entry.id ? "true" : undefined}
-                onclick={() => {
-                  agent = entry.id;
-                  refusal = null;
-                  close();
-                }}
-              >
-                <Avatar id={entry.avatar} name={entry.name} size={18} />
-                <span class="itemName">{entry.name}</span>
-                {#if entry.profile}
-                  <span class="pill" title={$t("sessions.subscription")}>{entry.profile}</span>
-                {/if}
-                {#if !entry.detected}
-                  <span class="pill warn">
-                    {$t(("fleet.state." + entry.installState) as never)}
-                  </span>
-                {/if}
-                {#if entry.remedy && !entry.detected}
-                  <span class="itemMeta">{entry.remedy}</span>
-                {/if}
+            <button class="item" aria-current={!effort ? "true" : undefined} onclick={() => { effort = ""; close(); }}>
+              <span class="itemName">{$t("model.default")}</span>
+            </button>
+            {#each levels as level}
+              <button class="item" aria-current={effort === level ? "true" : undefined} onclick={() => { effort = level; close(); }}>
+                <span class="itemName">{level}</span>
               </button>
             {/each}
+            <input class="modelSearch" aria-label={$t("effort.label")} bind:value={customEffort}
+              onkeydown={(e) => {
+                if (e.key === "Enter" && customEffort.trim()) {
+                  e.preventDefault(); e.stopPropagation(); effort = customEffort.trim(); close();
+                }
+              }} placeholder={$t("effort.label")} />
+            {#if customEffort.trim()}
+              <button class="item" onclick={() => { effort = customEffort.trim(); close(); }}>
+                {$t("model.free", { name: customEffort.trim() })}
+              </button>
+            {/if}
           {/snippet}
         </Chip>
+        {/if}
 
+        {#if !participant}
         <Chip label={$t("session.new.mode")} value={$t(("session.mode." + mode) as never)}>
           {#snippet menu(close)}
             {#each MODES as option (option)}
@@ -666,38 +785,32 @@
           {/snippet}
         </Chip>
 
-        <span class="method" aria-label={$t("home.method")}>
-          <span class="methodLabel">{$t("home.method")}</span>
-          <code>{METHOD[mode]}</code>
-        </span>
-
-        <button
-          class="primary send"
-          disabled={!ready}
-          title={$t("home.sendHint")}
-          onclick={() => void send()}
-        >
-          <Icon name="plus" size={14} />
-          <span class="steady">
-            <span hidden={running}>{$t("home.send")}</span>
-            <span hidden={!running}>{$t("common.loading")}</span>
-          </span>
-          <kbd>{$t("conv.chord.dispatch")}</kbd>
-        </button>
+        {/if}
       </div>
+      {/if}
     </div>
 
     {#if !root}
-      <p class="warnLine">{$t("session.new.noProject")}</p>
+      <button class="primary openFolder" onclick={() => void openFolder()}>{$t("projects.open")}</button>
+    {:else if !loading && ((agent && !chosen) || (selectedInstallation && !selected))}
+      <p class="warnLine" role="alert">{$t("work.unavailable")}</p>
+    {:else if launchError}
+      <p class="warnLine" role="alert">{launchError}</p>
     {/if}
 
-    {#if recent.length > 0}
+    {#if !participant && recent.length > 0}
       <div class="recent">
         <span class="recentLabel">{$t("home.recent")}</span>
         {#each recent as session (session.sessionId)}
-          <button class="ghost recentItem" onclick={() => onOpenSession(session.sessionId)}>
+          <button
+            class="ghost recentItem"
+            title={`${agentLabelOf(session)} · ${session.sessionId} · ${session.projectRoot}`}
+            onclick={() => onOpenSession(session.sessionId)}
+          >
             <Avatar id={agentLabelOf(session)} size={16} />
-            <span class="recentName">{agentLabelOf(session)}</span>
+            <span class="recentName">
+              {session.title || agentLabelOf(session)}
+            </span>
             <StatusBadge state={session.state} />
           </button>
         {/each}
@@ -712,11 +825,20 @@
     overflow-y: auto;
     display: grid;
     justify-items: center;
-    align-content: center;
+    align-content: safe center;
+    grid-template-columns: minmax(0, 1fr);
     padding: var(--sp-8) var(--sp-4);
   }
+  .embedded { height: auto; padding: var(--sp-3); overflow: visible; }
+  .folder { max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .advanced { border-top: 1px solid var(--hair); padding-top: 8px; }
+  .adjust { font-size: var(--fs-dense); color: var(--text-muted); gap: 6px; padding: 3px 8px; }
+  .adjust[aria-expanded=true] { color: var(--accent); background: var(--surface-2); }
+  .changed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 13ch; }
+  .openFolder { justify-self: start; }
   .stage {
-    width: min(760px, 100%);
+    width: min(820px, 100%);
+    min-width: 0;
     display: grid;
     gap: var(--sp-2);
   }
@@ -809,29 +931,14 @@
     outline: none;
   }
   .chips {
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: var(--sp-2);
     flex-wrap: wrap;
   }
-  .method {
-    display: inline-flex;
-    align-items: baseline;
-    /* Deliberately tighter than the skin's --sp-2 (design D1). */
-    gap: 6px;
-    margin-left: auto;
-    font-size: var(--fs-caption);
-  }
-  .methodLabel {
-    color: var(--text-faint);
-  }
-  .method code {
-    font-family: var(--font-mono);
-    color: var(--text-muted);
-  }
-  .send {
-    font-size: var(--fs-dense);
-  }
+  .modelSearch { width: 100%; margin-bottom: var(--sp-1); }
+  .send { margin-left: auto; flex: none; }
   .warnLine {
     margin: 0;
     color: var(--warn);
@@ -894,6 +1001,15 @@
     color: var(--warn);
     font-size: var(--fs-caption);
   }
+  .forgeField {
+    display: grid;
+    gap: var(--sp-1);
+    padding: var(--sp-1);
+    font-size: var(--fs-caption);
+  }
+  .forgeField input {
+    min-width: 0;
+  }
   .recent {
     display: flex;
     align-items: center;
@@ -912,7 +1028,7 @@
     border-color: var(--hair);
   }
   .recentName {
-    max-width: 16ch;
+    max-width: 28ch;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

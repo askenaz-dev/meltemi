@@ -5,6 +5,7 @@
 // accessible label by its caller.
 
 export type IconName =
+  | "undo" | "redo" | "send" | "adjust"
   | "sessions"
   | "project"
   | "permissions"
@@ -31,6 +32,10 @@ export type IconName =
 export const ICONS: Record<IconName, string> = {
   // Two asymmetric sails over a tapered hull: the mark's geometry.
   fleet: "M12 3v9M12 3l6 9h-6M12 6l-4 6h4M4 16h16l-2.5 4h-11z",
+  undo: "M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2",
+  redo: "M15 5l6 6-6 6M21 11H10a6 6 0 0 0-6 6v2",
+  send: "M12 20V4M5 11l7-7 7 7",
+  adjust: "M3 7h3m4 0h11M3 17h11m4 0h3M6 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   sessions: "M4 12h3l2.5-6 3 12 2.5-6H20",
   project: "M4 6h6l1.5 2H20v11H4zM4 6v13",
   permissions: "M12 3l7 3v6c0 4-3 6.5-7 8-4-1.5-7-4-7-8V6zM9 12l2 2 4-4",

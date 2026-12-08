@@ -14,6 +14,7 @@
     label,
     value,
     title,
+    compact = false,
     tone = "plain",
     menu,
     lead,
@@ -21,6 +22,7 @@
   }: {
     /** What this chip selects, always visible: the chip is not a mystery icon. */
     label: string;
+    compact?: boolean;
     /** The current selection, in the user's words. */
     value: string;
     title?: string;
@@ -44,6 +46,18 @@
   // composer pays nothing for chips that are shut.
   $effect(() => {
     if (!open) return;
+    const position = () => {
+      const panel = host?.querySelector<HTMLElement>(".menu");
+      if (!host || !panel) return;
+      const rect = host.getBoundingClientRect();
+      panel.style.maxHeight = Math.max(100, rect.top - 14) + "px";
+      panel.style.left = Math.min(0, innerWidth - 12 - rect.left - panel.offsetWidth) + "px";
+    };
+    const frame = requestAnimationFrame(() => {
+      position();
+      host?.querySelector<HTMLInputElement>(".modelSearch")?.focus();
+    });
+    window.addEventListener("resize", position);
     const away = (event: MouseEvent) => {
       if (host && !host.contains(event.target as Node)) close();
     };
@@ -56,6 +70,8 @@
     window.addEventListener("mousedown", away);
     window.addEventListener("keydown", escape, true);
     return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", position);
       window.removeEventListener("mousedown", away);
       window.removeEventListener("keydown", escape, true);
     };
@@ -65,11 +81,12 @@
 <div class="chip" bind:this={host}>
   <button
     class="face"
+    class:compact
     class:warn={tone === "warn"}
     class:open
     aria-expanded={open}
     aria-haspopup="menu"
-    {title}
+    title={compact ? label + " · " + (title || value) : title}
     onclick={() => (open = !open)}
   >
     {#if lead}<span class="lead">{@render lead()}</span>{/if}
@@ -92,13 +109,17 @@
   .face {
     /* Deliberately tighter than the skin's --sp-2 (design D1). */
     gap: 6px;
-    max-width: 26ch;
+    max-width: 38ch;
+    min-height: 30px;
     padding: 2px var(--sp-2);
     background: var(--surface-2);
     border-color: transparent;
     font-size: var(--fs-caption);
     color: var(--text-muted);
   }
+  .face.compact { background: transparent; font-size: var(--fs-dense); max-width: 20ch; }
+  .compact .label { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .face.compact:hover,.face.compact.open { background: var(--surface-2); }
   .face.open {
     border-color: var(--border);
   }
@@ -111,7 +132,7 @@
   }
   .label {
     flex: none;
-    color: var(--text-faint);
+    color: var(--text-muted);
   }
   .value {
     overflow: hidden;
