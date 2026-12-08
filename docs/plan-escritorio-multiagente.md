@@ -38,6 +38,8 @@
 
 ## Evidencia y aprobación
 
+La [verificación de integración](qa/2026-12-07-integracion-escritorio.md) registra las pruebas de proveedores reales, persistencia, edición, permisos y entrega al instalador. Los informes siguientes corresponden al prototipo previo.
+
 El [barrido inicial](qa/2026-12-05-barrido-ux.md), la [prueba de agentes](qa/2026-12-07-sesion-con-agentes.md) y la [prueba de escritorio](qa/2026-12-07-escritorio-compacto.md) describen resultados locales. Se comprobó la apertura ACP de ambos CLI. Los turnos completos y el instalador se simularon. El fallo de Claude sigue sin reproducción confirmada.
 
 **Validación documental** · El motor de Meltemi validó ambos cambios contra las especificaciones vigentes. OpenSpec también los aceptó en modo estricto en una copia temporal con los encabezados de documento que su lector exige para `gui-shell`, `own-adapters` y `update-channel`. Las especificaciones canónicas permanecen intactas. La validación documental comprueba estructura y compatibilidad de los cambios propuestos. El cumplimiento de cada escenario se evaluará durante la implementación.
