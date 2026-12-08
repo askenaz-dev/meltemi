@@ -510,6 +510,7 @@ pub fn run() {
             fsops::tree_search,
             fsops::open_with,
             fsops::open_diagrams_project,
+            fsops::open_meltemi_account,
             lsp::lsp_ensure,
             lsp::lsp_open,
             lsp::lsp_change,
