@@ -37,7 +37,7 @@ try {
     if (code || !html.includes('id="result">FORGE-BROWSER-PASS')) {
       throw Error(html.match(/id="result">([^<]*)/)?.[1] || "The browser did not complete the scenario.");
     }
-    console.log("Passed profile selection, session start, history preview and revision-bound capture.");
+    console.log("Passed profile selection, session start, history preview, revision-bound capture and adding a second agent.");
   } finally { clearTimeout(timer); }
 } finally {
   await server.close();
