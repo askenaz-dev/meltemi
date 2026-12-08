@@ -932,15 +932,7 @@ impl ProviderDialect for CodexDialect {
             let _ = cx.send_notification(SessionNotification::new(session_id.clone(), update));
         }
 
-        // Discovery is optional. A slow or older provider must still accept turns.
-        if let Ok(Ok(list)) = tokio::time::timeout(
-            Duration::from_secs(2),
-            peer.request(wire::MODEL_LIST, &json!({"limit": 100})),
-        )
-        .await
-        {
-            choices.discover(&list);
-        }
+        discover_models(&peer, &mut choices, Duration::from_secs(2)).await;
         if choices.incompatible_effort() {
             peer.close_input().await;
             let _ = supervisor::end(&mut control, self.shutdown).await;
@@ -1179,6 +1171,22 @@ fn noted_in_handshake(message: &Value) -> Option<String> {
     let method = message.get("method").and_then(Value::as_str)?;
     let params = message.get("params").cloned().unwrap_or(Value::Null);
     mapping::provider_notice(method, &params)
+}
+
+// Older servers may not implement model/list. The first turn must still run.
+async fn discover_models<W: AsyncWrite + Unpin + Send>(
+    peer: &Peer<W>,
+    choices: &mut choices::Choices,
+    budget: Duration,
+) {
+    if let Ok(Ok(list)) = tokio::time::timeout(
+        budget,
+        peer.request(wire::MODEL_LIST, &json!({"limit": 100})),
+    )
+    .await
+    {
+        choices.discover(&list);
+    }
 }
 
 /// The refusal for a thread the server would not open.
@@ -1443,6 +1451,28 @@ mod tests {
                 says: provider_out,
             },
         )
+    }
+
+    #[tokio::test]
+    async fn a_late_catalogue_cannot_answer_the_following_turn() {
+        let (peer, _incoming, _turn, mut server) = wired(Duration::from_secs(1));
+        let mut choices = choices::Choices::new(Some("external".into()), None, None);
+        discover_models(&peer, &mut choices, Duration::from_millis(10)).await;
+        assert!(choices.options().is_empty());
+        let list = server.next_call().await;
+        assert_eq!(list["method"], "model/list");
+        let params = json!({});
+        let (result, ()) = tokio::join!(peer.request(wire::TURN_START, &params), async {
+            let turn = server.next_call().await;
+            assert_ne!(list["id"], turn["id"]);
+            server
+                .say(&json!({"id":list["id"], "result":{"data":[]}}))
+                .await;
+            server
+                .say(&json!({"id":turn["id"], "result":{"turn":{"id":"real"}}}))
+                .await;
+        });
+        assert_eq!(result.unwrap()["turn"]["id"], "real");
     }
 
     #[tokio::test]
