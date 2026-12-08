@@ -11,6 +11,7 @@
 //! inside this process, which constitution §2 forbids however permissive the
 //! licence is.
 
+mod choices;
 pub mod gate;
 pub mod mapping;
 pub mod permission;
@@ -37,7 +38,7 @@ use crate::jsonrpc::{Incoming, Peer};
 use crate::ndjson::Frame;
 use crate::supervisor::{
     self, ChildProcess, ProcessControl, ProviderCommand, ProviderProcess, ShutdownPolicy,
-    resolve_program, spawn,
+    resolve_program, spawn_without,
 };
 
 /// What this binary announces over ACP and which CLI it pilots.
@@ -175,6 +176,7 @@ fn declared_on_opening(provenance: &Provenance) -> Vec<SessionUpdate> {
 
 /// A session over the official CLI's server mode.
 pub struct CodexSession {
+    choices: StdMutex<choices::Choices>,
     /// The conversation with the provider.
     peer: Peer<ChildStdin>,
     /// Everything the provider says on its own, consumed one turn at a time.
@@ -193,6 +195,23 @@ pub struct CodexSession {
 }
 
 impl ProviderSession for CodexSession {
+    fn options(&self) -> Vec<agent_client_protocol::schema::v1::SessionConfigOption> {
+        self.choices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .options()
+    }
+
+    fn configure(
+        &self,
+        request: &agent_client_protocol::schema::v1::SetSessionConfigOptionRequest,
+    ) -> Option<Vec<agent_client_protocol::schema::v1::SessionConfigOption>> {
+        self.choices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .apply(request)
+    }
+
     fn begin_turn(&self) {
         self.turn.begin();
     }
@@ -216,14 +235,20 @@ impl ProviderSession for CodexSession {
         )
         .await?;
 
+        let (model, effort) = self
+            .choices
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .overrides();
         let params = wire::TurnStartParams {
+            model,
             thread_id: self.turn.thread_id.clone(),
             input: vec![wire::UserInput::Text {
                 text: mapping::prompt_text(&prompt),
             }],
             // Per turn, because that is the only place this provider's schema
             // defines it.
-            effort: crate::session_effort(),
+            effort,
         };
         match drive_turn(
             &self.peer,
@@ -863,7 +888,11 @@ impl ProviderDialect for CodexDialect {
             args: vec![wire::SERVER_MODE_ARG.to_string()],
             cwd: request.cwd.clone(),
         };
-        let mut provider = spawn(&command, SPEC.provider_layer)?;
+        let mut provider = spawn_without(
+            &command,
+            SPEC.provider_layer,
+            &[wire::ORIGINATOR_OVERRIDE_ENV],
+        )?;
 
         // From here on the process exists, so every refusal has to end it. A
         // session that failed to open and left a CLI running would leak one
@@ -882,10 +911,11 @@ impl ProviderDialect for CodexDialect {
         let (mut control, writer, reader) = provider.into_parts();
         let (peer, incoming) = Peer::start(writer, reader, HANDSHAKE_ID + 1);
 
-        let thread_id = match open_thread(&peer, &request, &provenance.version).await {
-            Ok((thread_id, effective)) => {
+        let (thread_id, mut choices) = match open_thread(&peer, &request, &provenance.version).await
+        {
+            Ok((thread_id, effective, choices)) => {
                 provenance.gate = Some(effective);
-                thread_id
+                (thread_id, choices)
             }
             Err(refusal) => {
                 peer.close_input().await;
@@ -902,7 +932,27 @@ impl ProviderDialect for CodexDialect {
             let _ = cx.send_notification(SessionNotification::new(session_id.clone(), update));
         }
 
+        // Discovery is optional. A slow or older provider must still accept turns.
+        if let Ok(Ok(list)) = tokio::time::timeout(
+            Duration::from_secs(2),
+            peer.request(wire::MODEL_LIST, &json!({"limit": 100})),
+        )
+        .await
+        {
+            choices.discover(&list);
+        }
+        if choices.incompatible_effort() {
+            peer.close_input().await;
+            let _ = supervisor::end(&mut control, self.shutdown).await;
+            return Err(Refusal::new(
+                "provider_option_incompatible",
+                SPEC.provider_layer,
+                "the selected model does not support the requested effort".to_string(),
+                "Choose an effort offered by this model or use the provider default.".to_string(),
+            ));
+        }
         let session = CodexSession {
+            choices: StdMutex::new(choices),
             peer,
             incoming: Mutex::new(incoming),
             control: Mutex::new(Some(control)),
@@ -955,7 +1005,7 @@ async fn open_thread<W: AsyncWrite + Unpin + Send>(
     peer: &Peer<W>,
     request: &NewSessionRequest,
     read: &str,
-) -> Result<(String, gate::Effective), Refusal> {
+) -> Result<(String, gate::Effective, choices::Choices), Refusal> {
     // The user's model, carried verbatim to where this provider's schema
     // accepts it (the thread), under the strictest gate the CLI offers.
     let params =
@@ -977,7 +1027,15 @@ async fn open_thread<W: AsyncWrite + Unpin + Send>(
         result.thread.cli_version.as_deref(),
     )?;
     let effective = gate::verify(SPEC.provider_layer, &result)?;
-    Ok((result.thread.id, effective))
+    Ok((
+        result.thread.id,
+        effective,
+        choices::Choices::new(
+            result.model,
+            result.reasoning_effort,
+            crate::session_effort(),
+        ),
+    ))
 }
 
 /// Shakes hands with the server and checks that it is a version this adapter
@@ -1214,6 +1272,7 @@ mod tests {
         );
 
         let turn = serde_json::to_value(wire::TurnStartParams {
+            model: None,
             thread_id: "t-1".into(),
             input: vec![wire::UserInput::Text { text: "go".into() }],
             effort: Some("high".into()),
@@ -1222,7 +1281,7 @@ mod tests {
         assert_eq!(turn["effort"], "high");
         assert!(
             turn.get("model").is_none(),
-            "and model is not a turn field: {turn}"
+            "no live override before a change: {turn}"
         );
 
         // No model chosen means no model sent: the CLI's own configuration
@@ -1405,7 +1464,7 @@ mod tests {
                 "sandbox": {"type": "readOnly", "networkAccess": false}
             }}))
             .await;
-        let (thread, effective) = opening.await.unwrap().expect("the gate came back as asked");
+        let (thread, effective, _) = opening.await.unwrap().expect("the gate came back as asked");
         assert_eq!(thread, "thread-1");
         assert_eq!(effective.approval_policy, json!("untrusted"));
     }
@@ -1438,6 +1497,7 @@ mod tests {
 
     fn turn_params() -> wire::TurnStartParams {
         wire::TurnStartParams {
+            model: None,
             effort: None,
             thread_id: "thread-1".into(),
             input: vec![wire::UserInput::Text {
