@@ -502,6 +502,8 @@ pub fn run() {
             updates::updates_state,
             updates::updates_check,
             updates::updates_apply,
+            updates::updates_prepare_exit,
+            updates::updates_finish_exit,
             updates::updates_dismiss,
             updates::open_release_notes,
             fsops::tree_read,

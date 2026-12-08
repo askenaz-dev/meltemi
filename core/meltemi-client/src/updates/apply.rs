@@ -141,25 +141,8 @@ pub fn apply(row: &Row, ctx: &mut Context<'_>) -> Result<Outcome, ApplyError> {
             let tag = tag_of(row)?;
             replace_core(row, tag, ctx)
         }
-        (Piece::Desktop, Channel::Msi) => {
-            let file = fetch_verified(ctx, tag_of(row)?, "meltemi-desktop-Windows.msi")?;
-            open_detached(&msiexec(), &["/i", &file.path.to_string_lossy()])?;
-            Ok(Outcome::InstallerOpened {
-                message: format!(
-                    "the installer of {latest} is open{}; Meltemi closes so it can replace its files",
-                    attested(&file.attestation)
-                ),
-            })
-        }
-        (Piece::Desktop, Channel::MacApp) => {
-            let file = fetch_verified(ctx, tag_of(row)?, "meltemi-desktop-macOS.dmg")?;
-            open_detached(Path::new("open"), &[&file.path.to_string_lossy()])?;
-            Ok(Outcome::InstallerOpened {
-                message: format!(
-                    "the disk image of {latest} is open{}: drag Meltemi to Applications",
-                    attested(&file.attestation)
-                ),
-            })
+        (Piece::Desktop, Channel::Msi | Channel::MacApp) => {
+            stage(row, ctx.fetch, ctx.sources, ctx.data_dir, ctx.gh)?.open(row)
         }
         (Piece::Desktop, Channel::Deb) => {
             let file = fetch_verified(ctx, tag_of(row)?, "meltemi-desktop-Linux.deb")?;
@@ -172,6 +155,91 @@ pub fn apply(row: &Row, ctx: &mut Context<'_>) -> Result<Outcome, ApplyError> {
             })
         }
         _ => not_here("Meltemi cannot apply this one"),
+    }
+}
+
+/// A verified installer held by the native host until the surface confirms
+/// that the same local workspace is still idle. Never accepts paths from IPC.
+pub struct PreparedInstaller {
+    row: Row,
+    file: super::verify::Downloaded,
+}
+
+fn stage(
+    row: &Row,
+    fetch: &dyn Fetch,
+    sources: &Sources,
+    data: &Path,
+    gh: Option<&Path>,
+) -> Result<PreparedInstaller, ApplyError> {
+    let asset = match (row.piece, row.channel) {
+        (Piece::Desktop, Channel::Msi) => "meltemi-desktop-Windows.msi",
+        (Piece::Desktop, Channel::MacApp) => "meltemi-desktop-macOS.dmg",
+        _ => return Err(ApplyError::Failed("unsupported desktop channel".into())),
+    };
+    if !row.is_offered()
+        || !matches!((&row.installed, &row.latest), (Some(old), Some(new)) if new > old)
+    {
+        return Err(ApplyError::Failed("no newer desktop version".into()));
+    }
+    let file = download_verified(fetch, sources, tag_of(row)?, asset, data, gh)
+        .map_err(ApplyError::Refused)?;
+    Ok(PreparedInstaller {
+        row: row.clone(),
+        file,
+    })
+}
+
+/// Download using the same sources and attestation policy as manual updates.
+///
+/// # Errors
+/// Rejects unavailable releases, unsupported channels and failed verification.
+pub fn prepare_installer(row: &Row, data: &Path) -> Result<PreparedInstaller, ApplyError> {
+    let sources = Sources::from_env();
+    stage(
+        row,
+        &Curl::system(&sources),
+        &sources,
+        data,
+        gh().as_deref(),
+    )
+}
+
+impl PreparedInstaller {
+    fn verify(&self, current: &Row) -> Result<(), ApplyError> {
+        if current != &self.row {
+            return Err(ApplyError::Failed(
+                "the desktop release or installation changed".into(),
+            ));
+        }
+        let actual = super::verify::sha256_file(&self.file.path)
+            .map_err(|e| ApplyError::Failed(e.to_string()))?;
+        if actual != self.file.checksum {
+            return Err(ApplyError::Refused(Refused::Mismatch {
+                expected: self.file.checksum.clone(),
+                actual,
+            }));
+        }
+        Ok(())
+    }
+
+    /// Consume the staged file exactly once and ask the OS for confirmation.
+    ///
+    /// # Errors
+    /// Fails if the row or file changed or the system cannot open the installer.
+    pub fn open(self, current: &Row) -> Result<Outcome, ApplyError> {
+        self.verify(current)?;
+        let path = self.file.path.to_string_lossy();
+        let message = if current.channel == Channel::Msi {
+            open_detached(&msiexec(), &["/i", &path])?;
+            "the installer is open"
+        } else {
+            open_detached(Path::new("/usr/bin/open"), &[&path])?;
+            "the disk image is open. Drag Meltemi to Applications"
+        };
+        Ok(Outcome::InstallerOpened {
+            message: format!("{message}{}", attested(&self.file.attestation)),
+        })
     }
 }
 
@@ -951,6 +1019,31 @@ mod tests {
             }
         );
         assert!(!daemon.stopped);
+    }
+
+    #[test]
+    fn an_installer_requires_the_same_release_and_intact_bytes_at_handoff() {
+        let work = scratch("desktop-stage");
+        for (channel, asset) in [
+            (Channel::Msi, "meltemi-desktop-Windows.msi"),
+            (Channel::MacApp, "meltemi-desktop-macOS.dmg"),
+        ] {
+            let fetch = release_with(asset, b"installer".to_vec());
+            let mut candidate = row(Piece::Desktop, channel, Action::Apply, work.clone());
+            let stage_here = |r: &Row| stage(r, &fetch, &Sources::default(), &work, None);
+            let file = stage_here(&candidate).unwrap();
+            file.verify(&candidate).unwrap();
+            std::fs::write(&file.file.path, b"tampered").unwrap();
+            assert!(matches!(
+                file.verify(&candidate),
+                Err(ApplyError::Refused(_))
+            ));
+            let fresh = stage_here(&candidate).unwrap();
+            candidate.installed.clone_from(&candidate.latest);
+            assert!(fresh.verify(&candidate).is_err());
+            assert!(stage_here(&candidate).is_err());
+        }
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     #[test]
