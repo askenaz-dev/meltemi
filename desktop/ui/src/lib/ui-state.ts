@@ -78,6 +78,7 @@ let loaded = false;
 export async function loadUiState(): Promise<UiState> {
   if (loaded) return get(store);
   const state = { ...EMPTY, ...(await invoke<Partial<UiState>>("ui_state_load")) };
+  state.workGroups ??= {};
   state.editorRecents ??= {};
   state.paletteUsage ??= {};
   store.set(state);

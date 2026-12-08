@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 // Interactive component smoke. The transport is the Tauri SDK's local mock.
-import { mount, tick } from "svelte";
+import { mount, tick, unmount } from "svelte";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import {updateOnExit} from "../src/lib/updates";
 import SessionDetail from "../src/lib/views/SessionDetail.svelte";
 import { allSessions } from "../src/lib/stores";
 import { get } from "svelte/store";
-import { uiState } from "../src/lib/ui-state";
+import { loadUiState, uiState } from "../src/lib/ui-state";
 import Home from "../src/lib/views/Home.svelte";
 import ForgeSession from "../src/lib/components/ForgeSession.svelte";
 import { setLocale } from "../src/lib/i18n";
@@ -28,7 +28,10 @@ let delayNextDrawing = true;
 let profileBound = false;
 const snapshots = { output: { path: "guide.meltemi", diagram: "guide", sha256: "digest", editorUrl: "https://diagrams.meltemi.dev/?project=private-project" } };
 const drawing = { source: "checked source", preview: '<svg xmlns="http://www.w3.org/2000/svg"><title>Guide</title></svg>' };
-mockIPC(async (command, { method, params, url }) => {
+let persisted;
+mockIPC(async (command, { method, params, url, state }) => {
+  if (command === "ui_state_load") return {};
+  if (command === "ui_state_save") { persisted = structuredClone(state); return; }
   if (command === "open_diagrams_project") { openProject = url; return null; }
   if (command !== "daemon_request") return null;
   switch (method) {
@@ -55,6 +58,7 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 const button = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent.includes(text));
 const assert = (value, detail) => { if (!value) throw Error(detail); };
 try {
+  await loadUiState();
   setLocale("en");
   const installer = {piece:"desktop", channel:"msi", state:"newer", action:"apply", latest:"0.3.1"};
   assert(updateOnExit([installer]), "An independent MSI can use the installer");
@@ -114,7 +118,7 @@ try {
     startedAt:new Date().toISOString(), endedAt:new Date().toISOString() }];
   allSessions.set(sessions);
   let opened;
-  mount(SessionDetail, {target, props:{sessionId:"A", onOpenSession(id) {opened=id;}}});
+  const detail = mount(SessionDetail, {target, props:{sessionId:"A", onOpenSession(id) {opened=id;}}});
   await settled();
   button(target, "Add agent").click(); await settled();
   const dialog = target.querySelector("dialog");
@@ -133,6 +137,22 @@ try {
   assert(opened==="B" && started.agent==="codex-cli" && started.effort==="high" &&
     started.projectRoot==="/guides" && !started.forgeInstallation, "Wrong participant or options");
   assert(Object.values(get(uiState).workGroups).flat().some(ids => ids.join(",")==="A,B"), "Wrong session group");
+  assert(Object.values(persisted.workGroups).flat().some(ids => ids.join(",")==="A,B"), "Group was not saved");
+  await unmount(detail);
+  sessions.push({...sessions[0], sessionId:"B", agentId:"codex-cli", title:"Check errors"});
+  allSessions.set([...sessions]);
+  mount(SessionDetail, {target, props:{sessionId:"B", onOpenSession(id) {opened=id;}}});
+  await settled();
+  const picker = () => target.querySelector(".participants > select");
+  assert(picker()?.options.length === 2, "Ended participants cannot be reopened");
+  await emit("daemon:state",{state:"connected", endpoint:"exec:ssh other", version:"test",sessions:0});
+  await settled();
+  assert(!picker(), "Work crossed hosts");
+  await emit("daemon:state",{state:"connected", endpoint:"local", version:"test",sessions:0});
+  await settled();
+  assert(picker()?.options.length === 2, "Missing work after reconnect");
+  allSessions.set(sessions.slice(1)); await settled();
+  assert(!picker() && button(target,"Add agent"), "Partial history blocked further work");
   document.getElementById("result").textContent = "FORGE-BROWSER-PASS";
 } catch (error) {
   document.getElementById("result").textContent = "FAIL " + error.stack;
