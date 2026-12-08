@@ -1277,7 +1277,7 @@ async fn resume_keeps_launch_choices_without_a_forge_binding() {
     let config = root.join(".meltemi/config.toml");
     let mut text = std::fs::read_to_string(&config).unwrap();
     text.push_str("\n[[fleet.profile]]\nname = 'review'\nagent = 'mock'\nmodel = 'old'\n");
-    std::fs::write(config, text).unwrap();
+    std::fs::write(&config, text).unwrap();
     let (endpoint, daemon) = spawn_daemon("resume-levers").await;
     let (peer, _incoming) = init_client(&endpoint).await;
     let first = peer.request(methods::SESSION_START, &json!({
@@ -1306,6 +1306,10 @@ async fn resume_keeps_launch_choices_without_a_forge_binding() {
             .contains("levers read: model=chosen effort=high"),
         "{log}"
     );
+    let changed_defaults = std::fs::read_to_string(&config)
+        .unwrap()
+        .replace("model = 'old'", "model = 'new'");
+    std::fs::write(&config, changed_defaults).unwrap();
     let again = peer
         .request(
             methods::SESSION_DIRECT,
@@ -1333,6 +1337,23 @@ async fn resume_keeps_launch_choices_without_a_forge_binding() {
     let started: serde_json::Value =
         serde_json::from_str(history["lines"][0].as_str().unwrap()).unwrap();
     assert_eq!(started["payload"]["resumedFrom"], next["sessionId"]);
+    let changed_argv = std::fs::read_to_string(&registry)
+        .unwrap()
+        .replace("--echo-levers", "--other-command");
+    std::fs::write(&registry, changed_argv).unwrap();
+    let refusal = peer
+        .request(
+            methods::SESSION_DIRECT,
+            &json!({
+                "projectRoot":root, "sessionId":again["sessionId"], "instruction":"do not run"
+            }),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{refusal:?}").contains("original launch account or agent command"),
+        "{refusal:?}"
+    );
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(root);

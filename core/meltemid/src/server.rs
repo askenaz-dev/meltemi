@@ -2659,9 +2659,7 @@ async fn resume_with_instruction(
     let mut env = Vec::new();
     let mut launch_model = None;
     let mut launch_effort = None;
-    if let Some(name) = record.profile.as_ref().or(record.agent_id.as_ref())
-        && (record.profile.is_some() || record.model.is_some() || record.effort.is_some())
-    {
+    if let Some(name) = record.profile.as_ref().or(record.agent_id.as_ref()) {
         let mut resolved = crate::levels::resolve_session_agent(
             &config,
             Some(name),
