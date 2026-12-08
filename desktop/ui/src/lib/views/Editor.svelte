@@ -134,12 +134,8 @@
   // buffers, and every save goes through the daemon like any other edit.
   $effect(() =>
     registerSaveAll(async () => {
-      for (const file of open.filter((candidate) => candidate.dirty)) {
-        const outcome = await saveFile(root, file.path, file.content, target, true);
-        file.dirty = false;
-        markClean(file.path);
-        void outcome;
-      }
+      await saveOpenFiles();
+      if (open.some(file => file.dirty)) throw new Error("save requires review");
     }),
   );
 
@@ -277,7 +273,7 @@
     await save(false);
     const file = open.find((candidate) => candidate.path === path);
     if (file && !file.dirty) closeTab(path);
-    else activePath = previous;
+    else if (!confirmState) activePath = previous;
     closeGuard = null;
   }
 
@@ -418,7 +414,9 @@
       // would describe a state the user no longer sees.
       const change = changeOfPath(activePath);
       if (change && open.find((file) => file.path === activePath)?.dirty) {
-        await save(true);
+        const file = active;
+        await save(false, file);
+        if (file?.dirty || file !== active) return;
       }
       const result = await request<{ clean: boolean; diagnostics: unknown[] }>(
         "sdd/validate",
