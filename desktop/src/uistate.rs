@@ -37,6 +37,9 @@ pub struct Usage {
 pub struct UiState {
     /// `system` (default), `light` or `dark`.
     pub theme: Option<String>,
+    /// Presentation only. Older preference files use the standard scale and spacing.
+    pub text_scale: Option<u8>,
+    pub compact: bool,
     /// `es`, `en`, or absent to follow the system.
     pub locale: Option<String>,
     pub last_view: Option<String>,
@@ -196,6 +199,23 @@ mod tests {
                 "the surface persists `{name}`, and the host drops it on save"
             );
         }
+    }
+
+    #[test]
+    fn reading_preferences_round_trip_and_upgrade_old_files() {
+        let old: super::UiState = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.text_scale, None);
+        assert!(!old.compact);
+        let saved = super::UiState {
+            text_scale: Some(120),
+            compact: true,
+            ..old
+        };
+        let json = serde_json::to_value(saved).unwrap();
+        assert_eq!(json["textScale"], 120);
+        let restored: super::UiState = serde_json::from_value(json).unwrap();
+        assert!(restored.compact);
+        assert_eq!(restored.text_scale, Some(120));
     }
 
     #[test]

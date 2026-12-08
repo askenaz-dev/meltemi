@@ -16,6 +16,8 @@ export interface Usage {
 
 export interface UiState {
   theme: ThemeChoice | null;
+  textScale: number | null;
+  compact: boolean;
   locale: "es" | "en" | null;
   lastView: string | null;
   window: unknown | null;
@@ -48,6 +50,8 @@ export interface UiState {
 
 const EMPTY: UiState = {
   theme: null,
+  textScale: null,
+  compact: false,
   locale: null,
   lastView: null,
   window: null,
@@ -84,6 +88,7 @@ export async function loadUiState(): Promise<UiState> {
   store.set(state);
   loaded = true;
   applyTheme(state.theme ?? "system");
+  applyReading(state.textScale, state.compact);
   return state;
 }
 
@@ -107,6 +112,17 @@ export function linkParticipant(scope: string, parent: string, child: string): v
   const state = get(store);
   const workGroups = joinWork(state.workGroups, scope, parent, child);
   if (workGroups !== state.workGroups) persist({ ...state, workGroups });
+}
+
+function applyReading(scale: number | null, compact: boolean) {
+  const root = document.documentElement;
+  root.style.fontSize = (scale === 110 || scale === 120 ? scale : 100) + "%";
+  root.toggleAttribute("data-compact", compact);
+}
+
+export function setReading(textScale: number, compact: boolean) {
+  applyReading(textScale, compact);
+  persist({ ...get(store), textScale, compact });
 }
 
 export function setTheme(choice: ThemeChoice): void {

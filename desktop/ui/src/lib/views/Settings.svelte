@@ -22,6 +22,7 @@
     setOpenWithTemplate,
     setStoredLocale,
     setTheme,
+    setReading,
     setUpdatesEnabled,
     setUpdateOnExit,
     uiState,
@@ -44,24 +45,46 @@
   import Icon from "../components/Icon.svelte";
   import UpdateResults from "../components/UpdateResults.svelte";
   import Skeleton from "../components/Skeleton.svelte";
-  import TabStrip from "../components/TabStrip.svelte";
-
+  import type { IconName } from "../icons";
 
   const categories = $derived([
-    { id: "settings-appearance", label: $t("settings.appearance"), closable: false },
-    { id: "settings-tools", label: $t("settings.tabs.tools"), closable: false },
-    { id: "settings-project", label: $t("settings.tabs.project"), closable: false },
-    { id: "settings-connections", label: $t("settings.tabs.connections"), closable: false },
-    { id: "settings-updates", label: $t("settings.updates"), closable: false },
-    { id: "settings-about", label: $t("settings.tabs.about"), closable: false },
-  ]);
+    { id: "settings-appearance", label: $t("settings.appearance"), icon: "appearance", group: $t("prefs.general") },
+    { id: "settings-account", label: $t("prefs.account"), icon: "account" },
+    { id: "settings-tools", label: $t("settings.tabs.tools"), icon: "adjust", group: $t("prefs.workspace") },
+    { id: "settings-project", label: $t("settings.tabs.project"), icon: "project" },
+    { id: "settings-connections", label: $t("settings.tabs.connections"), icon: "network" },
+    { id: "settings-updates", label: $t("settings.updates"), icon: "refresh", group: $t("prefs.system") },
+    { id: "settings-about", label: $t("settings.tabs.about"), icon: "info" },
+  ] satisfies { id: string; label: string; icon: IconName; group?: string }[]);
+
+  function moveTab(event: KeyboardEvent, index: number) {
+    const steps: Record<string, number> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 };
+    const n = categories.length;
+    const next = event.key === "Home" ? 0 : event.key === "End" ? n - 1
+      : steps[event.key] ? (index + steps[event.key] + n) % n : null;
+    if (next === null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    category = categories[next].id;
+    document.getElementById("tab-" + category)?.focus();
+  }
+
+  async function openAccount(action: "login" | "manage" | "logout") {
+    try {
+      await invoke("open_meltemi_account", { action, lang: $locale });
+    } catch {
+      pushNotice($t("prefs.failed"), "danger");
+    }
+  }
 
   let {
     category = $bindable("settings-appearance"),
+    onFleet,
     onEditFile,
     onGuarded,
   }: {
     category?: string;
+    onFleet: () => void;
     onEditFile: (file: string) => void;
     /**
      * Runs `go` once unsaved work has been dealt with. The SAME guard that
@@ -312,7 +335,10 @@
   // The project's effective configuration, read-only, with a jump to edit it
   // through the traceable editor.
   $effect(() => {
-    const root = get(activeProject);
+    const root = $activeProject;
+    let stale = false;
+    config = [];
+    loadingConfig = true;
     if (!root) {
       loadingConfig = false;
       return;
@@ -328,9 +354,11 @@
         }
       }),
     ).then((entries) => {
+      if (stale) return;
       config = entries;
       loadingConfig = false;
     });
+    return () => { stale = true; };
   });
 
   function saveTemplate() {
@@ -357,17 +385,19 @@
 </script>
 
 <div class="settings">
-  <div class="settingsNavigation">
-    <TabStrip
-      items={categories}
-      activeId={category}
-      label={$t("settings.tabs.label")}
-      closeLabel={$t("common.close")}
-      scrollLeftLabel={$t("tabs.scrollLeft")}
-      scrollRightLabel={$t("tabs.scrollRight")}
-      onSelect={(id) => (category = id)}
-      onClose={() => {}}
-    />
+  <select class="categoryPicker" aria-label={$t("settings.tabs.label")} bind:value={category}>
+    {#each categories as tab (tab.id)}<option value={tab.id}>{tab.label}</option>{/each}
+  </select>
+  <div class="settingsNavigation" role="tablist" aria-orientation="vertical" aria-label={$t("settings.tabs.label")}>
+    {#each categories as tab, i (tab.id)}
+      {#if tab.group}<span class="groupLabel" aria-hidden="true">{tab.group}</span>{/if}
+      <button class="ghost category" id={"tab-" + tab.id} role="tab"
+        aria-controls={"panel-" + tab.id} aria-selected={category === tab.id}
+        tabindex={category === tab.id ? 0 : -1} onclick={() => category = tab.id}
+        onkeydown={event => moveTab(event, i)}>
+        <Icon name={tab.icon} size={17} />{tab.label}
+      </button>
+    {/each}
   </div>
   <!-- Keep each panel mounted: changing categories neither saves a draft nor
        clears a diagnosis, a probe or a panel's scroll position. -->
@@ -381,31 +411,83 @@
   >
     <section aria-labelledby="appearance">
       <h2 id="appearance">{$t("settings.appearance")}</h2>
-      <div class="row">
-        <span class="label">{$t("settings.theme")}</span>
-        <div class="choices" role="group" aria-label={$t("settings.theme")}>
+      <p class="hint">{$t("prefs.appearance")}</p>
+      <div class="themeBlock">
+        <strong>{$t("settings.theme")}</strong>
+        <p class="hint">{$t("prefs.themeHint")}</p>
+        <div class="themes" role="group" aria-label={$t("settings.theme")}>
           {#each THEMES as choice (choice)}
-            <button
-              class:sel={($uiState.theme ?? "system") === choice}
-              aria-pressed={($uiState.theme ?? "system") === choice}
-              onclick={() => setTheme(choice)}
-            >
-              {$t(("settings.theme." + choice) as never)}
+            {@const chosen = ($uiState.theme ?? "system") === choice}
+            <button class="theme" class:sel={chosen} aria-pressed={chosen} onclick={() => setTheme(choice)}>
+              <span class="preview" data-choice={choice} aria-hidden="true">
+                {#each choice === "system" ? ["light", "dark"] : [choice] as mode}
+                  <span class="window" class:night={mode === "dark"}>
+                    <span class="miniRail"><i></i><i></i><i></i><i></i></span>
+                    <span class="miniMain"><i></i><i></i><i></i><i></i></span>
+                  </span>
+                {/each}
+              </span>
+              <span class="themeName">{$t(("settings.theme." + choice) as never)}
+                <span class="radio">{#if chosen}<Icon name="check" size={12}/>{/if}</span>
+              </span>
             </button>
           {/each}
         </div>
       </div>
-      <div class="row">
-        <span class="label">{$t("common.language")}</span>
+      <div class="preference">
+        <div><strong>{$t("common.language")}</strong><p class="hint">{$t("prefs.languageHint")}</p></div>
         <div class="choices" role="group" aria-label={$t("common.language")}>
-          <button aria-pressed={$locale === "es"} class:sel={$locale === "es"} onclick={() => pickLocale("es")}>
-            ES
-          </button>
-          <button aria-pressed={$locale === "en"} class:sel={$locale === "en"} onclick={() => pickLocale("en")}>
-            EN
-          </button>
+          {#each ["es", "en"] as lang}
+            <button aria-pressed={$locale === lang} class:sel={$locale === lang} onclick={() => pickLocale(lang === "es" ? "es" : "en")}>
+              {$t(lang === "es" ? "prefs.es" : "prefs.en")}
+            </button>
+          {/each}
         </div>
       </div>
+      <div class="preference">
+        <div><strong>{$t("prefs.scale")}</strong><p class="hint">{$t("prefs.scaleHint")}</p></div>
+        <div class="choices" role="group" aria-label={$t("prefs.scale")}>
+          {#each [100,110,120] as scale}
+            {@const chosen = ($uiState.textScale ?? 100) === scale}
+            <button aria-pressed={chosen} class:sel={chosen} onclick={() => setReading(scale, $uiState.compact)}>{scale}%</button>
+          {/each}
+        </div>
+      </div>
+      <div class="preference">
+        <div><strong>{$t("prefs.density")}</strong><p class="hint">{$t("prefs.densityHint")}</p></div>
+        <div class="choices" role="group" aria-label={$t("prefs.density")}>
+          {#each [false,true] as compact}
+            <button aria-pressed={$uiState.compact === compact} class:sel={$uiState.compact === compact}
+              onclick={() => setReading($uiState.textScale ?? 100, compact)}>
+              {$t(compact ? "prefs.compact" : "prefs.standard")}
+            </button>
+          {/each}
+        </div>
+      </div>
+    </section>
+  </div>
+  <div class="settingsPanel" role="tabpanel" id="panel-settings-account"
+    aria-labelledby="tab-settings-account" tabindex="0" hidden={category !== "settings-account"}>
+    <section aria-labelledby="account">
+      <h2 id="account">{$t("prefs.account")}</h2>
+      <p class="hint">{$t("prefs.webHint")}</p>
+      <div class="accountEntry">
+        <span class="accountIcon"><Icon name="account" size={24}/></span>
+        <div><strong>{$t("prefs.access")}</strong><p class="hint">{"id.meltemi.dev"}</p></div>
+        <div class="actions accountActions">
+        <button class="primary" onclick={() => openAccount("login")}>{$t("prefs.signIn")}<Icon name="external" size={15}/></button>
+        </div>
+      </div>
+      <div class="actions accountActions">
+        <button onclick={() => openAccount("manage")}>{$t("prefs.manage")}<Icon name="external" size={15}/></button>
+        <button class="ghost" onclick={() => openAccount("logout")}>{$t("prefs.signOut")}<Icon name="external" size={15}/></button>
+      </div>
+      <p class="hint local"><Icon name="permissions" size={16}/>{$t("prefs.local")}</p>
+    </section>
+    <section aria-labelledby="agentAccounts">
+      <h2 id="agentAccounts">{$t("prefs.agents")}</h2>
+      <p class="hint">{$t("prefs.agentsHint")}</p>
+      <button onclick={onFleet}><Icon name="fleet"/>{$t("prefs.fleet")}</button>
     </section>
   </div>
   <div
@@ -774,47 +856,142 @@
 
 <style>
   .settings {
-    display: flex;
-    flex-direction: column;
-    gap: var(--sp-4);
-    padding: var(--panel-pad);
+    display: grid;
+    grid-template-columns: clamp(180px, 18vw, 222px) minmax(0,1fr);
+    gap: clamp(24px, 3.4vw, 58px);
+    width: min(100%, 1120px);
+    margin-inline: auto;
+    padding: clamp(22px, 4vh, 52px) clamp(22px, 3vw, 52px) 0;
     height: 100%;
-    max-width: 880px;
     min-width: 0;
     min-height: 0;
+    grid-template-rows: minmax(0,1fr);
   }
+  .categoryPicker { display: none; }
   .settingsNavigation {
-    flex: none;
-    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    overflow: auto;
+    padding: 4px 14px 24px 4px;
+    border-right: 1px solid var(--hair);
   }
-  .settingsNavigation :global(.tab) {
-    /* A fixed set of categories can scroll without truncating their names. */
-    flex-shrink: 0;
-    max-width: none;
+  .groupLabel {
+    margin: 23px 10px 6px;
+    font-size: var(--fs-caption);
+    font-weight: 600;
+    letter-spacing: .035em;
+    color: var(--text-muted);
+  }
+  .groupLabel:first-child { margin-top: 3px; }
+  .category {
+    color: var(--text-muted);
+    padding: 8px 10px;
+    gap: 10px;
+    text-align: left;
+    line-height: 1.3;
+    font-size: var(--fs-body);
+    border-radius: 7px;
+  }
+  .category[aria-selected=true] {
+    background: color-mix(in srgb, var(--accent) 13%, transparent);
+    color: var(--accent);
+    font-weight: 600;
   }
   .settingsPanel {
     display: grid;
     align-content: start;
-    gap: var(--sp-6);
-    flex: 1 1 0;
+    grid-template-columns: minmax(0,1fr);
     min-height: 0;
     min-width: 0;
     overflow: auto;
-    /* Leave room for a control's focus ring at the scroll boundary. */
-    padding: var(--sp-1);
+    padding: 4px 10px 36px 4px;
     scrollbar-gutter: stable;
+    container-type: inline-size;
   }
   .settingsPanel[hidden] {
     display: none;
   }
   section {
     display: grid;
-    gap: var(--sp-2);
+    grid-template-columns: minmax(0,1fr);
+    gap: 12px;
+    align-content: start;
+    min-width: 0;
   }
+  section + section { border-top: 1px solid var(--hair); padding-top: 24px; margin-top: 26px; }
+  section > button { justify-self: start; }
   h2 {
     margin: 0;
-    font-size: var(--fs-section);
+    letter-spacing: -.023em;
+    font-size: 1.47rem;
+    line-height: 1.3;
+    font-weight: 600;
+  }
+  section + section h2 { font-size: 1.08rem; }
+  h2 + .hint { margin-top: -6px; }
+  .settingsPanel strong { font-weight: 600; }
+  .settingsPanel strong + .hint { margin-top: 4px; }
+  .themeBlock { margin-top: 12px; padding: 20px 0 10px; border-top: 1px solid var(--hair); }
+  .themes { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: clamp(9px, 2.2cqi, 18px); margin-top: 16px; }
+  .theme {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    padding: 4px;
+    gap: 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    overflow: hidden;
+    font-size: var(--fs-dense);
     font-weight: 500;
+  }
+  .theme.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  .themeName { display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 10px 8px 6px; }
+  .radio { display: grid; place-items: center; border: 1px solid var(--border); width: 16px; height: 16px; border-radius: 50%; }
+  .sel .radio { color: var(--surface); background: var(--accent); border-color: var(--accent); }
+  .sel .radio :global(svg) { stroke-width: 3; }
+  .preview { display: block; position: relative; height: clamp(74px, 15cqi, 126px); border-radius: 7px; overflow: hidden; }
+  .window {
+    --mini-bg: #f9fbff; --mini-panel: #e4eaf4; --mini-line: #bdcbe0; --mini-title: #8396af; --mini-accent: #3776e5;
+    background: var(--mini-bg); display: grid; grid-template-columns: 29% 1fr;
+    position: absolute; inset: 0; border: 1px solid #8297ae35; border-radius: inherit;
+  }
+  .night { --mini-bg: #141e2f; --mini-panel: #212f46; --mini-line: #394c66; --mini-title: #7187a3; --mini-accent: #66a5ff; }
+  .preview[data-choice="system"] .night { clip-path: polygon(60% 0, 100% 0, 100% 100%, 40% 100%); }
+  .miniRail { background: var(--mini-panel); }
+  .window i { display: block; border-radius: 3px; background: var(--mini-line); width: 66%; height: 5%; margin: 14% auto; }
+  .miniRail i:first-child { background: var(--mini-title); width: 37%; margin: 23% 17%; }
+  .miniRail i:nth-child(2) { background: var(--mini-accent); height: 8%; }
+  .miniMain i { margin: 6% 12%; width: 75%; }
+  .miniMain i:first-child { width: 34%; height: 7%; margin-top: 11%; background: var(--mini-title); }
+  .miniMain i:nth-child(2) { height: 29%; background: var(--mini-panel); }
+  .miniMain i:last-child { width: 46%; }
+  .preference { padding: 17px 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; border-top: 1px solid var(--hair); }
+  .preference + .preference { margin-top: -12px; }
+  .accountEntry { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 10px; padding: 18px; border-radius: 12px; border: 1px solid var(--hair); background: var(--surface); }
+  .accountEntry .actions { margin-left: auto; }
+  .accountIcon { color: var(--accent); background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 50%; width: 44px; height: 44px; display: grid; place-items: center; }
+  .accountActions { margin-block: 4px; }
+  .switch input { accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
+  .updates li + li { padding-top: 10px; border-top: 1px solid var(--hair); }
+  .updates .what { margin-right: auto; }
+  .updates .what .mono { color: var(--text-muted); margin-left: 6px; font-weight: 400; }
+  .local { display: flex; gap: 8px; align-items: start; }
+  .local :global(svg) { margin-top: 2px; color: var(--accent); }
+  @container (max-width: 540px) {
+    .preference { align-items: start; flex-direction: column; gap: 10px; padding: 14px 0; }
+    .themeName { padding: 8px 4px 4px; }
+  }
+  @media (max-width: 1040px) {
+    .settings { grid-template-columns: minmax(0,1fr); grid-template-rows: auto minmax(0,1fr); padding: 12px 16px 0; gap: 14px; }
+    .settingsNavigation { display: none; }
+    .categoryPicker { display: block; width: 100%; min-height: 38px; background: var(--surface); color: var(--text); border: 1px solid var(--border); padding: 6px 12px; }
+  }
+  @container (max-width: 375px) {
+    .themes { grid-template-columns: 1fr; }
+    .theme { grid-template-columns: 35% 1fr; }
+    .preview { height: 52px; }
   }
   .row {
     display: flex;
@@ -889,12 +1066,17 @@
   }
   .choices {
     display: flex;
-    gap: var(--sp-1);
+    gap: 2px;
+    flex: none;
+    background: var(--panel);
+    border: 1px solid var(--hair);
+    border-radius: 8px;
+    padding: 3px;
+    max-width: 100%;
+    flex-wrap: wrap;
   }
-  .choices .sel {
-    border-color: var(--accent);
-    color: var(--accent);
-  }
+  .choices button { border: 1px solid transparent; background: transparent; color: var(--text-muted); font-size: var(--fs-dense); padding: 5px 12px; }
+  .choices .sel { border-color: var(--border); color: var(--text); background: var(--surface-2); font-weight: 600; }
   .inline {
     display: flex;
     gap: var(--sp-2);

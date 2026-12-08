@@ -619,7 +619,7 @@ fn the_foot_offers_linking_only_when_configured_and_asks_for_nothing_otherwise()
     );
     // It leads to Settings and does nothing itself.
     assert!(
-        sidebar.contains("onclick={() => onNavigate(\"settings\")}"),
+        sidebar.contains("onclick={() => onPreferences(\"connections\")}"),
         "the row navigates and never acts"
     );
     // Settings stays the LAST entry of the foot: the row goes above it.
@@ -631,7 +631,7 @@ fn the_foot_offers_linking_only_when_configured_and_asks_for_nothing_otherwise()
         .find("class=\"item ghost identity\"")
         .expect("the identity row");
     let settings_at = foot
-        .find("class:current={view === \"settings\"}")
+        .find("class:current={view === \"settings\" && !accountSelected}")
         .expect("the settings entry");
     assert!(
         identity_at < settings_at,

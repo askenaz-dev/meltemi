@@ -613,6 +613,11 @@
 <div class="shell">
   <Sidebar
     {view}
+    accountSelected={settingsCategory === "settings-account"}
+    onPreferences={(area) => {
+      settingsCategory = "settings-" + area;
+      navigate("settings");
+    }}
     openSessions={openSessions.map((t) => t.sessionId)}
     {activeSession}
     onCloseSession={closeSessionTab}
@@ -792,7 +797,7 @@
       {:else if view === "settings"}
         <!-- `home` is where `view` waits until the remembered one is known:
              an empty region for a moment, never another view's. -->
-        <Settings bind:category={settingsCategory}
+        <Settings bind:category={settingsCategory} onFleet={() => navigate("fleet")}
           onEditFile={(file) => openProjectEditor(file)}
           onGuarded={(go) => leaveEditor(go)}
         />
