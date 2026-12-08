@@ -9,6 +9,7 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { get } from "svelte/store";
+  import { clockTime } from "../time";
   import { scopeKey, membersOf } from "../work-groups";
   import { conn, request, type AgentCandidate, type DaemonError } from "../daemon";
   import { t } from "../i18n";
@@ -189,7 +190,7 @@
   const harness = $derived(effectiveAgent?.underlyingAgent ?? effectiveAgent?.id);
   const levels = $derived(harness === "codex-cli" ? ["low", "medium", "high", "xhigh"] :
     harness === "claude-code" ? ["low", "medium", "high", "xhigh", "max"] : []);
-  const compatible = $derived(profiles.filter((row) => !effectiveAgent || row.harness === (effectiveAgent.underlyingAgent ?? effectiveAgent.id)));
+  const compatible = $derived(profiles.filter((row) => row.harness === harness));
   const selected = $derived(selectedInstallation
     ? compatible.find(row => row.installation === selectedInstallation)
     : compatible.find(row => row.default));
@@ -344,6 +345,7 @@
       if (!root) return; // dismissed: nothing chosen, nothing said
       chooseAgent("");
       picked = root;
+      box?.focus();
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
       const detail = e?.detail ?? e?.message ?? String(raw);
@@ -608,7 +610,11 @@
             {#snippet menu(close)}
               {#each compatible as row (row.installation)}
                 <button class="item" aria-current={selected?.installation === row.installation ? "true" : undefined}
-                  onclick={() => { selectedInstallation = row.installation; close(); }}>
+                  onclick={() => {
+                    if (selected?.installation !== row.installation) inputPath = inputDiagram = "";
+                    selectedInstallation = row.installation;
+                    close();
+                  }}>
                   <span class="itemName">{row.profile} · {row.version}</span>
                   <span class="itemMeta">{destination(row)}{row.diagrams.mode === "account" && row.diagrams.project ? " · " + row.diagrams.project : ""}</span>
                 </button>
@@ -627,15 +633,18 @@
         <button class="ghost adjust" aria-expanded={expanded} onclick={() => expanded = !expanded}>
           <Icon name="adjust" size={16}/>{$t("desk.options")}
           {#if mode !== "free"} · {$t(("session.mode." + mode) as MessageKey)}
-          {:else if !expanded && (model || effort || autonomy)}
-            <span class="changed" title={[model,effort,autonomy].filter(Boolean).join(" · ")}>{[model,effort,autonomy].filter(Boolean).join(" · ")}</span>
+          {:else if !expanded && (model || effort)}
+            <span class="changed" title={[model,effort].filter(Boolean).join(" · ")}>{[model,effort].filter(Boolean).join(" · ")}</span>
           {/if}
         </button>
-        <button class="primary send" disabled={!ready} aria-label={running ? $t("common.loading") : $t("home.send")}
+        <button class="primary send" disabled={!ready} aria-busy={running} aria-label={$t("home.send")}
           title={$t("home.send") + " · " + $t("home.sendHint")} onclick={() => void send()}>
           <Icon name={running ? "refresh" : "send"} size={19}/>
         </button>
       </div>
+      {#if mode === "free" && autonomy}
+        <p class="scopeHint">{$t("mode.label")} · {$t(("mode." + autonomy) as MessageKey)} — {autonomy === "semi" ? $t("mode.semi.wholeTree") : $t(("mode." + autonomy + ".hint") as MessageKey)}</p>
+      {/if}
       {#if expanded}
       <div class="chips advanced">
         {#if mode === "free"}
@@ -809,7 +818,7 @@
           >
             <Avatar id={agentLabelOf(session)} size={16} />
             <span class="recentName">
-              {session.title || agentLabelOf(session)}
+              {session.title || [agentLabelOf(session),clockTime(session.startedAt)].join(" · ")}
             </span>
             <StatusBadge state={session.state} />
           </button>
@@ -938,6 +947,7 @@
     flex-wrap: wrap;
   }
   .modelSearch { width: 100%; margin-bottom: var(--sp-1); }
+  .scopeHint { margin: var(--sp-1) var(--sp-2); color: var(--warn); font-size: var(--fs-caption); }
   .send { margin-left: auto; flex: none; }
   .warnLine {
     margin: 0;

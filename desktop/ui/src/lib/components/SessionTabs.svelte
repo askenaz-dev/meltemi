@@ -12,6 +12,7 @@
   import { t } from "../i18n";
   import type { MessageKey } from "../messages";
   import { allSessions } from "../stores";
+  import { clockTime } from "../time";
   import { agentLabelOf, projectName } from "../tree";
   import { NEW_SESSION_TAB, type SessionTab } from "../session-tabs";
   import { groupOf, type GroupState } from "../tab-groups";
@@ -84,7 +85,7 @@
       // compressing the mark costs the label nothing and the tab still says
       // what it means (design D6).
       const state = info ? $t(("state." + info.state) as MessageKey) : undefined;
-      const named = info?.title || agent;
+      const named = info?.title || (info ? [agent, clockTime(info.startedAt)].join(" · ") : agent);
       const scope =
         crossesProjects && info?.projectRoot ? projectName(info.projectRoot) : undefined;
       return {

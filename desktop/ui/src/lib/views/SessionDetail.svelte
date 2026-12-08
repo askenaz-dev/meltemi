@@ -1028,7 +1028,7 @@
         <span class="faint since" title={absoluteTime(session.startedAt, $locale)}>{clockTime(session.startedAt)}</span>
       {:else}
         <div class="ids">
-          <span class="title">{$t("common.loading")}</span>
+          <span class="title" aria-busy="true">{$t("conv.agent")}</span>
           <span class="identity"> </span>
         </div>
       {/if}
@@ -1513,7 +1513,8 @@
         {#if optionRefusal}
           <span class="modeWarn">{$t("model.live.refused", { reason: optionRefusal })}</span>
         {/if}
-      {:else if session?.state === "waiting_instruction" && !announced.length}
+      {/if}
+      {#if session?.state === "waiting_instruction" && (!announcesModel || !announced.some(option => option.category === "thought_level"))}
         <span class="hint">{$t("work.launchOnly")}</span>
       {/if}
 
@@ -1583,8 +1584,8 @@
           <kbd>{$t("conv.chord.dispatch")}</kbd>
         </button>
       {:else if canSend}
-        {@const label = sending ? $t("common.loading") : resumes ? $t("sessions.resume") : $t("home.send")}
-        <button class="primary send" aria-label={label} title={label + " · " + $t("home.sendHint")}
+        {@const label = resumes ? $t("sessions.resume") : $t("home.send")}
+        <button class="primary send" aria-busy={sending} aria-label={label} title={label + " · " + $t("home.sendHint")}
           disabled={sending || !!optionBusy || draft.trim() === ""}
           onclick={() => waitingOn && freeText ? void answerFreely() : void direct()}>
           <Icon name={sending ? "refresh" : resumes ? "redo" : "send"} size={19}/>
@@ -1678,7 +1679,7 @@
   .ids .identity { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-caption); }
   .agentName, .hint { color: var(--text-muted); }
   .hint { font-size: var(--fs-caption); }
-  .row .clock { width: 10ch; text-align: right; }
+  .row .clock { width: 10ch; text-align: right; font-variant-numeric: tabular-nums; }
   .participants { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); font-size: var(--fs-caption); }
   .participants button { font-size: inherit; white-space: nowrap; }
   .participants .add { color: var(--accent); }

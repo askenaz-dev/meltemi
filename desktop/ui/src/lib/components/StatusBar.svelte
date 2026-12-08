@@ -103,7 +103,7 @@
       </button>
     {/if}
     {#if working || waiting || idle}
-      <button class="seg" onclick={() => go("sessions")}>
+      <button class="seg activity" onclick={() => go("sessions")}>
         {[working && $t("status.working", { n: working }), waiting && $t("status.waiting", { n: waiting }), idle && $t("status.idle", { n: idle })].filter(Boolean).join(" · ")}
       </button>
     {/if}
@@ -165,6 +165,9 @@
     .usage {
       display: none;
     }
+  }
+  @container (max-width: 700px) {
+    .activity { display: none; }
   }
   @container (max-width: 684px) {
     .project {

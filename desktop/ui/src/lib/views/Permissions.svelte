@@ -71,7 +71,7 @@
         </div>
         <p class="meta">
           {$t("permissions.tool")}: <code>{item.tool}</code> ·
-          {$t("permissions.session")}: <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("common.loading")}</span> ·
+          {$t("permissions.session")}: <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span> ·
           {$t("permissions.waitingFor", { s: item.waitingSeconds })}
         </p>
         {#if !item.expired}

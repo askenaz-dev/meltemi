@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import { clockTime } from "../time";
   import { t } from "../i18n";
   import type { IconName } from "../icons";
   import type { ViewId } from "../registry";
@@ -81,7 +82,7 @@
             ? $t("nav.open.newSession")
             : session
               ? rowLabel(session)
-              : $t("common.loading"),
+              : $t("conv.agent"),
       };
     }),
   );
@@ -216,9 +217,9 @@
     stopped: "■",
   };
 
-  function rowLabel(session: { title?: string; sessionId: string; agentCommand: string[]; agentId?: string }): string {
+  function rowLabel(session: import("../stores").SessionInfo): string {
     if (session.title) return session.title;
-    return agentLabelOf(session as never);
+    return [agentLabelOf(session), clockTime(session.startedAt)].join(" · ");
   }
 
   /**
