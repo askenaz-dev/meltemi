@@ -70,7 +70,7 @@
     items[last ? items.length - 1 : 0]?.focus();
   }
   function keys(event: KeyboardEvent) {
-    if (blocked || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+    if (blocked || document.querySelector('dialog[open], [aria-modal="true"]')) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       const shortcut = ({p:"open", k:"palette", n:"new"} as Record<string,string>)[event.key.toLowerCase()];
       if (shortcut && !event.repeat) {

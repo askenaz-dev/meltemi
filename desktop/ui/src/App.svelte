@@ -436,7 +436,7 @@
       $updates?.configOff === false && $updates.switchOn && updateOnExit($updates.report.rows) &&
       $conn.state === "connected" && !!$conn.endpoint && !via($conn.endpoint) &&
       !composerDirty && !$dirtyFiles.length && !$pending.length && $flow.step === "idle" &&
-      !document.querySelector("dialog[open]") &&
+      !document.querySelector('dialog[open], [aria-modal="true"]') &&
       ![...document.querySelectorAll<HTMLTextAreaElement>(".composer textarea")].some(field => field.value.trim());
   }
   async function confirmedIdle(endpoint: string) {
@@ -536,7 +536,7 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (preparing || event.defaultPrevented || overlayOpen || document.querySelector("dialog[open]")) return;
+    if (preparing || event.defaultPrevented || overlayOpen || document.querySelector('dialog[open], [aria-modal="true"]')) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
       event.preventDefault();
       void desktopCommand("open", null);
