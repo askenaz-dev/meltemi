@@ -1264,6 +1264,80 @@ async fn the_log_says_which_mode_governed_the_session_and_each_decision() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+#[tokio::test]
+async fn resume_keeps_launch_choices_without_a_forge_binding() {
+    let root = levers_fixture("resume-levers", r#"["model", "effort"]"#);
+    let registry = root.join(".meltemi/registry.toml");
+    let text = std::fs::read_to_string(&registry).unwrap();
+    std::fs::write(
+        &registry,
+        text.replace("--echo-levers", r#"--echo-levers", "--load-session"#),
+    )
+    .unwrap();
+    let config = root.join(".meltemi/config.toml");
+    let mut text = std::fs::read_to_string(&config).unwrap();
+    text.push_str("\n[[fleet.profile]]\nname = 'review'\nagent = 'mock'\nmodel = 'old'\n");
+    std::fs::write(config, text).unwrap();
+    let (endpoint, daemon) = spawn_daemon("resume-levers").await;
+    let (peer, _incoming) = init_client(&endpoint).await;
+    let first = peer.request(methods::SESSION_START, &json!({
+        "projectRoot":root, "agent":"review", "instruction":"start", "model":"chosen", "effort":"high"
+    })).await.unwrap();
+    let next = peer
+        .request(
+            methods::SESSION_DIRECT,
+            &json!({
+                "projectRoot":root, "sessionId":first["sessionId"], "instruction":"continue"
+            }),
+        )
+        .await
+        .unwrap();
+    let log = peer
+        .request(
+            methods::SESSION_LOG,
+            &json!({
+                "projectRoot":root, "sessionId":next["sessionId"]
+            }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        log.to_string()
+            .contains("levers read: model=chosen effort=high"),
+        "{log}"
+    );
+    let again = peer
+        .request(
+            methods::SESSION_DIRECT,
+            &json!({
+                "projectRoot":root, "sessionId":next["sessionId"], "instruction":"continue again"
+            }),
+        )
+        .await
+        .unwrap();
+    assert_ne!(again["sessionId"], next["sessionId"]);
+    let history = peer
+        .request(
+            methods::SESSION_LOG,
+            &json!({
+                "projectRoot":root, "sessionId":again["sessionId"]
+            }),
+        )
+        .await
+        .unwrap();
+    let recorded = history.to_string();
+    assert!(
+        recorded.contains("levers read: model=chosen effort=high"),
+        "{history}"
+    );
+    let started: serde_json::Value =
+        serde_json::from_str(history["lines"][0].as_str().unwrap()).unwrap();
+    assert_eq!(started["payload"]["resumedFrom"], next["sessionId"]);
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(root);
+}
+
 // Scenario: El modelo pedido viaja sin interpretarse
 // Scenario: Lo que rigió queda en el registro
 // Scenario: Una entrada declara sus palancas de lanzamiento
