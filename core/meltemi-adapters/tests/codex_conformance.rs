@@ -355,6 +355,7 @@ fn every_key_the_adapter_sends_is_one_the_schema_declares() {
         (
             "TurnStartParams.json",
             serde_json::to_value(TurnStartParams {
+                model: Some("a-model-name".into()),
                 effort: Some("high".into()),
                 thread_id: "thread-1".into(),
                 input: vec![UserInput::Text {
@@ -543,6 +544,7 @@ fn what_the_adapter_sends_conforms_to_the_dumped_schema() {
     );
 
     let turn_start = TurnStartParams {
+        model: Some("a-model-name".into()),
         // And accepts effort HERE and only here.
         effort: Some("high".into()),
         thread_id: "thread-1".into(),
