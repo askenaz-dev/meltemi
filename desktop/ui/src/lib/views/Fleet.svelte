@@ -179,6 +179,16 @@
         </button>
       </EmptyState>
     {:else}
+      <div class="fleetTools">
+        <p class="summary">{$t("fleet.summary", { total: $fleet.length, detected })}</p>
+        <button class="ghost" disabled={refreshing} onclick={() => void refresh()}>
+          <Icon name="refresh" size={15}/>
+          <span class="steady">
+            <span hidden={refreshing}>{$t("fleet.refresh")}</span>
+            <span hidden={!refreshing}>{$t("common.loading")}</span>
+          </span>
+        </button>
+      </div>
       <table class="dense">
         <thead>
           <tr>
@@ -233,6 +243,9 @@
               </td>
               <td>
                 {#if ready}
+                  <button class="ghost configure" onclick={() => (selectedId = agent.id)}>
+                    <Icon name="adjust" size={14}/>{$t("prefs.agentSettings")}
+                  </button>
                   <button onclick={() => onStart(agent.id)}>{$t("fleet.start")}</button>
                 {:else}
                   <button onclick={() => (selectedId = agent.id)}>{$t("fleet.setup")}</button>
@@ -242,7 +255,6 @@
           {/each}
         </tbody>
       </table>
-      <p class="summary">{$t("fleet.summary", { total: $fleet.length, detected })}</p>
     {/if}
   </div>
 
@@ -489,14 +501,21 @@
     flex: 1;
     min-width: 0;
     overflow: auto;
-    padding: 0 var(--sp-2);
+    padding: var(--panel-pad);
   }
+  .fleetTools { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: var(--fs-dense); }
+  .fleetTools .summary { margin: 0; font-size: var(--fs-body); color: var(--text-muted); }
+  .fleetTools button { color: var(--text-muted); }
+  table.dense :is(th,td):last-child { text-align: right; }
+  .configure { color: var(--text-muted); margin-right: 6px; }
+  .main .agent .name { font-weight: 600; font-size: var(--fs-body); }
   .pill.sub {
     margin-left: var(--sp-1);
   }
   .agent {
     display: flex;
-    padding: 0;
+    gap: 12px;
+    padding: var(--nav-y) 0;
     background: transparent;
     border-color: transparent;
     text-align: left;

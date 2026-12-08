@@ -106,7 +106,9 @@
 <style>
   ul {
     list-style: none;
-    margin: 0;
+    margin: 0 auto;
+    max-width: 1000px;
+    grid-template-columns: minmax(0,1fr);
     padding: var(--panel-pad);
     display: grid;
     gap: var(--sp-3);
@@ -118,7 +120,9 @@
     background: var(--surface);
     border: 1px solid var(--hair);
     border-radius: var(--radius-panel);
-    padding: var(--sp-4);
+    padding: var(--panel-pad);
+    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0,1fr);
     display: grid;
     gap: var(--sp-2);
   }

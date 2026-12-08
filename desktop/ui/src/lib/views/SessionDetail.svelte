@@ -1749,6 +1749,14 @@
   }
   /* The operator log is monospaced because it is data; the conversation is
      prose and is read in the UI face. */
+  .transcript:not(.log) {
+    font-size: var(--fs-body);
+    line-height: 1.55;
+    background: var(--bg);
+    border-inline-color: transparent;
+    border-radius: 0;
+    padding-inline: max(0px, (100% - 980px) / 2);
+  }
   .transcript.log {
     font-family: var(--font-mono);
   }
@@ -2047,6 +2055,9 @@
     color: var(--danger);
   }
   .composer {
+    width: 100%;
+    max-width: 980px;
+    margin-inline: auto;
     display: grid;
     gap: var(--sp-1);
     background: var(--surface);

@@ -190,12 +190,14 @@
 <style>
   .panels {
     display: grid;
-    gap: var(--sp-6);
+    grid-template-columns: minmax(0,1fr);
+    gap: var(--sp-8);
     align-content: start;
     padding: var(--panel-pad);
     overflow: auto;
     height: 100%;
   }
+  section { min-width: 0; overflow-x: auto; }
   header {
     display: flex;
     justify-content: space-between;
@@ -206,7 +208,8 @@
   h2 {
     margin: 0 0 var(--sp-2);
     font-size: var(--fs-section);
-    font-weight: 500;
+    font-weight: 600;
+    letter-spacing: -.015em;
   }
   .validate {
     display: flex;

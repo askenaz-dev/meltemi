@@ -809,7 +809,7 @@
 
     {#if !participant && recent.length > 0}
       <div class="recent">
-        <span class="recentLabel">{$t("home.recent")}</span>
+        <span class="recentLabel">{$t("prefs.recent")}</span>
         {#each recent as session (session.sessionId)}
           <button
             class="ghost recentItem"
@@ -846,7 +846,7 @@
   .changed { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 13ch; }
   .openFolder { justify-self: start; }
   .stage {
-    width: min(820px, 100%);
+    width: min(760px, 100%);
     min-width: 0;
     display: grid;
     gap: var(--sp-2);
@@ -854,8 +854,12 @@
   h2 {
     margin: 0;
     font-size: var(--fs-view);
-    font-weight: 500;
+    font-weight: 600;
+    letter-spacing: -.025em;
   }
+  .home:not(.embedded) h2 { font-size: clamp(1.45rem, 2vw, 1.85rem); margin-bottom: 12px; }
+  .home:not(.embedded) .composer { padding: 14px; border-radius: 16px; }
+  .home:not(.embedded) textarea { font-size: 1rem; }
   .promise {
     margin: 0 0 var(--sp-2);
     color: var(--text-muted);
@@ -1021,24 +1025,28 @@
     min-width: 0;
   }
   .recent {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    flex-wrap: wrap;
-    margin-top: var(--sp-2);
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    margin-top: 18px;
   }
   .recentLabel {
-    color: var(--text-faint);
-    font-size: var(--fs-caption);
+    color: var(--text-muted);
+    font-size: var(--fs-dense);
+    font-weight: 600;
+    margin-bottom: 8px;
   }
   .recentItem {
-    /* Deliberately tighter than the skin's --sp-2 (design D1). */
-    gap: 6px;
-    font-size: var(--fs-caption);
-    border-color: var(--hair);
+    gap: 10px;
+    text-align: left;
+    padding: var(--nav-y) 8px;
+    font-size: var(--fs-body);
+    border-top-color: var(--hair);
+    border-radius: 0;
+    min-width: 0;
   }
   .recentName {
-    max-width: 28ch;
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

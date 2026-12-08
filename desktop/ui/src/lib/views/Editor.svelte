@@ -739,7 +739,7 @@
   }
   .editor {
     display: grid;
-    grid-template-columns: 260px 1fr;
+    grid-template-columns: clamp(180px, 19vw, 280px) minmax(0,1fr);
     gap: var(--sp-2);
     height: 100%;
     min-height: 0;
@@ -832,6 +832,7 @@
     background: var(--surface);
   }
   .tab.active {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
     border-color: var(--accent);
   }
   .tab button {
