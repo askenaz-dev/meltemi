@@ -1,6 +1,6 @@
 # Meltemi · Escritorio y sesiones con varios agentes
 
-**7 de diciembre de 2026 · Implementación aprobada y en verificación.** La rama de trabajo es `codex/ide-meta-harness-ux`, basada en `a52acc5`. El plan reúne 25 requisitos y 69 escenarios. Las tareas distinguen las pruebas del prototipo y las verificaciones de la implementación.
+**7 de diciembre de 2026 · Implementación aprobada y en verificación.** La rama de trabajo es `codex/ide-meta-harness-ux`, basada en `a52acc5`. El plan reúne 26 requisitos y 72 escenarios. Las tareas distinguen las pruebas del prototipo y las verificaciones de la implementación.
 
 ## Experiencia de principio a fin
 
@@ -9,7 +9,8 @@
 3. El encabezado conserva el título y un estado estable. Un fallo de conexión identifica el proveedor y ofrece un siguiente paso. La información técnica queda disponible en el detalle.
 4. **Añadir agente** incorpora otra conversación al trabajo. Cada participante mantiene su propio contexto y permisos. Al finalizar el último proceso se conserva el trabajo. El usuario decide expresamente qué comparte al abrir otro perfil.
 5. El usuario puede alternar entre chat, editor y ajustes sin perder el borrador. Una solicitud de permiso tiene una sola lista de acciones en la conversación. La bandeja continúa disponible.
-6. **Actualizaciones** distingue la consulta diaria, la actualización manual y la preparación opcional del instalador al salir. La copia de Forge identifica su canal de distribución.
+6. **Cuenta Meltemi** abre el acceso web en el navegador. Las cuentas de agentes siguen en los CLI oficiales. **Ajustes → Apariencia** permite cambiar tema, idioma, tamaño del texto y densidad.
+7. **Actualizaciones** distingue la consulta diaria, la actualización manual y la preparación opcional del instalador al salir. La copia de Forge identifica su canal de distribución.
 
 ## Orden de implementación
 

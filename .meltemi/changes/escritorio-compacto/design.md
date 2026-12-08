@@ -35,3 +35,9 @@ Releer el canal y la versión en el host. Bloquear intentos duplicados y comprob
 ## D4. Compatibilidad y reversión
 
 Coordinar con `ajustes-por-pestanas` para conservar la accesibilidad de la nueva pestaña y con `actualizacion-de-la-familia` para respetar cada canal. Revisar el comportamiento conjunto con `sesion-con-agentes`, en especial el estado entre turnos. Una versión anterior ignora la preferencia nueva. Antes de retroceder, desactivarla y conservar los datos del usuario. La reversión de interfaz no altera proyectos, sesiones, perfiles ni el paquete Forge.
+
+## Revisión visual y accesos
+
+La superficie de trabajo usa planos de grafito, texto de alto contraste y azul Egeo para la selección. La navegación agrupa destinos y proyectos. El panel de preferencias centra una columna de categorías y una de contenido, con miniaturas que representan el escritorio real. Las filas secundarias separan descripción y acción, con controles de lectura persistentes. La navegación con flechas mueve el foco y la selección juntos. La selección se indica de inmediato por forma y color, sin mover los controles. En ventanas estrechas se elige la categoría mediante un selector nativo.
+
+La cuenta web pertenece al navegador. La autenticación de agentes pertenece al CLI de cada proveedor. La identidad de equipos permanece en Conexiones. No se deduce autenticación a partir del estado de instalación. Los nuevos ajustes de lectura tienen valores predeterminados compatibles con archivos anteriores.

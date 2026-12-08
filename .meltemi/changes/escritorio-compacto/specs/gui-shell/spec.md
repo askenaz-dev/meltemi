@@ -74,6 +74,27 @@ La barra superior y Ayuda SHALL llevar a la misma pestaña Actualizaciones en Aj
 - **WHEN** se reconoce el lanzador de Forge
 - **THEN** la pestaña SHALL explicar que el paquete completo gestiona la actualización sin ofrecer sustituir el IDE por separado.
 
+### Requirement: E9 Preferencias legibles y accesos separados
+
+El escritorio SHALL separar preferencias, cuentas y conexiones con navegación por teclado y una composición adaptable.
+
+#### Scenario: Personalizar el entorno
+
+- **WHEN** el usuario elige un tema, idioma, tamaño de texto o densidad
+- **THEN** la aplicación SHALL aplicar la selección, reflejarla visualmente y conservarla entre aperturas.
+- **AND** cambiar de categoría SHALL preservar los borradores y el foco accesible.
+
+#### Scenario: Acceder a una cuenta
+
+- **WHEN** el usuario abre el acceso a cuentas desde el lateral
+- **THEN** el escritorio SHALL distinguir el acceso web de los perfiles de agente y de la conexión a otros equipos.
+- **AND** SHALL mantener las credenciales en su proveedor y evitar presentar un acceso iniciado sin confirmación.
+
+#### Scenario: Navegación coherente
+
+- **WHEN** el proyecto activo aún no figura en el registro
+- **THEN** el lateral SHALL evitar un mensaje contradictorio y mantener accesibles proyecto y sesiones.
+
 ## MODIFIED Requirements
 
 ### Requirement: Arquitectura visual de aplicación de escritorio

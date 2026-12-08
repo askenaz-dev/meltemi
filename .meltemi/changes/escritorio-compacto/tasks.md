@@ -33,3 +33,10 @@
 - [ ] 6.1 Recorrer el flujo con teclado y ratón en español e inglés, temas claro y oscuro, movimiento reducido y ventanas de 900 × 600, 1024 × 720 y 1280 × 840. Revisar foco, contraste, solapamientos y escala de Windows.
 - [ ] 6.2 Integrar con el trabajo multiagente. Probar sesión, permiso único, revisión, editor y regreso a la conversación. Ejecutar comprobaciones de Svelte, i18n, navegador, Rust y compilaciones multiplataforma.
 - [ ] 6.3 Actualizar guías bilingües, registrar evidencia por escenario, ensayar reversión y validar las dos propuestas juntas contra las especificaciones vigentes. Someter a revisión antes de integrar o archivar.
+
+## 7. Revisión del entorno de trabajo
+
+- [x] 7.1 Reestructurar Ajustes, las vistas previas y las preferencias de lectura persistentes.
+- [x] 7.2 Unificar navegación, jerarquía, inicio, listas, controles y estados vacíos del escritorio.
+- [x] 7.3 Separar el acceso a cuentas del uso local y de la conexión de equipos.
+- [x] 7.4 Comprobar distribución, teclado, idiomas, persistencia, accesos y compilación de escritorio.
