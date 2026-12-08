@@ -8,6 +8,7 @@ import SessionDetail from "../src/lib/views/SessionDetail.svelte";
 import { allSessions } from "../src/lib/stores";
 import { get } from "svelte/store";
 import { loadUiState, uiState } from "../src/lib/ui-state";
+import Settings from "../src/lib/views/Settings.svelte";
 import Home from "../src/lib/views/Home.svelte";
 import ForgeSession from "../src/lib/components/ForgeSession.svelte";
 import { setLocale } from "../src/lib/i18n";
@@ -29,7 +30,11 @@ let profileBound = false;
 const snapshots = { output: { path: "guide.meltemi", diagram: "guide", sha256: "digest", editorUrl: "https://diagrams.meltemi.dev/?project=private-project" } };
 const drawing = { source: "checked source", preview: '<svg xmlns="http://www.w3.org/2000/svg"><title>Guide</title></svg>' };
 let persisted;
-mockIPC(async (command, { method, params, url, state }) => {
+const accountActions = [];
+mockIPC(async (command, { method, params, url, state, action, lang } = {}) => {
+  if (command === "open_meltemi_account") { accountActions.push({action,lang}); return; }
+  if (command === "machines_list") return { machines: [], diagnostics: [] };
+  if (command === "notice_state") return { configured: false };
   if (command === "ui_state_load") return {};
   if (command === "ui_state_save") { persisted = structuredClone(state); return; }
   if (command === "open_diagrams_project") { openProject = url; return null; }
@@ -60,6 +65,38 @@ const assert = (value, detail) => { if (!value) throw Error(detail); };
 try {
   await loadUiState();
   setLocale("en");
+  const preferences = document.createElement("div");
+  document.body.append(preferences);
+  let openedFleet = false;
+  const settings = mount(Settings, { target: preferences, props: {
+    onEditFile() {}, onGuarded(go) { go(); }, onFleet() { openedFleet = true; }
+  }});
+  await tick();
+  button(preferences, "120%").click();
+  await tick();
+  button(preferences, "Compact").click();
+  await tick();
+  assert(persisted.textScale === 120 && persisted.compact, "Reading preferences were lost");
+  assert(document.documentElement.hasAttribute("data-compact"), "Density was not applied");
+  button(preferences, "100%").click();
+  await tick();
+  button(preferences, "Default").click();
+  const appearance = preferences.querySelector("#tab-settings-appearance");
+  appearance.focus();
+  appearance.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  await tick();
+  assert(document.activeElement.id === "tab-settings-account", "Account navigation lost focus");
+  assert(!preferences.querySelector("#panel-settings-account").hidden, "Account panel is hidden");
+  assert(!accountActions.length, "Switching panels opened a browser without a request");
+  button(preferences,"Sign in").click();
+  button(preferences,"Manage account").click();
+  button(preferences,"Sign out on the web").click();
+  await settled();
+  assert(accountActions.map(a => a.action + "/" + a.lang).join() === "login/en,manage/en,logout/en", "Account destinations differ");
+  button(preferences,"Open Fleet").click();
+  assert(openedFleet && accountActions.length === 3, "Agent access must remain separate");
+  await unmount(settings);
+  preferences.remove();
   const installer = {piece:"desktop", channel:"msi", state:"newer", action:"apply", latest:"0.3.1"};
   assert(updateOnExit([installer]), "An independent MSI can use the installer");
   assert(updateOnExit([{...installer,channel:"macApp"}]), "A standalone app can use the installer");
