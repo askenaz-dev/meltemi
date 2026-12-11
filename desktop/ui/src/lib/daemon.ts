@@ -72,6 +72,11 @@ const connStore = writable<ConnState>({ state: "connecting" });
 /** Live connection state, fed by the `daemon:state` event. */
 export const conn: Readable<ConnState> = readonly(connStore);
 
+/** The companion is replacing or suspending its native bridge. */
+export function resetConnection(): void {
+  connStore.set({ state: "connecting" });
+}
+
 /** Starts the connection-state listener; returns its unlisten handle. */
 export function startConnListener(): Promise<UnlistenFn> {
   return listen<ConnState>("daemon:state", (event) => {

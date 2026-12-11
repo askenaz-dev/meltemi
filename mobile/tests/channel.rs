@@ -16,13 +16,14 @@ use std::time::Duration;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use meltemi_client::rpc::Peer;
+use meltemi_client::rpc::{Incoming, Peer};
 use meltemi_client::transport::{Listener, Stream};
 use meltemi_mobile::keys::{AppKey, InMemory};
 use meltemi_mobile::ssh::{self, Destination, Forgetful, HostKeys, Refusal};
 use meltemi_mobile::store::KnownHosts;
 use meltemi_proto::{InitializeParams, PROTOCOL_VERSION, PeerInfo, methods};
 use meltemid::server::{DaemonState, serve_until_shutdown};
+use tokio::sync::mpsc;
 
 const IN_TIME: Duration = Duration::from_secs(60);
 
@@ -139,9 +140,8 @@ async fn far_side(scratch: &Path, tag: &str, authorized: &str, endpoint: &str) -
     }
 }
 
-/// What a client does with the stream: `initialize`, then `status`.
-async fn initialize_and_status(stream: Stream) -> Value {
-    let (peer, _incoming) = Peer::start(stream);
+async fn initialized(stream: Stream) -> (Peer, mpsc::UnboundedReceiver<Incoming>) {
+    let (peer, incoming) = Peer::start(stream);
     peer.request(
         methods::INITIALIZE,
         &InitializeParams {
@@ -154,6 +154,11 @@ async fn initialize_and_status(stream: Stream) -> Value {
     )
     .await
     .expect("initialize answers through the bridge");
+    (peer, incoming)
+}
+
+async fn initialize_and_status(stream: Stream) -> Value {
+    let (peer, _incoming) = initialized(stream).await;
     let status = peer
         .request(methods::STATUS, &json!({}))
         .await
@@ -312,4 +317,163 @@ async fn a_reinstalled_host_is_refused_until_forgotten_on_purpose() {
 
     drop(second);
     daemon.abort();
+}
+
+/// A second TCP route to the same SSH endpoint. The daemon and SSH host key
+/// stay the same. This fixture models a path change within loopback.
+async fn second_route(port: u16) -> (u16, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .expect("bind second route");
+    let alternate = listener.local_addr().expect("get port").port();
+    let task = tokio::spawn(async move {
+        let (mut client, _) = listener.accept().await.expect("accept phone");
+        let mut host = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .expect("reach the same host");
+        let _ = tokio::io::copy_bidirectional(&mut client, &mut host).await;
+    });
+    (alternate, task)
+}
+
+#[tokio::test]
+async fn the_same_session_replays_once_after_switching_ssh_routes_and_returning() {
+    tokio::time::timeout(IN_TIME, async {
+        let scratch = Scratch::new("continuity");
+        let (endpoint, daemon) = spawn_daemon("companion-continuity").await;
+        let key = AppKey::load_or_create(&mut InMemory::default()).expect("the app's key");
+        let far = far_side(&scratch.0, "continuity", &key.authorized_line(), &endpoint).await;
+        let root = scratch.0.join("atlas");
+        std::fs::create_dir_all(root.join(".meltemi")).unwrap();
+        let mock_agent = binary("mock-agent")
+            .display()
+            .to_string()
+            .replace('\\', "/");
+        std::fs::write(
+            root.join(".meltemi").join("config.toml"),
+            format!("[agent]\ncommand = [{}]\n", json!(mock_agent)),
+        )
+        .unwrap();
+
+        let (desktop, _desktop_incoming) =
+            initialized(meltemi_client::transport::connect(&endpoint).await.unwrap()).await;
+        let task = tokio::spawn({
+            let desktop = desktop.clone();
+            let root = root.clone();
+            async move {
+                desktop
+                    .request(
+                        methods::SESSION_START,
+                        &json!({ "projectRoot": root, "instruction": "try to write something" }),
+                    )
+                    .await
+                    .expect("session completes")
+            }
+        });
+
+        let pending = loop {
+            let pending = desktop
+                .request(methods::PERMISSION_PENDING, &json!({}))
+                .await
+                .unwrap();
+            if let Some(first) = pending["pending"].as_array().unwrap().first() {
+                break first.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        };
+        let session_id = pending["sessionId"]
+            .as_str()
+            .expect("permission has a session");
+        let option = pending["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|option| option["kind"] == "allow_once")
+            .expect("the mock offers allow");
+        let decision = json!({ "requestId": pending["requestId"], "optionId": option["optionId"] });
+        let log_at =
+            |offset| json!({ "projectRoot": root, "sessionId": session_id, "offset": offset });
+        let watch = json!({ "sessionId": session_id, "watch": true });
+        let mut hosts = Forgetful::default();
+        let local = destination_for(far.port);
+
+        let (stream, lan_tunnel) = ssh::open(&local, key.private(), &mut hosts).await.unwrap();
+        let (phone, _incoming) = initialized(stream).await;
+        phone.request(methods::SESSION_WATCH, &watch).await.unwrap();
+        let head = phone
+            .request(methods::SESSION_LOG, &log_at(0))
+            .await
+            .unwrap();
+        let held = head["lines"].as_array().unwrap().to_vec();
+        assert!(!held.is_empty(), "the phone read the open session");
+        phone.close();
+        drop(lan_tunnel);
+
+        let (port, relay_fixture) = second_route(far.port).await;
+        let (stream, alternate_tunnel) =
+            ssh::open(&destination_for(port), key.private(), &mut hosts)
+                .await
+                .unwrap();
+        assert_eq!(alternate_tunnel.offered, Some(far.host_key.clone()));
+        let (phone, _incoming) = initialized(stream).await;
+        phone.request(methods::SESSION_WATCH, &watch).await.unwrap();
+        let first = phone
+            .request(methods::PERMISSION_DECIDE, &decision)
+            .await
+            .unwrap();
+        let second = desktop
+            .request(methods::PERMISSION_DECIDE, &decision)
+            .await
+            .unwrap();
+        assert_eq!(first["status"], "applied");
+        assert_eq!(second["status"], "already_resolved");
+        let done = task.await.unwrap();
+        assert_eq!(done["deniedPermissions"], 0, "{done:#}");
+        let suffix = phone
+            .request(methods::SESSION_LOG, &log_at(held.len()))
+            .await
+            .unwrap();
+        let replay = [held.as_slice(), suffix["lines"].as_array().unwrap()].concat();
+        phone.close();
+        drop(alternate_tunnel);
+        relay_fixture.abort();
+
+        let (stream, _lan_tunnel) = ssh::open(&local, key.private(), &mut hosts).await.unwrap();
+        let (phone, _incoming) = initialized(stream).await;
+        phone.request(methods::SESSION_WATCH, &watch).await.unwrap();
+        let tail = phone
+            .request(methods::SESSION_LOG, &log_at(replay.len()))
+            .await
+            .unwrap();
+        let complete = phone
+            .request(methods::SESSION_LOG, &log_at(0))
+            .await
+            .unwrap();
+        assert_eq!(complete["lines"], json!(replay));
+        assert_eq!(
+            tail["lines"],
+            json!([]),
+            "returning to LAN adds no replayed line"
+        );
+        assert_eq!(
+            replay
+                .iter()
+                .filter(|line| {
+                    serde_json::from_str::<Value>(line.as_str().unwrap()).unwrap()["type"]
+                        == "permission_decided"
+                })
+                .count(),
+            1
+        );
+        let queue = phone
+            .request(methods::PERMISSION_PENDING, &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(queue["pending"], json!([]));
+        phone.close();
+        desktop.close();
+        daemon.abort();
+    })
+    .await
+    .expect("complete the session and three connections in time");
 }
