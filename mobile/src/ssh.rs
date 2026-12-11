@@ -251,6 +251,25 @@ pub async fn open(
     key: russh::keys::PrivateKey,
     hosts: &mut dyn HostKeys,
 ) -> Result<(meltemi_client::transport::Stream, Tunnel), Refusal> {
+    let stream = tokio::net::TcpStream::connect((destination.host.as_str(), destination.port))
+        .await
+        .map_err(|e| Refusal::Transport(format!("could not reach {}: {e}", destination.shown())))?;
+    open_on(destination, key, hosts, stream).await
+}
+
+/// Authenticates SSH over an already opened byte stream, including the relay.
+///
+/// # Errors
+/// Reports host-key changes, authentication refusal and transport errors.
+pub async fn open_on<S>(
+    destination: &Destination,
+    key: russh::keys::PrivateKey,
+    hosts: &mut dyn HostKeys,
+    stream: S,
+) -> Result<(meltemi_client::transport::Stream, Tunnel), Refusal>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
     let remembered = hosts.remembered(&destination.host);
     let offered = Arc::new(std::sync::Mutex::new(None));
     let changed = Arc::new(std::sync::Mutex::new(false));
@@ -260,30 +279,30 @@ pub async fn open(
         changed: Arc::clone(&changed),
     };
 
-    let config = Arc::new(client::Config::default());
-    let mut session = client::connect(
-        config,
-        (destination.host.as_str(), destination.port),
-        dialogue,
-    )
-    .await
-    .map_err(|e| {
-        // A rejected host key surfaces here as a generic failure, so the flag
-        // the handler set is what tells the two apart.
-        if changed.lock().map(|c| *c).unwrap_or(false) {
-            Refusal::HostKeyChanged {
-                host: destination.host.clone(),
-                remembered: remembered.clone().unwrap_or_default(),
-                offered: offered
-                    .lock()
-                    .ok()
-                    .and_then(|o| o.clone())
-                    .unwrap_or_default(),
+    let config = Arc::new(client::Config {
+        keepalive_interval: Some(std::time::Duration::from_secs(5)),
+        keepalive_max: 2,
+        ..client::Config::default()
+    });
+    let mut session = client::connect_stream(config, stream, dialogue)
+        .await
+        .map_err(|e| {
+            // A rejected host key surfaces here as a generic failure, so the flag
+            // the handler set is what tells the two apart.
+            if changed.lock().map(|c| *c).unwrap_or(false) {
+                Refusal::HostKeyChanged {
+                    host: destination.host.clone(),
+                    remembered: remembered.clone().unwrap_or_default(),
+                    offered: offered
+                        .lock()
+                        .ok()
+                        .and_then(|o| o.clone())
+                        .unwrap_or_default(),
+                }
+            } else {
+                Refusal::Transport(format!("could not reach {}: {e}", destination.shown()))
             }
-        } else {
-            Refusal::Transport(format!("could not reach {}: {e}", destination.shown()))
-        }
-    })?;
+        })?;
 
     let authenticated = session
         .authenticate_publickey(

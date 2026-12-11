@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "meltemi-remote"
+description = "Native account and optional relay transport for the graphical clients"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+base64 = "=0.22.1"
+futures.workspace = true
+getrandom = "=0.4.3"
+reqwest = { version = "=0.13.4", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "=0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio = { workspace = true, features = ["io-util", "macros", "net", "time"] }
+tokio-tungstenite = { version = "=0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+webpki-roots = "=1.0.12"

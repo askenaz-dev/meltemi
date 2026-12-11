@@ -20,6 +20,7 @@ tauri-build.workspace = true
 
 [dependencies]
 meltemi-client.workspace = true
+meltemi-remote.workspace = true
 meltemi-proto.workspace = true
 # The SSH client lives HERE and nowhere else: on the desktop the `ssh` is the
 # user's own, and that does not change (design D2).

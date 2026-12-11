@@ -8,10 +8,10 @@
 
 ## 2. Dos rutas
 
-- [ ] 2.1 Ratificar la excepción fundacional para el conector opcional y establecer los deltas completos de las especificaciones afectadas.
-- [ ] 2.2 Guiar el vínculo LAN y revocar el dispositivo. Asociar la huella a una identidad de equipo estable.
-- [ ] 2.3 Implementar y verificar login nativo, autorización por dispositivo y servicio remoto.
-- [ ] 2.4 Integrar conector, canal cifrado y transición entre rutas del mismo equipo.
+- [x] 2.1 Ratificar la excepción fundacional para el conector opcional y establecer los deltas de las especificaciones afectadas.
+- [x] 2.2 Guiar el vínculo LAN y revocar el dispositivo. Asociar la huella a una identidad de equipo estable.
+- [x] 2.3 Implementar login nativo, autorización por dispositivo y servicio remoto. Verificarlos en laboratorio.
+- [x] 2.4 Integrar conector, canal cifrado y transición entre rutas del mismo equipo en los clientes.
 - [ ] 2.5 Verificar las condiciones de apagado, revocación activa y coste con infraestructura de piloto.
 - [ ] 2.6 Probar en Android físico y Mac con LAN, 4G/5G y retorno a LAN, usando la cuenta Meltemi.
 

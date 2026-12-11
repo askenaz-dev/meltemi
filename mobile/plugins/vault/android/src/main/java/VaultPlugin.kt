@@ -3,6 +3,8 @@
 package dev.meltemi.vault
 
 import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import app.tauri.annotation.Command
@@ -28,6 +30,11 @@ class Bytes {
  * keystore and never leaves it. The app keeps the sealed bytes; the keystore
  * keeps the key; neither side ever holds the other's half.
  */
+@InvokeArg
+class BrowserArgs {
+  lateinit var url: String
+}
+
 @TauriPlugin
 class VaultPlugin(private val activity: Activity) : Plugin(activity) {
   private val alias = "meltemi-companion-vault"
@@ -50,6 +57,18 @@ class VaultPlugin(private val activity: Activity) : Plugin(activity) {
         .build()
     )
     return generator.generateKey()
+  }
+
+  @Command
+  fun browser(invoke: Invoke) {
+    try {
+      val url = Uri.parse(invoke.parseArgs(BrowserArgs::class.java).url)
+      require(url.scheme == "https" && url.path == "/native/approve" && url.host != null)
+      activity.startActivity(Intent(Intent.ACTION_VIEW, url))
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("Could not open Meltemi sign-in")
+    }
   }
 
   @Command

@@ -9,6 +9,8 @@
 
 pub mod bridge;
 pub mod fsops;
+mod identity;
+mod lan;
 pub mod lsp;
 pub mod reveal;
 pub mod uistate;
@@ -480,7 +482,17 @@ pub fn run() {
             app.manage(lsp::LspHub::default());
             Ok(())
         })
+        .manage(lan::LanLink::default())
+        .manage(identity::DesktopAccount::default())
         .invoke_handler(tauri::generate_handler![
+            lan::lan_status,
+            lan::lan_start,
+            lan::lan_stop,
+            lan::lan_relay,
+            identity::desktop_account_start,
+            identity::desktop_account_finish,
+            identity::desktop_account_status,
+            identity::desktop_account_logout,
             daemon_request,
             daemon_notify,
             project_root,

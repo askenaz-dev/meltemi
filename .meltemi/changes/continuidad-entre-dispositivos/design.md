@@ -8,13 +8,13 @@ Los estados de los permisos representan una consulta en curso, una cola confirma
 
 ## Vínculo y transporte
 
-El identificador del equipo se mantiene entre LAN y relé. Android comprueba la misma huella SSH en ambas rutas. El QR guía la elección de destino; la clave pública que presenta el teléfono se autoriza de forma explícita en el equipo. En LAN se usa el SSH existente. Fuera de la LAN, el teléfono y un conector activado por la persona en el escritorio llegan al relé por conexiones salientes. El mismo SSH cruza el relé como flujo cifrado. El conector se limita al puente del equipo vinculado y su presencia no cuenta como un cliente habilitado para decidir.
+El identificador del equipo deriva de su clave pública y se mantiene entre LAN y relé. Android comprueba la misma clave SSH en ambas rutas. En el piloto se copia la clave pública del teléfono al IDE y se pega en Android la invitación que genera el IDE. El IDE abre el puente SSH en una interfaz IPv4 privada elegida por la persona. Fuera de la LAN, Android y el IDE abren conexiones salientes al relé. El relé transporta el flujo SSH cifrado. El IDE acepta exclusivamente el puente al daemon local y la clave autorizada. El conector a la espera de un teléfono no cuenta como un cliente habilitado para decidir.
 
-Identity proporciona login nativo por navegador y PKCE, más credenciales revocables por dispositivo. La cuenta autoriza el relé; el equipo establece qué dispositivos pueden llegar a su puente. La revocación cierra los canales activos. Los eventos, permisos y borradores de trabajo permanecen en sus equipos.
+Identity solicita aprobación en el navegador y liga el canje de la autorización a un desafío S256. Emite credenciales con caducidad de siete días y revocación por dispositivo. Android las guarda en el almacén cifrado de la app. En el piloto, el IDE las conserva en memoria durante su ejecución. El relé requiere que ambos extremos pertenezcan a la misma cuenta. Revocar el vínculo en el IDE cierra el listener y los canales activos. Las credenciales revocadas en Identity se detectan desde el relé en su siguiente comprobación periódica. Los eventos, permisos y borradores de trabajo permanecen en sus equipos.
 
-## Enmienda propuesta
+## Enmienda ratificada
 
-Constitución §3: mantener el socket local, la denegación sin cliente y la aprobación explícita. Añadir que el usuario puede habilitar un conector independiente que abre una conexión saliente al relé de Meltemi y transporta únicamente acceso autenticado y cifrado hasta su equipo. Mantener el acceso LAN independiente de la cuenta. Ajustar el rumbo y remote-access y mobile-companion para expresar esa excepción y usar identidad sólo en la ruta de internet. Aplicar §9 con un inventario público de metadatos y retención antes del piloto externo. El texto fundacional permanece pendiente de ratificación formal en el historial de la propuesta.
+La enmienda de Constitución §3 y del Rumbo fue ratificada el 11 de diciembre de 2026. El daemon conserva el socket local, la denegación sin cliente y la aprobación explícita. La cuenta se emplea en la ruta de internet. El inventario público de metadatos y retención previsto por §9 debe acompañar el piloto externo.
 
 ## Entrega
 

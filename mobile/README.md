@@ -59,6 +59,21 @@ emulators. It uses a temporary signing key per run. Use a clean device or
 emulator for that APK. The release build keeps its unsigned APK as input to
 platform signing. Public APKs require a verified release signature.
 
+## Trying the native link
+
+Open **Settings → Connections** in the IDE. Enter the IDE computer's private
+IPv4 address and port, then authorize the public key shown in the Android
+app. Paste the IDE's invitation in Android and connect on Wi-Fi. This part
+works with both clients signed out.
+
+For a remote pilot, sign in to the same Meltemi account in each client and
+enable remote access in the IDE. Keep the IDE running and the computer awake.
+Open a running session in Android, then turn off Wi-Fi with mobile data active
+and proceed in that same session. Add an event from the IDE during the switch.
+Restore Wi-Fi and confirm the session ID, the ordered event history and the
+pending permissions on both clients. A decision applied from either client
+should appear once and clear the pending request on both.
+
 ## Trying it against a daemon, without touching your machine's `sshd`
 
 `core/mock-sshd` is a test SSH server that accepts exactly one public key and

@@ -11,6 +11,17 @@
 | Regresiones WebView | Svelte sin errores ni advertencias, 152 pruebas Node verdes, catálogos y formularios válidos, smoke de escritorio verde. |
 | Android aarch64 | Comprobación de tipos de meltemi-mobile con NDK 27. |
 
-La segunda ruta de laboratorio es TCP en bucle local. Quedan por implementar la invitación LAN, el login nativo con Identity, el conector saliente, el relé WSS, la selección de ruta y la revisión móvil de diffs. La prueba de aceptación necesita el servicio piloto, un Mac disponible y un Android físico con Wi-Fi y datos móviles. No había un dispositivo Android conectado por ADB durante esta sesión.
+La segunda ruta de la prueba de continuidad es TCP en bucle local. El cambio de ruta de esa prueba simula la transición de red.
+
+## Implementación tras la ratificación
+
+| Ejercicio | Resultado |
+| --- | --- |
+| Vínculo LAN del IDE y daemon temporal | La clave autorizada abrió el puente, otra clave fue rechazada y la orden SSH ajena al puente fue denegada. Revocar cerró el canal activo. |
+| Identity | Se verificaron aprobación por navegador, rechazo sin CSRF, comprobación del verificador, canje único bajo concurrencia, autorización por cuenta y credencial revocable. |
+| Worker y Durable Object en Miniflare | Dos WebSockets intercambiaron datos binarios en ambas direcciones. El Worker rechazó otra cuenta y el relé cerró ambos sockets tras la revocación en Identity. |
+| Android | Se generó un APK de depuración ARM64 y se verificó la firma de depuración. |
+
+Queda la prueba de aceptación con un Identity de piloto accesible por HTTPS, un IDE ejecutándose y un Android físico con Wi-Fi y 4G/5G. Durante la prueba local no apareció un dispositivo físico en ADB. La revisión móvil de diffs queda pendiente.
 
 Para repetir las pruebas de interfaz, ejecutar `npm run test:mobile-ui` desde `desktop/ui` con `CHROME_BIN` apuntando a Chromium o Edge. Para repetir el canal, construir `meltemi`, `meltemid`, `mock-agent` y `mock-sshd`, y ejecutar `cargo test -p meltemi-mobile --test channel --locked`. El fixture abre su propio endpoint y proyecto. En Windows el sandbox de la terminal debe permitir que el proceso del puente abra el named pipe del fixture.

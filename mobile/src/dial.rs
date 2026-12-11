@@ -10,6 +10,8 @@
 //! a machine that refused this app's key, or that is not the machine it was,
 //! will not — and the actor stops on those rather than knocking again.
 
+use std::time::Duration;
+
 use meltemi_client::bridge::{Dial, Dialer, Refused};
 use meltemi_client::transport::Stream;
 use russh::keys::PrivateKey;
@@ -25,6 +27,8 @@ pub struct SshDialer {
     /// borrows nothing, so this is what keeps it open: replaced on every dial
     /// and dropped with the dialer, which is dropped with the actor.
     tunnel: Option<Tunnel>,
+    link: Option<LinkedRoute>,
+    pump: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl SshDialer {
@@ -35,6 +39,74 @@ impl SshDialer {
             key,
             hosts,
             tunnel: None,
+            link: None,
+            pump: None,
+        }
+    }
+    #[must_use]
+    pub fn with_link(mut self, pinned: String, grant: Option<meltemi_remote::Grant>) -> Self {
+        self.link = Some(LinkedRoute { pinned, grant });
+        self
+    }
+
+    async fn open_remote(&mut self) -> Result<(Stream, Tunnel), Refusal> {
+        let route = self.link.as_ref().expect("a linked host");
+        let grant = route.grant.as_ref().expect("a configured relay route");
+        let id = meltemi_remote::host_id(&route.pinned);
+        let socket = tokio::time::timeout(
+            Duration::from_secs(12),
+            meltemi_remote::open(&id, grant, false),
+        )
+        .await
+        .map_err(|_| Refusal::Transport("The remote host did not answer in time.".into()))?
+        .map_err(Refusal::Transport)?;
+        let (client, relay) = tokio::io::duplex(64 * 1024);
+        let destination = self.destination.clone();
+        let key = self.key.clone();
+        let mut probe_pin = Pinned(route.pinned.clone());
+        self.pump = Some(tokio::spawn(async move {
+            let wait_for_lan = async {
+                loop {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    if tokio::time::timeout(
+                        Duration::from_secs(2),
+                        ssh::open(&destination, key.clone(), &mut probe_pin),
+                    )
+                    .await
+                    .is_ok_and(|connected| connected.is_ok())
+                    {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = meltemi_remote::pump(socket, relay) => {}
+                _ = wait_for_lan => {}
+            }
+        }));
+        let mut pinned = Pinned(route.pinned.clone());
+        ssh::open_on(&self.destination, self.key.clone(), &mut pinned, client).await
+    }
+}
+
+struct LinkedRoute {
+    pinned: String,
+    grant: Option<meltemi_remote::Grant>,
+}
+
+struct Pinned(String);
+
+impl HostKeys for Pinned {
+    fn remembered(&self, _host: &str) -> Option<String> {
+        Some(self.0.clone())
+    }
+    fn remember(&mut self, _host: &str, _fingerprint: &str) {}
+}
+
+impl Drop for SshDialer {
+    fn drop(&mut self) {
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
         }
     }
 }
@@ -44,7 +116,31 @@ impl Dialer for SshDialer {
         // The previous session goes first: the stream it carried has already
         // ended, or the actor would not be dialling again.
         self.tunnel = None;
-        match ssh::open(&self.destination, self.key.clone(), self.hosts.as_mut()).await {
+        if let Some(pump) = self.pump.take() {
+            pump.abort();
+        }
+        let local = if let Some(route) = &self.link {
+            let mut pinned = Pinned(route.pinned.clone());
+            tokio::time::timeout(
+                Duration::from_secs(2),
+                ssh::open(&self.destination, self.key.clone(), &mut pinned),
+            )
+            .await
+            .unwrap_or_else(|_| Err(Refusal::Transport("LAN unavailable".into())))
+        } else {
+            ssh::open(&self.destination, self.key.clone(), self.hosts.as_mut()).await
+        };
+        let connected = match local {
+            Err(Refusal::Transport(_))
+                if self.link.as_ref().is_some_and(|route| {
+                    route.grant.as_ref().is_some_and(|grant| !grant.expired())
+                }) =>
+            {
+                self.open_remote().await
+            }
+            other => other,
+        };
+        match connected {
             Ok((stream, tunnel)) => {
                 self.tunnel = Some(tunnel);
                 Ok(stream)
@@ -64,6 +160,7 @@ impl Dialer for SshDialer {
         // is how a connection goes somewhere else.
         if let Ok(destination) = Destination::parse(&to) {
             self.destination = destination;
+            self.link = None;
         }
     }
 }

@@ -21,10 +21,14 @@ path = "src/main.rs"
 tauri-build.workspace = true
 
 [dependencies]
+russh.workspace = true
+ssh-key.workspace = true
+tempfile = "=3.27.0"
 # Project search honoring nested .gitignore, same crate the daemon's repo map
 # uses (already pinned in the workspace).
 ignore.workspace = true
 meltemi-client.workspace = true
+meltemi-remote.workspace = true
 meltemi-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -14,6 +14,7 @@
   import { get } from "svelte/store";
   import { conn, request, startConnListener } from "./lib/daemon";
   import { t } from "./lib/i18n";
+  import RemoteAccount from "./lib/views/RemoteAccount.svelte";
   import Icon from "./lib/components/Icon.svelte";
   import StatusBadge from "./lib/components/StatusBadge.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
@@ -88,9 +89,14 @@
     said = null;
     cancelled = false;
     try {
-      await invoke("companion_connect", { destination });
-      remembered = destination;
-      typed = destination;
+      const target = destination.trim();
+      if (target.startsWith("meltemi-lan:1:")) {
+        remembered = await invoke<string>("companion_pair", { invitation: target });
+      } else {
+        await invoke("companion_connect", { destination: target });
+        remembered = target;
+      }
+      typed = remembered;
       attempts = 0;
     } catch (raw) {
       said = `${$t("common.error")}: ${String(raw)}`;
@@ -690,7 +696,9 @@
         <!-- Reachable with or without a channel: the key and the destination
              are what somebody opens Settings for when nothing connects. -->
         <h1>{$t("mobile.nav.settings")}</h1>
-        <p class="hint">{$t("mobile.settings.noaccounts")}</p>
+        <RemoteAccount surface="mobile" onChange={() => {
+          if (remembered) void connect(remembered);
+        }} />
         {@render keyBlock()}
         {@render destinationField()}
         <p class="hint">{$t("mobile.pair.sameNetwork")}</p>

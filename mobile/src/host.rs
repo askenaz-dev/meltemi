@@ -63,7 +63,7 @@ impl Host {
 }
 
 /// Where the companion keeps its files, made on first use.
-fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -144,6 +144,32 @@ pub fn companion_destination<R: Runtime>(app: AppHandle<R>) -> Result<Option<Str
     Ok(Remembered::in_dir(&data_dir(&app)?).read())
 }
 
+/// Approves the host key that the desktop supplied out-of-band, before dialling.
+#[tauri::command]
+pub fn companion_pair<R: Runtime>(
+    app: AppHandle<R>,
+    host: State<'_, Host>,
+    invitation: String,
+) -> Result<String, String> {
+    let text = invitation
+        .trim()
+        .strip_prefix("meltemi-lan:1:")
+        .ok_or("This is not a Meltemi LAN invitation.")?;
+    let (address, pinned) = text.rsplit_once(':').ok_or("Missing host key.")?;
+    let address: std::net::SocketAddrV4 = address.parse().map_err(|_| "Invalid LAN address.")?;
+    if !address.ip().is_private() || address.port() == 0 || pinned.len() > 128 {
+        return Err("Invalid private LAN address or host key.".into());
+    }
+    let key = russh::keys::PublicKey::from_openssh(&format!("ssh-ed25519 {pinned}"))
+        .map_err(|_| "Invalid host key.")?;
+    let pinned = russh::keys::PublicKeyBase64::public_key_base64(&key);
+    let dir = data_dir(&app)?;
+    let destination = format!("meltemi@{address}");
+    crate::account::remember_link(&dir, &destination, &pinned)?;
+    companion_connect(app, host, destination.clone())?;
+    Ok(destination)
+}
+
 /// Dials `destination`, and keeps dialling it until told to stop — or refused.
 ///
 /// Parsed before anything else: a destination that does not read as
@@ -161,7 +187,11 @@ pub fn companion_connect<R: Runtime>(
     let hosts = KnownHosts::open(&dir)?;
     Remembered::in_dir(&dir).write(&destination)?;
 
-    let dialer = SshDialer::new(parsed, key.private(), Box::new(hosts));
+    let mut dialer = SshDialer::new(parsed, key.private(), Box::new(hosts));
+    if let Some(pinned) = crate::account::linked_pin(&dir, destination.trim())? {
+        let grant = crate::account::grant(&app, &dir).ok().flatten();
+        dialer = dialer.with_link(pinned, grant);
+    }
     let (command_tx, command_rx) = mpsc::unbounded_channel();
     let (event_tx, mut events) = mpsc::unbounded_channel();
     let generation = host.replace(Some(command_tx));
@@ -200,7 +230,9 @@ pub fn companion_forget_host<R: Runtime>(
     destination: String,
 ) -> Result<bool, String> {
     let parsed = Destination::parse(&destination)?;
-    KnownHosts::open(&data_dir(&app)?)?.forget(&parsed.host)
+    let dir = data_dir(&app)?;
+    crate::account::forget_link(&dir)?;
+    KnownHosts::open(&dir)?.forget(&parsed.host)
 }
 
 /// Forgets the destination and ends the actor.
@@ -210,7 +242,9 @@ pub fn companion_forget_destination<R: Runtime>(
     host: State<'_, Host>,
 ) -> Result<(), String> {
     host.replace(None);
-    Remembered::in_dir(&data_dir(&app)?).clear()
+    let dir = data_dir(&app)?;
+    crate::account::forget_link(&dir)?;
+    Remembered::in_dir(&dir).clear()
 }
 
 /// The actor's events, as the webview expects them: the desktop's two names.
