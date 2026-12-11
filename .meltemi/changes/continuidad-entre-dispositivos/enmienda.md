@@ -10,4 +10,4 @@ El agente y el registro de trabajo viven en el equipo del usuario. Meltemi ofrec
 
 ## Estado
 
-Plan v3 autorizado para implementación el 11 de diciembre de 2026. Se propone este texto para registrar la ratificación fundacional exigida por Governance. El desarrollo y las pruebas de continuidad locales se ejecutan sobre los contratos vigentes.
+Ratificada por Guillmar Ortiz el 11 de diciembre de 2026. La decisión está asentada en el encabezado de la constitución.
