@@ -54,7 +54,7 @@ cargo clippy -p meltemi-mobile -p tauri-plugin-meltemi-vault --target x86_64-lin
 
 ## Build artifacts
 
-The Android integration job attaches an APK for arm64 devices and x86-64
+The Android integration job attaches separate APKs for arm64 devices and x86-64
 emulators. It uses a temporary signing key per run. Use a clean device or
 emulator for that APK. The release build keeps its unsigned APK as input to
 platform signing. Public APKs require a verified release signature.
