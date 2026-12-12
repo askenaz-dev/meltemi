@@ -214,7 +214,10 @@ const es = {
   "fleet.empty.hint":
     "Meltemi dirige los binarios oficiales que ya tienes (BYO-agent). Instala tu agente CLI o declara uno propio en la config del proyecto ([[fleet.custom]]).",
 
-  "palette.placeholder": "método o vista… (Esc para salir)",
+  "palette.placeholder": "Sesión, cambio o método…",
+  "palette.work": "Trabajo",
+  "palette.session": "Sesión",
+  "palette.change": "Cambio",
   "palette.title": "Paleta de comandos",
   "palette.params": "Parámetros (JSON)",
   "palette.run": "Invocar",
@@ -222,7 +225,7 @@ const es = {
   "palette.error": "Error",
   "palette.dangerous":
     "Esta operación afecta a todas las sesiones activas y requiere confirmación.",
-  "palette.hint": "toda capacidad del daemon es alcanzable desde aquí",
+  "palette.hint": "Busca por nombre o proyecto.",
   "palette.nav": "abrir vista",
 
   "banner.daemonDown": "daemon inalcanzable",
@@ -1250,7 +1253,10 @@ const en: Record<MessageKey, string> = {
   "fleet.empty.hint":
     "Meltemi drives the official binaries you already have (BYO-agent). Install your CLI agent or declare a custom one in the project config ([[fleet.custom]]).",
 
-  "palette.placeholder": "method or view… (Esc to leave)",
+  "palette.placeholder": "Session, change or method…",
+  "palette.work": "Work",
+  "palette.session": "Session",
+  "palette.change": "Change",
   "palette.title": "Command palette",
   "palette.params": "Parameters (JSON)",
   "palette.run": "Invoke",
@@ -1258,7 +1264,7 @@ const en: Record<MessageKey, string> = {
   "palette.error": "Error",
   "palette.dangerous":
     "This operation affects every active session and requires confirmation.",
-  "palette.hint": "every daemon capability is reachable from here",
+  "palette.hint": "Search by name or project.",
   "palette.nav": "open view",
 
   "banner.daemonDown": "daemon unreachable",

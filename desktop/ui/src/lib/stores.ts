@@ -191,6 +191,7 @@ export const sessionListStatus = writable<ReadStatus>("loading");
 export const decidingPermissions = writable<ReadonlySet<string>>(new Set());
 let pendingRevision = 0;
 let sessionListRevision = 0;
+let changeListRevision = 0;
 export const fleet = writable<FleetAgent[]>([]);
 /**
  * The active project's changes. Lifted out of the Project view so the status
@@ -247,6 +248,7 @@ export async function initProjectScope(persisted: string | null): Promise<string
 }
 
 export function switchProject(root: string): void {
+  if (root !== get(activeProject)) changes.set([]);
   activeProject.set(root);
   setActiveProject(root);
   // The scope changed: renarrow what the views show from the list we hold, so
@@ -340,6 +342,7 @@ export async function forgetProject(root: string): Promise<boolean> {
  * asks.
  */
 export async function refreshChanges(): Promise<void> {
+  const revision = ++changeListRevision;
   const root = get(activeProject);
   if (!root) {
     changes.set([]);
@@ -349,6 +352,7 @@ export async function refreshChanges(): Promise<void> {
     const result = await request<{ changes: ChangeInfo[] }>("change/list", {
       projectRoot: root,
     });
+    if (revision !== changeListRevision || root !== get(activeProject)) return;
     changes.set(result.changes);
     // A gate waiting is one of the three moments a person is needed.
     const gate = gateWaiting(result.changes);
@@ -356,7 +360,7 @@ export async function refreshChanges(): Promise<void> {
   } catch {
     // A project that cannot answer leaves the bar without a change segment,
     // never with a wrong one.
-    changes.set([]);
+    if (revision === changeListRevision && root === get(activeProject)) changes.set([]);
   }
 }
 

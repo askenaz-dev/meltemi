@@ -3,6 +3,7 @@ import { mount, unmount, tick } from "svelte";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import Mobile from "../src/Mobile.svelte";
+import App from "../src/App.svelte";
 import Sessions from "../src/lib/views/Sessions.svelte";
 import Permissions from "../src/lib/views/Permissions.svelte";
 import { setLocale } from "../src/lib/i18n";
@@ -41,9 +42,19 @@ const diff = [
 mockIPC((command, { method, params }) => {
   if (command === "companion_destination") return "fixture@example.invalid";
   if (command === "companion_key") return "ssh-ed25519 fixture";
+  if (command === "ui_state_load") return { locale: "en", activeProject: "/Alpha", lastView: "home", updatesEnabled: false };
+  if (command === "onboarding_seen") return true;
   if (command === "companion_forget_host") { forgottenHosts += 1; return null; }
   if (command !== "daemon_request") return null;
   if (method === "session/list") return { sessions: sessionRows };
+  if (method === "fleet/list") return { agents: [] };
+  if (method === "forge/profiles") return [];
+  if (method === "project/list") return { projects: [] };
+  if (method === "change/list") return { changes: [{
+    name: "refine-access", archived: false, gatePending: true, gateArtifact: "design",
+    artifacts: { design: true }, tasksDone: 0, tasksTotal: 1, reviewDecided: 0, reviewTotal: 0,
+    verified: 0, verifyTotal: 0,
+  }] };
   if (method === "session/log") {
     const lines = [{ type: "prompt_sent", ts: "2026-12-12T12:01:00Z", payload: {
       text: "Read " + params.sessionId,
@@ -135,10 +146,17 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert(!button(mobileRoot, "Allow once"), "An old reply restored stale actions");
 
+  queue = [...permissionRows];
+  await emit("daemon:incoming", { method: "permission/changed", params: { pending: queue } });
   button(mobileRoot, "Sessions").click();
   await until(() => button(mobileRoot, "Open session"), "Session list was not ready");
   document.getElementById("mobile-session-Alpha").click();
   await until(() => contains(mobileRoot, "Read Alpha"), "Recent session activity was not displayed");
+  button(mobileRoot, "Review permission").click();
+  await until(() => contains(mobileRoot, "Edit Alpha"), "The companion did not find the session's request");
+  assert(!contains(mobileRoot, "Edit Beta"), "Companion permission navigation leaked another session's request");
+  button(mobileRoot, "Sessions").click();
+  await until(() => mobileRoot.querySelector("textarea"), "Returning from the permission lost the session");
   const draft = mobileRoot.querySelector("textarea");
   draft.value = "Keep this draft";
   draft.dispatchEvent(new Event("input", { bubbles: true }));
@@ -153,7 +171,7 @@ try {
   await until(() => mobileRoot.querySelector("textarea")?.value === "Keep this draft",
     "Returning to the session lost the draft");
 
-  button(mobileRoot, "Review").click();
+  button(mobileRoot.querySelector("nav"), "Review").click();
   await until(() => button(mobileRoot, "View changes"), "Review lanes did not load when opened");
   button(mobileRoot, "View changes").click();
   await until(() => contains(mobileRoot, "+first change"), "The selected lane's first hunk did not load");
@@ -205,6 +223,36 @@ try {
   assert(!contains(desktopRoot, "Edit Alpha"), "Another session's request leaked into the scoped review");
   assert(document.activeElement?.textContent.includes("Permission for Beta"), "Desktop review did not receive focus");
   await unmount(tray);
+  const app = mount(App, { target: desktopRoot });
+  await until(() => desktopRoot.querySelector("textarea"), "The desktop composer did not mount");
+  const composer = desktopRoot.querySelector("textarea");
+  composer.focus();
+  composer.value = "Unsent desktop draft";
+  composer.dispatchEvent(new Event("input", { bubbles: true }));
+  function key(target, value, props = {}) {
+    target.dispatchEvent(new KeyboardEvent("keydown", { key: value, bubbles: true, cancelable: true, ...props }));
+  }
+  key(composer, "k", { ctrlKey: true });
+  await until(() => desktopRoot.querySelector(".palette input"), "Ctrl+K from the composer did not open the palette");
+  let query = desktopRoot.querySelector(".palette input");
+  key(query, "Escape");
+  await until(() => document.activeElement === composer, "Canceling the palette lost the composer focus");
+  assert(composer.value === "Unsent desktop draft", "Canceling the palette changed the draft");
+  key(composer, "k", { metaKey: true });
+  await until(() => desktopRoot.querySelector(".palette input"), "Cmd+K did not open the palette");
+  query = desktopRoot.querySelector(".palette input");
+  query.value = "refine-access";
+  query.dispatchEvent(new Event("input", { bubbles: true }));
+  await until(() => desktopRoot.querySelector(".palette .jump [title='/Alpha']"),
+    "The palette did not find the active change within its project");
+  query.value = "Beta";
+  query.dispatchEvent(new Event("input", { bubbles: true }));
+  await until(() => desktopRoot.querySelector(".palette .jump"), "The palette did not find the session");
+  assert(desktopRoot.querySelector(".palette .jump [title='/Beta']"), "A session result did not show its project");
+  key(query, "Enter");
+  await until(() => !desktopRoot.querySelector(".palette") && desktopRoot.querySelector("#panel-Beta:not([hidden])"),
+    "Enter did not open the session selected by the palette");
+  await unmount(app);
   document.getElementById("result").textContent = "PERMISSIONS-BROWSER-PASS";
 } catch (error) {
   document.getElementById("result").textContent = "FAIL " + error.stack;

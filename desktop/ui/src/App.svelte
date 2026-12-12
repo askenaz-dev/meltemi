@@ -153,6 +153,22 @@
   let settingsCategory = $state("settings-appearance");
   const showSessions = $derived(view === "sessions" && !editorContext && !reviewOpen);
   let paletteOpen = $state(false);
+  let paletteOrigin: HTMLElement | null = null;
+
+  function openPalette() {
+    if (paletteOpen) return;
+    paletteOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    paletteOpen = true;
+  }
+
+  async function closePalette(restoreFocus = true) {
+    paletteOpen = false;
+    const origin = paletteOrigin;
+    paletteOrigin = null;
+    if (!restoreFocus) return;
+    await tick();
+    if (origin?.isConnected) origin.focus({ preventScroll: true });
+  }
   let switcherOpen = $state(false);
   /** The mode the composer opens on: free unless a caller asked for another. */
   let composerMode: "free" | "propose" | "explore" = $state("free");
@@ -507,7 +523,7 @@
         navigate("settings");
         return;
       case "guide": onboardingOpen = true; return;
-      case "palette": paletteOpen = true; return;
+      case "palette": openPalette(); return;
       case "sessions": case "project": case "permissions": case "fleet": case "analytics": case "editor":
         navigate(action);
         if (action === "sessions" && !guard) activeSession = null;
@@ -553,9 +569,9 @@
       navigate(KEYED_VIEWS[Number(event.key) - 1]);
       return;
     }
-    if (event.key === ":" || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k")) {
+    if (event.key === ":") {
       event.preventDefault();
-      paletteOpen = true;
+      openPalette();
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n") {
@@ -608,7 +624,14 @@
   }
 </script>
 
-<svelte:window onkeydown={onKeydown} />
+<svelte:window onkeydown={onKeydown} onkeydowncapture={(event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
+      event.shiftKey || event.altKey || event.isComposing || event.defaultPrevented ||
+      preparing || overlayOpen || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openPalette();
+}} />
 
 {#if preparing}
   <div class="preparing" role="status">{$t("updates.applying")}</div>
@@ -667,7 +690,7 @@
       title={viewTitle}
       trail={breadcrumb}
       composing={inSession && activeSession === NEW_SESSION_TAB}
-      onOpenPalette={() => (paletteOpen = true)}
+      onOpenPalette={openPalette}
       onNewSession={() => openComposer()}
       onOpenPermissions={() => navigate("permissions")}
       urgent={topSignal === "permission"}
@@ -816,7 +839,8 @@
 </div>
 
 {#if paletteOpen}
-  <Palette onClose={() => (paletteOpen = false)} onNavigate={navigate} />
+  <Palette onClose={(restoreFocus) => void closePalette(restoreFocus)} onNavigate={navigate}
+    onOpenSession={(id) => leaveEditor(() => openSessionTab(id))} onOpenChange={openGate} />
 {/if}
 
 {#if discardComposer}
