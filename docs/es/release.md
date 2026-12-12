@@ -53,6 +53,10 @@ Cada release incluye también:
   que usa un paquete construido a partir de releases publicadas; para instalar el escritorio,
   usa el MSI.
 
+Un APK oficial firmado actualiza el compañero oficial que ya está instalado
+y conserva sus datos. Antes de publicar, el workflow verifica el certificado
+Android y genera la atestación de origen.
+
 ## Verificar una descarga
 
 Descarga el archivo y `SHA256SUMS` desde la misma release. Comprueba primero la suma y después

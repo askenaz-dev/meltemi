@@ -665,7 +665,22 @@ fn publication_credentials_live_only_in_the_release_environment() {
             .collect();
         for job in jobs {
             let block = executable_lines(&job_block(&text, &job));
-            if block.contains("secrets.") {
+            if block.contains("secrets.MELTEMI_ANDROID_SIGNING_BUNDLE") {
+                assert_eq!(name, "release.yml");
+                assert_eq!(job, "sign-android");
+                assert!(block.contains("environment: signing"));
+                assert_eq!(block.matches("secrets.").count(), 1);
+                for forbidden in [
+                    "actions/checkout",
+                    "cargo ",
+                    "npm ",
+                    "npx ",
+                    "tauri ",
+                    "node ",
+                ] {
+                    assert!(!block.contains(forbidden), "signing job runs {forbidden}");
+                }
+            } else if block.contains("secrets.") {
                 assert!(
                     block.contains("environment: release"),
                     "{name}: the `{job}` job reads a secret outside the release environment"
@@ -1393,4 +1408,28 @@ fn the_capability_record_is_collected_with_the_attested_release_assets() {
     assert!(publish.contains("pattern: meltemi-*"));
     assert!(publish.contains("sha256sum * > SHA256SUMS"));
     assert!(publish.contains("subject-checksums: release-assets/SHA256SUMS"));
+}
+
+#[test]
+fn android_publication_requires_verification_when_enabled() {
+    let root = repo_root();
+    let wf = read(&root, ".github/workflows/release.yml");
+    let build = read(&root, ".github/workflows/build.yml");
+    let sign = job_block(&wf, "sign-android");
+    let verify = job_block(&wf, "verify-android-signature");
+    let publish = job_block(&wf, "publish");
+    assert!(!build.contains("environment: signing"));
+    assert!(sign.contains("name: android-unsigned"));
+    assert!(sign.contains("name: signed-android"));
+    assert!(verify.contains("name: signed-android"));
+    assert!(verify.contains("scripts/android-signing-cert.sha256"));
+    assert!(verify.contains("Verified using v2 scheme"));
+    assert!(verify.contains("Verified using v3 scheme"));
+    assert!(verify.contains("versionName='$RELEASE_VERSION'"));
+    assert!(verify.contains("--signed meltemi-companion-Android.apk"));
+    assert!(!verify.contains("secrets."));
+    assert!(publish.contains("needs.verify-android-signature.result == 'success'"));
+    assert!(publish.contains(
+        "vars.MELTEMI_SIGN_ANDROID != 'on' && needs.verify-android-signature.result == 'skipped'"
+    ));
 }

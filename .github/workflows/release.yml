@@ -124,13 +124,13 @@ jobs:
           path: release-notes.md
           if-no-files-found: error
       - name: Generate the capability record
-        if: steps.reserve.outputs.release == 'true'
+        if: steps.reserve.outputs.release == 'true' && vars.MELTEMI_SIGN_ANDROID != 'on'
         env:
           RELEASE_VERSION: ${{ steps.reserve.outputs.version }}
         shell: bash
         run: cargo run --quiet --locked -p meltemi-release -- capabilities --version "$RELEASE_VERSION" --out capabilities.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        if: steps.reserve.outputs.release == 'true'
+        if: steps.reserve.outputs.release == 'true' && vars.MELTEMI_SIGN_ANDROID != 'on'
         with:
           overwrite: true
           name: meltemi-capabilities
@@ -486,6 +486,101 @@ jobs:
           path: dist-android/android-unsigned.apk
           if-no-files-found: error
 
+  sign-android:
+    name: Sign the Android release APK
+    needs: [version, package-android]
+    if: needs.version.outputs.release == 'true' && vars.MELTEMI_SIGN_ANDROID == 'on'
+    runs-on: ubuntu-latest
+    environment: signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-unsigned
+          path: android-input
+      - name: Install Android signature tools
+        shell: bash
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"'
+      - name: Sign the checked build output
+        shell: bash
+        env:
+          ANDROID_RELEASE_BUNDLE: ${{ secrets.MELTEMI_ANDROID_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          trap 'rm -f -- "$scratch/key.p12" "$scratch/aligned.apk"; rmdir -- "$scratch"' EXIT
+          umask 077
+          printf '%s' "$ANDROID_RELEASE_BUNDLE" | jq -er '.keystore_base64' | base64 --decode > "$scratch/key.p12"
+          alias_name="$(printf '%s' "$ANDROID_RELEASE_BUNDLE" | jq -er '.key_alias')"
+          export APK_STORE_PASSWORD="$(printf '%s' "$ANDROID_RELEASE_BUNDLE" | jq -er '.store_password')"
+          export APK_KEY_PASSWORD="$(printf '%s' "$ANDROID_RELEASE_BUNDLE" | jq -er '.key_password')"
+          unset ANDROID_RELEASE_BUNDLE
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          mkdir signed-android
+          "$tools/zipalign" -P 16 -f 4 android-input/android-unsigned.apk "$scratch/aligned.apk"
+          "$tools/apksigner" sign --ks "$scratch/key.p12" --ks-key-alias "$alias_name" \
+            --ks-pass env:APK_STORE_PASSWORD --key-pass env:APK_KEY_PASSWORD \
+            --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
+            --v4-signing-enabled false --out signed-android/meltemi-companion-Android.apk "$scratch/aligned.apk"
+          unset APK_STORE_PASSWORD APK_KEY_PASSWORD
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-android
+          path: signed-android/meltemi-companion-Android.apk
+          if-no-files-found: error
+          overwrite: true
+
+  verify-android-signature:
+    name: Verify the Android release certificate
+    needs: [version, sign-android]
+    if: needs.version.outputs.release == 'true' && vars.MELTEMI_SIGN_ANDROID == 'on'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-android
+          path: verified-android
+      - name: Verify the release identity and record the signature
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;36.0.0"
+          apk=verified-android/meltemi-companion-Android.apk
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          report="$("$tools/apksigner" verify --verbose --print-certs "$apk")"
+          grep -Fxq 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$report"
+          grep -Fxq 'Verified using v3 scheme (APK Signature Scheme v3): true' <<< "$report"
+          signer="$(sed -n 's/^Signer #[0-9][0-9]* certificate SHA-256 digest: //p' <<< "$report")"
+          expected="$(cat scripts/android-signing-cert.sha256)"
+          [[ "$expected" =~ ^[0-9a-f]{64}$ && "$signer" == "$expected" ]]
+          package="$("$tools/aapt" dump badging "$apk" | sed -n '1p')"
+          [[ "$package" == "package: name='dev.meltemi.mobile' "* && "$package" == *"versionName='$RELEASE_VERSION'"* ]]
+          cargo run --quiet --locked -p meltemi-release -- capabilities --version "$RELEASE_VERSION" \
+            --out capabilities.json --signed meltemi-companion-Android.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: meltemi-companion-Android
+          path: verified-android/meltemi-companion-Android.apk
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: meltemi-capabilities
+          path: capabilities.json
+          if-no-files-found: error
+          overwrite: true
+
+
+
   # Publishes the release, with nobody in between (release-con-el-push D3,
   # D4). The artifacts of the six packaging jobs go under ONE merged
   # SHA256SUMS; the attestation over its entries is the release's signature,
@@ -496,8 +591,12 @@ jobs:
   # Internal run artifacts use overwrite for rerun-all; published assets never do.
   publish:
     name: publish the release
-    if: needs.version.outputs.release == 'true'
-    needs: [version, gates, deny, package, package-gui]
+    if: needs.version.outputs.release == 'true' && !cancelled() &&
+      needs.gates.result == 'success' && needs.deny.result == 'success' &&
+      needs.package.result == 'success' && needs.package-gui.result == 'success' &&
+      ((vars.MELTEMI_SIGN_ANDROID != 'on' && needs.verify-android-signature.result == 'skipped') ||
+      (vars.MELTEMI_SIGN_ANDROID == 'on' && needs.verify-android-signature.result == 'success'))
+    needs: [version, gates, deny, package, package-gui, verify-android-signature]
     runs-on: ubuntu-latest
     # The only jobs that may see a publication credential run in this
     # environment, and it admits main only (release-con-el-push D5).

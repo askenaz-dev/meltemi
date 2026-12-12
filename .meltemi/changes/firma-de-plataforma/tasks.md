@@ -45,15 +45,14 @@ agente.
 
 - [ ] 3.1 *(mantenedor)* Apple Developer Program, el certificado Developer ID
   Application exportado a `.p12` y una clave de API de App Store Connect con
-  rol de desarrollador; sus valores en las variables del Terraform de
-  meltemi-web (`ide-delivery-infra`), y el Team ID en
+  rol de desarrollador; sus valores en el entorno privado de Workspace (`ide-signing-in-workspace`), y el Team ID en
   `scripts/signing-identities.toml`
 - [ ] 3.2 *(mantenedor)* El proveedor de Windows elegido entre los del design
   D4, su alta y su credencial en el Terraform; el sujeto del certificado en
   `scripts/signing-identities.toml`
 - [ ] 3.3 *(mantenedor)* La clave del APK generada en su máquina, respaldada
-  fuera de línea en dos lugares, cargada en el Terraform, y su huella en
-  `scripts/signing-identities.toml` (D5)
+  fuera de línea en dos lugares, configurada en Workspace, y su huella pública
+  fijada en `scripts/android-signing-cert.sha256` (D5). La activación se verifica por separado.
 
 ## 4. Los textos y la verificación
 

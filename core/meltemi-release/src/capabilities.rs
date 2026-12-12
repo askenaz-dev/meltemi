@@ -25,6 +25,7 @@ struct Capability {
     name: Localized,
     #[serde(default)]
     note: Localized,
+    published_note: Option<Localized>,
     #[serde(default)]
     assets: Vec<String>,
     #[serde(default)]
@@ -113,6 +114,15 @@ impl CapabilityRecord {
                     }
                 }
             }
+            if let Some(note) = &entry.published_note
+                && (note.en.trim().is_empty()
+                    || note.es.trim().is_empty()
+                    || entry.assets.is_empty())
+            {
+                return Err(format!(
+                    "{id}: a published note needs both languages and an asset"
+                ));
+            }
             let mut assets = HashSet::new();
             for asset in &entry.assets {
                 if asset.is_empty()
@@ -182,19 +192,32 @@ impl CapabilityRecord {
             capabilities: self
                 .capability
                 .iter()
-                .map(|entry| ReleaseCapability {
-                    id: &entry.id,
-                    state: entry.state,
-                    name: &entry.name,
-                    note: &entry.note,
-                    assets: entry
-                        .assets
-                        .iter()
-                        .map(|asset| ReleaseAsset {
-                            name: asset,
-                            platform_signed: signed.contains(&asset.as_str()),
-                        })
-                        .collect(),
+                .map(|entry| {
+                    let published_note = entry.published_note.as_ref().filter(|_| {
+                        !entry.assets.is_empty()
+                            && entry
+                                .assets
+                                .iter()
+                                .all(|asset| signed.contains(&asset.as_str()))
+                    });
+                    ReleaseCapability {
+                        id: &entry.id,
+                        state: if published_note.is_some() {
+                            State::Published
+                        } else {
+                            entry.state
+                        },
+                        name: &entry.name,
+                        note: published_note.unwrap_or(&entry.note),
+                        assets: entry
+                            .assets
+                            .iter()
+                            .map(|asset| ReleaseAsset {
+                                name: asset,
+                                platform_signed: signed.contains(&asset.as_str()),
+                            })
+                            .collect(),
+                    }
                 })
                 .collect(),
         };
