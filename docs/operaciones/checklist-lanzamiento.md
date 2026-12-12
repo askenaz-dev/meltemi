@@ -9,8 +9,8 @@ Los procedimientos largos viven en `docs/release.md`; aquí está el orden.
 
 Desde el 2026-10-21 meltemi.dev lo sirve
 [meltemi-web](https://github.com/askenaz-dev/meltemi-web) desde Cloudflare, con
-su DNS declarado en Terraform (`packages/infra`, decisión 0004 de ese
-repositorio); el registrador sigue siendo Dynadot. Este repositorio ya no
+su DNS declarado en el Terraform del workspace privado de Meltemi (`packages/infra`).
+El registrador sigue siendo Dynadot. Este repositorio ya no
 publica sitio alguno: `site/` y su job de Pages salieron con
 `release-con-el-push`, y las capturas que la web usa se escriben en
 `docs/media/`.
@@ -27,7 +27,7 @@ versión nueva a `main`. Procedimiento completo en
 [`docs/release.md`](../release.md) («Making a release»).
 
 - ✅ El entorno `release`, su secreto `WEB_DISPATCH_TOKEN` y los rulesets de
-  `main` y de los tags `v*`, aplicados desde el Terraform de meltemi-web
+  `main` y de los tags `v*`, aplicados desde el Terraform del workspace privado
   (2026-10-23).
 - ✅ **v0.2.0** publicada el 2026-10-23 por el push de `set-version 0.2.0`, con
   la atestación y su bundle entre los assets; el aviso a la web lanzó el deploy
