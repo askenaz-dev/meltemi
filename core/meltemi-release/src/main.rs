@@ -7,6 +7,7 @@
 //! meltemi-release set-version <x.y.z> [--root <dir>]
 //! meltemi-release gate --commit <sha> [--main <ref>] [--root <dir>]
 //! meltemi-release notes <x.y.z> [--root <dir>]
+//! meltemi-release capabilities (--check | --version <x.y.z> --out <path> [--signed <assets>]) [--root <dir>]
 //! meltemi-release changelog <x.y.z> [--until <yyyy-mm-dd>] [--report <path>] [--root <dir>]
 //! ```
 //!
@@ -40,12 +41,13 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+use meltemi_release::capabilities::CapabilityRecord;
 use meltemi_release::{
     CARRIERS, Version, agreed_version, archived_changes, changelog_section, gate, is_date,
     lock_moved_only_the_workspace, read_from_tree, set_version, with_report, write_changelog,
 };
 
-const USAGE: &str = "usage: meltemi-release version [--root <dir>]\n       meltemi-release set-version <x.y.z> [--root <dir>]\n       meltemi-release gate --commit <sha> [--main <ref>] [--root <dir>]\n       meltemi-release notes <x.y.z> [--root <dir>]\n       meltemi-release changelog <x.y.z> [--until <yyyy-mm-dd>] [--report <path>] [--root <dir>]";
+const USAGE: &str = "usage: meltemi-release version [--root <dir>]\n       meltemi-release set-version <x.y.z> [--root <dir>]\n       meltemi-release gate --commit <sha> [--main <ref>] [--root <dir>]\n       meltemi-release notes <x.y.z> [--root <dir>]\n       meltemi-release capabilities (--check | --version <x.y.z> --out <path> [--signed <assets>]) [--root <dir>]\n       meltemi-release changelog <x.y.z> [--until <yyyy-mm-dd>] [--report <path>] [--root <dir>]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -67,6 +69,27 @@ fn main() -> ExitCode {
             Some(version) => return notes(&root, version),
             None => return usage(&format!("`{version}` is not a version of the form x.y.z")),
         },
+        ["capabilities", "--check"] => {
+            CapabilityRecord::read(&root).and_then(|record| record.check(&root))
+        }
+        [
+            "capabilities",
+            "--version",
+            version,
+            "--out",
+            out,
+            signed @ ..,
+        ] => {
+            let Some(version) = Version::parse(version) else {
+                return usage("capabilities needs an x.y.z version");
+            };
+            let signed: Vec<_> = match signed {
+                [] => Vec::new(),
+                ["--signed", assets] => assets.split(',').collect(),
+                _ => return usage("capabilities only accepts --signed after --out"),
+            };
+            capabilities(&root, version, out, &signed)
+        }
         ["changelog", version, flags @ ..] => {
             let Some(version) = Version::parse(version) else {
                 return usage(&format!("`{version}` is not a version of the form x.y.z"));
@@ -100,6 +123,14 @@ fn main() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+fn capabilities(root: &Path, version: Version, out: &str, signed: &[&str]) -> Result<(), String> {
+    let record = CapabilityRecord::read(root)?;
+    record.check(root)?;
+    let path = Path::new(out);
+    std::fs::write(path, record.release_json(version, signed)?)
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn usage(message: &str) -> ExitCode {
