@@ -41,6 +41,9 @@ Each release also includes:
 - `SHA256SUMS`, with the file digests used to verify release assets;
 - `attestation.sigstore.json`, the release attestation bundle;
 - `release-manifest.json`, which records the delivered version, exact source SHA and approved CI;
+- `capabilities.json`, the bilingual capability record generated from `docs/capacidades.toml`.
+  It is included in the attested sums. An asset reports `platformSigned: true` only after the
+  release pipeline verifies its platform signature.
 - `meltemi-desktop-Windows.zip`, the Windows desktop executable without an installer. It is
   what a bundle built from published releases takes; to install the desktop, use the MSI.
 
