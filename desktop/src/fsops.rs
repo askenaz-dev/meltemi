@@ -217,12 +217,51 @@ fn diagrams_project_url(reference: &str) -> Result<String, BridgeError> {
 /// Opens the live private project URL, with the browser's existing Meltemi sign-in.
 #[tauri::command]
 pub fn open_diagrams_project(url: String) -> Result<(), BridgeError> {
-    let url = diagrams_project_url(&url)?;
+    open_official_page(diagrams_project_url(&url)?)
+}
+
+/// Only explicit, fixed destinations. No project or webview-supplied URL is opened.
+fn account_url(action: &str, lang: &str) -> Result<String, BridgeError> {
+    let page = match action {
+        "login" => "login",
+        "manage" => "account",
+        "logout" => "logout",
+        _ => return Err(refused("unknown account action")),
+    };
+    let language = if lang == "es" { "es" } else { "en" };
+    let mut url = format!("https://id.meltemi.dev/{page}?lang={language}");
+    if action == "login" {
+        url.push_str("&return_to=https%3A%2F%2Fid.meltemi.dev%2Faccount");
+    }
+    Ok(url)
+}
+
+#[tauri::command]
+pub fn open_meltemi_account(action: String, lang: String) -> Result<(), BridgeError> {
+    open_official_page(account_url(&action, &lang)?)
+}
+
+#[cfg(test)]
+#[test]
+fn account_links_stay_on_the_identity_service() {
+    assert!(account_url("https://example.org", "es").is_err());
+    assert_eq!(
+        account_url("login", "es").unwrap(),
+        "https://id.meltemi.dev/login?lang=es&return_to=https%3A%2F%2Fid.meltemi.dev%2Faccount"
+    );
+    assert_eq!(
+        account_url("manage", "es&other=1").unwrap(),
+        "https://id.meltemi.dev/account?lang=en"
+    );
+    assert_eq!(
+        account_url("logout", "es").unwrap(),
+        "https://id.meltemi.dev/logout?lang=es"
+    );
+}
+
+fn open_official_page(url: String) -> Result<(), BridgeError> {
     #[cfg(windows)]
-    spawn_detached(
-        "cmd",
-        &["/D".into(), "/C".into(), "start".into(), String::new(), url],
-    )?;
+    spawn_detached("rundll32.exe", &["url.dll,FileProtocolHandler".into(), url])?;
     #[cfg(target_os = "macos")]
     spawn_detached("open", &[url])?;
     #[cfg(all(unix, not(target_os = "macos")))]

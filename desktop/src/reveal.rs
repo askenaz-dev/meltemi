@@ -15,7 +15,7 @@ pub const REVEAL_CAP: Duration = Duration::from_millis(500);
 /// The background the interface paints in each theme: the `--bg` token of
 /// `desktop/ui/src/app.css`, which a test pins to these values.
 pub const BACKGROUND_LIGHT: (u8, u8, u8) = (0xf8, 0xfa, 0xfc);
-pub const BACKGROUND_DARK: (u8, u8, u8) = (0x0b, 0x12, 0x20);
+pub const BACKGROUND_DARK: (u8, u8, u8) = (0x10, 0x14, 0x1c);
 
 /// The background the window wears before the interface has painted: the
 /// theme the user chose, or the system's when they chose none. Whenever the

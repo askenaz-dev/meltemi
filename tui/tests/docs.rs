@@ -832,6 +832,7 @@ fn every_canonical_user_guide_is_in_the_bilingual_inventory() {
         "hito-v01.md",
         "paridad-nucleo.md",
         "plan-de-cambios.md",
+        "plan-escritorio-multiagente.md",
         "politica-spdx.md",
         "prueba-de-uno.md",
         "verificacion-fase-0.md",

@@ -37,6 +37,9 @@ pub struct Usage {
 pub struct UiState {
     /// `system` (default), `light` or `dark`.
     pub theme: Option<String>,
+    /// Presentation only. Older preference files use the standard scale and spacing.
+    pub text_scale: Option<u8>,
+    pub compact: bool,
     /// `es`, `en`, or absent to follow the system.
     pub locale: Option<String>,
     pub last_view: Option<String>,
@@ -45,6 +48,8 @@ pub struct UiState {
     pub open_with_template: Option<String>,
     /// Recently opened files per project root.
     pub editor_recents: HashMap<String, Vec<String>>,
+    /// Desktop work groups. Only session IDs, never prompts or profile data.
+    pub work_groups: HashMap<String, Vec<Vec<String>>>,
     /// Palette frecency per contract method.
     pub palette_usage: HashMap<String, Usage>,
     /// The project the surface was last scoped to.
@@ -91,6 +96,8 @@ pub struct UiState {
     /// `notices_enabled`; `config.toml` can still turn it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updates_enabled: Option<bool>,
+    /// Explicit consent to prepare the desktop installer on a quiet exit.
+    pub update_on_exit: bool,
 }
 
 /// The command the user configured for a language, if any.
@@ -192,6 +199,31 @@ mod tests {
                 "the surface persists `{name}`, and the host drops it on save"
             );
         }
+    }
+
+    #[test]
+    fn reading_preferences_round_trip_and_upgrade_old_files() {
+        let old: super::UiState = serde_json::from_str("{}").unwrap();
+        assert_eq!(old.text_scale, None);
+        assert!(!old.compact);
+        let saved = super::UiState {
+            text_scale: Some(120),
+            compact: true,
+            ..old
+        };
+        let json = serde_json::to_value(saved).unwrap();
+        assert_eq!(json["textScale"], 120);
+        let restored: super::UiState = serde_json::from_value(json).unwrap();
+        assert!(restored.compact);
+        assert_eq!(restored.text_scale, Some(120));
+    }
+
+    #[test]
+    fn preparing_an_installer_on_exit_requires_explicit_consent() {
+        let old: super::UiState = serde_json::from_str(r#"{"updatesEnabled":true}"#).unwrap();
+        assert!(!old.update_on_exit);
+        let enabled: super::UiState = serde_json::from_str(r#"{"updateOnExit":true}"#).unwrap();
+        assert_eq!(serde_json::to_value(enabled).unwrap()["updateOnExit"], true);
     }
 
     #[test]

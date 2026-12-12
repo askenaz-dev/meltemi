@@ -3,6 +3,7 @@
   import { request } from "../daemon";
   import { t } from "../i18n";
   import {
+    allSessions,
     pending,
     pushNotice,
     refreshPending,
@@ -54,6 +55,7 @@
 {:else}
   <ul aria-label={$t("permissions.title")}>
     {#each $pending as item, index (item.requestId)}
+      {@const owner = $allSessions.find(session => session.sessionId === item.sessionId)}
       <li class:expired={item.expired}>
         <div class="head">
           <strong>{item.summary}</strong>
@@ -69,7 +71,7 @@
         </div>
         <p class="meta">
           {$t("permissions.tool")}: <code>{item.tool}</code> ·
-          {$t("permissions.session")}: <code>{item.sessionId.slice(0, 8)}</code> ·
+          {$t("permissions.session")}: <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span> ·
           {$t("permissions.waitingFor", { s: item.waitingSeconds })}
         </p>
         {#if !item.expired}
@@ -104,7 +106,9 @@
 <style>
   ul {
     list-style: none;
-    margin: 0;
+    margin: 0 auto;
+    max-width: 1000px;
+    grid-template-columns: minmax(0,1fr);
     padding: var(--panel-pad);
     display: grid;
     gap: var(--sp-3);
@@ -116,7 +120,9 @@
     background: var(--surface);
     border: 1px solid var(--hair);
     border-radius: var(--radius-panel);
-    padding: var(--sp-4);
+    padding: var(--panel-pad);
+    overflow-wrap: anywhere;
+    grid-template-columns: minmax(0,1fr);
     display: grid;
     gap: var(--sp-2);
   }

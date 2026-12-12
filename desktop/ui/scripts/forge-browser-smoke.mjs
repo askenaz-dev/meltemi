@@ -26,7 +26,7 @@ const userData = await mkdtemp(join(tmpdir(), "forge-ui-browser-"));
 try {
   await server.listen();
   const { port } = server.httpServer.address();
-  const browser = spawn(chrome, ["--headless", "--disable-background-networking", "--no-first-run", "--disable-gpu",
+  const browser = spawn(chrome, ["--headless", "--window-size=1280,840", "--disable-background-networking", "--no-first-run", "--disable-gpu",
     "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=5000", "--dump-dom",
     "http://127.0.0.1:" + port + "/forge-smoke"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let html = "";
@@ -37,7 +37,7 @@ try {
     if (code || !html.includes('id="result">FORGE-BROWSER-PASS')) {
       throw Error(html.match(/id="result">([^<]*)/)?.[1] || "The browser did not complete the scenario.");
     }
-    console.log("Passed profile selection, session start, history preview and revision-bound capture.");
+    console.log("Passed account actions, reading preferences, keyboard navigation, profile selection, session start, history preview, revision-bound capture and adding a second agent.");
   } finally { clearTimeout(timer); }
 } finally {
   await server.close();

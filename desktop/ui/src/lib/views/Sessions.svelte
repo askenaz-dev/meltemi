@@ -6,6 +6,7 @@
   import { locale, t } from "../i18n";
   import { absoluteTime, durationLabel, relativeTime } from "../time";
   import {
+    fleet,
     isLive,
     refreshSessions,
     sessions,
@@ -69,6 +70,9 @@
     return map;
   });
 
+  const names = $derived(new Map($fleet.map(agent => [agent.id, agent.displayName])));
+  const displayAgent = (id: string) => names.get(id) || id;
+
   const rows = $derived.by(() => {
     void tick;
     const needle = filter.trim().toLowerCase();
@@ -77,7 +81,9 @@
       if (!needle) return true;
       return (
         session.sessionId.toLowerCase().includes(needle) ||
+        session.title?.toLowerCase().includes(needle) ||
         agentLabelOf(session).toLowerCase().includes(needle) ||
+        displayAgent(agentLabelOf(session)).toLowerCase().includes(needle) ||
         (session.profile ?? "").toLowerCase().includes(needle) ||
         session.projectRoot.toLowerCase().includes(needle)
       );
@@ -85,7 +91,7 @@
     const direction = ascending ? 1 : -1;
     list = [...list].sort((a, b) => {
       if (sortKey === "agent") {
-        return direction * agentLabelOf(a).localeCompare(agentLabelOf(b));
+        return direction * displayAgent(agentLabelOf(a)).localeCompare(displayAgent(agentLabelOf(b)));
       }
       if (sortKey === "state") return direction * a.state.localeCompare(b.state);
       return direction * a.startedAt.localeCompare(b.startedAt);
@@ -204,12 +210,8 @@
           {#each rows as session (session.sessionId)}
             <tr>
               <td>
-                <!-- Title AND id, never one instead of the other: the title
-                     says what the work is, the id is what gets copied and
-                     pasted (titulo-de-sesion design D6). -->
-                <button class="link named" onclick={() => onOpen(session.sessionId)}>
-                  <code>{session.sessionId.slice(0, 8)}</code>
-                  {#if session.title}<span class="title">{session.title}</span>{/if}
+                <button class="link named" title={session.title || displayAgent(agentLabelOf(session))} onclick={() => onOpen(session.sessionId)}>
+                  <span class="title">{session.title || displayAgent(agentLabelOf(session))}</span>
                 </button>
               </td>
               <td>
@@ -219,9 +221,8 @@
                     name={agentLabelOf(session)}
                     size={20}
                   />
-                  <span class="agentText">
-                    {agentLabelOf(session)}
-                    <span class="binary mono">{binaryName(session.agentCommand)}</span>
+                  <span class="agentText" title={binaryName(session.agentCommand)}>
+                    {displayAgent(agentLabelOf(session))}
                   </span>
                 </span>
               </td>
@@ -300,7 +301,7 @@
     display: flex;
     align-items: center;
     gap: var(--sp-3);
-    padding: var(--sp-2) var(--sp-2) 0;
+    padding: var(--panel-pad) var(--panel-pad) 14px;
     flex-wrap: wrap;
   }
   .chips {
@@ -311,11 +312,14 @@
   .chips .pill {
     border: 1px solid transparent;
     cursor: pointer;
+    background: transparent;
+    padding: 6px 10px;
+    font-size: var(--fs-dense);
     /* Deliberately tighter than the skin's --sp-2, matching .pill (design D1). */
     gap: var(--sp-1);
   }
   .chips .pill.sel {
-    border-color: var(--accent);
+    background: var(--surface-2);
     color: var(--text);
   }
   .filter {
@@ -336,7 +340,7 @@
   .tableWrap {
     overflow: auto;
     min-height: 0;
-    padding: 0 var(--sp-2);
+    padding: 0 var(--panel-pad) var(--panel-pad);
   }
   .sortBtn {
     font: inherit;
@@ -346,8 +350,6 @@
     color: var(--text-faint);
     padding: 0;
   }
-  /* The id keeps its monospace identity; the title follows it in the row's own
-     voice and yields first when the column is narrow. */
   .named {
     display: inline-flex;
     align-items: baseline;
@@ -356,7 +358,12 @@
     max-width: 100%;
     text-align: left;
   }
+  .actions .destructive:not(:hover) { border-color: transparent; color: var(--text-muted); }
+  .tableWrap table.dense td { padding-block: var(--nav-y); }
   .named .title {
+    font-weight: 500;
+    font-size: var(--fs-body);
+    max-width: clamp(14ch, 27vw, 54ch);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -371,14 +378,6 @@
     display: inline-flex;
     flex-direction: column;
     line-height: 1.2;
-  }
-  .binary {
-    font-size: var(--fs-caption);
-    color: var(--text-faint);
-  }
-  code {
-    font-family: var(--font-mono);
-    font-size: var(--fs-dense);
   }
   .right {
     text-align: right;
