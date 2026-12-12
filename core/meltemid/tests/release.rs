@@ -1363,6 +1363,26 @@ fn the_windows_desktop_is_also_published_without_an_installer() {
 }
 
 #[test]
+fn android_packaging_keeps_the_unsigned_apk_outside_publication() {
+    let root = repo_root();
+    let release = read(&root, ".github/workflows/release.yml");
+    let build = read(&root, ".github/workflows/build.yml");
+    let package = job_block(&release, "package-android");
+    let publish = job_block(&release, "publish");
+    let integration = job_block(&build, "build-android");
+    assert!(package.contains("name: android-unsigned"));
+    assert!(package.contains("package-android.sh release"));
+    assert!(publish.contains("pattern: meltemi-*"));
+    assert!(!publish.contains("android-unsigned"));
+    assert!(integration.contains("package-android.sh integration"));
+    let budget = "MELTEMI_APK_BUDGET_BYTES";
+    assert_eq!(workflow_env(&build, budget), workflow_env(&release, budget));
+    let packaging = read(&root, "scripts/package-android.sh");
+    assert!(packaging.contains(r#"-gt "${MELTEMI_APK_BUDGET_BYTES}""#));
+    assert!(packaging.contains("exit 1"));
+}
+
+#[test]
 fn the_capability_record_is_collected_with_the_attested_release_assets() {
     let wf = read(&repo_root(), ".github/workflows/release.yml");
     let version = job_block(&wf, "version");

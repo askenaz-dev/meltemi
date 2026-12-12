@@ -284,6 +284,28 @@ son tuyos. Borra `%APPDATA%\meltemi\` si no los quieres.
 
 **Desviación conocida.** Ninguna.
 
+## 12. Compañero Android (opcional)
+
+**Qué haces.** En un teléfono de prueba, descarga el APK firmado de la misma
+release y verifica su suma y atestación como en el paso 1. Instálalo, vincula
+el compañero con su clave a un daemon de prueba mediante SSH y abre la flota.
+En el daemon, solicita un permiso desde una sesión de prueba y apruébalo
+desde el teléfono. Si ya hay una release anterior instalada, comprueba que
+la actualización conserva la conexión y sus datos.
+
+**Qué esperas ver.** El compañero lista la flota y la sesión refleja la
+decisión una sola vez. Anota el modelo, la versión de Android y los pasos que
+pudiste ejercer. Si no hay APK firmado o teléfono disponible, escribe
+«no corrido» y el motivo.
+
+**Dónde queda.** El informe de aceptación en `docs/qa/` anota el resultado y
+la release de origen. El compañero guarda sus conexiones en los datos de la
+aplicación en Android.
+
+**Desviación conocida.** Un APK de integración con firma efímera necesita un
+emulador o teléfono de prueba con una instalación limpia. La prueba de
+actualización utiliza dos APK oficiales firmados con el mismo certificado.
+
 ## macOS y Linux
 
 - **macOS**: `meltemi-desktop-macOS.dmg` y `install.sh`; el hash con
@@ -324,6 +346,7 @@ Agentes: <agente y versión>, <agente y versión>, ...
 | 9. Consumo | | |
 | 10. Otra máquina | | |
 | 11. Desinstalar | | <qué quedó en disco> |
+| 12. Compañero Android | <ok / falla / no corrido> | <modelo, Android, flota, permiso, actualización> |
 
 ## Desviaciones
 

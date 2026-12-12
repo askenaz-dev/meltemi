@@ -43,6 +43,7 @@ Cada release incluye también:
 - `install.sh` e `install.ps1`, los scripts de instalación del núcleo.
 - `SHA256SUMS`, con las huellas usadas para verificar los archivos de la versión.
 - `attestation.sigstore.json`, el archivo de atestación de la release.
+- `meltemi-companion-Android.apk`, cuando se haya verificado su firma de publicación.
 - `capabilities.json`, el registro bilingüe de capacidades de `docs/capacidades.toml`.
   Queda cubierto por la atestación. `platformSigned: true` exige que el pipeline
   haya verificado la firma de plataforma del archivo.

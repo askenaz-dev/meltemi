@@ -40,6 +40,7 @@ Each release also includes:
 - `install.sh` and `install.ps1`, the core installation scripts;
 - `SHA256SUMS`, with the file digests used to verify release assets;
 - `attestation.sigstore.json`, the release attestation bundle;
+- `meltemi-companion-Android.apk`, published only after its platform signature is verified;
 - `release-manifest.json`, which records the delivered version, exact source SHA and approved CI;
 - `capabilities.json`, the bilingual capability record generated from `docs/capacidades.toml`.
   It is included in the attested sums. An asset reports `platformSigned: true` only after the

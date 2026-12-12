@@ -6,7 +6,10 @@ trying a build. They are never for distribution.
 
 What they do NOT carry:
 
-  * No signature. A release is signed by the attestation its own workflow
+  * No signature from the release workflow. The Android test APK carries a temporary test
+    signature. The run destroys that key. Android cannot use this APK to
+    update an app installed from a public release or a different test build.
+    A release is signed by the attestation its own workflow
     mints when it publishes it (docs/release.md). This workflow mints none,
     and it holds no permission that could create or publish a release.
 
