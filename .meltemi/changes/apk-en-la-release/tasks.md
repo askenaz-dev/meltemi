@@ -34,8 +34,10 @@ firma de publicación es de `firma-de-plataforma`.
 
 ## 3. Verificación
 
-- [ ] 3.1 La primera ejecución de `build.yml` con la pierna de Android: el APK
-  medido, instalado en un emulador (`adb install` → `Success`) y anotado aquí
+- [x] 3.1 La integración de Android produjo APK de 15 349 955 bytes (arm64)
+  y 15 100 096 bytes (x86-64), ambos bajo el tope y con su SHA-256 verificado.
+  El APK x86-64 devolvió `Success` al instalar en Android 35 y mostró la
+  pantalla de vinculación. [Build de main](https://github.com/askenaz-dev/meltemi/actions/runs/49029126505).
 - [ ] 3.2 *(mantenedor)* La corrida en un teléfono real con el APK de la
   primera release que lo publique, y su informe en `docs/qa/` (D7) —
   escenarios «La corrida en el teléfono queda escrita» y «Sin informe del
