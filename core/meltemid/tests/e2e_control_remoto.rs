@@ -304,6 +304,9 @@ async fn directing_a_resumable_session_resumes_it_linked() {
         .expect("session/direct");
     assert_eq!(resumed["disposition"], "resumed", "{resumed:#}");
     assert_eq!(resumed["resumedFrom"], original_id);
+    let events = log_events(&peer, &root_str, resumed["sessionId"].as_str().unwrap()).await;
+    assert_eq!(events[0]["type"], "session_started");
+    assert_eq!(events[0]["payload"]["resumedFrom"], original_id);
     assert_eq!(resumed["status"], "completed");
     assert_ne!(
         resumed["sessionId"], original_id,

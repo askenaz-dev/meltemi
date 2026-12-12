@@ -5,6 +5,8 @@
 // accessible label by its caller.
 
 export type IconName =
+  | "appearance" | "info" | "network" | "account" | "monitor"
+  | "undo" | "redo" | "send" | "adjust"
   | "sessions"
   | "project"
   | "permissions"
@@ -31,6 +33,15 @@ export type IconName =
 export const ICONS: Record<IconName, string> = {
   // Two asymmetric sails over a tapered hull: the mark's geometry.
   fleet: "M12 3v9M12 3l6 9h-6M12 6l-4 6h4M4 16h16l-2.5 4h-11z",
+  appearance: "M12 3a9 9 0 1 0 0 18c2 0 2.6-1.7 1.6-3.1-1.1-1.5-.1-3.4 1.6-3.4H18c2 0 3-1.3 3-3.2A9 9 0 0 0 12 3ZM7 11h.5M10 7.5h.5M15 8h.5M7.5 15h.5",
+  info: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 16v-5h-1m1-3v.2",
+  network: "M9 3h6v5H9zM3 16h6v5H3zM15 16h6v5h-6zM12 8v4M6 16v-4h12v4",
+  account: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1",
+  monitor: "M3 4h18v13H3zM12 17v3M8 20h8",
+  undo: "M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2",
+  redo: "M15 5l6 6-6 6M21 11H10a6 6 0 0 0-6 6v2",
+  send: "M12 20V4M5 11l7-7 7 7",
+  adjust: "M3 7h3m4 0h11M3 17h11m4 0h3M6 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M14 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
   sessions: "M4 12h3l2.5-6 3 12 2.5-6H20",
   project: "M4 6h6l1.5 2H20v11H4zM4 6v13",
   permissions: "M12 3l7 3v6c0 4-3 6.5-7 8-4-1.5-7-4-7-8V6zM9 12l2 2 4-4",

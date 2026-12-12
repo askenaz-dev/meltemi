@@ -139,9 +139,8 @@ bin = "meltemi-claude-acp"
 adapter = "meltemi-claude-acp"
 adapter-args = []
 bundled = true
-# `--model` is the CLI's documented launch flag, passed by the adapter. Effort
-# is not verified against the pinned CLI, so it is not declared.
-levers = ["model"]
+# Both launch flags verified with Claude Code 2.1.336.
+levers = ["model", "effort"]
 mcp = true
 candidate-paths = []
 cli-bin = "claude"

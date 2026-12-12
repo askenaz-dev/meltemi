@@ -42,12 +42,12 @@ follow the OS, with a config override. All text/background pairs meet WCAG AA
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--bg` | `#F8FAFC` | `#0B1220` | window background |
-| `--surface` | `#FFFFFF` | `#111A2E` | cards, panels, trays |
-| `--surface-2` | `#EEF2F7` | `#1A2540` | nested panels, table stripes |
+| `--bg` | `#F8FAFC` | `#10141C` | window background |
+| `--surface` | `#FFFFFF` | `#171D28` | cards, panels, trays |
+| `--surface-2` | `#EEF2F7` | `#222B3A` | nested panels, table stripes |
 | `--text` | `#0F172A` | `#E2E8F0` | primary text |
-| `--text-muted` | `#475569` | `#94A3B8` | secondary text, hints |
-| `--border` | `#CBD5E1` | `#2C3A57` | hairlines, dividers |
+| `--text-muted` | `#475569` | `#ACB8CC` | secondary text, hints |
+| `--border` | `#CBD5E1` | `#354155` | hairlines, dividers |
 | `--accent` | `#2563EB` | `#60A5FA` | interactive, links, selection |
 | `--focus` | `#1D4ED8` | `#22D3EE` | focus ring (see Focus) |
 | `--ok` | `#15803D` | `#4ADE80` | success, active session |
@@ -60,9 +60,9 @@ used de facto by the mockup):
 
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| `--panel` | `#F1F5F9` | `#0E1526` | structural chrome: sidebar, status bar, drawer |
-| `--hair` | `#E2E8F0` | `#1A2540` | inner divider, fainter than `--border` |
-| `--text-faint` | `#64748B` | `#5B6B8C` | third text level: column headers, binary paths, metadata |
+| `--panel` | `#F1F5F9` | `#141923` | structural chrome: sidebar, status bar, drawer |
+| `--hair` | `#E2E8F0` | `#222B3A` | inner divider, fainter than `--border` |
+| `--text-faint` | `#64748B` | `#8695AC` | third text level: column headers, binary paths, metadata |
 | `--tint-ok` | `#DCFCE7` | `#0F2E22` | faint pill background for a correct state |
 | `--tint-warn` | `#FEF3C7` | `#3A2A12` | the pending-permission counter, the chrome's one always-visible signal |
 | `--tint-danger` | `#FEE2E2` | `#3B1618` | inline session-error notices, short of the full-width banner |
@@ -74,15 +74,13 @@ used de facto by the mockup):
 Three persistent zones (gui-clase-mundial; reference mockup
 `docs/ux/mockups/shell-clase-mundial.html`):
 
-- **Sidebar** (`--panel`, 216 px): active project on top (switchable), views
+- **Sidebar** (`--panel`, 216–264 px): active project on top (switchable), views
   with icon, label and live counters (sessions, pending permissions), Settings
   at the bottom. It is the visible form of the keymap, not its replacement:
   1–4, `:`/`Ctrl+K`, `a`, `?` and Esc keep working.
 - **Top bar**: view title and meta, the palette's visible search affordance
-  with its shortcut, and the primary action ("New session" — the brand
-  gradient lives here and nowhere else).
-- **Status bar** (`--panel`): connection state, daemon version, endpoint and
-  the session/permission summary.
+  with its shortcut, and the solid blue primary action ("New session").
+- **Status bar** (`--panel`): connection state, current project and the session/permission summary. Technical connection details stay in diagnostics.
 
 A detail **drawer** (268 px, `--panel`) opens from a selected row without
 losing the list; Esc closes the drawer before acting on the view.
@@ -96,23 +94,21 @@ strip, which remains the way to every tab when the bar is folded to its rail.
 
 ## Elevation and density
 
-Settings groups the existing controls into **Appearance**, **Tools**,
-**Project**, **Connections** and **About** (`ajustes-por-pestanas`). The shared
-tab strip stays above the scrolling category. Panels remain mounted while
-hidden so an unsaved external-editor template, a connection test or a diagnosis
-survives navigation. About carries the full privacy declaration. Arrow keys,
-Home and End move focus with selection; narrow layouts scroll the category
-labels and keep touch targets at least 44 px high.
-
-Density is the feature — this is a control plane, not a landing page.
+Settings groups seven destinations under Preferences, Workspace and Application.
+The vertical tab list uses the arrow keys, Home and End. At 1040 px and below
+a native selector replaces the list. Hidden panels stay mounted to retain
+drafts and diagnostic results. Appearance offers three theme previews,
+two languages, three text sizes and two densities. Meltemi account opens
+the identity service in the browser. Fleet manages agent profiles and
+Connections manages machines.
 
 | Token | Value | Use |
 |---|---|---|
-| `--row-h` | 32 px | table row height |
-| `--cell-pad` | 8 px | table cell padding |
-| `--panel-pad` | 16 px | panel/view padding |
-| `--radius-control` | 4 px | buttons, inputs |
-| `--radius-panel` | 8 px | panels, cards |
+| `--row-h` | 40 / 32 px | standard / compact minimum row height |
+| `--cell-pad` | 12 / 8 px | standard / compact table cell padding |
+| `--panel-pad` | 16–28 / 14 px | standard / compact panel padding |
+| `--radius-control` | 6 px | buttons, inputs |
+| `--radius-panel` | 10 px | panels, cards |
 | `--shadow-overlay` | one level | overlays only — nothing else floats |
 
 Hairlines are 1 px `--hair` inside a surface and `--border` at its edge. Pills
@@ -192,9 +188,8 @@ A lower-priority signal never occludes a higher one.
 ## Spacing, density, shape
 
 - 4 px base unit; scale: 4 / 8 / 12 / 16 / 24 / 32.
-- Density target is a control plane, not a marketing page: tables at 32 px
-  rows, 8 px cell padding; panels at 16 px padding.
-- Radii: 4 px controls, 8 px panels/cards. No pill buttons.
+- Standard and compact spacing follow the table above. Text scales independently.
+- Controls have 6 px corners and panels use 10 px. The chat composer has a 16 px radius.
 - Elevation: 1 px `--border` hairlines; a single soft shadow level for
   overlays only (`0 4px 16px rgb(0 0 0 / 0.18)`); nothing else floats.
 

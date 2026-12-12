@@ -5,10 +5,10 @@
   import { t } from "../i18n";
   import { onSessionEvent } from "../stores";
 
-  let { sessionId, projectRoot, latestPreview }: { sessionId: string; projectRoot: string; latestPreview: {path:string; diagram:string; revision:number} | null } = $props();
+  let { sessionId, projectRoot, latestPreview, installation = $bindable() }: { installation?: string; sessionId: string; projectRoot: string; latestPreview: {path:string; diagram:string; revision:number} | null } = $props();
   type Phase = "input" | "output";
   interface Drawing { path: string; diagram?: string; sha256: string; version?: number; editorUrl?: string }
-  interface Binding { profile: string | null; version: string; lock: string; harness: string; drawings: Partial<Record<Phase, Drawing>> }
+  interface Binding { installation?: string; profile: string | null; version: string; lock: string; harness: string; drawings: Partial<Record<Phase, Drawing>> }
   let binding = $state<Binding | null>(null);
   let phase = $state<Phase>("output");
   let file = $state("");
@@ -24,7 +24,7 @@
   async function refresh(id: string, root: string, generation: number) {
     const sequence = ++refreshSequence;
     const result = await request<Binding | null>("forge/session", { sessionId: id, projectRoot: root });
-    if (generation === scope && sequence === refreshSequence && id === sessionId && root === projectRoot) binding = result;
+    if (generation === scope && sequence === refreshSequence && id === sessionId && root === projectRoot) { binding = result; installation = result?.installation; }
   }
   function resetAction() {
     operation++;
@@ -37,6 +37,7 @@
     const root = projectRoot;
     const generation = ++scope;
     binding = null;
+    installation = undefined;
     phase = "output";
     file = "";
     diagram = "";
@@ -113,9 +114,9 @@
 {/if}
 
 <style>
-  .forge { position: relative; font-size: .83rem; }
-  summary { cursor: pointer; }
-  .panel { position: absolute; z-index: 4; top: 100%; left: 0; display: grid; gap: .55rem; width: min(24rem, 75vw); max-height: 65vh; overflow: auto; padding: .8rem; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-panel); }
+  .forge { min-width: 0; font-size: var(--fs-caption); }
+  summary { cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text-muted); }
+  .panel { position: absolute; z-index: 4; top: 100%; right: 0; display: grid; gap: .55rem; width: min(24rem, 75vw); max-height: 65vh; overflow: auto; padding: .8rem; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-panel); }
   .panel small, pre { overflow-wrap: anywhere; white-space: pre-wrap; }
   label { display: grid; gap: .15rem; }
   img { width: 100%; max-height: 20rem; object-fit: contain; }

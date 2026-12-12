@@ -2,9 +2,9 @@
 
 [Español](es/actualizaciones.md)
 
-Meltemi tells you when something you installed has a newer release, and applies it when you ask.
-Nothing is downloaded or installed on its own, and the daemon never checks anything: the check
-runs in the clients, the CLI and the desktop.
+Choose **Updates** on the menu bar or go to **Settings › Updates**.
+Automatic checks notify you of new releases. The CLI and desktop run the checks.
+The daemon stays offline.
 
 ## What is checked
 
@@ -45,9 +45,19 @@ When you choose to update, the files come from the same release the check named:
 - **`meltemi update` and "Check now"** in Settings always ask, because you asked.
 - **"Not now"** in the notice hides those versions until a different one is published.
 
+## Prepare the installer on exit
+
+For standalone Windows MSI and macOS DMG installations, you can enable
+**Download and open the IDE installer on exit**. It is off by default.
+When you close Meltemi after a newer version is detected, it checks for live sessions,
+unsaved edits and drafts. If the workspace is idle, it downloads and verifies the
+desktop installer. Complete installation in the system window. Forge bundles update
+as a unit.
+
 ## Turning it off
 
-In the desktop: **Settings › About › Updates**, and clear **Look for new versions when opening**.
+In **Settings › Updates**, clear **Automatically check for updates on startup**.
+This also turns off installer preparation on exit.
 
 For every client at once, in your `config.toml`:
 

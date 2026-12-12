@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import { clockTime } from "../time";
   import { t } from "../i18n";
   import type { IconName } from "../icons";
   import type { ViewId } from "../registry";
@@ -34,6 +35,8 @@
   let {
     view,
     onNavigate,
+    onPreferences,
+    accountSelected,
     onPickProject,
     onOpenSession,
     onNewSessionIn,
@@ -42,6 +45,8 @@
     onCloseSession,
   }: {
     view: ViewId;
+    accountSelected: boolean;
+    onPreferences: (area: "appearance" | "connections" | "account") => void;
     onNavigate: (view: ViewId) => void;
     onPickProject: () => void;
     onOpenSession: (sessionId: string) => void;
@@ -76,16 +81,12 @@
       return {
         sessionId,
         session,
-        // The composer's tab has a marker for an id, never shown: it is named
-        // as the strip names it. A real session the listing has not caught up
-        // with still shows its short id, the only thing known about it
-        // (pestana-nueva-con-nombre D1, D2).
         label:
           sessionId === NEW_SESSION_TAB
             ? $t("nav.open.newSession")
             : session
               ? rowLabel(session)
-              : sessionId.slice(0, 8),
+              : $t("conv.agent"),
       };
     }),
   );
@@ -220,14 +221,9 @@
     stopped: "■",
   };
 
-  /**
-   * What a row says it is. The title the daemon derived when there is one, and
-   * the agent plus a short id when there is not — never a bare hash pretending
-   * to be a name.
-   */
-  function rowLabel(session: { title?: string; sessionId: string; agentCommand: string[]; agentId?: string }): string {
+  function rowLabel(session: import("../stores").SessionInfo): string {
     if (session.title) return session.title;
-    return `${agentLabelOf(session as never)} ${session.sessionId.slice(0, 8)}`;
+    return [agentLabelOf(session), clockTime(session.startedAt)].join(" · ");
   }
 
   /**
@@ -367,6 +363,7 @@
     aria-label={$t("projects.switch")}
     title={projectName ?? $t("nav.noProject")}
   >
+    {#if !folded}<Icon name="project" size={16}/>{/if}
     <span class="name">{projectName ?? $t("nav.noProject")}</span>
     <Icon name="chevronDown" size={14} />
   </button>
@@ -389,7 +386,9 @@
         <Icon name={item.icon} size={16} />
         <span class="label">{$t(("nav." + item.id) as never)}</span>
         {#if counter}
-          <span class="pill counter" class:warn={counter.warn}>{counter.value}</span>
+          <span class="pill counter" class:warn={counter.warn}>
+            {item.id === "sessions" ? $t("sessions.liveCount", { n: counter.value }) : counter.value}
+          </span>
         {:else if item.key}
           <kbd>{item.key}</kbd>
         {/if}
@@ -495,7 +494,13 @@
 
   <div class="tree" bind:this={treeEl} role="tree" aria-label={$t("nav.tree")}>
     {#if tree.length === 0}
-      <p class="hint empty">{$t("projects.empty")}</p>
+      {#if $activeProject}
+        <button class="ghost activeRoot" onclick={() => onNavigate("project")} title={$activeProject}>
+          <Icon name="project" size={15}/><span class="name">{projectName}</span>
+        </button>
+      {:else}
+        <p class="hint empty">{$t("projects.empty")}</p>
+      {/if}
     {/if}
     {#each tree as group (group.root)}
       {@const open = !collapsed.has(group.root)}
@@ -619,7 +624,7 @@
     {#if foot.kind !== "hidden"}
       <button
         class="item ghost identity"
-        onclick={() => onNavigate("settings")}
+        onclick={() => onPreferences("connections")}
         aria-label={foot.kind === "who"
           ? $t("settings.identity") + ": " + foot.user
           : foot.kind === "link"
@@ -644,11 +649,17 @@
         </span>
       </button>
     {/if}
+    <button class="item ghost account" class:current={view === "settings" && accountSelected}
+      aria-current={view === "settings" && accountSelected ? "page" : undefined}
+      onclick={() => onPreferences("account")} aria-label={$t("prefs.account")} title={$t("prefs.account")}>
+      <Icon name="account" size={17}/>
+      <span class="label">{$t("prefs.account")}</span>
+    </button>
     <button
       class="item ghost"
-      class:current={view === "settings"}
-      aria-current={view === "settings" ? "page" : undefined}
-      onclick={() => onNavigate("settings")}
+      class:current={view === "settings" && !accountSelected}
+      aria-current={view === "settings" && !accountSelected ? "page" : undefined}
+      onclick={() => onPreferences("appearance")}
       aria-label={$t("nav.settings")}
       title={$t("nav.settings")}
     >
@@ -738,7 +749,7 @@
     line-height: 0;
   }
   aside {
-    width: 216px;
+    width: clamp(216px, max(13.5rem, 17vw), 264px);
     flex: none;
     background: var(--panel);
     border-right: 1px solid var(--hair);
@@ -750,8 +761,8 @@
   }
   .project {
     display: flex;
-    background: var(--surface-2);
-    border-color: var(--border);
+    background: var(--surface);
+    border-color: var(--hair);
     border-radius: var(--radius-panel);
     padding: var(--sp-2);
     font-weight: 500;
@@ -825,20 +836,25 @@
   }
   .item {
     display: flex;
-    padding: 6px var(--sp-2);
+    padding: var(--nav-y) var(--sp-2);
     border-radius: var(--radius-control);
     color: var(--text-muted);
     text-align: left;
     font-size: var(--fs-dense);
   }
+  .item.current :global(svg) { color: var(--accent); }
   .item.current {
-    background: var(--surface-2);
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
     color: var(--text);
     font-weight: 500;
   }
   .label {
     flex: 1;
   }
+  .item:not(:hover, :focus-visible) kbd { visibility: hidden; }
+  .item { gap: 10px; font-size: var(--fs-body); }
+  .activeRoot { width: 100%; min-width: 0; color: var(--text-muted); font-size: var(--fs-dense); }
+  .activeRoot .name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   kbd {
     font: inherit;
     font-size: var(--fs-caption);
@@ -853,7 +869,7 @@
     justify-content: space-between;
     gap: var(--sp-2);
     /* The hairline moved to `.split`, which is now what divides. */
-    padding: 0 var(--sp-2) 0;
+    padding: 0 var(--sp-1) 0;
     margin-bottom: calc(-1 * var(--sp-2));
   }
   .sectionTitle {
@@ -863,6 +879,7 @@
     color: var(--text-faint);
   }
   .open {
+    white-space: nowrap;
     /* Deliberately tighter than the skin's --sp-2 (design D1). */
     gap: 4px;
     padding: 0 4px;

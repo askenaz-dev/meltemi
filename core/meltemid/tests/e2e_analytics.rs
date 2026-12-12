@@ -140,6 +140,7 @@ fn synthetic_session(
 
     let mut log = SessionLog::create(data_dir, &key, session_id).expect("session log");
     log.append(SessionEventKind::SessionStarted {
+        resumed_from: None,
         mode: None,
         session_id: session_id.into(),
         agent_command: vec![agent.into()],

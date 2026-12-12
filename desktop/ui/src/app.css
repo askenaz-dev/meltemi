@@ -53,8 +53,8 @@
   --touch-min: 44px;
 
   /* Shape: 4 px controls, 8 px panels. No pill buttons. */
-  --radius-control: 4px;
-  --radius-panel: 8px;
+  --radius-control: 6px;
+  --radius-panel: 10px;
   /* Elevation: 1 px hairlines and a single shadow level, overlays only. */
   --shadow-overlay: 0 4px 16px rgb(0 0 0 / 0.18);
 
@@ -125,15 +125,15 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0b1220;
-    --surface: #111a2e;
-    --surface-2: #1a2540;
-    --panel: #0e1526;
-    --hair: #1a2540;
-    --text: #e2e8f0;
-    --text-muted: #94a3b8;
-    --text-faint: #5b6b8c;
-    --border: #2c3a57;
+    --bg: #10141c;
+    --surface: #171d28;
+    --surface-2: #222b3a;
+    --panel: #141923;
+    --hair: #222b3a;
+    --text: #e8edf6;
+    --text-muted: #acb8cc;
+    --text-faint: #8695ac;
+    --border: #354155;
     --accent: #60a5fa;
     --focus: #22d3ee;
     --ok: #4ade80;
@@ -172,15 +172,15 @@
 }
 
 :root[data-theme="dark"] {
-  --bg: #0b1220;
-  --surface: #111a2e;
-  --surface-2: #1a2540;
-  --panel: #0e1526;
-  --hair: #1a2540;
+  --bg: #10141c;
+  --surface: #171d28;
+  --surface-2: #222b3a;
+  --panel: #141923;
+  --hair: #222b3a;
   --text: #e2e8f0;
-  --text-muted: #94a3b8;
-  --text-faint: #5b6b8c;
-  --border: #2c3a57;
+  --text-muted: #acb8cc;
+  --text-faint: #8695ac;
+  --border: #354155;
   --accent: #60a5fa;
   --focus: #22d3ee;
   --ok: #4ade80;
@@ -475,3 +475,29 @@ table.dense tbody tr[aria-selected="true"] {
     border: 1px solid CanvasText;
   }
 }
+
+/* Both conversation surfaces use the same compact dispatch control. */
+.composer button.primary.send {
+  inline-size: 34px;
+  block-size: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  justify-content: center;
+  background: var(--accent);
+  color: var(--bg);
+}
+.composer button.primary.send svg { stroke-width: 2; }
+.composer button.primary.send:disabled { background:var(--surface-2); color:var(--text-muted); opacity:1; }
+
+/* Shared desktop rhythm. Compact mode keeps touch and keyboard targets intact. */
+:root { --nav-y: 7px; --row-h: 40px; --cell-pad: 12px; --panel-pad: clamp(16px, 1.7vw, 28px); }
+:root[data-compact] { --nav-y: 4px; --row-h: 32px; --cell-pad: 8px; --panel-pad: 14px; }
+.shell button.primary:not(.send) { background: var(--mel-aegean); color: white; font-weight: 600; }
+.shell button.primary:not(.send):hover:not(:disabled) { background: #1d4ed8; }
+.shell table.dense th { padding-block: 10px; letter-spacing: .025em; color: var(--text-muted); background: var(--panel); }
+.shell table.dense td { padding-block: 5px; }
+.shell table.dense td button { font-size: var(--fs-dense); }
+.shell table.dense tbody tr[aria-selected="true"] { background: color-mix(in srgb, var(--accent) 9%, transparent); }
+.shell input:not([type=checkbox], [type=radio]), .shell select { border-radius: 6px; }
