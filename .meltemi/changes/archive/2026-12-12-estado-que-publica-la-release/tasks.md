@@ -42,4 +42,4 @@ Vía completa. Un commit atómico por tarea, con referencia
   con `SHA256SUMS`. La atestación se verificó con el workflow de publicación.
   Las cuatro capacidades coincidieron con `docs/capacidades.toml` del tag.
   Los assets enumerados estaban publicados y todos declararon `platformSigned: false`.
-- [ ] 4.2 `meltemi validate` y `verify`; archivar
+- [x] 4.2 `meltemi validate` y `verify`; archivar
