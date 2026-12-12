@@ -33,6 +33,7 @@ fn check(root: &Path) -> Result<(), String> {
 
 #[test]
 fn published_requires_the_exact_name_in_the_workflow() {
+    // Scenario: Publicada exige su artefacto
     let root = fixture(
         "missing-asset",
         SOURCE,
@@ -54,6 +55,7 @@ fn published_requires_the_exact_name_in_the_workflow() {
 
 #[test]
 fn in_development_requires_an_active_change() {
+    // Scenario: En desarrollo nombra su change abierta
     let source = SOURCE.replace("published", "in-development");
     let root = fixture("open-change", &source, "");
     assert_eq!(check(&root).unwrap_err(), "phone: no named change is open");
@@ -63,6 +65,7 @@ fn in_development_requires_an_active_change() {
 
 #[test]
 fn not_yet_disallows_archived_changes_and_published_assets() {
+    // Scenario: Todavía no con su change archivada falla
     let source = SOURCE.replace("published", "not-yet");
     let root = fixture(
         "future-change",
@@ -82,6 +85,7 @@ fn not_yet_disallows_archived_changes_and_published_assets() {
 
 #[test]
 fn both_languages_and_unique_ids_are_required() {
+    // Scenario: Un texto en un solo idioma falla
     let source = SOURCE.replace(" es = \"Android\"", " es = \" \"");
     let root = fixture("missing-translation", &source, "");
     assert_eq!(check(&root).unwrap_err(), "phone: note.es is missing");
@@ -100,6 +104,7 @@ fn both_languages_and_unique_ids_are_required() {
 
 #[test]
 fn json_reports_signatures_only_for_explicitly_verified_assets() {
+    // Scenario: Sin firma verificada no se declara firmado
     let root = fixture("signatures", SOURCE, "run: cp meltemi-Android.apk dist/");
     let record = CapabilityRecord::read(&root).unwrap();
     record.check(&root).unwrap();

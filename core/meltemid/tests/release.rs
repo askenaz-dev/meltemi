@@ -1399,6 +1399,7 @@ fn android_packaging_keeps_the_unsigned_apk_outside_publication() {
 
 #[test]
 fn the_capability_record_is_collected_with_the_attested_release_assets() {
+    // Scenario: La release publica el estado atestado
     let wf = read(&repo_root(), ".github/workflows/release.yml");
     let version = job_block(&wf, "version");
     let publish = job_block(&wf, "publish");
