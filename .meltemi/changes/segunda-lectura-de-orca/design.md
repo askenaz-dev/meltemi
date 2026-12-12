@@ -156,6 +156,11 @@ ejecuta como prueba).
 
 ### D8 — El orden
 
+> **Enmendado el 2026-12-11** por `la-familia-como-plataforma` (design D10):
+> la tanda de la familia —Forge y Diagrams— entra **segunda**, después de la
+> tanda de piso. Las tandas 2 a 5 de abajo pasan a ser 3 a 6 sin cambiar por
+> dentro, salvo `diff-que-se-deja-leer`, que se adelanta a esa tanda.
+
 Criterios, en orden: (1) lo que REA encontró en la release propia se arregla
 antes que cualquier feature; (2) la guardia de diseño antes que cualquier
 change de superficie de este plan; (3) lo que el daemon debe saber antes que

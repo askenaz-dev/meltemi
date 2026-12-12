@@ -1,7 +1,7 @@
 # Meltemi — Documento Fundacional
 
 > **"Un rumbo, muchas velas."**
-> Versión 1.5 — enmendada el 31 de julio de 2026 (`lanzador-conversacional`: toda sesión corre gobernada y especificar antes de escribir es el camino más corto, no un peaje previo); ratificación de la v1.5 pendiente del mantenedor fundador, y **gate de archivo** de esa change. Enmiendas previas: v1.4 (`enmienda-agent-boss`: el compañero móvil es el puesto remoto del Agent Boss, ratificación pendiente), v1.3 (`enmienda-edicion-movil`, ratificación pendiente), v1.2 (`formato-artefactos-meltemi`, ratificación pendiente), v1.1 (`enmiendas-fundacionales-v1`). Base v1.0 ratificada el 11 de julio de 2026 por Guillmar Ortiz (`fase-0-fundacion` 1.2).
+> Versión 1.6 — enmendada el 11 de diciembre de 2026 (`la-familia-como-plataforma`: Meltemi es una familia —Diagrams, Forge y el IDE— con un bucle: diseñar, equipar, trabajar gobernado y volver al resultado); ratificación de la v1.6 pendiente del mantenedor fundador, y **gate de archivo** de esa change. Enmiendas previas: v1.5 (`lanzador-conversacional`: toda sesión corre gobernada y especificar antes de escribir es el camino más corto, no un peaje previo; ratificación pendiente, y gate de archivo de esa change), v1.4 (`enmienda-agent-boss`: el compañero móvil es el puesto remoto del Agent Boss, ratificación pendiente), v1.3 (`enmienda-edicion-movil`, ratificación pendiente), v1.2 (`formato-artefactos-meltemi`, ratificación pendiente), v1.1 (`enmiendas-fundacionales-v1`). Base v1.0 ratificada el 11 de julio de 2026 por Guillmar Ortiz (`fase-0-fundacion` 1.2).
 > Este documento practica lo que predica: define **qué** se construirá y **por qué**, antes de escribir una sola línea de código.
 
 ---
@@ -164,6 +164,21 @@ Las cinco promesas de la misión, hechas producto:
 2. **Orquestación multi-agente gobernada por specs**: worktrees paralelos y revisión de diffs de primera clase, donde cada agente — sea cual sea su proveedor — ejecuta tareas que nacen de una spec aprobada.
 3. **Neutralidad real**: de agente (vía ACP y proyección de contexto), de modelo (BYOK y modelos locales) y de nube (ninguna dependencia).
 4. **Confianza como arquitectura**: binarios oficiales, credenciales intactas, permisos visibles, reversibilidad acotada y honesta.
+
+### La familia
+
+_Añadida en la v1.6 (`la-familia-como-plataforma`); pendiente de ratificación._
+
+Meltemi es tres productos que sirven solos y cierran un bucle juntos:
+
+| Paso del bucle | Producto | Lo que aporta |
+|---|---|---|
+| Diseñar | **Meltemi Diagrams** | el diseño como código: un diagrama que se escribe, se ajusta y se revisa como el resto del trabajo |
+| Equipar | **Meltemi Forge** | el perfil versionado —skills, reglas, hooks y agentes— con que un equipo equipa a sus agentes, y su vínculo con cada sesión |
+| Trabajar gobernado | **Meltemi IDE** | la sesión: proxy de permisos, registro apend-only, punto de restauración y el método spec-first |
+| Volver al resultado | los tres | cada sesión puede decir con qué diseño empezó, con qué perfil corrió y qué dejó |
+
+El IDE nunca exige a los otros dos: sin ellos sigue completo, y lo que se integra se anuncia por capacidad. En el IDE los diagramas se ven y se revisan; se editan en Diagrams. Los pilares del harness que viajan como perfil son de Forge; el IDE entrega sus propias reglas y no duplica los demás.
 
 ---
 

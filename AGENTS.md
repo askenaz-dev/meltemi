@@ -4,7 +4,7 @@ La constitución y el rumbo se **proyectan automáticamente** al bloque gestiona
 
 ## Qué es este proyecto
 
-Meltemi: plano de control spec-driven open source (Apache 2.0) que orquesta agentes de codificación externos vía ACP. Daemon headless `meltemid` (Rust) + TUI `meltemi` + GUI Tauri (fase 2). Documento fundacional: `meltemi.md` (v1.5 enmendada; ratificación de v1.2 a v1.5 pendiente del mantenedor fundador, y la de v1.5 es gate de archivo de `lanzador-conversacional`; base v1.0 y constitución/rumbo ratificados 2026-07-11). La edición de código es *utilitaria al servicio del bucle agéntico*, acotada por la spec de gobernanza `edit-surface`; el compañero móvil (fase 3) está acotado por `mobile-companion`. Backlog maestro: `docs/plan-de-cambios.md`.
+Meltemi: plano de control spec-driven open source (Apache 2.0) que orquesta agentes de codificación externos vía ACP. Daemon headless `meltemid` (Rust) + TUI `meltemi` + GUI Tauri (fase 2). Documento fundacional: `meltemi.md` (v1.6 enmendada; ratificación de v1.2 a v1.6 pendiente del mantenedor fundador: la de v1.5 es gate de archivo de `lanzador-conversacional` y la de v1.6, de `la-familia-como-plataforma`; base v1.0 y constitución/rumbo ratificados 2026-07-11). La edición de código es *utilitaria al servicio del bucle agéntico*, acotada por la spec de gobernanza `edit-surface`; el compañero móvil (fase 3) está acotado por `mobile-companion`. Backlog maestro: `docs/plan-de-cambios.md`.
 
 Workspace Cargo en la raíz: `core/meltemid` (daemon), `core/meltemi-spec` (motor de specs), `core/mock-agent` (agente ACP simulado para e2e), `proto/meltemi-proto` (tipos del contrato), `tui/` (binario `meltemi`: CLI scriptable + TUI). Toolchain pineado en `rust-toolchain.toml` (1.97.0).
 
@@ -37,7 +37,7 @@ El motor de specs de fase 1 está operativo y hospeda las specs del propio proye
 - `docs/plan-de-cambios.md` — backlog ordenado de changes
 - `docs/research/integracion-agentes.md` — matriz de integración por agente (interno)
 
-<!-- meltemi:context:begin sha256=15957a15359fc85dfa272fa2f34048d3403fb62f7f6f92030dd97a9fe7a7e8c0 -->
+<!-- meltemi:context:begin sha256=d8ae8c6a3f6f953239d6f769549f5f1128b5fe7949d02f520fa63c819879b7ce -->
 # Meltemi — contexto proyectado
 
 _Compilado desde `.meltemi/` por `meltemi project`. El contenido del bloque gestionado se regenera; no editarlo a mano._
@@ -101,7 +101,16 @@ El núcleo, los clientes y el SDK son Apache 2.0 y no cambiarán de licencia. Ni
 > mientras no llegue, ese párrafo está aplicado pero no ratificado. El resto
 > del documento sigue ratificado el 11 de julio de 2026.
 
+> **Enmienda pendiente de ratificación** — 11 de diciembre de 2026
+> (`la-familia-como-plataforma`, design D9). El párrafo «La familia» es
+> nuevo: dice que Meltemi es tres productos con un bucle, y que el IDE nunca
+> exige a los otros dos. La firma del mantenedor fundador es **gate de
+> archivo** de esa change; mientras no llegue, ese párrafo está aplicado pero
+> no ratificado.
+
 **Qué es Meltemi**: el plano de control spec-driven para el desarrollo agéntico. Open source (Apache 2.0), gratuito, de la comunidad. Orquesta los agentes de codificación que el usuario ya tiene (vía ACP y proyección de contexto): toda sesión corre gobernada —proxy de permisos con deny-by-default, registro apend-only y punto de restauración declarado— y sobre ese piso la disciplina spec-first está siempre a un gesto: proponer, planificar y verificar viven en el mismo compositor donde se empieza a trabajar. La especificación revisada es el estándar que Meltemi hace fácil de sostener, no el peaje que impide empezar.
+
+**La familia**: Meltemi es tres productos que sirven solos y cierran un bucle juntos. **Meltemi Diagrams** es el diseño como código; **Meltemi Forge** es el perfil versionado con que un equipo equipa a sus agentes; el **IDE** es la sesión gobernada. Diseñar, equipar, trabajar gobernado y volver al resultado: cada sesión puede decir con qué diseño empezó, con qué perfil corrió y qué dejó. El IDE nunca exige a los otros dos: sin ellos sigue completo, y lo que se integra se anuncia por capacidad.
 
 **Qué NO es**: ni un editor de propósito general (la superficie de código admite edición utilitaria al servicio del bucle agéntico; la autoría sostenida vive en el editor del usuario), ni otro agente de codificación (el motor propio de fase 2 es opcional), ni un servicio en la nube, ni CI/CD, ni un marketplace.
 
