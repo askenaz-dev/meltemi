@@ -657,6 +657,62 @@ cada uno está en la sección 6 del informe.
 **Del mantenedor**: solicitar la firma de Windows a SignPath Foundation o
 decidir otro proveedor (`firma-de-plataforma` D4), y confirmar este orden.
 
+#### La familia como plataforma — declarada el 2026-12-11
+
+Fuente: el paraguas `la-familia-como-plataforma`. El propietario vio que el
+plan de la segunda lectura de Orca no contemplaba la conexión con **Meltemi
+Forge** ni con **Meltemi Diagrams**, que es el valor agregado de Meltemi como
+plataforma: Orca tiene plugins, skills y bots, y no tiene un diseño que se
+revise como código, ni un perfil de equipo versionado y atado a cada sesión,
+ni un registro que una el resultado con el diseño del que partió.
+
+**El bucle de la familia**: diseñar (Diagrams), equipar (Forge), trabajar
+gobernado (IDE) y volver al resultado (los tres). Cada pieza sirve sola.
+
+**Lo que hay hoy** (leído en los tres repositorios el 2026-12-11): el IDE ya
+habla con Forge por cuatro métodos `forge/*` sin JSON Schema, solo con Claude
+Code, con panel en el escritorio y JSON crudo en el CLI; la TUI lo tiene
+reservado y el compañero no muestra nada. A Diagrams solo se llega a través de
+un perfil de Forge. `perfiles-forge-por-sesion` tiene sus 8 tareas hechas y no
+está verificada, archivada ni tenía fila aquí; la cierra `forge-con-contrato`.
+
+**Decisiones del propietario (2026-12-11)**: la familia lleva tanda propia y
+va **segunda**, después de la tanda de piso; **Forge es el dueño de los cuatro
+pilares** del harness cuando viajan como perfil, el harness del IDE se queda
+con sus reglas, y `harness-skills`, `harness-hooks` y `harness-subagentes` se
+retiran (lo hace `un-solo-dueno-del-harness`); Diagrams en el IDE es **ver y
+revisar** con el `mdg` instalado, sin embeber visor ni lienzo, y se edita en
+Diagrams; `meltemi.md` (v1.6) y `rumbo/product.md` se enmiendan para nombrar
+la familia, con la firma como gate de archivo del paraguas.
+
+| Orden | Change | Vía | Por qué aquí | Depende de |
+|---|---|---|---|---|
+| F1 | `forge-con-contrato` | completa | JSON Schema de `forge/*`, el perfil y los dibujos como eventos del registro, leer no escribe, piso de versión; verifica y archiva `perfiles-forge-por-sesion` | — |
+| F2 | `un-solo-dueno-del-harness` | rápida | la frontera entre el harness del IDE y el perfil de Forge, escrita y visible en la vista efectiva | F1 |
+| F3 | `forge-en-las-tres-superficies` | completa | la paridad de §4: TUI, CLI legible, escritorio completo y el compañero de solo lectura | F1 |
+| F4 | `diagramas-a-la-vista` | completa | el daemon dibuja un `.meltemi` con el `mdg` instalado; «Abrir en Diagrams»; Diagrams al alcance de una sesión sin perfil | — |
+| F5 | `diff-que-se-deja-leer` (de la segunda lectura, adelantada) | rápida | los mandos de lectura del diff que F6 necesita | — |
+| F6 | `revisar-el-diagrama` | completa | el antes y el después de un diagrama en Revisión, con la lista de cambios por elemento | F4, F5 |
+| F7 | `perfil-en-todo-el-metodo` | completa | el perfil y el dibujo de entrada en proponer, planificar, implementar, despachar y en cada calle | F1, F3 |
+| F8 | `del-diseno-al-resultado` | completa | captura al terminar; una change nombra su diagrama; de la sesión al diseño y del diseño a las sesiones | F4, F7 |
+| F9 | `forge-para-mas-agentes` | completa | Codex y OpenCode, donde se pruebe el aislamiento por sesión | F1; Forge |
+
+Las tandas 2 a 5 de la segunda lectura pasan a ser 3 a 6 sin cambiar por
+dentro. Paralelizable: F4 no depende de F1 a F3.
+
+**De otros repositorios**, nombrado en el paraguas para que cada uno abra su
+change: Forge (la forma de su salida JSON con versión, una lectura que no
+escriba, perfiles para Codex y OpenCode, preparar un perfil para un worktree,
+avisar de una revisión lista para capturar) y Diagrams (la forma de la salida
+JSON de `mdg export`, `validate` y `review`, con versión).
+
+**Lo que no entra**: embeber el visor o el lienzo de Diagrams; cuentas o red
+en el daemon; un marketplace de perfiles o skills; reconciliar FDH con Meltemi
+Forge. Nombrada sin abrir: `tarjetas-de-skills`.
+
+**Del mantenedor**: ratificar la enmienda v1.6 (pendiente 1d, abajo) y abrir,
+o decir quién abre, las changes de Forge y de Diagrams.
+
 ### `motor-propio-byok` — propuesta activa desde el 2026-07-25
 
 Nace de tres peticiones del mantenedor: una vía para **modelos autohospedados**
@@ -1977,6 +2033,7 @@ del daemon en macOS/Linux, que son otra clase y otro remedio.
 1. ✅ **Ratificar** meltemi.md, `constitution.md` y `rumbo/` — hecho 2026-07-11.
 1b. ⬜ **Ratificar las enmiendas encadenadas de meltemi.md**: v1.1→v1.2 (`formato-artefactos-meltemi`), v1.2→v1.3 (`enmienda-edicion-movil`) y v1.3→v1.4 (`enmienda-agent-boss`). Todas las versiones están aplicadas al documento; falta la firma del mantenedor fundador (`method-bootstrap`: la herramienta no se auto-ratifica).
 1c. ⬜ **Ratificar la enmienda de la promesa de producto** — v1.4→v1.5 de meltemi.md y el párrafo «Qué es Meltemi» de `.meltemi/rumbo/product.md` (`lanzador-conversacional`, design D5, aplicada el 2026-07-31): toda sesión corre gobernada y la disciplina spec-first deja de presentarse como condición previa. A diferencia de las anteriores, **esta ratificación es gate de archivo**: sin la firma, `lanzador-conversacional` no archiva. Ambos textos están aplicados y marcados como pendientes en sus propios documentos. Al ratificar quedan dos cosas por hacer, en este orden: correr `meltemi project` (el bloque proyectado compila el rumbo) y refrescar la frase pública, que sigue diciendo lo viejo en `README.md`, `LEEME.md`, `site/index.html` y `site/es/index.html` — deliberadamente sin tocar, porque anunciar al mundo una promesa sin firmar sería exactamente lo que la enmienda evita. Con ese refresco va también la fila de `docs/sesion-libre.md` en el índice de documentación de los dos READMEs: enlazar «trabajo sin spec» bajo la promesa vieja publicaría la contradicción en vez de resolverla.
+1d. ⬜ **Ratificar la enmienda de la familia** — v1.5→v1.6 de meltemi.md (subsección «La familia», al final de la sección 3) y el párrafo «La familia» de `.meltemi/rumbo/product.md` (`la-familia-como-plataforma`, design D9, aplicada el 2026-12-11): Meltemi es tres productos —Diagrams, Forge y el IDE— con un bucle, y el IDE nunca exige a los otros dos. **Esta ratificación es gate de archivo** de ese paraguas.
 2. **Registrar**: ✅ org GitHub `askenaz-dev` · ✅ org npm `askenaz-dev` · ✅ dominio `meltemi.dev` (comprado el 2026-07-25; servido por Cloudflare desde el 2026-10-21) · ⬜ crates `meltemi`, `meltemid`, `meltemi-proto` en crates.io (verificados LIBRES el 2026-07-11 — reservar con un `cargo publish` placeholder o en el primer release para evitar squatting).
 3. **Decidir** el mecanismo de firma del CLA cuando llegue #21.
 4. ⬜ **Instalar ollama** en la máquina de desarrollo (`winget install Ollama.Ollama` + `ollama pull qwen2.5-coder:7b`) para la pierna local de `guia-modelos-locales` y `corrida-integrada`; sin eso la receta se publica como «verificada en forma».
