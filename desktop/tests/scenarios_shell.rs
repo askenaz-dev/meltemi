@@ -1471,8 +1471,9 @@ fn a_permission_claims_attention_and_the_tray_can_be_attended() {
     // Attending the tray focuses a request however the user got there.
     let app = app();
     assert!(
-        app.contains("if (target === \"permissions\") focusPendingRequest();"),
-        "every path into the tray focuses a pending request"
+        app.contains("if (target === \"permissions\" && !permission) focusPendingRequest();")
+            && app.contains("navigate(\"permissions\", { sessionId, requestId })"),
+        "the general tray focuses a pending request and a targeted review passes its request id"
     );
     assert!(
         app.contains("[data-autofocus]"),
@@ -1480,8 +1481,8 @@ fn a_permission_claims_attention_and_the_tray_can_be_attended() {
     );
     let permissions = read("desktop/ui/src/lib/views/Permissions.svelte");
     assert!(
-        permissions.contains("data-autofocus"),
-        "and the view provides that anchor"
+        permissions.contains("data-autofocus") && permissions.contains("heading?.focus()"),
+        "the tray focuses the general anchor or the targeted review heading"
     );
     // The expiry notice names the operation it knew about, never "?".
     let timeout = stores
@@ -1504,6 +1505,26 @@ fn a_permission_claims_attention_and_the_tray_can_be_attended() {
         !case.contains("params.tool ??"),
         "the notice no longer reads a field the contract never sends"
     );
+}
+
+// Scenario: Dos sesiones esperan un permiso
+// Scenario: Se busca una sesión por su título
+#[test]
+fn direct_work_navigation_has_browser_coverage() {
+    let browser = read("desktop/ui/tests/permissions-browser.mjs");
+    for witness in [
+        "Another session's request leaked into the scoped review",
+        "Desktop review did not receive focus",
+        "Ctrl+K from the composer did not open the palette",
+        "Canceling the palette lost the composer focus",
+        "A session result did not show its project",
+        "Enter did not open the session selected by the palette",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }
 
 // ---- notices -----------------------------------------------------------------
@@ -1908,12 +1929,13 @@ fn several_sessions_stay_open_as_tabs_and_none_replaces_another() {
     // turn into the session (sesiones-en-la-barra design D4).
     assert_eq!(
         app.matches("openSessionTab(").count(),
-        5,
+        6,
         "every way into a session goes through one door"
     );
     for door in [
         "onOpen={(sessionId) => openSessionTab(sessionId)}",
         "onOpenSession={(id) => openSessionTab(id)}",
+        "onOpenSession={(id) => leaveEditor(() => openSessionTab(id))}",
         "openSessionTab(sessionId);",
     ] {
         assert!(
@@ -1975,7 +1997,7 @@ fn several_sessions_stay_open_as_tabs_and_none_replaces_another() {
     // Navigating away keeps the tabs: approving a permission must not cost
     // three transcripts.
     let navigate = app
-        .split("function navigate(target: ViewId)")
+        .split("function navigate(target: ViewId")
         .nth(1)
         .expect("the navigate function")
         .split("\n  }")
@@ -2831,11 +2853,14 @@ fn a_question_is_answered_in_the_composer_without_moving_anything() {
         "the question and its options are in the composer: {composer}"
     );
     assert!(
-        code.contains(r#"request("permission/decide""#),
-        "and it decides with the tray's own verb, not one of its own"
+        code.contains("await decidePending(waitingOn.requestId, optionId)")
+            && read("desktop/ui/src/lib/views/Permissions.svelte")
+                .contains("await decidePending(requestId, optionId, persistRule)")
+            && read("desktop/ui/src/lib/stores.ts").contains(r#"request("permission/decide""#),
+        "the composer and tray use the shared permission RPC"
     );
     assert_eq!(
-        code.matches(r#""permission/decide""#).count(),
+        code.matches("decidePending(").count(),
         1,
         "one call site, so there is one queue"
     );
@@ -4607,7 +4632,7 @@ fn no_floating_surface_scrolls_sideways_and_every_scrim_closes() {
     // And the palette specifically, since that is the one the maintainer hit.
     let palette = read("desktop/ui/src/lib/components/Palette.svelte");
     assert!(
-        palette.contains("onclick={onClose}"),
+        palette.contains(r#"onkeydown={onKeydown} onclick={() => onClose()}"#),
         "clicking outside the palette closes it"
     );
     // A confirmation may only ever be CANCELLED by a gesture outside it.
@@ -5917,9 +5942,9 @@ fn an_inline_permission_card_decides_the_same_queue_or_decides_nothing() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     // The same method the tray calls: another view of one queue, not a second.
     assert!(
-        detail.contains("\"permission/decide\"")
-            && detail.contains("requestId: waitingOn.requestId"),
-        "the card resolves the proxy's own request, by its id"
+        detail.contains("await decidePending(waitingOn.requestId, optionId)")
+            && detail.contains("decisionList?.querySelector<HTMLButtonElement>"),
+        "the card focuses the single composer control, which resolves the proxy's request by id"
     );
     // The request id lives in the queue, not in the log event, so a card is
     // actionable only WHILE the queue still holds a request for this session.
@@ -6962,7 +6987,7 @@ fn the_shell_neither_scrolls_nor_opens_on_another_view() {
         "the waiting state draws no other view"
     );
     let navigate = app
-        .split("function navigate(target: ViewId) {")
+        .split("function navigate(target: ViewId")
         .nth(1)
         .expect("navigate")
         .split("leaveEditor(")
