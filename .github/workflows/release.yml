@@ -40,6 +40,7 @@ env:
   # installer unnoticed. The categorical ban lives in deny.toml; this is the
   # measurement that keeps the claim honest.
   MELTEMI_ADAPTER_BUDGET_BYTES: "6291456"
+  MELTEMI_APK_BUDGET_BYTES: "26214400"
 
 jobs:
   authorize:
@@ -427,6 +428,50 @@ jobs:
           overwrite: true
           name: meltemi-gui-${{ runner.os }}
           path: dist-gui/
+
+  package-android:
+    name: package unsigned Android APK
+    needs: [version, gates, deny]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - name: Stamp the build version (no commit)
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.version.outputs.version }}
+        run: node scripts/automatic-release.mjs stamp
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: true
+      - name: Install the pinned Android toolchain
+        shell: bash
+        run: |
+          sdkmanager "platforms;android-36" "ndk;27.0.12077973" "build-tools;36.0.0"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
+          cargo tauri --version 2>/dev/null | grep -Fx 'tauri-cli 2.12.1' ||
+            cargo install tauri-cli --version 2.12.1 --locked --force
+          npm ci --prefix desktop/ui
+      - name: Package Android without publication signing
+        shell: bash
+        run: bash scripts/package-android.sh release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-unsigned
+          path: dist-android/android-unsigned.apk
+          if-no-files-found: error
 
   # Publishes the release, with nobody in between (release-con-el-push D3,
   # D4). The artifacts of the six packaging jobs go under ONE merged

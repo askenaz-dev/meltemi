@@ -43,6 +43,7 @@ Cada release incluye también:
 - `install.sh` e `install.ps1`, los scripts de instalación del núcleo.
 - `SHA256SUMS`, con las huellas usadas para verificar los archivos de la versión.
 - `attestation.sigstore.json`, el archivo de atestación de la release.
+- `meltemi-companion-Android.apk`, cuando se haya verificado su firma de publicación.
 - `release-manifest.json`, que registra la versión distribuida, el SHA exacto del código fuente
   y la CI aprobada.
 - `meltemi-desktop-Windows.zip`, el ejecutable del escritorio de Windows sin instalador. Es lo

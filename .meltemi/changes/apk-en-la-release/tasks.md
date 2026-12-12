@@ -7,29 +7,29 @@ firma de publicación es de `firma-de-plataforma`.
 
 ## 1. El build
 
-- [ ] 1.1 `release.yml`: el job `package-android` con el toolchain del design
+- [x] 1.1 `release.yml`: el job `package-android` con el toolchain del design
   D2, clippy para el target (D6), el APK sin firmar medido contra
   `MELTEMI_APK_BUDGET_BYTES` y subido como `android-unsigned`, que `publish` no
   recoge (D1, D3, D4) — escenarios «APK sobre el techo falla» y «Sin firma de
   publicación la release sale sin APK»; gate: los controles estructurales de
   workflows
-- [ ] 1.2 `build.yml`: la pierna de Android con el mismo toolchain y techo, la
+- [x] 1.2 `build.yml`: la pierna de Android con el mismo toolchain y techo, la
   firma efímera generada y destruida en la ejecución, y el APK con el resto de
   los artefactos de integración (D1, D4) — escenario «Push a main deja el APK
   descargable»
-- [ ] 1.3 `scripts/unsigned-build-notice.txt`: el párrafo de la firma efímera
+- [x] 1.3 `scripts/unsigned-build-notice.txt`: el párrafo de la firma efímera
   (D4)
-- [ ] 1.4 `core/meltemid/tests/release.rs`: el presupuesto del APK igual en
+- [x] 1.4 `core/meltemid/tests/release.rs`: el presupuesto del APK igual en
   los dos workflows, y el nombre `android-unsigned` fuera del patrón que
   recoge `publish` (D3, D4)
 
 ## 2. Los documentos
 
-- [ ] 2.1 `mobile/README.md`: CI lo compila en las dos rutas; dónde bajar el
+- [x] 2.1 `mobile/README.md`: CI lo compila en las dos rutas; dónde bajar el
   APK de integración y qué significa su firma; el build local sin cambios
-- [ ] 2.2 `docs/release.md`: `meltemi-companion-Android.apk` en la tabla de
+- [x] 2.2 `docs/release.md`: `meltemi-companion-Android.apk` en la tabla de
   assets, publicado solo firmado; en inglés y en el resumen en español
-- [ ] 2.3 `docs/prueba-de-uno.md`: el paso 12 opcional, el compañero en un
+- [x] 2.3 `docs/prueba-de-uno.md`: el paso 12 opcional, el compañero en un
   teléfono, con la fila de la plantilla del informe (D7)
 
 ## 3. Verificación
