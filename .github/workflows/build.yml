@@ -285,7 +285,7 @@ jobs:
       - name: Install the pinned Android toolchain
         shell: bash
         run: |
-          sdkmanager "platforms;android-36" "ndk;27.0.12077973" "build-tools;36.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "ndk;27.0.12077973" "build-tools;36.0.0"
           echo "NDK_HOME=$ANDROID_HOME/ndk/27.0.12077973" >> "$GITHUB_ENV"
           cargo tauri --version 2>/dev/null | grep -Fx 'tauri-cli 2.12.1' ||
             cargo install tauri-cli --version 2.12.1 --locked --force
