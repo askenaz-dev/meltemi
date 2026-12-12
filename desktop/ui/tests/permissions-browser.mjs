@@ -27,12 +27,37 @@ let decisions = [];
 let finishDecision;
 let finishRead;
 let delayRead = false;
+let adopted;
+let forgottenHosts = 0;
+const lanePath = "/Alpha/.meltemi/worktrees/lane";
+const diff = [
+  "diff --git a/one.txt b/one.txt", "--- a/one.txt", "+++ b/one.txt",
+  "@@ -1,1 +1,1 @@", "-old", "+first change",
+  "@@ -8,1 +8,1 @@", "-old ending", "+second change",
+  "diff --git a/two.txt b/two.txt", "--- a/two.txt", "+++ b/two.txt",
+  "@@ -3,1 +3,1 @@", "-previous", "+second file",
+].join("\n");
 
 mockIPC((command, { method, params }) => {
   if (command === "companion_destination") return "fixture@example.invalid";
   if (command === "companion_key") return "ssh-ed25519 fixture";
+  if (command === "companion_forget_host") { forgottenHosts += 1; return null; }
   if (command !== "daemon_request") return null;
   if (method === "session/list") return { sessions: sessionRows };
+  if (method === "session/log") {
+    const lines = [{ type: "prompt_sent", ts: "2026-12-12T12:01:00Z", payload: {
+      text: "Read " + params.sessionId,
+    } }].map((event) => JSON.stringify(event));
+    return { lines: lines.slice(params.offset, params.offset + params.limit), total: lines.length };
+  }
+  if (method === "worktree/list") return { worktrees: [
+    { change: "read-the-result", task: "1.1", path: lanePath, branch: "candidate" },
+  ] };
+  if (method === "worktree/diff") return { competitors: [
+    { path: "/other", diff: "", changedFiles: [] },
+    { path: lanePath, diff, changedFiles: ["one.txt", "two.txt"] },
+  ] };
+  if (method === "worktree/merge-file") { adopted = params; return {}; }
   if (method === "permission/pending") {
     if (pendingFails) throw Error("fixture read failed");
     if (delayRead) {
@@ -109,6 +134,59 @@ try {
   await tick();
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert(!button(mobileRoot, "Allow once"), "An old reply restored stale actions");
+
+  button(mobileRoot, "Sessions").click();
+  await until(() => button(mobileRoot, "Open session"), "Session list was not ready");
+  document.getElementById("mobile-session-Alpha").click();
+  await until(() => contains(mobileRoot, "Read Alpha"), "Recent session activity was not displayed");
+  const draft = mobileRoot.querySelector("textarea");
+  draft.value = "Keep this draft";
+  draft.dispatchEvent(new Event("input", { bubbles: true }));
+  button(mobileRoot, "Back to Sessions").click();
+  await until(() => document.activeElement?.id === "mobile-session-Alpha", "Returning lost the session selection");
+  document.getElementById("mobile-session-Beta").click();
+  await until(() => contains(mobileRoot, "Read Beta"), "The second session did not show its own history");
+  assert(!mobileRoot.querySelector("textarea").value, "A different session received the draft");
+  button(mobileRoot, "Back to Sessions").click();
+  await tick();
+  document.getElementById("mobile-session-Alpha").click();
+  await until(() => mobileRoot.querySelector("textarea")?.value === "Keep this draft",
+    "Returning to the session lost the draft");
+
+  button(mobileRoot, "Review").click();
+  await until(() => button(mobileRoot, "View changes"), "Review lanes did not load when opened");
+  button(mobileRoot, "View changes").click();
+  await until(() => contains(mobileRoot, "+first change"), "The selected lane's first hunk did not load");
+  mobileRoot.querySelector('[aria-label="Next hunk"]').click();
+  await until(() => contains(mobileRoot, "+second change"), "The next hunk could not be opened");
+  const files = mobileRoot.querySelector("select");
+  files.value = "two.txt";
+  files.dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => contains(mobileRoot, "+second file"), "File selection did not reset to the selected diff");
+  button(mobileRoot, "Adopt").click();
+  await until(() => mobileRoot.querySelector('[role="alertdialog"]'), "Adoption did not ask for confirmation");
+  assert(!adopted, "The client adopted before confirmation");
+  const dialog = mobileRoot.querySelector('[role="alertdialog"]');
+  button(dialog, "Adopt").click();
+  await until(() => adopted, "Confirmed adoption did not reach the daemon");
+  assert(adopted.file === "two.txt" && adopted.source === lanePath &&
+    adopted.target === "/Alpha" && adopted.confirm === true,
+    "Confirmed adoption used a different file, source, or target");
+  button(mobileRoot, "Back to Review").click();
+  await until(() => document.activeElement?.id === "mobile-lane-" + lanePath,
+    "Returning from the diff lost the lane selection");
+
+  await emit("daemon:state", {
+    state: "refused", kind: "hostKeyChanged", detail: "Expected fixture A, received fixture B",
+    endpoint: "fixture@example.invalid",
+  });
+  await until(() => button(mobileRoot, "Forget this host"), "The changed host refused state did not load");
+  button(mobileRoot, "Forget this host").click();
+  await until(() => mobileRoot.querySelector('[role="alertdialog"]'), "Replacing the host key needs confirmation");
+  assert(!forgottenHosts, "The stored fingerprint was erased before confirmation");
+  button(mobileRoot.querySelector('[role="alertdialog"]'), "Cancel").click();
+  await until(() => document.activeElement?.id === "mobile-forget-host", "Cancel did not restore focus");
+  assert(!forgottenHosts, "Cancel erased the stored fingerprint");
   await unmount(mobile);
 
   queue = [...permissionRows];

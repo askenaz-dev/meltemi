@@ -67,7 +67,7 @@ test("the review screen adopts with confirmation and offers nowhere to type", as
     "the daemon's own gate is asked for explicitly",
   );
   assert.ok(
-    mobile.includes('role="dialog"') && mobile.includes("mobile.review.adopt.ask"),
+    mobile.includes("<ConfirmDialog") && mobile.includes("mobile.review.adopt.ask"),
     "and the surface asks first, in its own words",
   );
 

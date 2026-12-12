@@ -41,7 +41,7 @@ try {
       throw Error(html.match(/id="result">([^<]*)/)?.[1] || "The browser did not complete the scenario.");
     }
     console.log(permissions
-      ? "Passed scoped desktop review and mobile permission refresh, context and decision concurrency."
+      ? "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation."
       : "Passed profile selection, session start, history preview and revision-bound capture.");
   } finally { clearTimeout(timer); }
 } finally {

@@ -10,12 +10,15 @@
   // the pairing: the key to authorise, the destination to dial, and the
   // actor's life, which is this app's time in front.
   import { invoke } from "@tauri-apps/api/core";
-  import { onMount, untrack } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import { get } from "svelte/store";
   import { conn, request, startConnListener } from "./lib/daemon";
   import { t } from "./lib/i18n";
   import Icon from "./lib/components/Icon.svelte";
   import StatusBadge from "./lib/components/StatusBadge.svelte";
+  import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
+  import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
+  import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
   import { agentLabelOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
@@ -33,9 +36,15 @@
     startIncomingRouter,
     isLive,
     type ReadStatus,
+    type SessionState,
   } from "./lib/stores";
 
   let view: MobileView = $state("sessions");
+  let content: HTMLElement | undefined = $state();
+  let confirmHost: { destination: string; detail: string } | null = $state(null);
+  let sessionScroll = 0;
+  let reviewScroll = 0;
+  let previousEndpoint: string | undefined;
 
   /** This app's line for `authorized_keys`, or why there is none. */
   let keyLine: string | null = $state(null);
@@ -114,6 +123,7 @@
    * key, and a person's choice — the actor never takes it by itself.
    */
   async function forgetHostAndConnect(destination: string) {
+    confirmHost = null;
     said = null;
     try {
       await invoke("companion_forget_host", { destination });
@@ -121,6 +131,12 @@
     } catch (raw) {
       said = `${$t("common.error")}: ${String(raw)}`;
     }
+  }
+
+  async function dismissHostConfirmation() {
+    confirmHost = null;
+    await tick();
+    document.getElementById("mobile-forget-host")?.focus();
   }
 
   /** The public half, to the clipboard; the line itself stays selectable. */
@@ -146,10 +162,19 @@
 
   // A new connection must establish fresh snapshots before it can take decisions.
   $effect(() => {
-    const state = $conn.state;
+    const connection = $conn;
     untrack(() => {
       resetCompanionSnapshots();
-      if (state === "connected") void reconcile();
+      if (connection.state !== "connected") return;
+      if (previousEndpoint !== undefined && previousEndpoint !== connection.endpoint) {
+        openedSessionId = null;
+        focusedPermissionId = null;
+        reviewing = null;
+        adopting = null;
+        reviewProject = "";
+      }
+      previousEndpoint = connection.endpoint;
+      void reconcile();
     });
   });
 
@@ -193,16 +218,42 @@
     };
   });
 
-  const live = $derived($allSessions.filter((s) => isLive(s.state)).sort(
-    (left, right) => Number(right.state === "waiting_permission") - Number(left.state === "waiting_permission"),
+  function attentionRank(state: SessionState) {
+    if (state === "waiting_permission") return 2;
+    return Number(isLive(state));
+  }
+  const orderedSessions = $derived([...$allSessions].sort(
+    (left, right) => attentionRank(right.state) - attentionRank(left.state),
   ));
   const sessionsById = $derived(new Map($allSessions.map((session) => [session.sessionId, session])));
 
-  /** The session the composer is aimed at, when one is open. */
-  let directing: string | null = $state(null);
-  let instruction = $state("");
+  let openedSessionId: string | null = $state(null);
+  const openedSession = $derived(openedSessionId ? sessionsById.get(openedSessionId) : undefined);
+  let focusedPermissionId: string | null = $state(null);
+  const shownPermissions = $derived(focusedPermissionId
+    ? $pending.filter((item) => item.requestId === focusedPermissionId)
+    : $pending);
+  const sessionPermission = $derived($pendingStatus === "ready" &&
+    $pending.find((item) => item.sessionId === openedSessionId && !item.expired));
+  let drafts: Record<string, string> = $state({});
   let sending = $state(false);
   let said: string | null = $state(null);
+
+  async function openSession(sessionId: string) {
+    sessionScroll = content?.scrollTop ?? 0;
+    openedSessionId = sessionId;
+    await tick();
+    content?.scrollTo(0, 0);
+    document.getElementById("mobile-session-title")?.focus({ preventScroll: true });
+  }
+
+  async function closeSession() {
+    const id = openedSessionId;
+    openedSessionId = null;
+    await tick();
+    content?.scrollTo(0, sessionScroll);
+    document.getElementById("mobile-session-" + id)?.focus({ preventScroll: true });
+  }
 
   /**
    * Approving or denying one request, explicitly, by request.
@@ -238,7 +289,25 @@
     .filter((root): root is string => Boolean(root)))]);
   let reviewProject = $state("");
   const reviewRoot = $derived(projectRoots.includes(reviewProject) ? reviewProject : (projectRoots[0] ?? ""));
-  let adopting: { lane: Lane; file: string } | null = $state(null);
+  let reviewing: { lane: Lane; root: string } | null = $state(null);
+  let adopting: { lane: Lane; root: string; file: string } | null = $state(null);
+  let adoptingBusy = $state(false);
+
+  async function openLane(lane: Lane) {
+    reviewScroll = content?.scrollTop ?? 0;
+    reviewing = { lane, root: reviewRoot };
+    await tick();
+    content?.scrollTo(0, 0);
+    document.getElementById("mobile-review-title")?.focus({ preventScroll: true });
+  }
+
+  async function closeLane() {
+    const path = reviewing?.lane.path;
+    reviewing = null;
+    await tick();
+    content?.scrollTo(0, reviewScroll);
+    if (path) document.getElementById("mobile-lane-" + path)?.focus({ preventScroll: true });
+  }
 
   /** Reads the lanes of the active project, on demand and never on a timer. */
   async function readLanes() {
@@ -278,9 +347,9 @@
    * refuses. Adopting is a governed decision and traced like any merge; what it
    * is NOT is editing, and there is nowhere here to type content.
    */
-  async function adopt(lane: Lane, file: string) {
-    const root = $activeProject;
-    if (!root) return;
+  async function adopt({ lane, root, file }: NonNullable<typeof adopting>) {
+    if (adoptingBusy || !connected) return;
+    adoptingBusy = true;
     said = null;
     try {
       await request("worktree/merge-file", {
@@ -296,6 +365,7 @@
       said = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
     } finally {
       adopting = null;
+      adoptingBusy = false;
     }
   }
 
@@ -307,14 +377,13 @@
    * an instruction is on the deciding side.
    */
   async function direct(sessionId: string) {
-    const text = instruction.trim();
+    const text = drafts[sessionId]?.trim();
     if (!text || sending) return;
     sending = true;
     said = null;
     try {
       await request("session/direct", { sessionId, instruction: text });
-      instruction = "";
-      directing = null;
+      delete drafts[sessionId];
       said = $t("mobile.direct.sent");
     } catch (raw) {
       const e = raw as { message?: string };
@@ -431,7 +500,7 @@
         <div class="actions wrap">
           {#each actions(paired) as action (action)}
             {#if action === "forgetHost"}
-              <button onclick={() => void forgetHostAndConnect(paired.destination)}>
+              <button id="mobile-forget-host" onclick={() => (confirmHost = { destination: paired.destination, detail: paired.detail })}>
                 {$t("mobile.refused.forgetHost")}
               </button>
             {:else if action === "stay"}
@@ -448,59 +517,76 @@
       {/if}
     </main>
   {:else}
-    <main>
+    <main bind:this={content}>
       {#if view === "sessions"}
-        <h1>{$t("mobile.nav.sessions")}</h1>
-        {@render dataStatus($sessionListStatus, () => void refreshSessions().catch(() => {}))}
-        {#if $sessionListStatus === "ready" && live.length === 0}
-          <p class="hint">{$t("mobile.sessions.none")}</p>
-        {:else if $sessionListStatus === "ready"}
+        {#if openedSession}
+          <div class="actions">
+            <button onclick={() => void closeSession()}>{$t("mobile.back.sessions")}</button>
+          </div>
+          <h1 id="mobile-session-title" tabindex="-1">{openedSession.title || openedSession.sessionId}</h1>
+          <StatusBadge state={openedSession.state} />
+          <p class="hint detail">
+            {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${openedSession.profile}` : ""} · {openedSession.projectRoot}
+          </p>
+          {#if sessionPermission}
+            {@const requestId = sessionPermission.requestId}
+            <div class="actions">
+              <button onclick={() => { focusedPermissionId = requestId; view = "permissions"; }}>
+                {$t("sessions.reviewPermission")}
+              </button>
+            </div>
+          {/if}
+          {#key openedSession.sessionId}
+            <MobileSessionLog session={openedSession} />
+          {/key}
+          {#if isLive(openedSession.state)}
+            {@const id = openedSession.sessionId}
+            <label class="field">
+              {$t("mobile.direct.target", { agent: agentLabelOf(openedSession) })}
+              <textarea rows="3" value={drafts[id] ?? ""} disabled={sending}
+                placeholder={$t("mobile.direct.placeholder")}
+                oninput={(event) => drafts[id] = event.currentTarget.value}></textarea>
+            </label>
+            <div class="actions">
+              <button class="primary" disabled={sending || !drafts[id]?.trim()}
+                onclick={() => void direct(id)}>{$t("mobile.direct.send")}</button>
+            </div>
+          {/if}
+        {:else}
+          <h1>{$t("mobile.nav.sessions")}</h1>
+          {@render dataStatus($sessionListStatus, () => void refreshSessions().catch(() => {}))}
+          {#if $sessionListStatus === "ready" && orderedSessions.length === 0}
+            <p class="hint">{$t("mobile.sessions.none")}</p>
+          {:else if $sessionListStatus === "ready"}
           <ul class="rows">
-            {#each live as session (session.sessionId)}
+            {#each orderedSessions as session (session.sessionId)}
               <li>
                 <span class="name">{session.title ?? session.sessionId}</span>
                 <StatusBadge state={session.state} />
                 <span class="hint detail">{agentLabelOf(session)} · {session.projectRoot}</span>
-                {#if directing === session.sessionId}
-                  <!-- Text for the agent, not content for a file: directing is
-                       on the deciding side of the spec's line. -->
-                  <textarea
-                    bind:value={instruction}
-                    aria-label={$t("mobile.direct.placeholder")}
-                    rows="3"
-                    placeholder={$t("mobile.direct.placeholder")}
-                  ></textarea>
-                  <div class="actions">
-                    <button onclick={() => (directing = null)}>
-                      {$t("common.cancel")}
-                    </button>
-                    <button
-                      class="primary"
-                      disabled={sending || instruction.trim() === ""}
-                      onclick={() => void direct(session.sessionId)}
-                    >
-                      {$t("mobile.direct.send")}
-                    </button>
-                  </div>
-                {:else}
-                  <div class="actions">
-                    <button onclick={() => { directing = session.sessionId; instruction = ""; }}>
-                      {$t("mobile.direct.open")}
-                    </button>
-                  </div>
-                {/if}
+                <div class="actions">
+                  <button id={"mobile-session-" + session.sessionId} onclick={() => void openSession(session.sessionId)}>
+                    {$t("mobile.session.open")}
+                  </button>
+                </div>
               </li>
             {/each}
           </ul>
+          {/if}
         {/if}
       {:else if view === "permissions"}
         <h1>{$t("mobile.nav.permissions")}</h1>
         {@render dataStatus($pendingStatus, () => void refreshPending().catch(() => {}))}
-        {#if $pendingStatus === "ready" && $pending.length === 0}
-          <p class="hint">{$t("mobile.permissions.none")}</p>
+        {#if focusedPermissionId}
+          <div class="actions">
+            <button onclick={() => (focusedPermissionId = null)}>{$t("permissions.showAll")}</button>
+          </div>
+        {/if}
+        {#if $pendingStatus === "ready" && shownPermissions.length === 0}
+          <p class="hint">{$t(focusedPermissionId ? "permissions.selectedUnavailable" : "mobile.permissions.none")}</p>
         {:else if $pendingStatus === "ready"}
           <ul class="rows">
-            {#each $pending as waiting (waiting.requestId)}
+            {#each shownPermissions as waiting (waiting.requestId)}
               {@const session = sessionsById.get(waiting.sessionId)}
               {@const busy = $decidingPermissions.has(waiting.requestId)}
               <li>
@@ -533,11 +619,32 @@
                     {/each}
                   </div>
                 {/if}
+                {#if session}
+                  {@const sessionId = session.sessionId}
+                  <div class="actions">
+                    <button onclick={() => { view = "sessions"; void openSession(sessionId); }}>
+                      {$t("mobile.session.open")}
+                    </button>
+                  </div>
+                {/if}
               </li>
             {/each}
           </ul>
         {/if}
       {:else if view === "review"}
+        {#if reviewing}
+          {@const selection = reviewing}
+          <div class="actions">
+            <button onclick={() => void closeLane()}>{$t("mobile.back.review")}</button>
+          </div>
+          <h1 id="mobile-review-title" tabindex="-1">{selection.lane.change} · {selection.lane.task}</h1>
+          <p class="hint detail">{selection.root} · {selection.lane.branch ?? selection.lane.path}</p>
+          {#if selection.lane.task}
+            <MobileReviewDiff projectRoot={selection.root} change={selection.lane.change}
+              task={selection.lane.task} path={selection.lane.path}
+              onAdopt={(file) => (adopting = { ...selection, file })} />
+          {/if}
+        {:else}
         <h1>{$t("mobile.nav.review")}</h1>
         <!-- No editor and no free-text field over content: the spec forbids
              authoring here, and adopting is a governed decision that asks for
@@ -566,10 +673,18 @@
               <li>
                 <span class="name">{lane.change}{lane.task ? ` · ${lane.task}` : ""}</span>
                 <span class="hint">{lane.branch ?? lane.path}</span>
+                {#if lane.task}
+                  <div class="actions">
+                    <button id={"mobile-lane-" + lane.path} onclick={() => void openLane(lane)}>
+                      {$t("mobile.review.openDiff")}
+                    </button>
+                  </div>
+                {/if}
               </li>
             {/each}
           </ul>
           <p class="hint">{$t("mobile.review.soon")}</p>
+        {/if}
         {/if}
       {:else}
         <!-- Reachable with or without a channel: the key and the destination
@@ -583,18 +698,20 @@
     </main>
   {/if}
 
-  {#if adopting}
-    <!-- The surface's own gate. The daemon has another: `worktree/merge-file`
-         refuses without `confirm`. Two gates for one irreversible thing. -->
-    <div class="confirm" role="dialog" aria-modal="true" aria-label={$t("mobile.review.adopt")}>
-      <p>{$t("mobile.review.adopt.ask", { file: adopting.file })}</p>
-      <div class="actions">
-        <button onclick={() => (adopting = null)}>{$t("common.cancel")}</button>
-        <button class="primary" onclick={() => void adopt(adopting!.lane, adopting!.file)}>
-          {$t("mobile.review.adopt")}
-        </button>
-      </div>
-    </div>
+  {#if confirmHost}
+    <ConfirmDialog title={$t("mobile.pair.confirmHost")}
+      message={$t("mobile.pair.confirmHostHint", { detail: confirmHost.detail })}
+      confirmLabel={$t("mobile.refused.forgetHost")}
+      onCancel={() => void dismissHostConfirmation()}
+      onConfirm={() => { if (confirmHost) void forgetHostAndConnect(confirmHost.destination); }} />
+  {/if}
+
+  {#if adopting && connected}
+    <ConfirmDialog title={$t("mobile.review.adopt.ask", { file: adopting.file })}
+      message={$t("mobile.review.adoptScope", { source: adopting.lane.path, target: adopting.root })}
+      confirmLabel={$t("mobile.review.adopt")}
+      onCancel={() => { if (!adoptingBusy) adopting = null; }}
+      onConfirm={() => { if (adopting) void adopt(adopting); }} />
   {/if}
 
   {#if said}
@@ -608,7 +725,7 @@
       <button
         class:current={view === destination.id}
         aria-current={view === destination.id ? "page" : undefined}
-        onclick={() => (view = destination.id)}
+        onclick={() => { view = destination.id; if (destination.id === "permissions") focusedPermissionId = null; }}
       >
         <Icon name={destination.icon} size={20} />
         <span>{$t(destination.label as never)}</span>
@@ -756,6 +873,15 @@
   .actions button small {
     color: var(--text-muted);
   }
+  .app :global([role="alertdialog"]) {
+    max-width: min(44ch, calc(100vw - 2 * var(--sp-3)));
+    max-height: calc(100dvh - 2 * var(--sp-3));
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  .app :global([role="alertdialog"] button) {
+    min-height: var(--touch-min);
+  }
   textarea,
   input,
   select {
@@ -778,14 +904,6 @@
   }
   select {
     min-height: var(--touch-min);
-  }
-  .confirm {
-    position: fixed;
-    inset: auto 0 0 0;
-    padding: var(--sp-4);
-    padding-bottom: calc(var(--sp-4) + env(safe-area-inset-bottom));
-    background: var(--surface);
-    border-top: 1px solid var(--border);
   }
   .said {
     margin: 0;
