@@ -51,10 +51,9 @@ es = "Android, se compila desde el código y se probó en un emulador; todavía 
 }
 ```
 
-`meltemi-release` todavía no depende de `toml`. El workspace ya lo tiene, así
-que sumarlo al crate no agrega nada a `Cargo.lock` ni a `deny.toml`; la tarea
-1.1 lo confirma. Si no fuera así, el formato pasa a JSON a mano, sin
-dependencia nueva.
+`meltemi-release` reutiliza `toml`, `serde` y `serde_json` del workspace.
+El lockfile registra las tres dependencias directas del crate. Las versiones,
+los paquetes resueltos y `deny.toml` quedan intactos.
 
 *Alternativa descartada*: escribir el estado en el frontmatter de cada change.
 El estado es de la capacidad, no de una change, y varias changes la cierran.

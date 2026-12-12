@@ -13,6 +13,8 @@
 //! tree and not here is a version that drifts silently, which is what the
 //! repository test over [`agreed_version`] exists to catch.
 
+pub mod capabilities;
+
 use std::fmt;
 use std::path::{Path, PathBuf};
 
