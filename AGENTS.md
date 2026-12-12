@@ -8,6 +8,8 @@ Meltemi: plano de control spec-driven open source (Apache 2.0) que orquesta agen
 
 Workspace Cargo en la raíz: `core/meltemid` (daemon), `core/meltemi-spec` (motor de specs), `core/mock-agent` (agente ACP simulado para e2e), `proto/meltemi-proto` (tipos del contrato), `tui/` (binario `meltemi`: CLI scriptable + TUI). Toolchain pineado en `rust-toolchain.toml` (1.97.0).
 
+En el workspace de la familia, este repo se clona en `repositories/ide` junto a Web, Forge y Diagrams. También se puede clonar y desarrollar por separado.
+
 ## Reglas no negociables (constitución — resumen operativo)
 
 1. **Spec-first**: nada se implementa sin propuesta de cambio aprobada en `openspec/changes/` (método actual; ver bootstrap abajo). Los escenarios de las specs son la definición de "terminado".

@@ -89,7 +89,7 @@ the one written above are closed in code:
   is protected by both source ancestry and version;
 - **rulesets** keep `main` from being deleted or rewritten and version tags from
   being moved or deleted; they are declared in the family's Terraform
-  (`packages/infra` in [meltemi-web](https://github.com/askenaz-dev/meltemi-web)),
+  (`packages/infra` in the private [meltemi-workspace](https://github.com/askenaz-dev/meltemi-workspace)),
   with the environment and its credential.
 
 **No signing key exists.** None is kept in this repository, in CI or on any
