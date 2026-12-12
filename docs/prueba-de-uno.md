@@ -298,6 +298,14 @@ decisión una sola vez. Anota el modelo, la versión de Android y los pasos que
 pudiste ejercer. Si no hay APK firmado o teléfono disponible, escribe
 «no corrido» y el motivo.
 
+**Dónde queda.** El informe de aceptación en `docs/qa/` anota el resultado y
+la release de origen. El compañero guarda sus conexiones en los datos de la
+aplicación en Android.
+
+**Desviación conocida.** Un APK de integración con firma efímera necesita un
+emulador o teléfono de prueba con una instalación limpia. La prueba de
+actualización utiliza dos APK oficiales firmados con el mismo certificado.
+
 ## macOS y Linux
 
 - **macOS**: `meltemi-desktop-macOS.dmg` y `install.sh`; el hash con
