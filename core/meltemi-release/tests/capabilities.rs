@@ -142,7 +142,9 @@ fn check_the_checkout_record() {
 }
 
 #[test]
-fn a_conditional_publication_uses_its_public_note_only_after_signing() {
+fn a_conditional_apk_keeps_its_declared_state_and_lists_only_signed_assets() {
+    // Scenario: Sin informe del teléfono no se declara publicado
+    // Scenario: Sin firma de publicación la release sale sin APK
     let source = SOURCE.replace("published", "in-development").replace(
         "changes = [",
         "published_note = { en = \"Android shipped\", es = \"Android publicado\" }\nchanges = [",
@@ -153,17 +155,20 @@ fn a_conditional_publication_uses_its_public_note_only_after_signing() {
     record.check(&root).unwrap();
     let version = Version::parse("0.2.47").unwrap();
 
-    for (signed, state, note) in [
-        (vec![], "in-development", "Android"),
-        (
-            vec!["meltemi-Android.apk"],
-            "published",
-            "Android publicado",
-        ),
+    for (signed, note) in [
+        (vec![], "Android"),
+        (vec!["meltemi-Android.apk"], "Android publicado"),
     ] {
         let text = record.release_json(version, &signed).unwrap();
         let json: serde_json::Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(json["capabilities"][0]["state"], state);
-        assert_eq!(json["capabilities"][0]["note"]["es"], note);
+        let capability = &json["capabilities"][0];
+        assert_eq!(capability["state"], "in-development");
+        assert_eq!(capability["note"]["es"], note);
+        let assets = capability["assets"].as_array().unwrap();
+        assert_eq!(assets.len(), signed.len());
+        if let [asset] = assets.as_slice() {
+            assert_eq!(asset["name"], signed[0]);
+            assert_eq!(asset["platformSigned"], true);
+        }
     }
 }
