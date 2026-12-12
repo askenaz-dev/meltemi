@@ -33,6 +33,11 @@ test("a segment-initial subsequence reaches its method first", () => {
   assert.equal(rank("sesdir")[0], "session/direct");
 });
 
+test("opening another file cannot lose its name to a later extension", () => {
+  assert.deepEqual(fuzzyMatch("otro", "otro.txt")?.positions, [0, 1, 2, 3]);
+  assert.equal(fuzzyMatch("oo", "o"), null);
+});
+
 test("a non-subsequence matches nothing", () => {
   assert.equal(fuzzyMatch("zzz", "worktree/apply-edit"), null);
   assert.deepEqual(rank("qqq"), []);

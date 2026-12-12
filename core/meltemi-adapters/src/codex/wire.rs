@@ -62,8 +62,8 @@ pub const USER_AGENT_PRODUCT: &str = "codex_cli_rs";
 /// The environment variable that makes the CLI announce a name of its own
 /// choosing as the first token of its user agent, whatever the client said.
 ///
-/// The provider marks it internal; the adapter neither sets it nor reads it,
-/// and names it only so that the refusal it causes can say where it came from.
+/// Drop the inherited override for this child only. The adapter never reads
+/// its value or invents a different provider identity.
 pub const ORIGINATOR_OVERRIDE_ENV: &str = "CODEX_INTERNAL_ORIGINATOR_OVERRIDE";
 
 /// The argument that puts the official CLI in its server mode.
@@ -86,6 +86,8 @@ pub fn initialized() -> serde_json::Value {
 }
 /// Opens the thread an ACP session maps onto.
 pub const THREAD_START: &str = "thread/start";
+/// The models and reasoning levels visible to this provider process.
+pub const MODEL_LIST: &str = "model/list";
 /// Starts a turn on a thread.
 pub const TURN_START: &str = "turn/start";
 /// Interrupts the turn in flight.
@@ -315,6 +317,12 @@ pub struct RemoteControlStatus {
 pub struct ThreadStartResult {
     /// The thread that was opened.
     pub thread: Thread,
+    /// Effective defaults returned by the provider, if available.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// Initial reasoning level, before any explicit per-turn override.
+    #[serde(default)]
+    pub reasoning_effort: Option<String>,
     /// The effective approval policy.
     #[serde(default)]
     pub approval_policy: Option<serde_json::Value>,
@@ -345,11 +353,10 @@ pub struct TurnStartParams {
     pub thread_id: String,
     /// The user's message.
     pub input: Vec<UserInput>,
-    /// How much reasoning to spend on THIS turn, when the session named a
-    /// level. It rides here and not on the thread because the provider's own
-    /// schema defines it only here — the model belongs to the thread, the
-    /// effort to the turn, and flattening the two would be the adapter
-    /// deciding something the provider already decided.
+    /// Override the thread model only after a live selection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Reasoning for this turn.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
 }

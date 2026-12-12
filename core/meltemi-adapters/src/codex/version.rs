@@ -136,10 +136,7 @@ pub fn unreadable(layer: &str, user_agent: &str, announced: &str) -> Refusal {
             wire::USER_AGENT_PRODUCT
         ),
         format!(
-            "If `{}` is set in the environment Meltemi was started from, the CLI announces that \
-             name instead of `{announced}`: start Meltemi without it. Otherwise this CLI speaks a \
-             user agent this adapter was not verified against: update Meltemi, or tell the \
-             project which CLI version answered this.",
+            "Meltemi already clears `{}` for the CLI. Check whether a wrapper sets it again, or update Meltemi and report the CLI version.",
             wire::ORIGINATOR_OVERRIDE_ENV
         ),
     )

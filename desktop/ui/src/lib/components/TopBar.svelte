@@ -10,6 +10,7 @@
     meta,
     onOpenPalette,
     onNewSession,
+    composing = false,
     onOpenPermissions,
     urgent = false,
     trail = [],
@@ -24,6 +25,7 @@
     trail?: string[];
     onOpenPalette: () => void;
     onNewSession: () => void;
+    composing?: boolean;
     onOpenPermissions: () => void;
     /**
      * True when a pending permission is the TOP signal — that is, when the
@@ -55,7 +57,7 @@
   <div class="right">
     {#if children}{@render children()}{/if}
 
-    <button class="search ghost" onclick={onOpenPalette}>
+    <button class="search ghost" aria-label={$t("palette.open")} onclick={onOpenPalette}>
       <Icon name="search" size={14} />
       <span>{$t("palette.open")}</span>
       <kbd>Ctrl K</kbd>
@@ -74,24 +76,30 @@
         <span class="pill warn counter">{$pending.length}</span>
         <span>{$t("permissions.waitingWord")}</span>
       {:else}
-        <span aria-hidden="true">○</span>
-        <span>{$t("nav.permissions").toLowerCase()}</span>
+        <Icon name="permissions" size={16} />
+        <span>{$t("nav.permissions")}</span>
       {/if}
     </button>
 
+    {#if !composing}
     <button class="primary" onclick={onNewSession}>
       <Icon name="plus" size={14} />
       {$t("session.new")}
     </button>
+    {/if}
   </div>
 </header>
 
 <style>
+  @media (max-width: 1080px) {
+    .crumbs > :not(:last-child), .right .search span, .right .search kbd { display: none; }
+  }
   .crumbs {
     display: flex;
     align-items: center;
     gap: 6px;
     min-width: 0;
+    flex: 1 1 0;
     font-size: var(--fs-section);
   }
   .crumbs .crumb {
@@ -136,12 +144,13 @@
     font-size: var(--fs-dense);
   }
   .search {
-    border-color: var(--border);
+    min-width: clamp(210px, 19vw, 320px);
+    border-color: var(--hair);
     background: var(--surface);
     color: var(--text-muted);
   }
   .tray {
-    border-color: var(--border);
+    border-color: transparent;
     color: var(--text-muted);
   }
   .tray.waiting {
@@ -150,6 +159,7 @@
     font-weight: 500;
   }
   kbd {
+    margin-left: auto;
     font: inherit;
     font-size: var(--fs-caption);
     border: 1px solid var(--border);
@@ -157,4 +167,7 @@
     padding: 0 4px;
     color: var(--text-faint);
   }
+  header { min-height: 54px; padding-inline: var(--panel-pad); }
+  h1 { font-weight: 600; letter-spacing: -.015em; }
+  @media (max-width: 1080px) { .search { min-width: 0; } }
 </style>

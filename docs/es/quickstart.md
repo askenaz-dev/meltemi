@@ -40,6 +40,15 @@ piden confirmación antes de abrirlos. Las comprobaciones anteriores permiten sa
 es el que publicó la release. Las
 [preguntas frecuentes](faq.md#el-instalador-avisa-de-que-no-tiene-firma) indican los pasos exactos.
 
+### Personalizar el escritorio y acceder a tu cuenta
+
+En **Ajustes → Apariencia** elige tema, idioma, tamaño del texto y densidad.
+**Cuenta Meltemi → Iniciar sesión** abre la página oficial para acceder con
+GitHub o Google. **Gestionar cuenta** permite revisar las sesiones web. La sesión
+se conserva en el navegador. Puedes trabajar en local sin cuenta. Para Claude
+Code y Codex, inicia sesión en el CLI oficial y gestiona los perfiles en
+**Flota → Configurar**.
+
 ## 2. Comprobar que funciona
 
 ```

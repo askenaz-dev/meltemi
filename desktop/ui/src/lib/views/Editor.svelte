@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import { undo, redo, selectAll } from "@codemirror/commands";
   import { untrack } from "svelte";
   import { t } from "../i18n";
   import { pushNotice } from "../stores";
@@ -39,6 +40,7 @@
     target = null,
     initialFile = null,
     initialLine = null,
+    fileSelected = $bindable(false),
     onBack,
   }: {
     root: string;
@@ -46,6 +48,7 @@
     initialFile?: string | null;
     /** Line to place the cursor on, when the caller opened a specific hunk. */
     initialLine?: number | null;
+    fileSelected?: boolean;
     onBack: () => void;
   } = $props();
 
@@ -83,6 +86,7 @@
   let openedInitial = false;
 
   const active = $derived(open.find((file) => file.path === activePath) ?? null);
+  $effect(() => { fileSelected = !!active; });
   const isMethodFile = $derived((activePath ?? "").startsWith(".meltemi/"));
   const recents = $derived(recentFiles(root));
 
@@ -130,12 +134,8 @@
   // buffers, and every save goes through the daemon like any other edit.
   $effect(() =>
     registerSaveAll(async () => {
-      for (const file of open.filter((candidate) => candidate.dirty)) {
-        const outcome = await saveFile(root, file.path, file.content, target, true);
-        file.dirty = false;
-        markClean(file.path);
-        void outcome;
-      }
+      await saveOpenFiles();
+      if (open.some(file => file.dirty)) throw new Error("save requires review");
     }),
   );
 
@@ -232,11 +232,14 @@
     closeGuard = null;
   }
 
-  async function save(confirm: boolean) {
-    const file = active;
-    if (!file) return;
+  let saving = $state(false);
+  async function save(confirm: boolean, file = active) {
+    if (!file || saving || !open.includes(file)) return;
+    const content = file.content;
+    saving = true;
     try {
-      const outcome = await saveFile(root, file.path, file.content, target, confirm);
+      const outcome = await saveFile(root, file.path, content, target, confirm);
+      if (!open.includes(file) || file.content !== content) return;
       file.dirty = false;
       markClean(file.path);
       confirmState = null;
@@ -245,10 +248,12 @@
           ? $t("editor.saved.session")
           : $t("editor.saved.project");
       pushNotice($t("editor.saved", { file: file.path, dest }), "info");
-      if (isMethodFile) void validate();
+      if (file === active && isMethodFile) void validate();
     } catch (raw) {
       const e = raw as { kind?: string; message?: string; detail?: string };
       if (e?.kind === "session_active" || e?.kind === "turn_in_flight") {
+        if (!open.includes(file)) return;
+        activePath = file.path;
         confirmState = e.kind;
       } else {
         pushNotice(
@@ -256,6 +261,8 @@
           "danger",
         );
       }
+    } finally {
+      saving = false;
     }
   }
 
@@ -266,7 +273,7 @@
     await save(false);
     const file = open.find((candidate) => candidate.path === path);
     if (file && !file.dirty) closeTab(path);
-    else activePath = previous;
+    else if (!confirmState) activePath = previous;
     closeGuard = null;
   }
 
@@ -407,7 +414,9 @@
       // would describe a state the user no longer sees.
       const change = changeOfPath(activePath);
       if (change && open.find((file) => file.path === activePath)?.dirty) {
-        await save(true);
+        const file = active;
+        await save(false, file);
+        if (file?.dirty || file !== active) return;
       }
       const result = await request<{ clean: boolean; diagnostics: unknown[] }>(
         "sdd/validate",
@@ -422,6 +431,29 @@
     } finally {
       validating = false;
     }
+  }
+
+  async function saveOpenFiles() {
+    // Stop at the first refusal and leave that file in front for the normal guard.
+    for (const file of open.filter(file => file.dirty)) {
+      await save(false, file);
+      if (file.dirty) return;
+    }
+  }
+
+  export function fileCommand(action: string) {
+    if (action === "saveAll") { void saveOpenFiles(); return; }
+    if (action === "open") {
+      quickQuery = "";
+      quickOpen = true;
+      return;
+    }
+    if (!handle) return;
+    if (action === "save") { void save(false); return; }
+    handle.view.focus();
+    if (action === "undo") undo(handle.view);
+    if (action === "redo") redo(handle.view);
+    if (action === "selectAll") selectAll(handle.view);
   }
 
   function onHostKeydown(event: KeyboardEvent) {
@@ -707,7 +739,7 @@
   }
   .editor {
     display: grid;
-    grid-template-columns: 260px 1fr;
+    grid-template-columns: clamp(180px, 19vw, 280px) minmax(0,1fr);
     gap: var(--sp-2);
     height: 100%;
     min-height: 0;
@@ -800,6 +832,7 @@
     background: var(--surface);
   }
   .tab.active {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
     border-color: var(--accent);
   }
   .tab button {

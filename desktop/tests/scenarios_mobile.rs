@@ -411,13 +411,16 @@ fn the_companion_offers_nowhere_to_author() {
 #[test]
 fn adopting_asks_twice_and_edits_nothing() {
     let mobile = read("desktop/ui/src/Mobile.svelte");
+    let dialog = read("desktop/ui/src/lib/components/ConfirmDialog.svelte");
     assert!(
         mobile.contains("confirm: true"),
         "the daemon's gate is asked for explicitly"
     );
     assert!(
-        mobile.contains(r#"role="dialog""#),
-        "and the surface asks first"
+        mobile.contains(r#"onConfirm={() => { if (adopting) void adopt(adopting); }}"#)
+            && dialog.contains(r#"role="alertdialog""#)
+            && dialog.contains("onclick={onConfirm}"),
+        "the surface calls adoption only through the shared accessible confirmation"
     );
     assert!(
         mobile.contains("mobile.review.adopt.ask"),
@@ -429,9 +432,22 @@ fn adopting_asks_twice_and_edits_nothing() {
 #[test]
 fn a_permission_is_decided_one_at_a_time_in_the_agents_own_words() {
     let mobile = read("desktop/ui/src/Mobile.svelte");
+    let stores = read("desktop/ui/src/lib/stores.ts");
     assert!(
-        mobile.contains(r#"request("permission/decide""#),
-        "the same method every other surface calls"
+        mobile.contains("await decidePending(requestId, optionId)")
+            && stores
+                .contains(r#"request("permission/decide", { requestId, optionId, persistRule })"#),
+        "use the shared decision code and the same method every other surface calls"
+    );
+    assert!(
+        matches!(
+            (
+                stores.find("get(decidingPermissions).has(requestId)"),
+                stores.find(r#"request("permission/decide""#)
+            ),
+            (Some(lock), Some(send)) if lock < send
+        ) && mobile.contains("disabled={busy}"),
+        "lock a request before sending and disable the repeated tap"
     );
     assert!(
         mobile.contains("waiting.requestId") && mobile.contains("option.optionId"),
@@ -441,6 +457,38 @@ fn a_permission_is_decided_one_at_a_time_in_the_agents_own_words() {
         mobile.contains("{option.name}"),
         "with the agent's own word for each option, not a Yes/No invented here"
     );
+}
+
+// Scenario: Fallan los permisos tras conectar
+// Scenario: El usuario toca dos veces una decisión
+// Scenario: El permiso identifica la sesión y el alcance
+// Scenario: Volver a dirigir una sesión
+// Scenario: Leer un archivo de una calle
+// Scenario: Se abre el permiso de la sesión
+// Scenario: Se cancela el cambio de huella
+#[test]
+fn companion_review_and_decision_regressions_have_browser_coverage() {
+    let browser = read("desktop/ui/tests/permissions-browser.mjs");
+    for witness in [
+        "A failed lookup was presented as empty",
+        "A double tap dispatched an extra or a different decision",
+        "Permission attribution was missing",
+        "Returning to the session lost the draft",
+        "The next hunk could not be opened",
+        "Companion permission navigation leaked another session's request",
+        "Cancel erased the stored fingerprint",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    let activity = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
+    let review = read("desktop/ui/src/lib/components/MobileReviewDiff.svelte");
+    assert!(activity.contains(r#"request<LogPage>("session/log""#));
+    assert!(review.contains(r#">("worktree/diff", { projectRoot, change, task })"#));
+    let matrix = read("docs/paridad-nucleo.md");
+    assert!(matrix.contains("session/log") && matrix.contains("worktree/diff"));
 }
 
 // Scenario: Nueva capacidad del daemon motivada por el móvil

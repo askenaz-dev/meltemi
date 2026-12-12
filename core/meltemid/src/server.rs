@@ -1033,6 +1033,7 @@ async fn handle_worktree_dispatch(
             .map_err(RpcError::internal)?
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(SessionEventKind::SessionStarted {
+        resumed_from: None,
         mode: None,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
@@ -2011,6 +2012,7 @@ async fn handle_sdd_implement(
             .map_err(RpcError::internal)?
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(SessionEventKind::SessionStarted {
+        resumed_from: None,
         mode: None,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
@@ -2652,24 +2654,35 @@ async fn resume_with_instruction(
     } else {
         None
     };
+    // Resume under the original subscription even without a Forge binding.
+    // Never attach its environment to a different executable or argument list.
     let mut env = Vec::new();
-    if forge.is_some()
-        && let Some(name) = &record.profile
-    {
-        let resolved = crate::levels::resolve_session_agent(
+    let mut launch_model = None;
+    let mut launch_effort = None;
+    if let Some(name) = record.profile.as_ref().or(record.agent_id.as_ref()) {
+        let mut resolved = crate::levels::resolve_session_agent(
             &config,
             Some(name),
             &std::env::var_os("PATH").unwrap_or_default(),
             crate::fleet::bundled_dir().as_deref(),
         )?;
-        if resolved.profile.as_ref() != Some(name) || resolved.agent_id != record.agent_id {
+        if resolved.profile != record.profile
+            || resolved.agent_id != record.agent_id
+            || !matches!(&resolved.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
+        {
             return Err(RpcError::invalid_params(
-                "the original launch account is unavailable",
+                "the original launch account or agent command is unavailable",
             ));
         }
-        env = resolved
-            .with_session_levers(record.model.as_deref(), record.effort.as_deref())
-            .env;
+        // Do not inherit a newly edited profile default on an existing thread.
+        // Native ACP agents restore their own options through session/load.
+        resolved.model = record.model.clone();
+        resolved.effort = record.effort.clone();
+        let mut launch = resolved.with_session_levers(None, None);
+        crate::levels::route_levers(&mut launch, &agent_command)?;
+        launch_model = launch.model;
+        launch_effort = launch.effort;
+        env = launch.env;
     }
     let session_id = uuid::Uuid::new_v4().to_string();
     let reg = state
@@ -2685,6 +2698,7 @@ async fn resume_with_instruction(
             .map_err(RpcError::internal)?
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
+        resumed_from: Some(record.session_id.clone()),
         mode: None,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
@@ -2723,8 +2737,8 @@ async fn resume_with_instruction(
             agent_id: record.agent_id.clone(),
             profile: record.profile.clone(),
             mode: None,
-            model: None,
-            effort: None,
+            model: launch_model.clone(),
+            effort: launch_effort.clone(),
             source: record.source,
             // And continues the same conversation, so it keeps its name rather
             // than deriving a second one from the continuation (design D5).
@@ -2797,9 +2811,8 @@ async fn resume_with_instruction(
         agent_id: record.agent_id.clone(),
         profile: record.profile.clone(),
         source: record.source,
-        // A resume carries no levers of its own.
-        model: None,
-        effort: None,
+        model: launch_model,
+        effort: launch_effort,
     };
     match outcome {
         Ok(crate::acp::SessionRun::Ran(session_outcome)) => {

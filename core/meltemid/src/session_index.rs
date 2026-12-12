@@ -223,6 +223,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
     let contents = std::fs::read_to_string(path).ok()?;
     let session_id = path.file_stem()?.to_str()?.to_string();
 
+    let mut resumed_from = None;
     let mut agent_command = Vec::new();
     let mut project_root = String::new();
     let mut started_at = None;
@@ -245,12 +246,14 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         }
         match event.kind {
             SessionEventKind::SessionStarted {
+                resumed_from: parent,
                 agent_command: cmd,
                 project_root: root,
                 title: name,
                 mode: declared,
                 ..
             } => {
+                resumed_from = parent;
                 agent_command = cmd;
                 project_root = root;
                 // Recoverable from the log alone, like the title: a rebuilt
@@ -319,7 +322,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         // so a reconstructed session is inspectable but not resumable.
         agent_session_id: None,
         supports_load: false,
-        resumed_from: None,
+        resumed_from,
         title,
         // Agent, subscription and HOW it resolved come from the resolution
         // event when the log recorded one; a log without it states nothing

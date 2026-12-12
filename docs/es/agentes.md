@@ -141,9 +141,7 @@ agente pida permiso a Meltemi. Lee las restricciones de la entrada y revisa la s
   que nombra, por lo que una regla por comando o por ruta la resuelve sin preguntarte.
   Una regla que permite un comando no permite otro comando encadenado, conectado por
   una tubería o redirigido después de él; ese otro sigue preguntando.
-- Controles por sesión mediante argumento de inicio: `model`. El adaptador no tiene una
-  vía verificada para establecer el esfuerzo, por lo que solicitarlo se rechaza antes de
-  abrir la sesión; consulta [modelo y esfuerzo por sesión](#modelo-y-esfuerzo-por-sesión).
+- Controles por sesión mediante argumento de inicio: `model` y `effort`. Puedes elegir uno o ambos al abrir Claude Code.
 
 ### codex-cli — Codex CLI
 
@@ -210,6 +208,21 @@ en una ejecución manual en vivo; verifica sus permisos efectivos antes de confi
 Un agente que no envía una solicitud de permiso no puede ser detenido en ese punto por el
 proxy de aprobaciones de Meltemi.
 
+## Trabajar con varios agentes en el escritorio
+
+Abre una conversación y pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta
+con instrucciones, historial y permisos propios. Coordina las ediciones sobre los mismos
+archivos. El selector permite volver a cada conversación, incluidas las terminadas.
+El escritorio guarda juntos solo sus identificadores en el estado de la interfaz.
+**Finalizar agente** detiene el proceso elegido.
+
+**Cambiar perfil** abre otra conversación con los ajustes editables. Escribe el contexto
+que quieras compartir. Claude Code recibe modelo y esfuerzo al arrancar (comprobado con
+2.1.336). Con Codex, entre turnos puedes elegir los modelos y niveles de esfuerzo que
+devuelva el CLI. La elección rige desde el próximo turno y puede afectar a la caché y al
+costo. Si el modelo actual queda fuera de la lista, puede seguir activo sin ofrecer
+un selector de esfuerzo.
+
 ## Modelo y esfuerzo por sesión
 
 Una sesión puede pedir un modelo y un esfuerzo: con `--model` y `--effort` en `meltemi session`,
@@ -219,8 +232,7 @@ son los del proveedor y cada uno llega al agente por la vía que éste admite.
 
 1. **Un argumento de inicio que declara su entrada.** El campo `levers` del catálogo enumera
    lo que el adaptador de una entrada lee del entorno que Meltemi prepara para él:
-   `meltemi-codex-acp` acepta `model` y `effort`; `meltemi-claude-acp` acepta `model`. El valor
-   se transmite sin modificar y no se valida aquí: el agente lo acepta o lo rechaza. Un
+   `meltemi-codex-acp` y `meltemi-claude-acp` aceptan `model` y `effort`. El daemon transmite el valor sin modificar. El adaptador de Codex comprueba el esfuerzo solicitado cuando el CLI anuncia niveles para el modelo elegido. Un
    control que la entrada no declara se rechaza antes de crear nada (error 2006), indicando
    el agente y el control.
 2. **La opción que anuncia el agente.** Una entrada que no declara controles, es decir,
