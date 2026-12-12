@@ -284,13 +284,27 @@ fn located(_named: &str, _path_var: Option<&std::ffi::OsStr>) -> Option<String> 
 /// did not authorize, which is the one thing this architecture exists to
 /// prevent.
 pub fn spawn(command: &ProviderCommand, layer: &str) -> Result<SpawnedProvider, Refusal> {
+    spawn_without(command, layer, &[])
+}
+
+/// Drop only launcher-specific identity overrides in the child. The launch
+/// profile and the parent process environment stay intact.
+pub(crate) fn spawn_without(
+    command: &ProviderCommand,
+    layer: &str,
+    unset: &[&str],
+) -> Result<SpawnedProvider, Refusal> {
     // The scope comes first, and a scope that cannot be opened is a launch that
     // does not happen: a provider nobody can fully end is the defect this
     // exists to prevent, and starting one anyway would trade a loud failure for
     // a quiet one (apagado-entero-y-modos design D1).
     let scope = Scope::new().map_err(|error| scope_refusal(&command.program, layer, &error))?;
 
-    let mut child = Command::new(&command.program)
+    let mut builder = Command::new(&command.program);
+    for key in unset {
+        builder.env_remove(key);
+    }
+    let mut child = builder
         .args(&command.args)
         .current_dir(&command.cwd)
         .stdin(std::process::Stdio::piped())

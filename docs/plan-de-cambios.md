@@ -1,5 +1,7 @@
 # Plan maestro de cambios — de cero al MVP (hito v0.1)
 
+> **Propuesta del 7 de diciembre de 2026** · [Escritorio y sesiones con varios agentes](plan-escritorio-multiagente.md). Implementación autorizada. Los dos cambios siguen abiertos durante la verificación y la revisión del PR.
+
 > **Directiva 2026-11-01:** `release-automatica-main` automatiza cada push
 > a main con CI verde, sin PR manual de release. Sustituye ese gesto de
 > `version-que-propone-ci`; firmas, Android y preparación para 1.0 siguen

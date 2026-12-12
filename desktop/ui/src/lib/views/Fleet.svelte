@@ -2,13 +2,12 @@
 <script lang="ts">
   import { t } from "../i18n";
   import { request } from "../daemon";
-  import { binaryName } from "../agents";
+  let { onStart }: { onStart: (id: string) => void } = $props();
   import {
     activeProject,
     fleet,
     pushNotice,
     refreshFleet,
-    type FleetAgent,
   } from "../stores";
   import { groupFleet, levelState } from "../fleet-groups";
   import Avatar from "../components/Avatar.svelte";
@@ -165,11 +164,6 @@
     }
   }
 
-  function levelLabel(agent: FleetAgent): string {
-    const level = agent.verifiedLevel ?? agent.integrationLevel;
-    return `N${level}`;
-  }
-
 </script>
 
 <div class="wrap">
@@ -185,19 +179,28 @@
         </button>
       </EmptyState>
     {:else}
+      <div class="fleetTools">
+        <p class="summary">{$t("fleet.summary", { total: $fleet.length, detected })}</p>
+        <button class="ghost" disabled={refreshing} onclick={() => void refresh()}>
+          <Icon name="refresh" size={15}/>
+          <span class="steady">
+            <span hidden={refreshing}>{$t("fleet.refresh")}</span>
+            <span hidden={!refreshing}>{$t("common.loading")}</span>
+          </span>
+        </button>
+      </div>
       <table class="dense">
         <thead>
           <tr>
             <th scope="col">{$t("fleet.col.agent")}</th>
-            <th scope="col">{$t("fleet.col.source")}</th>
-            <th scope="col">{$t("fleet.col.level")}</th>
-            <th scope="col">{$t("fleet.col.detected")}</th>
-            <th scope="col">{$t("fleet.col.configured")}</th>
+            <th scope="col">{$t("fleet.status")}</th>
+            <th scope="col">{$t("fleet.next")}</th>
           </tr>
         </thead>
         <tbody>
           {#each rows as row (row.agent.id)}
             {@const agent = row.agent}
+            {@const ready = !row.orphan && (agent.installState ? agent.installState === "ready" : agent.detected)}
             <tr aria-selected={agent.id === selectedId} class:child={row.child}>
               <td>
                 <button
@@ -227,41 +230,31 @@
                           ? $t("fleet.subscription.orphan", { agent: row.belongsTo || "—" })
                           : $t("fleet.subscription.of", { agent: row.belongsTo ?? "" })}
                       </span>
-                    {:else}
-                      <span class="bin mono">{binaryName(agent.binaryPath) || agent.id}</span>
+                    {:else if agent.configured}
+                      <span class="bin">{$t("fleet.col.configured")}</span>
                     {/if}
                   </span>
                 </button>
               </td>
               <td>
-                <span class="pill">{$t(("fleet.source." + agent.source) as never)}</span>
-              </td>
-              <td>
-                <span class="pill" class:ok={agent.verifiedLevel !== undefined}>
-                  {levelLabel(agent)} · {levelState(agent, $t)}{agent.verifiedLevel !== undefined
-                    ? " ✓"
-                    : ""}
+                <span class:ok={ready} class:warn={!ready}>
+                  {$t(("fleet.state." + (row.orphan ? "not_launchable" : agent.installState ?? (ready ? "ready" : "not_detected"))) as never)}
                 </span>
               </td>
               <td>
-                {#if agent.detected}
-                  <span class="ok"><span class="dot on" aria-hidden="true"></span>{$t("common.yes")}</span>
+                {#if ready}
+                  <button class="ghost configure" onclick={() => (selectedId = agent.id)}>
+                    <Icon name="adjust" size={14}/>{$t("prefs.agentSettings")}
+                  </button>
+                  <button onclick={() => onStart(agent.id)}>{$t("fleet.start")}</button>
                 {:else}
-                  <span class="faint"><span class="dot" aria-hidden="true"></span>{$t("common.no")}</span>
-                {/if}
-              </td>
-              <td>
-                {#if agent.configured}
-                  <span class="ok">▸ {$t("common.yes")}</span>
-                {:else}
-                  <span class="faint">—</span>
+                  <button onclick={() => (selectedId = agent.id)}>{$t("fleet.setup")}</button>
                 {/if}
               </td>
             </tr>
           {/each}
         </tbody>
       </table>
-      <p class="summary">{$t("fleet.summary", { total: $fleet.length, detected })}</p>
     {/if}
   </div>
 
@@ -279,6 +272,26 @@
         </div>
       </div>
 
+      {#if selected.installState && selected.installState !== "ready"}
+        <p class="state">
+          <span class="pill warn">{$t(("fleet.state." + selected.installState) as never)}</span>
+        </p>
+        {#if selected.remedy}
+          <p class="hint">{selected.remedy}</p>
+        {/if}
+        {#if selected.remedyCommand}
+          <div class="command">
+            <code>{selected.remedyCommand}</code>
+            <button
+              class="ghost"
+              aria-label={$t("fleet.copyCommand")}
+              onclick={() => void copyCommand(selected.remedyCommand!)}
+            >
+              <Icon name="copy" size={13} />
+            </button>
+          </div>
+        {/if}
+      {/if}
       <dl>
         <dt>{$t("fleet.col.level")}</dt>
         <dd>
@@ -330,26 +343,7 @@
         </div>
       {/if}
 
-      {#if selected.installState && selected.installState !== "ready"}
-        <p class="state">
-          <span class="pill warn">{$t(("fleet.state." + selected.installState) as never)}</span>
-        </p>
-        {#if selected.remedy}
-          <p class="hint">{selected.remedy}</p>
-        {/if}
-        {#if selected.remedyCommand}
-          <div class="command">
-            <code>{selected.remedyCommand}</code>
-            <button
-              class="ghost"
-              aria-label={$t("fleet.copyCommand")}
-              onclick={() => void copyCommand(selected.remedyCommand!)}
-            >
-              <Icon name="copy" size={13} />
-            </button>
-          </div>
-        {/if}
-      {/if}
+
 
       {#if selected.legalNote}
         <p class="legal">
@@ -507,14 +501,21 @@
     flex: 1;
     min-width: 0;
     overflow: auto;
-    padding: 0 var(--sp-2);
+    padding: var(--panel-pad);
   }
+  .fleetTools { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: var(--fs-dense); }
+  .fleetTools .summary { margin: 0; font-size: var(--fs-body); color: var(--text-muted); }
+  .fleetTools button { color: var(--text-muted); }
+  table.dense :is(th,td):last-child { text-align: right; }
+  .configure { color: var(--text-muted); margin-right: 6px; }
+  .main .agent .name { font-weight: 600; font-size: var(--fs-body); }
   .pill.sub {
     margin-left: var(--sp-1);
   }
   .agent {
     display: flex;
-    padding: 0;
+    gap: 12px;
+    padding: var(--nav-y) 0;
     background: transparent;
     border-color: transparent;
     text-align: left;
@@ -540,17 +541,6 @@
   .bin {
     color: var(--text-faint);
     font-size: var(--fs-caption);
-  }
-  .dot {
-    display: inline-block;
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    margin-right: 6px;
-  }
-  .dot.on {
-    background: var(--ok);
   }
   .ok {
     color: var(--ok);

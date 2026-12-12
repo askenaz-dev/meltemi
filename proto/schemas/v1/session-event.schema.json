@@ -195,6 +195,7 @@
                   "description": "How much this session was told it may decide on its own. Absent means no mode was declared, which is NOT the same as `manual` — an absent mode composes nothing, while manual takes back what the user's own rules would grant."
                 },
                 "sessionId": { "type": "string", "minLength": 1 },
+                "resumedFrom": { "type": "string", "minLength": 1, "description": "The session continued by this launch, if any." },
                 "agentCommand": {
                   "type": "array",
                   "items": { "type": "string" },

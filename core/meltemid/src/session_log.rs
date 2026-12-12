@@ -115,6 +115,7 @@ mod tests {
         let mut log = SessionLog::create(&data_dir, "projkey", "sess-1").expect("create");
 
         log.append(SessionEventKind::SessionStarted {
+            resumed_from: None,
             mode: None,
             session_id: "sess-1".into(),
             agent_command: vec!["mock-agent".into()],

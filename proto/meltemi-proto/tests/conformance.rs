@@ -1501,6 +1501,7 @@ fn permission_conforms() {
 fn session_events_conform() {
     let events = [
         SessionEventKind::SessionStarted {
+            resumed_from: Some("parent".into()),
             mode: None,
             session_id: "sess-1".into(),
             agent_command: vec!["mock-agent".into()],
@@ -1510,6 +1511,7 @@ fn session_events_conform() {
         // The same event without a title: what a dispatched lane writes, and
         // what every session recorded before titles existed looks like.
         SessionEventKind::SessionStarted {
+            resumed_from: None,
             mode: None,
             session_id: "sess-2".into(),
             agent_command: vec!["mock-agent".into()],

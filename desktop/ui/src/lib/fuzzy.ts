@@ -24,15 +24,26 @@ export function fuzzyMatch(needle: string, haystack: string): FuzzyMatch | null 
   if (query === "") return { score: 0, positions: [] };
   const target = haystack.toLowerCase();
 
+  // A later segment boundary is useful only if the suffix still fits. For
+  // "otro.txt", greedily matching the t in the extension loses the r and o.
+  const chars = [...query];
+  const latest = new Array<number>(chars.length);
+  let end = target.length;
+  for (let i = chars.length - 1; i >= 0; --i) {
+    if (end === 0) return null;
+    end = target.lastIndexOf(chars[i], end - 1);
+    if (end < 0) return null;
+    latest[i] = end;
+  }
   const positions: number[] = [];
   let score = 0;
   let cursor = 0;
   let previousIndex = -2;
 
-  for (const char of query) {
+  for (const [at, char] of chars.entries()) {
     let index = -1;
     // Prefer a boundary occurrence (start of a segment) over the first one.
-    for (let i = cursor; i < target.length; i += 1) {
+    for (let i = cursor; i <= latest[at]; i += 1) {
       if (target[i] !== char) continue;
       const boundary = i === 0 || SEGMENT_BREAK.test(target[i - 1]);
       if (boundary) {

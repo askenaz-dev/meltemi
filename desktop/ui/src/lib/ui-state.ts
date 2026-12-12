@@ -3,6 +3,7 @@
 // geometry, editor recents, palette frecency and the "open with" template.
 // Persisted by the Rust side in the user's data directory (design D3).
 
+import { joinWork, type WorkGroups } from "./work-groups";
 import { invoke } from "@tauri-apps/api/core";
 import { get, writable, type Readable } from "svelte/store";
 
@@ -15,11 +16,14 @@ export interface Usage {
 
 export interface UiState {
   theme: ThemeChoice | null;
+  textScale: number | null;
+  compact: boolean;
   locale: "es" | "en" | null;
   lastView: string | null;
   window: unknown | null;
   openWithTemplate: string | null;
   editorRecents: Record<string, string[]>;
+  workGroups: WorkGroups;
   paletteUsage: Record<string, Usage>;
   activeProject: string | null;
   /** Whether the navigation sidebar is folded to its rail. */
@@ -41,15 +45,19 @@ export interface UiState {
   /** Whether the desktop looks for new versions when it opens. Absent means
       on; config.toml can still turn it off (actualizar-desde-el-cliente D5). */
   updatesEnabled: boolean;
+  updateOnExit: boolean;
 }
 
 const EMPTY: UiState = {
   theme: null,
+  textScale: null,
+  compact: false,
   locale: null,
   lastView: null,
   window: null,
   openWithTemplate: null,
   editorRecents: {},
+  workGroups: {},
   paletteUsage: {},
   activeProject: null,
   navCollapsed: false,
@@ -58,6 +66,7 @@ const EMPTY: UiState = {
   fleetGreeted: false,
   noticesEnabled: true,
   updatesEnabled: true,
+  updateOnExit: false,
 };
 
 const store = writable<UiState>(EMPTY);
@@ -73,11 +82,13 @@ let loaded = false;
 export async function loadUiState(): Promise<UiState> {
   if (loaded) return get(store);
   const state = { ...EMPTY, ...(await invoke<Partial<UiState>>("ui_state_load")) };
+  state.workGroups ??= {};
   state.editorRecents ??= {};
   state.paletteUsage ??= {};
   store.set(state);
   loaded = true;
   applyTheme(state.theme ?? "system");
+  applyReading(state.textScale, state.compact);
   return state;
 }
 
@@ -94,6 +105,24 @@ export function applyTheme(choice: ThemeChoice): void {
   } else {
     root.setAttribute("data-theme", choice);
   }
+}
+
+/** A newly created participant is linked only to the work it came from. */
+export function linkParticipant(scope: string, parent: string, child: string): void {
+  const state = get(store);
+  const workGroups = joinWork(state.workGroups, scope, parent, child);
+  if (workGroups !== state.workGroups) persist({ ...state, workGroups });
+}
+
+function applyReading(scale: number | null, compact: boolean) {
+  const root = document.documentElement;
+  root.style.fontSize = (scale === 110 || scale === 120 ? scale : 100) + "%";
+  root.toggleAttribute("data-compact", compact);
+}
+
+export function setReading(textScale: number, compact: boolean) {
+  applyReading(textScale, compact);
+  persist({ ...get(store), textScale, compact });
 }
 
 export function setTheme(choice: ThemeChoice): void {
@@ -144,7 +173,11 @@ export function setNoticesEnabled(on: boolean): void {
 
 /** Turns the automatic check for new versions on or off. */
 export function setUpdatesEnabled(on: boolean): void {
-  persist({ ...get(store), updatesEnabled: on });
+  persist({ ...get(store), updatesEnabled: on, updateOnExit: on && get(store).updateOnExit });
+}
+
+export function setUpdateOnExit(on: boolean): void {
+  persist({ ...get(store), updateOnExit: on });
 }
 
 /** Marks the fleet acknowledgement as said, so it is never said twice. */
