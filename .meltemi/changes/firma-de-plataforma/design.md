@@ -44,9 +44,7 @@ Es exactamente el caso que la política prohibía con razón.
 
 Tres variables de repositorio, `MELTEMI_SIGN_WINDOWS`, `MELTEMI_SIGN_MACOS` y
 `MELTEMI_SIGN_ANDROID`, con valor `on` u otro. Las declara el Terraform de
-meltemi-web, que las enciende solo cuando los secretos de esa plataforma están
-presentes (`ide-delivery-infra`). Así el interruptor y la credencial cambian en
-el mismo `apply`.
+Workspace. En Android, la presencia del secreto permite preparar el entorno. El mantenedor activa la variable de Workspace después de confirmar la custodia y las verificaciones (`ide-signing-in-workspace`).
 
 | Interruptor | `package-gui` / `package-android` suben | Firma | Llega a `publish` |
 | --- | --- | --- | --- |

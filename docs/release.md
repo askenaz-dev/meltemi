@@ -48,6 +48,10 @@ Each release also includes:
 - `meltemi-desktop-Windows.zip`, the Windows desktop executable without an installer. It is
   what a bundle built from published releases takes; to install the desktop, use the MSI.
 
+A signed official Android APK can update the same installed official companion
+and preserve its app data. The release workflow verifies its Android certificate
+separately from the provenance attestation before it publishes the APK.
+
 ## Verifying a download
 
 Download the asset and `SHA256SUMS` from the same release. Check the checksum first, then verify

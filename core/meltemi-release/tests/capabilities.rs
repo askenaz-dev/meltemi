@@ -135,3 +135,30 @@ fn check_the_checkout_record() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn a_conditional_publication_uses_its_public_note_only_after_signing() {
+    let source = SOURCE.replace("published", "in-development").replace(
+        "changes = [",
+        "published_note = { en = \"Android shipped\", es = \"Android publicado\" }\nchanges = [",
+    );
+    let root = fixture("conditional-publication", &source, "");
+    fs::create_dir(root.join(".meltemi/changes/phone-release")).unwrap();
+    let record = CapabilityRecord::read(&root).unwrap();
+    record.check(&root).unwrap();
+    let version = Version::parse("0.2.47").unwrap();
+
+    for (signed, state, note) in [
+        (vec![], "in-development", "Android"),
+        (
+            vec!["meltemi-Android.apk"],
+            "published",
+            "Android publicado",
+        ),
+    ] {
+        let text = record.release_json(version, &signed).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["capabilities"][0]["state"], state);
+        assert_eq!(json["capabilities"][0]["note"]["es"], note);
+    }
+}
