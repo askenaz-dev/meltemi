@@ -2349,6 +2349,9 @@ pub struct SessionEvent {
 pub enum SessionEventKind {
     /// The agent subprocess was launched and the session created.
     SessionStarted {
+        /// The exact parent on resume, so clients can correlate concurrent opens.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resumed_from: Option<String>,
         /// Meltemi session identifier.
         session_id: String,
         /// The agent binary and arguments (program first).

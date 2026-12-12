@@ -144,6 +144,7 @@ pub async fn handle_propose(
         .map_err(RpcError::internal)?
         .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(SessionEventKind::SessionStarted {
+        resumed_from: None,
         mode: None,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),

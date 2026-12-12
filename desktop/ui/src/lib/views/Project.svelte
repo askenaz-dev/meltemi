@@ -10,10 +10,12 @@
 
   let {
     onOpenEditor,
+    onGate,
     onOpenReview,
     onPropose,
   }: {
     onOpenEditor: () => void;
+    onGate: (name: string, artifact?: string) => void;
     onOpenReview: () => void;
     /** Opens the session launcher on its propose mode: a tool, not the centre. */
     onPropose: () => void;
@@ -143,13 +145,13 @@
               </td>
               <td>
                 {#if change.gatePending}
-                  <span class="gate">
+                  <button class="gate" onclick={() => onGate(change.name, change.gateArtifact)}>
                     {change.gateArtifact === "design"
                       ? $t("project.reviewDesign")
                       : change.gateArtifact
                         ? $t("project.gateOn", { artifact: change.gateArtifact })
                         : $t("project.gateWaiting")}
-                  </span>
+                  </button>
                 {:else}
                   <span class="muted">—</span>
                 {/if}
@@ -190,12 +192,14 @@
 <style>
   .panels {
     display: grid;
-    gap: var(--sp-6);
+    grid-template-columns: minmax(0,1fr);
+    gap: var(--sp-8);
     align-content: start;
     padding: var(--panel-pad);
     overflow: auto;
     height: 100%;
   }
+  section { min-width: 0; overflow-x: auto; }
   header {
     display: flex;
     justify-content: space-between;
@@ -206,7 +210,8 @@
   h2 {
     margin: 0 0 var(--sp-2);
     font-size: var(--fs-section);
-    font-weight: 500;
+    font-weight: 600;
+    letter-spacing: -.015em;
   }
   .validate {
     display: flex;

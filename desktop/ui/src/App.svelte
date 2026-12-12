@@ -1,15 +1,19 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
-  import { conn, startConnListener } from "./lib/daemon";
+  import { conn, request, startConnListener } from "./lib/daemon";
+  import { via } from "./lib/via";
   import { setLocale, t } from "./lib/i18n";
   import type { ViewId } from "./lib/registry";
   import {
     activeProject,
+    allSessions,
     initProjectScope,
+    pickAndRegisterProject,
+    switchProject,
     pending,
     invalidatePendingSnapshot,
     pushNotice,
@@ -20,7 +24,7 @@
     refreshSessions,
     startIncomingRouter,
   } from "./lib/stores";
-  import { loadUiState, setLastView } from "./lib/ui-state";
+  import { loadUiState, setLastView, uiState } from "./lib/ui-state";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -43,11 +47,12 @@
   } from "./lib/session-tabs";
   import Sidebar from "./lib/components/Sidebar.svelte";
   import SessionTabs from "./lib/components/SessionTabs.svelte";
+  import DesktopMenu from "./lib/components/DesktopMenu.svelte";
   import TopBar from "./lib/components/TopBar.svelte";
   import StatusBar from "./lib/components/StatusBar.svelte";
   import Notices from "./lib/components/Notices.svelte";
   import UpdateNotice from "./lib/components/UpdateNotice.svelte";
-  import { checkUpdates } from "./lib/updates";
+  import { checkUpdates, flow, updates, checking, updateOnExit } from "./lib/updates";
   import Palette from "./lib/components/Palette.svelte";
   import ProjectSwitcher from "./lib/components/ProjectSwitcher.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
@@ -142,6 +147,11 @@
     initialLine: number | null;
   } | null = $state(null);
 
+  let fileSelected = $state(false);
+  let editorView = $state<Editor>();
+  let composerView = $state<Home>();
+  let settingsCategory = $state("settings-appearance");
+  const showSessions = $derived(view === "sessions" && !editorContext && !reviewOpen);
   let paletteOpen = $state(false);
   let switcherOpen = $state(false);
   /** The mode the composer opens on: free unless a caller asked for another. */
@@ -173,7 +183,7 @@
    */
   const breadcrumb = $derived.by<string[]>(() => {
     const root = $t(("nav." + view) as never);
-    if (editorContext) return [root, $t("editor.title")];
+    if (editorContext) return [$t("editor.title")];
     if (reviewOpen) return [root, $t("review.title")];
     // The composer's tab is a composer, not a transcript, and its id is a
     // marker that is never shown (pestana-nueva-con-nombre D1).
@@ -181,7 +191,8 @@
       return [root, $t("nav.open.newSession")];
     }
     if (inSession && activeSession) {
-      return [root, `${$t("sessions.detail.transcript")} · ${activeSession.slice(0, 8)}`];
+      const info = $allSessions.find(s => s.sessionId === activeSession);
+      return [root, info?.title || info?.profile || info?.agentId || $t("sessions.detail.transcript")];
     }
     return [root];
   });
@@ -239,7 +250,7 @@
     cleanups.push(
       listen("app:close-requested", () => {
         if (get(dirtyFiles).length > 0) guard = { kind: "close" };
-        else void invoke("close_confirmed");
+        else void closeDesktop();
       }),
     );
 
@@ -384,6 +395,34 @@
     }, 50);
   }
 
+  function closeEditor() {
+    leaveEditor(() => {
+      editorContext = null;
+      if (reviewOpen) view = "project";
+      else if (activeSession) view = "sessions";
+      else view = "project";
+      setLastView(view);
+    });
+  }
+
+  async function openGate(name: string, artifact?: string) {
+    const root = get(activeProject);
+    if (!root || !/^[a-zA-Z0-9_-]+$/.test(name)) return;
+    const dir = ".meltemi/changes/" + name + "/";
+    let file = artifact === "constitution" ? ".meltemi/constitution.md" :
+      ["proposal","design","tasks"].includes(artifact ?? "") ? dir + artifact + ".md" : dir + "proposal.md";
+    if (artifact === "specs") {
+      try {
+        const map = await request<{entries: {path: string}[]}>("repo/map", {projectRoot: root});
+        const paths = map.entries.map(entry => entry.path.replaceAll("\\", "/"))
+          .filter(path => path.startsWith(dir + "specs/") && path.endsWith("/spec.md"));
+        if (!paths.length) { navigate("project"); return; }
+        file = paths.sort()[0];
+      } catch { navigate("project"); return; }
+    }
+    if (root === get(activeProject)) leaveEditor(() => openProjectEditor(file));
+  }
+
   function openProjectEditor(file: string | null = null) {
     const root = get(activeProject);
     if (!root) {
@@ -393,6 +432,99 @@
     view = "editor";
     editorContext = { root, target: null, initialFile: file, initialLine: null };
     setLastView("editor");
+  }
+
+  let preparing = $state(false);
+  let triedUpdate = false;
+  function exitAllowed() {
+    return $uiState.updateOnExit && $uiState.updatesEnabled && !$checking &&
+      $updates?.configOff === false && $updates.switchOn && updateOnExit($updates.report.rows) &&
+      $conn.state === "connected" && !!$conn.endpoint && !via($conn.endpoint) &&
+      !composerDirty && !$dirtyFiles.length && !$pending.length && $flow.step === "idle" &&
+      !document.querySelector('dialog[open], [aria-modal="true"]') &&
+      ![...document.querySelectorAll<HTMLTextAreaElement>(".composer textarea")].some(field => field.value.trim());
+  }
+  async function confirmedIdle(endpoint: string) {
+    try {
+      await Promise.all([refreshSessions(), refreshPending()]);
+      return exitAllowed() && $conn.state === "connected" && $conn.endpoint === endpoint &&
+        $allSessions.every(s => s.state === "ended" || s.state === "interrupted");
+    } catch { return false; }
+  }
+  async function closeDesktop() {
+    if (preparing || $flow.step !== "idle") return;
+    if (triedUpdate || !exitAllowed() || $conn.state !== "connected") {
+      await invoke("close_confirmed");
+      return;
+    }
+    const endpoint = $conn.endpoint;
+    preparing = true;
+    triedUpdate = true;
+    try {
+      if (await confirmedIdle(endpoint) && await invoke<boolean>("updates_prepare_exit")) {
+        const idle = await confirmedIdle(endpoint);
+        await invoke("updates_finish_exit", { idle });
+      }
+      if ($dirtyFiles.length) guard = { kind: "close" };
+      else await invoke("close_confirmed");
+    } catch {
+      pushNotice($t("desk.updateError"), "danger");
+    } finally {
+      preparing = false;
+    }
+  }
+
+  async function desktopCommand(action: string, origin: HTMLElement | null) {
+    switch (action) {
+      case "new": case "propose": case "explore": {
+        const mode = action === "new" ? "free" : action;
+        openComposer(mode);
+        await tick();
+        if (activeSession === NEW_SESSION_TAB && !guard) composerView?.setLaunchMode(mode);
+        return;
+      }
+      case "folder":
+        try {
+          const root = await pickAndRegisterProject();
+          if (root) leaveEditor(() => {
+            switchProject(root);
+            editorContext = null;
+            openComposer("free", root);
+            void tick().then(() => composerView?.useFolder(root));
+          });
+        } catch (err) {
+          pushNotice((err as Error)?.message ?? String(err), "danger");
+        }
+        return;
+      case "open":
+        if (!editorContext) { openProjectEditor(); await tick(); }
+        editorView?.fileCommand("open");
+        return;
+      case "save": editorView?.fileCommand(action); return;
+      case "saveAll": editorView?.fileCommand(action); return;
+      case "settings": case "about": case "updates":
+        settingsCategory = action === "settings" ? "settings-appearance" : "settings-" + action;
+        navigate("settings");
+        return;
+      case "guide": onboardingOpen = true; return;
+      case "palette": paletteOpen = true; return;
+      case "sessions": case "project": case "permissions": case "fleet": case "analytics": case "editor":
+        navigate(action);
+        if (action === "sessions" && !guard) activeSession = null;
+        return;
+      case "paste":
+        try {
+          const text = await navigator.clipboard.readText();
+          if (origin && document.activeElement === origin && isTextEntry(origin) && document.execCommand("insertText",false,text)) return;
+        } catch { /* A blocked clipboard still admits a keyboard paste. */ }
+        pushNotice($t("desk.pasteFailed"), "info");
+        return;
+      case "copy": case "cut": document.execCommand(action); return;
+      case "undo": case "redo": case "selectAll":
+        if (editorView && (!origin || origin.closest(".cm-editor") || !isTextEntry(origin))) {
+          editorView.fileCommand(action);
+        } else if (origin && isTextEntry(origin)) document.execCommand(action);
+    }
   }
 
   function isTextEntry(target: EventTarget | null): boolean {
@@ -409,7 +541,13 @@
   }
 
   function onKeydown(event: KeyboardEvent) {
-    if (overlayOpen || isTextEntry(event.target)) return;
+    if (preparing || event.defaultPrevented || overlayOpen || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
+      event.preventDefault();
+      void desktopCommand("open", null);
+      return;
+    }
+    if (isTextEntry(event.target)) return;
 
     if (event.key >= "1" && event.key <= "5") {
       navigate(KEYED_VIEWS[Number(event.key) - 1]);
@@ -441,7 +579,7 @@
       return;
     }
     if (event.key === "Escape") {
-      if (editorContext) leaveEditor(() => (editorContext = null));
+      if (editorContext) closeEditor();
       else if (reviewOpen) reviewOpen = false;
       else if (inSession) activeSession = null;
     }
@@ -472,9 +610,19 @@
 
 <svelte:window onkeydown={onKeydown} />
 
+{#if preparing}
+  <div class="preparing" role="status">{$t("updates.applying")}</div>
+{/if}
+<div inert={preparing}>
+<DesktopMenu command={desktopCommand} editor={!!editorContext && fileSelected} dirty={$dirtyFiles.length > 0} blocked={overlayOpen || preparing}/>
 <div class="shell">
   <Sidebar
     {view}
+    accountSelected={settingsCategory === "settings-account"}
+    onPreferences={(area) => {
+      settingsCategory = "settings-" + area;
+      navigate("settings");
+    }}
     openSessions={openSessions.map((t) => t.sessionId)}
     {activeSession}
     onCloseSession={closeSessionTab}
@@ -518,12 +666,13 @@
     <TopBar
       title={viewTitle}
       trail={breadcrumb}
+      composing={inSession && activeSession === NEW_SESSION_TAB}
       onOpenPalette={() => (paletteOpen = true)}
       onNewSession={() => openComposer()}
       onOpenPermissions={() => navigate("permissions")}
       urgent={topSignal === "permission"}
     >
-      {#if inSession || reviewOpen || editorContext}
+      {#if inSession || (reviewOpen && !editorContext)}
         <button class="ghost" onclick={() => onKeydown(new KeyboardEvent("keydown", { key: "Escape" }))}>
           {$t("common.back")}
         </button>
@@ -533,38 +682,14 @@
     <Notices />
 
     <main>
-      {#if editorContext}
-        {#key editorContext.root + (editorContext.initialFile ?? "") + (editorContext.initialLine ?? "")}
-          <Editor
-            root={editorContext.root}
-            target={editorContext.target}
-            initialFile={editorContext.initialFile}
-            initialLine={editorContext.initialLine}
-            onBack={() => leaveEditor(() => (editorContext = null))}
-          />
-        {/key}
-      {:else if reviewOpen && $activeProject}
-        <Review
-          root={$activeProject}
-          onEditWorktree={(worktreePath, target, file, line) => {
-            view = "editor";
-            editorContext = {
-              root: worktreePath,
-              target,
-              initialFile: file ?? null,
-              initialLine: line ?? null,
-            };
-          }}
-          onBack={() => (reviewOpen = false)}
-        />
-      {:else if view === "sessions"}
+      {#if showSessions || openSessions.length > 0}
         <!-- The listing is the VIEW; the tabs are the sessions open inside it.
              Each session is a mounted panel, and the ones not in front are
              hidden rather than unmounted — which is what keeps a transcript, a
              search and an unsent draft alive (design D6). With no tab in front
              the listing is what is on screen, which is also where the last
              close and Escape land (sesiones-en-la-barra design D2). -->
-        <div class="sessionSurface">
+        <div class="sessionSurface" hidden={!showSessions}>
           {#if openSessions.length > 0}
             <SessionTabs
               tabs={openSessions}
@@ -604,10 +729,10 @@
                 aria-labelledby="tab-{tab.sessionId}"
                 hidden={tab.sessionId !== activeSession}
               >
-                <Home
+                <Home bind:this={composerView}
                   initialMode={composerMode}
                   initialProject={composerProject}
-                  focused={tab.sessionId === activeSession}
+                  focused={showSessions && tab.sessionId === activeSession}
                   onDraftChange={(dirty) => (composerDirty = dirty)}
                   onOpenSession={(sessionId) => adoptComposerTab(sessionId)}
                   onOpenFleet={() => navigate("fleet")}
@@ -623,7 +748,7 @@
               >
                 <SessionDetail
                   sessionId={tab.sessionId}
-                  active={tab.sessionId === activeSession}
+                  active={showSessions && tab.sessionId === activeSession}
                   onOpenSession={(id) => openSessionTab(id)}
                   onActivity={() => (openSessions = markUnread(openSessions, tab.sessionId))}
                 />
@@ -631,8 +756,33 @@
             {/if}
           {/each}
         </div>
+      {/if}
+      {#if editorContext}
+        {#key editorContext.root + (editorContext.initialFile ?? "") + (editorContext.initialLine ?? "")}
+          <Editor bind:this={editorView} bind:fileSelected
+            root={editorContext.root}
+            target={editorContext.target}
+            initialFile={editorContext.initialFile}
+            initialLine={editorContext.initialLine}
+            onBack={closeEditor}
+          />
+        {/key}
+      {:else if reviewOpen && $activeProject}
+        <Review
+          root={$activeProject}
+          onEditWorktree={(worktreePath, target, file, line) => {
+            view = "editor";
+            editorContext = {
+              root: worktreePath,
+              target,
+              initialFile: file ?? null,
+              initialLine: line ?? null,
+            };
+          }}
+          onBack={() => (reviewOpen = false)}
+        />
       {:else if view === "project"}
-        <Project
+        <Project onGate={openGate}
           onOpenEditor={() => openProjectEditor()}
           onOpenReview={() => (reviewOpen = true)}
           onPropose={() => openComposer("propose")}
@@ -640,21 +790,29 @@
       {:else if view === "permissions"}
         <Permissions target={permissionTarget} onShowAll={() => navigate("permissions")} />
       {:else if view === "fleet"}
-        <Fleet />
+        <Fleet onStart={async id => {
+          openComposer("free", $activeProject);
+          await tick();
+          if (activeSession !== NEW_SESSION_TAB || guard) return;
+          if ($activeProject) composerView?.useFolder($activeProject);
+          composerView?.chooseAgent(id);
+          composerView?.setLaunchMode("free");
+        }} />
       {:else if view === "analytics"}
         <Usage />
-      {:else if view !== "home"}
+      {:else if view === "settings"}
         <!-- `home` is where `view` waits until the remembered one is known:
              an empty region for a moment, never another view's. -->
-        <Settings
+        <Settings bind:category={settingsCategory} onFleet={() => navigate("fleet")}
           onEditFile={(file) => openProjectEditor(file)}
           onGuarded={(go) => leaveEditor(go)}
         />
       {/if}
     </main>
 
-    <StatusBar onNavigate={navigate} />
+    <StatusBar onGate={openGate} onNavigate={navigate} />
   </div>
+</div>
 </div>
 
 {#if paletteOpen}
@@ -708,9 +866,10 @@
 {/if}
 
 <style>
+  .preparing {position:fixed;inset:0;z-index:200;background:var(--bg);display:grid;place-items:center;}
   .shell {
     display: flex;
-    height: 100vh;
+    height: calc(100vh - 34px);
     /* `clip`, not `hidden`: focusing or revealing a control can scroll a hidden
        box, and then the whole shell sits sideways with no way back. */
     overflow: clip;
@@ -750,7 +909,7 @@
     flex: 1 1 0;
     min-height: 0;
   }
-  .sessionSurface .panel[hidden] {
+  .sessionSurface[hidden], .sessionSurface .panel[hidden] {
     display: none;
   }
   .banner {

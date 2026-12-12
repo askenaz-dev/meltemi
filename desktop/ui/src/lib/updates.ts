@@ -82,6 +82,15 @@ export const noticeOpen = writable(false);
 export const flow = writable<Flow>({ step: "idle" });
 export const results = writable<UpdateResult[]>([]);
 
+/** Only a standalone GUI installer can be prepared on an opted-in exit. */
+export function installerChannel(row: UpdateRow | undefined): boolean {
+  return row?.piece === "desktop" && (row.channel === "msi" || row.channel === "macApp");
+}
+
+export function updateOnExit(rows: UpdateRow[]): boolean {
+  return rows.some(row => installerChannel(row) && row.action === "apply" && row.state === "newer" && !!row.latest);
+}
+
 /** The desktop installer closes the app, so it always goes last. */
 export function inOrder(pieces: Piece[]): Piece[] {
   return [...pieces.filter((p) => p !== "desktop"), ...pieces.filter((p) => p === "desktop")];

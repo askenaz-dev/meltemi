@@ -34,12 +34,16 @@
     padding: var(--sp-8);
   }
   .glyph {
-    color: var(--text-faint);
+    color: var(--accent);
+    padding: 12px;
+    border-radius: 14px;
+    background: color-mix(in srgb, currentColor 9%, transparent);
   }
   h2 {
     margin: 0;
-    font-size: var(--fs-section);
-    font-weight: 500;
+    font-size: var(--fs-view);
+    font-weight: 600;
+    letter-spacing: -.02em;
   }
   .hint {
     margin: 0;
