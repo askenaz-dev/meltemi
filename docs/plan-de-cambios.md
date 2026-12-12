@@ -568,6 +568,95 @@ versión nueva. Cada fila es una change con su PR.
 | ✅ | `markdown-que-se-lee` | rápida | Markdown renderizado; sale de `buscar-y-leer` · en `main` desde v0.2.37 y **archivada** el 2026-12-07 |
 | 7º | `dictado-del-sistema` | completa | botón que abre el dictado del sistema operativo |
 
+#### La segunda lectura de Orca — declarada el 2026-12-11
+
+Fuente: `docs/research/comparativo-orca-2026-12-11.md` y el paraguas
+`segunda-lectura-de-orca`. Orca `stablyai/orca` @ 6c34183 (v1.4.306) leído por
+siete lectores de solo lectura, y sus artefactos publicados medidos con REA
+junto a los de la v0.2.42 propia, con la misma vara. Del orden de septiembre,
+17 changes aterrizaron y 23 siguen abiertas; la lectura encuentra dieciocho
+brechas nuevas, que se cubren con **catorce changes nuevas** (todas con
+`proposal.md`; design, specs y tasks al llegar al frente). Ninguna exige
+enmendar la constitución ni el rumbo, y ninguna change abierta cambia de
+alcance.
+
+**Lo que REA midió en lo propio** (y `release-endurecida` arregla): Control
+Flow Guard apagado en los binarios de Windows; el binario de Linux sin
+despojar; ninguna lista de dependencias embarcada; ninguna guarda contra la
+regresión. Y en Orca: runtime de Electron con los fusibles por defecto,
+instalador de 218 MB frente al MSI de 4,87 MB, y firma de Windows por SignPath
+Foundation (dato para `firma-de-plataforma` D4).
+
+**Decisiones del propietario (2026-12-11)**: la delegación entre agentes
+entra, gobernada; las sesiones con agenda se resuelven con el planificador del
+usuario y una receta probada; el compañero móvil conserva sus cuatro verbos;
+el paraguas lleva sus cuatro artefactos y cada hija nace con su propuesta.
+
+**Criterios, en orden**: (1) lo que REA encontró en la release propia antes
+que cualquier feature; (2) la guardia de diseño antes que cualquier change de
+superficie de esta tanda; (3) lo que el daemon debe saber antes que lo que la
+interfaz pinta; (4) el escritorio antes que el teléfono, porque el frontend es
+uno; (5) la apuesta grande al final. Toda desviación se anota aquí.
+
+**La regla de diseño**: toda change de superficie de esta tanda cumple la
+lista de entrega (contraste medido en los dos temas, foco que no se tapa,
+objetivos de 24 px en escritorio y 48 dp en Android, arrastre con alternativa
+de teclado, errores que persisten, Enter que no envía durante la composición
+IME, movimiento por tokens). Sale de aplicar la habilidad `ui-ux-pro-max` al
+design system; es requisito de `gui-shell` y de `mobile-companion` en el
+paraguas, y `guardia-de-diseno` la vuelve comprobación automática.
+
+| Tanda | Orden | Change | Vía | Brechas | Por qué aquí | Depende de |
+|---|---|---|---|---|---|---|
+| 1 · piso | 1º | `release-endurecida` | rápida | R-1 | CFG en Windows, dependencias embarcadas y SBOM, símbolos aparte, guarda de cabeceras | — |
+| | 2º | `guardia-de-diseno` | completa | DS-1 | la lista de entrega y sus comprobaciones; nace reportando y bloquea regla por regla | — |
+| | 3º | `equipo-despierto` | completa | PW-1 | el daemon mantiene despierto el equipo mientras hay un turno en curso | — |
+| | 4º | `recetas-del-sistema` | rápida | OP-1 | agenda y daemon al iniciar sesión con las herramientas del sistema | — |
+| | en curso | `abrir-con-lo-tuyo` | completa | (sept.) | sigue su camino | ratificación |
+| 2 · conversación | 5º | `herramientas-a-la-vista` | completa | (sept.) | filas con resultado y diff; prerrequisito de media tanda | — |
+| | 6º | `turno-que-se-resume` | completa | CV-1, CV-2 | pliegue del turno, archivos cambiados, plan del agente y el recibo de la sesión | 5º |
+| | 7º | `comandos-del-agente` | rápida | (sept.) | el menú `/` | — |
+| | 8º | `compositor-con-memoria` | completa | CP-1/2/3 | borradores, historial, cola editable, entrega, instrucciones guardadas, IME | 7º |
+| | 9º | `arrastrar-referencias` | rápida | (sept.) | soltar archivos como `@ruta` | — |
+| | 10º | `orientarse-en-el-transcript` | rápida | TR-1 | buscar dentro de la conversación y saltar entre instrucciones | 5º |
+| | 11º | `escritorio-que-recuerda` | rápida | (sept.) | pestañas que vuelven y bandeja con historial | — |
+| | 12º | `visto-y-pendiente` | completa | AT-1 | sin ver, silencio, reglas del aviso, bandeja de atención, señal que envejece | 11º |
+| | 13º | `palancas-en-el-compositor` · `extension-acp-usage` | completas | (dic.) | de la tanda de la pantalla de sesión | — |
+| 3 · revisar | 14º | `diff-que-se-deja-leer` | rápida | RV-1 | lado a lado, ignorar espacios, plegar, guarda del diff enorme, visto por archivo | — |
+| | 15º | `anotar-el-diff` | completa | (sept.) | comentarios por línea devueltos al agente | 5º, 14º |
+| | 16º | `calle-lista-para-trabajar` | completa | WT-1 | la calle nace preparada, con confianza explícita | — |
+| | 17º | `volver-a-este-turno` | completa | (sept.) | punto de restauración por turno | 5º |
+| | 18º | `bifurcar-y-traspasar` | completa | SE-1 | bifurcar desde un turno y traspasar a otro agente | 17º |
+| | 19º | `buscar-y-leer` · `panel-dividido` | completas | (sept.) | conservan su alcance | 11º |
+| 4 · remoto y móvil | 20º | `lectura-por-el-daemon` | completa | (sept.) | editar de verdad en remoto | — |
+| | 21º | `conexion-en-calma` | completa | CN-1 | la caída sin parpadeo, cada causa con su remedio, lo escrito espera | — |
+| | 22º | `apk-en-la-release` · `firma-de-plataforma` | completas | (oct.) | el compañero publicado y firmado | certificados |
+| | 23º | `companero-que-avisa-bien` | completa | MB-1, MB-2 | denegar con instrucción, el aviso lleva a su sesión, biometría, disposición ancha | 12º, 21º, 22º |
+| 5 · apuesta | 24º | `mcp-stdio-passthrough` | rápida | (sept.) | stdio es el piso de MCP, y la delegación lo necesita | — |
+| | 25º | `delegacion-gobernada` | completa | DG-1 | un agente delega y cada trabajador es una sesión gobernada | 24º, 16º |
+
+Paralelizable: 1º, 3º y 4º no tocan `desktop/ui`; 14º y 16º no dependen de la
+tanda 2; 21º puede empezar cuando 12º esté diseñada. Las demás abiertas del
+orden de septiembre (`flota-ampliada`, `codex-reanudar-y-mcp`,
+`motor-propio-byok`, `distribucion-y-actualizacion`,
+`adjuntos-en-el-compositor`, `segunda-ventana`, `demo-guiada`,
+`demo-animada-del-sitio`, `docs-en-el-sitio`, `runner-nivel-3`,
+`sucesion-y-custodia`) conservan su sitio.
+
+**Lo que Meltemi no copia de Orca**, con lo nuevo: hooks escritos en la
+configuración del agente; el uso leído con el token del llavero; acceso total
+por defecto; bots, webhooks y conectores por una nube; interfaz móvil servida
+por el host sin firma; transcripts privados de cada agente; un WebSocket
+propio; banderas remotas y cohortes; motor de dictado embarcado. La razón de
+cada uno está en la sección 6 del informe.
+
+**Nombradas sin abrir** por esta lectura (no cuentan en el orden):
+`atajos-a-medida`, `mcp-a-la-vista`, `primeros-pasos`,
+`adoptar-sesiones-de-fuera`, `icono-en-la-bandeja`.
+
+**Del mantenedor**: solicitar la firma de Windows a SignPath Foundation o
+decidir otro proveedor (`firma-de-plataforma` D4), y confirmar este orden.
+
 ### `motor-propio-byok` — propuesta activa desde el 2026-07-25
 
 Nace de tres peticiones del mantenedor: una vía para **modelos autohospedados**
