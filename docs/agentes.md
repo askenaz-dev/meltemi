@@ -144,9 +144,7 @@ uses asks Meltemi for permission. Read the entry's restrictions and inspect the 
   names, so a rule by command or by path decides it without asking you. A rule
   that allows a command does not allow another command chained, piped or
   redirected after it; that one still asks.
-- Per-session levers by launch flag: `model`. The adapter has no verified place
-  for an effort, so asking for one is refused before the session opens (see
-  [model and effort per session](#model-and-effort-per-session)).
+- Per-session levers by launch flag: `model`, `effort`. Choose either or both when starting Claude Code.
 
 ### codex-cli — Codex CLI
 
@@ -212,6 +210,19 @@ not yet been checked in a live manual run; verify its effective permission behav
 trusting it with changes. An agent that does not submit a permission request cannot be stopped
 by Meltemi's approval proxy at that point.
 
+## Working with several agents on desktop
+
+Open a conversation and select **Add agent**. Each agent works in the same project folder
+with its own instructions, history and permissions. Coordinate edits to the same files.
+The selector switches between conversations, including ones that ended. The desktop saves
+only their IDs together in its UI state. **End agent** stops the selected process.
+
+**Change profile** opens another conversation with editable launch settings. Write the context
+you want the new agent to receive. Claude Code uses launch flags for model and effort
+(verified with 2.1.336). With Codex, choose from the models and effort levels returned by
+the CLI between turns. A change applies to the next turn and can affect cache use and cost.
+A model outside the returned list can stay active without offering an effort selector.
+
 ## Model and effort per session
 
 A session can ask for a model and an effort: `--model` and `--effort` on
@@ -222,9 +233,7 @@ by the way that agent actually has.
 
 1. **A launch flag its entry declares.** The registry's `levers` field lists what
    an entry's adapter reads from the environment Meltemi composes for it:
-   `meltemi-codex-acp` takes `model` and `effort`, `meltemi-claude-acp` takes
-   `model`. The value travels untouched and is not validated here — the agent
-   accepts or rejects it. A lever the entry does not declare is refused before
+   Both `meltemi-codex-acp` and `meltemi-claude-acp` take `model` and `effort`. The daemon passes the value through. The Codex adapter checks explicit effort against the selected model when its CLI advertises levels. A lever the entry does not declare is refused before
    anything is created (error 2006), naming the agent and the lever.
 2. **The option the agent announces.** An entry that declares no levers — every
    native ACP agent, and any literal `agent.command`, whatever its binary is

@@ -9,16 +9,23 @@
   import { binaryName } from "../agents";
   import {
     allSessions,
+    decidePending,
+    decidingPermissions,
     isLive,
     LIVE_STATE,
     onSessionEvent,
     pending,
+    pendingStatus,
     pushNotice,
-    refreshPending,
     refreshSessions,
     type SessionState,
   } from "../stores";
-  import { agentLabelOf } from "../tree";
+  import { agentLabelOf, projectName } from "../tree";
+  import { scopeKey, membersOf } from "../work-groups";
+  import { sessionFailure } from "../session-failure";
+  import { linkParticipant, uiState } from "../ui-state";
+  import Home from "./Home.svelte";
+  import type { SessionInfo } from "../stores";
   import {
     fold,
     openPermissions,
@@ -156,6 +163,47 @@
   // not re-run what depends on it.
   const projectRoot = $derived(session?.projectRoot ?? null);
   const linked = $derived($conn.state === "connected");
+  let scope = $state("");
+  $effect(() => {
+    let cancelled = false;
+    const root = projectRoot;
+    scope = "";
+    if ($conn.state === "connecting") return;
+    if (root) void scopeKey($conn.endpoint, root).then(key => {
+      if (!cancelled) scope = key;
+    });
+    return () => { cancelled = true; };
+  });
+  const group = $derived(membersOf($uiState.workGroups, scope, sessionId));
+  const members = $derived(group.map(id => $allSessions.find(s => s.sessionId === id && s.projectRoot === projectRoot))
+    .filter((s): s is SessionInfo => !!s));
+  const workTitle = $derived(members[0]?.title || session?.title || (session && projectName(session.projectRoot)));
+  let participantDialog = $state<HTMLDialogElement>();
+  let turnOptions = $state(false);
+  let variant = $state(false);
+  let composing = $state(false);
+  let installation = $state<string>();
+  function nameOf(info: SessionInfo): string {
+    const agent = agentLabelOf(info);
+    return agent === "claude-code" ? "Claude Code" : agent === "codex-cli" ? "Codex" : agent;
+  }
+  async function addParticipant(adjust: boolean) {
+    variant = adjust;
+    composing = true;
+    await tick();
+    participantDialog?.showModal();
+    participantDialog?.querySelector("textarea")?.focus();
+  }
+  function followParticipant(id: string) {
+    linkParticipant(scope, sessionId, id);
+    participantDialog?.close();
+    if (active) onOpenSession(id);
+  }
+  function choice(category: string, fallback: string | null): string | undefined {
+    const value = announced.find(o => o.category === category)?.currentValue;
+    return typeof value === "string" ? value : fallback ?? undefined;
+  }
+
 
   /**
    * The events actually received. The "cut" marker the surface injects when the
@@ -200,6 +248,10 @@
       ]
         .filter((part) => part !== null)
         .join(" · ");
+    }
+    if (type === "error") {
+      const key = sessionFailure(String((payload as { detail?: string })?.detail ?? text));
+      if (key) return (session ? nameOf(session) : $t("conv.agent")) + " · " + $t(key);
     }
     if (type === "session_ended") return word(`end.${text}`) ?? text;
     return eventDetail(type, payload) ?? text;
@@ -298,7 +350,15 @@
    * reports back, that event re-derives `announced`, and the control follows an
    * agent that clamped or renamed instead of showing what we asked for.
    */
-  async function setOption(option: ConfigOption, value: string) {
+  const staticModel = $derived(announcesModel && session && isLive(session.state) ? null : choice("model", governed.model));
+  const staticEffort = $derived(announced.some(o => o.category === "thought_level") && session && isLive(session.state) ? null : choice("thought_level", governed.effort));
+
+  async function setOption(option: ConfigOption, control: HTMLInputElement | HTMLSelectElement) {
+    const value = control instanceof HTMLInputElement ? String(control.checked) : control.value;
+    // Native controls change before the event fires. Only an ACP confirmation
+    // should replace the previously accepted value, including after a refusal.
+    if (control instanceof HTMLInputElement) control.checked = option.currentValue === true;
+    else control.value = String(option.currentValue ?? "");
     optionRefusal = null;
     optionBusy = option.id;
     try {
@@ -308,7 +368,8 @@
         value,
       });
     } catch (error) {
-      optionRefusal = error instanceof Error ? error.message : String(error);
+      const reason = error as { detail?: string; message?: string };
+      optionRefusal = reason?.detail ?? reason?.message ?? String(error);
     } finally {
       optionBusy = null;
     }
@@ -606,7 +667,9 @@
   let field: HTMLTextAreaElement | undefined = $state();
 
   /** The permission this session is stopped on, when it is stopped on one. */
-  const waitingOn = $derived($pending.find((item) => item.sessionId === sessionId));
+  const waitingOn = $derived($pending.find((item) => item.sessionId === sessionId && !item.expired));
+  const permissionUnavailable = $derived($pendingStatus !== "ready" ||
+    (waitingOn !== undefined && $decidingPermissions.has(waitingOn.requestId)));
 
   /**
    * Which card, if any, may still be acted on. The log's
@@ -622,17 +685,15 @@
   });
 
   async function decide(optionId: string) {
-    if (!waitingOn) return;
+    if (!waitingOn || permissionUnavailable) return;
     try {
-      // The very method the tray uses: the conversation is another view of the
-      // same queue, never a second queue.
-      await request("permission/decide", { requestId: waitingOn.requestId, optionId });
-      pushNotice($t("permissions.decided"), "info");
+      if (await decidePending(waitingOn.requestId, optionId)) {
+        pushNotice($t("permissions.decided"), "info");
+      }
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null };
       pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");
     }
-    await refreshPending().catch(() => {});
   }
 
   /**
@@ -703,19 +764,20 @@
 
   async function direct(interrupt = false) {
     const instruction = draft.trim();
-    if (!instruction || sending || !canSend || !session) return;
+    if (!instruction || sending || optionBusy || !canSend || !session) return;
     sending = true;
     outcome = null;
     // A resume starts a NEW session, and it runs a whole turn before the call
     // answers. Its `session_started` reaches this connection first (design D3),
     // so the conversation follows the resumed session instead of waiting.
     const stop = onSessionEvent((message) => {
-      if (message.event.type !== "session_started") return;
+      if (message.event.type !== "session_started" ||
+          (message.event.payload as {resumedFrom?: string} | undefined)?.resumedFrom !== sessionId) return;
       stop();
-      draft = "";
+      if (draft.trim() === instruction) draft = "";
       sending = false;
       void refreshSessions().catch(() => {});
-      onOpenSession(message.sessionId);
+      followParticipant(message.sessionId);
     });
     try {
       const result = await request<{
@@ -733,8 +795,10 @@
         // just moved one step later (sesion-que-espera design D2).
         detach: true,
       });
-      draft = "";
-      if (result.disposition === "queued") {
+      if (draft.trim() === instruction) draft = "";
+      if (result.disposition === "resumed" && !group.includes(result.sessionId)) {
+        followParticipant(result.sessionId);
+      } else if (result.disposition === "queued") {
         // Queued is NOT attended: say so with its position and let the
         // transcript show it arrive.
         outcome = { queuePosition: result.queuePosition ?? 0 };
@@ -759,6 +823,7 @@
    * new request never arrives with the cursor already somewhere.
    */
   let askCursor = $state(0);
+  let decisionList = $state<HTMLDivElement>();
   /** Whether the free-text escape is open for the question on screen. */
   let freeText = $state(false);
   $effect(() => {
@@ -779,6 +844,7 @@
       event.preventDefault();
       const step = event.key === "ArrowDown" ? 1 : -1;
       askCursor = (askCursor + step + last + 1) % (last + 1);
+      decisionList?.querySelectorAll<HTMLButtonElement>(".askOption")[askCursor]?.focus();
       return;
     }
     if (event.key === "Enter") {
@@ -886,12 +952,11 @@
     {#if permission.decided}
       {@render resolved(permission, permission.title)}
     {:else if live && waitingOn}
-      <div class="cardOptions">
-        {#each waitingOn.options as option (option.optionId)}
-          <button onclick={() => void decide(option.optionId)}>{option.name}</button>
-        {/each}
-      </div>
-      <p class="cardMeta">{$t("conv.alsoInTray")}</p>
+      <button class="ghost reviewDecision" onclick={async () => {
+        freeText = false;
+        await tick();
+        (decisionList?.querySelector<HTMLButtonElement>(".askOption:not(:disabled)") ?? decisionList)?.focus();
+      }}>{$t("conv.alsoInTray")}</button>
     {:else}
       <!-- Decided elsewhere, expired, or denied for want of a client: the card says
            so and offers nothing that no longer decides. -->
@@ -952,27 +1017,18 @@
             .filter(Boolean)
             .join(" · ")}
         >
-          <span class="title">{session.title ?? agentLabelOf(session)}</span>
-          <span class="faint">
-            {#if session.title}{agentLabelOf(session)} ·{/if}
-            <code>{sessionId.slice(0, 8)}</code>
+          <span class="title">{workTitle}</span>
+          <span class="identity">
+            <StatusBadge state={session.state} />
+            <span class="agentName">{nameOf(session)}{session.profile ? " · " + session.profile : ""}</span>
           </span>
         </div>
-        {#if session.profile}
-          <span class="pill" title={$t("sessions.subscription")}>{session.profile}</span>
-        {/if}
-        <ForgeSession {sessionId} projectRoot={session.projectRoot} {latestPreview} />
-        <StatusBadge state={session.state} />
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
-        <span
-          class="faint since"
-          title={absoluteTime(session.startedAt, $locale)}>{clockTime(session.startedAt)}</span
-        >
+        <span class="faint since" title={absoluteTime(session.startedAt, $locale)}>{clockTime(session.startedAt)}</span>
       {:else}
-        <!-- Two lines from the start: the second one is on its way. -->
         <div class="ids">
-          <span class="title">{"\u00a0"}</span>
-          <span class="faint"><code>{sessionId.slice(0, 8)}</code></span>
+          <span class="title" aria-busy="true">{$t("conv.agent")}</span>
+          <span class="identity"> </span>
         </div>
       {/if}
     </div>
@@ -1059,13 +1115,36 @@
         <Icon name="copy" size={14} />
         <span class="label">{$t("transcript.copyAll")}</span>
       </button>
-      {#if session && LIVE.includes(session.state)}
-        <button class="ghost destructive" onclick={() => (confirmCancel = true)}>
-          {$t("sessions.cancelShort")}
-        </button>
-      {/if}
     </div>
   </div>
+  {#if session}
+    <div class="participants">
+      {#if members.length > 1}
+        <select aria-label={$t("work.members")} value={sessionId} onchange={(e) => {
+          const id = e.currentTarget.value;
+          e.currentTarget.value = sessionId;
+          onOpenSession(id);
+        }}>
+          {#each members as member, index (member.sessionId)}
+            <option value={member.sessionId}>{index + 1} · {nameOf(member)}{member.profile ? " · " + member.profile : ""} · {member.title || clockTime(member.startedAt)} · {$t(("state." + member.state) as MessageKey)}</option>
+          {/each}
+        </select>
+      {/if}
+      <button class="ghost add" disabled={!scope || !linked} onclick={() => void addParticipant(false)}><Icon name="plus" size={14}/>{$t("work.add")}</button>
+      <button class="ghost" disabled={!scope || !linked} title={$t("work.variantHint")} onclick={() => void addParticipant(true)}>{$t("work.variant")}</button>
+      <ForgeSession {sessionId} projectRoot={session.projectRoot} {latestPreview} bind:installation />
+      <details class="details">
+        <summary aria-label={$t("work.details")} title={$t("work.details")}>···</summary>
+        <div>
+          <strong>{$t("work.details")}</strong>
+          <span>{session.projectRoot}</span>
+          <code>{binaryName(session.agentCommand)}</code>
+          <code>{sessionId}</code>
+          <span>{absoluteTime(session.startedAt, $locale)}</span>
+        </div>
+      </details>
+    </div>
+  {/if}
   </header>
 
   {#if gone}
@@ -1099,7 +1178,7 @@
           {@const flowing = signal.kind === "streaming" && signal.itemId === item.id}
           <div class="turn agent arrive">
             {#if !goesOn(at)}
-              <span class="who">{session ? agentLabelOf(session) : $t("conv.agent")}</span>
+              <span class="who">{session ? nameOf(session) : $t("conv.agent")}</span>
             {/if}
             <div class="bubble">
               {#each item.parts as part, index (index)}
@@ -1305,13 +1384,15 @@
         <!-- Its own scroll, bounded. A composer that grew with the number of
              options would push the whole transcript, which is the same
              prohibition said another way. -->
-        <div class="askOptions" role="listbox" tabindex="-1" onkeydown={onAskKeydown}>
+        <div class="askOptions" bind:this={decisionList} role="listbox" tabindex="-1" onkeydown={onAskKeydown}>
           {#each waitingOn.options as option, at (option.optionId)}
             <button
               class="askOption"
               class:sel={at === askCursor}
+              onfocus={() => (askCursor = at)}
               role="option"
               aria-selected={at === askCursor}
+              disabled={permissionUnavailable}
               onclick={() => void decide(option.optionId)}
             >
               <span class="askIndex" aria-hidden="true">{at + 1}</span>
@@ -1321,7 +1402,7 @@
           <!-- The escape, last and always. Its label says what it will really
                do on THIS session's channel, because the two are not the same
                action (design D5). -->
-          <button class="askOption other" onclick={() => (freeText = true)}>
+          <button class="askOption other" onfocus={() => (askCursor = waitingOn?.options.length ?? 0)} onclick={() => (freeText = true)}>
             <span class="askIndex" aria-hidden="true">{waitingOn.options.length + 1}</span>
             {$t("conv.ask.other")}
           </button>
@@ -1370,12 +1451,19 @@
         {/if}
       {/if}
 
+      {#if session && (LIVE.includes(session.state) || staticModel || staticEffort)}
+        <button class="ghost adjust" aria-expanded={turnOptions} onclick={() => turnOptions = !turnOptions}>
+          <Icon name="adjust" size={16}/>{$t("desk.options")}
+        </button>
+      {/if}
+      {#if turnOptions}
+      <div class="advanced">
       <!-- What actually governed this session, beside what it was allowed to
            decide. Absent means none was declared: shown as absent rather than
            as a guess (modelo-y-esfuerzo-por-sesion design D5). -->
-      {#if governed.model || governed.effort}
+      {#if staticModel || staticEffort}
         <span class="modeChip" title={$t("model.label")}>
-          {[governed.model, governed.effort].filter(Boolean).join(" · ")}
+          {[staticModel, staticEffort].filter(Boolean).join(" · ")}
         </span>
       {/if}
 
@@ -1385,18 +1473,18 @@
            agent's name (design D2). Where it is offered it is never offered
            silently: resetting the provider's cache is a real cost and saying so
            is a technical fact, not caution (design D8). -->
-      {#if announced.length > 0}
+      {#if announced.length > 0 && session && LIVE.includes(session.state)}
         {#each announced as option (option.id)}
           <span class="liveOption">
-            <label for={`opt-${option.id}`}>{option.name}</label>
+            <label for={`opt-${sessionId}-${option.id}`}>{option.category === "model" ? $t("model.label") : option.category === "thought_level" ? $t("effort.label") : option.name}</label>
             {#if option.type === "select"}
               <select
-                id={`opt-${option.id}`}
+                id={`opt-${sessionId}-${option.id}`}
                 title={option.description ?? ""}
-                disabled={optionBusy === option.id}
+                disabled={!linked || optionBusy !== null || session.state !== "waiting_instruction"}
                 value={String(option.currentValue ?? "")}
                 onchange={(e) =>
-                  setOption(option, (e.currentTarget as HTMLSelectElement).value)}
+                  setOption(option, e.currentTarget)}
               >
                 {#each option.values ?? [] as value (value.id)}
                   <option value={value.id} title={value.description ?? ""}>
@@ -1406,28 +1494,34 @@
               </select>
             {:else}
               <input
-                id={`opt-${option.id}`}
+                id={`opt-${sessionId}-${option.id}`}
                 type="checkbox"
                 title={option.description ?? ""}
-                disabled={optionBusy === option.id}
+                disabled={!linked || optionBusy !== null || session.state !== "waiting_instruction"}
                 checked={option.currentValue === true}
                 onchange={(e) =>
-                  setOption(
-                    option,
-                    (e.currentTarget as HTMLInputElement).checked ? "true" : "false",
-                  )}
+                  setOption(option, e.currentTarget)}
               />
             {/if}
           </span>
         {/each}
-        {#if announcesModel && working}
+        {#if announcesModel && !working}<span class="hint">{$t("work.live")}</span>{/if}
+        {#if announcesModel}
           <span class="modeWarn">{$t("model.live.warn")}</span>
         {/if}
         {#if optionRefusal}
           <span class="modeWarn">{$t("model.live.refused", { reason: optionRefusal })}</span>
         {/if}
       {/if}
+      {#if session?.state === "waiting_instruction" && (!announcesModel || !announced.some(option => option.category === "thought_level"))}
+        <span class="hint">{$t("work.launchOnly")}</span>
+      {/if}
 
+        {#if session?.state === "waiting_instruction"}
+          <button class="ghost end" onclick={() => confirmCancel = true}>{$t("work.end")}</button>
+        {/if}
+      </div>
+      {/if}
       <span class="state" aria-live="polite">
         {#if refused}
           <span class="refusedText">{$t("conv.refused")} — {refused.detail}</span>
@@ -1447,17 +1541,9 @@
         {/if}
       </span>
 
-      <!-- Stopping belongs beside the box you are typing in, not only in the
-           header's tool corner. Same verb, same confirmation, two ways to
-           reach it — and offered while the session waits on a decision too,
-           because stopping there is legitimate and common
-           (compositor-que-trabaja design D5). -->
-      {#if session && LIVE.includes(session.state)}
-        <button
-          class="ghost destructive stop"
-          title={$t("sessions.cancel")}
-          onclick={() => (confirmCancel = true)}
-        >
+      <div class="turnActions">
+      {#if session && LIVE.includes(session.state) && session.state !== "waiting_instruction"}
+        <button class="ghost destructive stop" title={$t("sessions.cancel")} onclick={() => (confirmCancel = true)}>
           ■ {$t("sessions.cancelShort")}
         </button>
       {/if}
@@ -1497,19 +1583,14 @@
           <kbd>{$t("conv.chord.dispatch")}</kbd>
         </button>
       {:else if canSend}
-        <button
-          class="primary"
-          disabled={sending || draft.trim() === ""}
-          title={$t("home.sendHint")}
-          onclick={() => void direct()}
-        >
-          <span class="steady">
-            <span hidden={sending}>{resumes ? $t("sessions.resume") : $t("home.send")}</span>
-            <span hidden={!sending}>{$t("common.loading")}</span>
-          </span>
-          <kbd>{$t("conv.chord.dispatch")}</kbd>
+        {@const label = resumes ? $t("sessions.resume") : $t("home.send")}
+        <button class="primary send" aria-busy={sending} aria-label={label} title={label + " · " + $t("home.sendHint")}
+          disabled={sending || !!optionBusy || draft.trim() === ""}
+          onclick={() => waitingOn && freeText ? void answerFreely() : void direct()}>
+          <Icon name={sending ? "refresh" : resumes ? "redo" : "send"} size={19}/>
         </button>
       {/if}
+      </div>
     </div>
   </div>
 
@@ -1518,11 +1599,24 @@
   {/if}
 </section>
 
+{#if session && composing}
+  <dialog bind:this={participantDialog} aria-label={$t(variant ? "work.variant" : "work.add")} onclose={() => { composing = false; }}>
+    <button class="ghost dismiss" aria-label={$t("common.close")} onclick={() => participantDialog?.close()}>×</button>
+    <Home initialProject={session.projectRoot} participant={{
+      variant, agent: variant ? session.profile ?? session.agentId ?? "" : "",
+      model: variant ? choice("model", governed.model) : undefined,
+      effort: variant ? choice("thought_level", governed.effort) : undefined,
+      mode: variant ? session.mode : undefined,
+      installation: variant ? installation : undefined,
+    }} onOpenSession={followParticipant} />
+  </dialog>
+{/if}
+
 {#if confirmCancel}
   <ConfirmDialog
     title={$t("confirm.title")}
-    message={$t("sessions.cancel.warning")}
-    confirmLabel={$t("sessions.cancel")}
+    message={$t(session?.state === "waiting_instruction" ? "work.endHint" : "sessions.cancel.warning")}
+    confirmLabel={$t(session?.state === "waiting_instruction" ? "work.end" : "sessions.cancel")}
     onConfirm={cancelSession}
     onCancel={() => (confirmCancel = false)}
   />
@@ -1577,27 +1671,28 @@
   .who > :global(*) {
     flex: none;
   }
-  .who > .ids,
-  .who > .pill {
-    flex: 0 1 auto;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .who > .pill {
-    display: block;
-  }
-  /* Never narrower than the short id it opens with. */
-  .who > .ids {
-    display: grid;
-    min-width: 8ch;
-  }
-  .ids > * {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .ids .faint {
-    font-size: var(--fs-caption);
+  .row .who { flex: 1; }
+  .who > .ids { display: grid; flex: 1; min-width: 0; }
+  .ids .title, .agentName { overflow: hidden; text-overflow: ellipsis; }
+  .ids .title { font-weight: 600; font-size: var(--fs-body); }
+  .ids .identity { display: flex; align-items: center; gap: var(--sp-2); min-width: 0; font-size: var(--fs-caption); }
+  .agentName, .hint { color: var(--text-muted); }
+  .hint { font-size: var(--fs-caption); }
+  .row .clock { width: 10ch; text-align: right; font-variant-numeric: tabular-nums; }
+  .participants { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); font-size: var(--fs-caption); }
+  .participants button { font-size: inherit; white-space: nowrap; }
+  .participants .add { color: var(--accent); }
+  .participants select { color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--sp-1); max-width: 36%; min-width: 10ch; font: inherit; }
+  .details { margin-left: auto; position: relative; }
+  .details summary { list-style: none; cursor: pointer; padding: var(--sp-1) var(--sp-2); letter-spacing: .1em; font-weight: bold; }
+  .details div { display: grid; gap: var(--sp-2); position: absolute; right: 0; top: 100%; z-index: 2; padding: var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--shadow-overlay); width: min(25rem, 75vw); overflow-wrap: anywhere; user-select: text; }
+  dialog { max-height: 94vh; overflow: visible; width: min(820px, 92vw); padding: var(--sp-3); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--shadow-overlay); }
+  dialog::backdrop { background: rgb(0 0 0 / .52); }
+  .dismiss { position: absolute; top: var(--sp-2); right: var(--sp-2); font-size: var(--fs-view); }
+  @container (max-width: 760px) {
+    .row .clock, .tools.searching .copyAll { display: none; }
+    .participants { gap: var(--sp-1); }
+    .participants select { max-width: 28%; }
   }
   .tools {
     display: flex;
@@ -1625,7 +1720,6 @@
      remain; the rest is in the tooltip of the id. */
   @container (max-width: 700px) {
     .who > :global(.avatar),
-    .who > .pill,
     .total {
       display: none;
     }
@@ -1654,17 +1748,27 @@
   }
   /* The operator log is monospaced because it is data; the conversation is
      prose and is read in the UI face. */
+  .transcript:not(.log) {
+    font-size: var(--fs-body);
+    line-height: 1.55;
+    background: var(--bg);
+    border-inline-color: transparent;
+    border-radius: 0;
+    padding-inline: max(0px, (100% - 980px) / 2);
+  }
   .transcript.log {
     font-family: var(--font-mono);
   }
   .turn {
+    font-size: var(--fs-body);
+    line-height: 1.55;
     display: grid;
     gap: 2px;
     padding: var(--sp-1) var(--sp-3);
   }
   .turn .who {
     font-size: var(--fs-caption);
-    color: var(--text-faint);
+    color: var(--text-muted);
   }
   .bubble {
     display: grid;
@@ -1825,7 +1929,7 @@
     padding-left: var(--sp-4);
     color: var(--text-muted);
   }
-  .stop {
+  .turn .stop {
     font-size: var(--fs-caption);
     color: var(--text-faint);
   }
@@ -1875,16 +1979,7 @@
     font-size: var(--fs-caption);
     color: var(--text-muted);
   }
-  .cardOptions {
-    display: flex;
-    gap: var(--sp-2);
-    flex-wrap: wrap;
-    /* Hard rule: the options never move under the cursor. */
-    transition: none !important;
-  }
-  .cardOptions button {
-    font-size: var(--fs-dense);
-  }
+  .reviewDecision { color: var(--accent); font-size: var(--fs-dense); }
   .sysLine {
     display: flex;
     gap: var(--sp-2);
@@ -1959,6 +2054,9 @@
     color: var(--danger);
   }
   .composer {
+    width: 100%;
+    max-width: 980px;
+    margin-inline: auto;
     display: grid;
     gap: var(--sp-1);
     background: var(--surface);
@@ -2042,8 +2140,9 @@
     align-items: center;
     gap: var(--sp-1);
     font-size: var(--fs-caption);
-    color: var(--text-faint);
+    color: var(--text-muted);
   }
+  .liveOption select { max-width: 24ch; min-height: 28px; }
   .liveOption select,
   .liveOption input {
     font: inherit;
@@ -2148,20 +2247,26 @@
   .composer textarea:focus-visible {
     outline: none;
   }
+  .adjust { font-size: var(--fs-dense); color: var(--text-muted); gap: 6px; padding: 3px 8px; }
+  .adjust[aria-expanded=true] { color: var(--accent); }
+  .advanced { display:flex; gap:8px; align-items:center; flex-wrap:wrap; order:5; width:100%; border-top:1px solid var(--hair); padding-top:8px; }
+  .advanced .end { color:var(--danger); font-size:var(--fs-dense); margin-left:auto; }
   .composerRow {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-2);
     /* As tall as the buttons it will hold, before it holds them. */
     min-height: calc(1.45 * var(--fs-dense) + 2 * var(--sp-1) + 2px);
   }
   .state {
-    flex: 1;
+    flex: 1 1 max-content;
     min-width: 0;
     display: flex;
     gap: var(--sp-2);
     flex-wrap: wrap;
     font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
   }
   .queued {
     color: var(--info);
@@ -2175,6 +2280,14 @@
   .remedy {
     color: var(--info);
   }
+  .turnActions {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--sp-2);
+  }
+  .turnActions .stop { color: var(--danger); font-size: var(--fs-dense); }
   .composerRow .primary {
     font-size: var(--fs-dense);
   }

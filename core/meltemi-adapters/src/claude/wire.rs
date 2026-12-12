@@ -90,15 +90,25 @@ pub fn session_args() -> Vec<String> {
     .iter()
     .map(|arg| (*arg).to_string())
     .collect();
-    // The user's choice, in the flag this CLI documents for it. Effort has no
-    // verified place here, and the daemon refuses it before a session is
-    // created rather than the adapter guessing at one
-    // (modelo-y-esfuerzo-por-sesion design D3, D7).
-    if let Some(model) = crate::session_model() {
-        args.push(MODEL.to_string());
-        args.push(model);
-    }
+    append_choices(&mut args, crate::session_model(), crate::session_effort());
     args
+}
+
+fn append_choices(args: &mut Vec<String>, model: Option<String>, effort: Option<String>) {
+    for (flag, value) in [(MODEL, model), ("--effort", effort)] {
+        if let Some(value) = value {
+            args.extend([flag.to_string(), value]);
+        }
+    }
+}
+
+#[test]
+fn effort_is_optional_and_independent_of_model() {
+    let mut args = Vec::new();
+    append_choices(&mut args, None, None);
+    assert!(args.is_empty());
+    append_choices(&mut args, None, Some("high".into()));
+    assert_eq!(args, ["--effort", "high"]);
 }
 
 // --- Event types the CLI emits -------------------------------------------

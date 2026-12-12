@@ -15,6 +15,9 @@ export interface LogPage {
 
 export interface LogTailOptions {
   read: (offset: number, limit: number) => Promise<LogPage>;
+  /** A bounded view can begin at a known position instead of replaying the log. */
+  startOffset?: number;
+  onRead?: (received: boolean) => void;
   /** What was missing, in order. `first` is the log position of the first line, from 1. */
   admit: (lines: string[], first: number) => void;
   /** Milliseconds to gather bells before answering them with one read. */
@@ -43,8 +46,8 @@ function complete(line: string): boolean {
   }
 }
 
-export function tailLog({ read, admit, pause, growing }: LogTailOptions): LogTail {
-  let held = 0;
+export function tailLog({ read, startOffset = 0, onRead, admit, pause, growing }: LogTailOptions): LogTail {
+  let held = startOffset;
   let reading = false;
   /** The bell rang during a read, which may have missed what it announced. */
   let rung = false;
@@ -67,6 +70,7 @@ export function tailLog({ read, admit, pause, growing }: LogTailOptions): LogTai
     }
     reading = true;
     const missing: string[] = [];
+    let received = true;
     try {
       for (;;) {
         const page = await read(held + missing.length, PAGE);
@@ -76,11 +80,13 @@ export function tailLog({ read, admit, pause, growing }: LogTailOptions): LogTai
         if (page.lines.length === 0 || held + missing.length >= page.total) break;
       }
     } catch {
+      received = false;
       // Unreachable, or a session so young it has no log. What did arrive is
       // kept, and the next bell or the next connection asks for the rest.
     }
     reading = false;
     if (stopped) return;
+    onRead?.(received);
 
     // Its own event has not been published yet, so its bell is still to come.
     if (growing() && missing.length > 0 && !complete(missing[missing.length - 1])) missing.pop();

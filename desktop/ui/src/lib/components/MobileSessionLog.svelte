@@ -1,0 +1,120 @@
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<script lang="ts">
+  import { get } from "svelte/store";
+  import { conn, request } from "../daemon";
+  import { fold, type FoldEvent } from "../conversation";
+  import { t } from "../i18n";
+  import { tailLog, type LogPage, type LogTail } from "../log-tail";
+  import { isLive, onSessionEvent, type ReadStatus, type SessionInfo } from "../stores";
+  import Markdown from "./Markdown.svelte";
+
+  const RECENT_LINES = 160;
+  let { session }: { session: SessionInfo } = $props();
+  let status: ReadStatus = $state("loading");
+  let events: FoldEvent[] = $state([]);
+  let restart = $state(0);
+  const activity = $derived(fold(events).filter((item) =>
+    item.kind === "human" || item.kind === "agent" || item.kind === "empty" ||
+    (item.kind === "system" && ["error", "session_ended"].includes(item.type)),
+  ));
+
+  $effect(() => {
+    const connection = $conn;
+    const sessionId = session.sessionId;
+    const projectRoot = session.projectRoot;
+    void restart;
+    if (connection.state !== "connected") return;
+    let disposed = false;
+    let tail: LogTail | undefined;
+    const read = (offset: number, limit: number) =>
+      request<LogPage>("session/log", { sessionId, projectRoot, offset, limit });
+    const removeListener = onSessionEvent((message) => {
+      if (message.sessionId === sessionId) tail?.ring();
+    });
+    status = "loading";
+    events = [];
+    void (async () => {
+      await request("session/watch", { sessionId, watch: true }).catch(() => {});
+      if (disposed) return;
+      const head = await read(0, 1);
+      if (disposed) return;
+      tail = tailLog({
+        read,
+        startOffset: Math.max(0, head.total - RECENT_LINES),
+        onRead: (received) => (status = received ? "ready" : "error"),
+        admit(lines, first) {
+          const parsed = lines.flatMap((line, index) => {
+            try {
+              const event = JSON.parse(line) as Omit<FoldEvent, "id">;
+              if (typeof event?.type !== "string" || typeof event.ts !== "string") return [];
+              return [{ ...event, id: first + index }];
+            } catch {
+              return [];
+            }
+          });
+          events = [...events, ...parsed].slice(-RECENT_LINES);
+        },
+        pause: () => 120,
+        growing: () => isLive(session.state),
+      });
+      await tail.pull();
+    })().catch(() => { if (!disposed) status = "error"; });
+
+    return () => {
+      disposed = true;
+      tail?.stop();
+      removeListener();
+      if (get(conn) === connection) {
+        void request("session/watch", { sessionId, watch: false }).catch(() => {});
+      }
+    };
+  });
+</script>
+
+<section aria-labelledby="mobile-activity">
+  <h2 id="mobile-activity">{$t("mobile.session.activity")}</h2>
+  {#if status === "loading"}
+    <p role="status">{$t("mobile.sync.loading")}</p>
+  {:else if status === "error"}
+    <div role="status">
+      {$t("mobile.sync.failed")}
+      <button onclick={() => restart += 1}>{$t("mobile.sync.retry")}</button>
+    </div>
+  {:else if activity.length === 0}
+    <p>{$t("mobile.session.noActivity")}</p>
+  {/if}
+  {#each activity as item (item.id)}
+    <article>
+      {#if item.kind === "human"}
+        <h3>{$t("mobile.session.instruction")}</h3>
+        <p>{item.text}</p>
+      {:else if item.kind === "agent"}
+        <h3>{$t("mobile.permissions.agent")}</h3>
+        {#each item.parts as part}
+          {#if part.kind === "text"}
+            <Markdown text={part.text} />
+          {:else if part.kind === "tool"}
+            <p><code>{part.title}</code>{part.reason ? ` · ${part.reason}` : ""}</p>
+          {/if}
+        {/each}
+      {:else if item.kind === "empty"}
+        <p>{$t("mobile.session.emptyTurn")}</p>
+      {:else if item.kind === "system"}
+        <p>{item.text || (item.type === "error" ? $t("common.error") : $t("state.ended"))}</p>
+      {/if}
+    </article>
+  {/each}
+</section>
+
+<style>
+  h2, h3 { font-size: var(--fs-caption); }
+  article {
+    padding: var(--sp-2) var(--sp-3);
+    border: 1px solid var(--hair);
+    border-radius: var(--radius-control);
+    margin-block: var(--sp-2);
+    overflow-wrap: anywhere;
+  }
+  article p { white-space: pre-wrap; }
+  button { min-height: var(--touch-min); }
+</style>

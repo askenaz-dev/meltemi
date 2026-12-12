@@ -44,8 +44,8 @@ export function mayAuthor(): boolean {
   return false;
 }
 
-/** The minimum touch target, from the design system's own token. */
-export const TOUCH_MIN_PX = 44;
+/** Minimum target of the companion's touch controls, in CSS pixels. */
+export const TOUCH_MIN_PX = 48;
 
 /**
  * Whether a destructive action may sit in the thumb's resting place.

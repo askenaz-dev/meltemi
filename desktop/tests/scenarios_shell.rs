@@ -619,7 +619,7 @@ fn the_foot_offers_linking_only_when_configured_and_asks_for_nothing_otherwise()
     );
     // It leads to Settings and does nothing itself.
     assert!(
-        sidebar.contains("onclick={() => onNavigate(\"settings\")}"),
+        sidebar.contains("onclick={() => onPreferences(\"connections\")}"),
         "the row navigates and never acts"
     );
     // Settings stays the LAST entry of the foot: the row goes above it.
@@ -631,7 +631,7 @@ fn the_foot_offers_linking_only_when_configured_and_asks_for_nothing_otherwise()
         .find("class=\"item ghost identity\"")
         .expect("the identity row");
     let settings_at = foot
-        .find("class:current={view === \"settings\"}")
+        .find("class:current={view === \"settings\" && !accountSelected}")
         .expect("the settings entry");
     assert!(
         identity_at < settings_at,
@@ -1471,8 +1471,9 @@ fn a_permission_claims_attention_and_the_tray_can_be_attended() {
     // Attending the tray focuses a request however the user got there.
     let app = app();
     assert!(
-        app.contains("if (target === \"permissions\") focusPendingRequest();"),
-        "every path into the tray focuses a pending request"
+        app.contains("if (target === \"permissions\" && !permission) focusPendingRequest();")
+            && app.contains("navigate(\"permissions\", { sessionId, requestId })"),
+        "the general tray focuses a pending request and a targeted review passes its request id"
     );
     assert!(
         app.contains("[data-autofocus]"),
@@ -1480,8 +1481,8 @@ fn a_permission_claims_attention_and_the_tray_can_be_attended() {
     );
     let permissions = read("desktop/ui/src/lib/views/Permissions.svelte");
     assert!(
-        permissions.contains("data-autofocus"),
-        "and the view provides that anchor"
+        permissions.contains("data-autofocus") && permissions.contains("heading?.focus()"),
+        "the tray focuses the general anchor or the targeted review heading"
     );
     // The expiry notice names the operation it knew about, never "?".
     let timeout = stores
@@ -1504,6 +1505,26 @@ fn a_permission_claims_attention_and_the_tray_can_be_attended() {
         !case.contains("params.tool ??"),
         "the notice no longer reads a field the contract never sends"
     );
+}
+
+// Scenario: Dos sesiones esperan un permiso
+// Scenario: Se busca una sesión por su título
+#[test]
+fn direct_work_navigation_has_browser_coverage() {
+    let browser = read("desktop/ui/tests/permissions-browser.mjs");
+    for witness in [
+        "Another session's request leaked into the scoped review",
+        "Desktop review did not receive focus",
+        "Ctrl+K from the composer did not open the palette",
+        "Canceling the palette lost the composer focus",
+        "A session result did not show its project",
+        "Enter did not open the session selected by the palette",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }
 
 // ---- notices -----------------------------------------------------------------
@@ -1557,7 +1578,8 @@ fn validation_findings_are_about_the_artifact_in_front_of_the_user() {
         "the scope is the change the open file belongs to: {validate}"
     );
     assert!(
-        validate.contains("await save(true)"),
+        validate.contains("await save(false, file)")
+            && validate.contains("if (file?.dirty || file !== active) return;"),
         "a dirty buffer is saved first, so the findings describe what the user sees"
     );
     assert!(
@@ -1565,7 +1587,7 @@ fn validation_findings_are_about_the_artifact_in_front_of_the_user() {
         "and the request carries that scope"
     );
     assert!(
-        editor.contains("if (isMethodFile) void validate();"),
+        editor.contains("if (file === active && isMethodFile) void validate();"),
         "editing a method artifact validates it without being asked"
     );
 }
@@ -1907,12 +1929,13 @@ fn several_sessions_stay_open_as_tabs_and_none_replaces_another() {
     // turn into the session (sesiones-en-la-barra design D4).
     assert_eq!(
         app.matches("openSessionTab(").count(),
-        5,
+        6,
         "every way into a session goes through one door"
     );
     for door in [
         "onOpen={(sessionId) => openSessionTab(sessionId)}",
         "onOpenSession={(id) => openSessionTab(id)}",
+        "onOpenSession={(id) => leaveEditor(() => openSessionTab(id))}",
         "openSessionTab(sessionId);",
     ] {
         assert!(
@@ -1974,7 +1997,7 @@ fn several_sessions_stay_open_as_tabs_and_none_replaces_another() {
     // Navigating away keeps the tabs: approving a permission must not cost
     // three transcripts.
     let navigate = app
-        .split("function navigate(target: ViewId)")
+        .split("function navigate(target: ViewId")
         .nth(1)
         .expect("the navigate function")
         .split("\n  }")
@@ -2063,7 +2086,7 @@ fn a_new_session_is_born_as_a_tab_with_the_caret_already_in_it() {
         "the composer takes the caret only while its tab is in front"
     );
     assert!(
-        app.contains("focused={tab.sessionId === activeSession}"),
+        app.contains("focused={showSessions && tab.sessionId === activeSession}"),
         "and the shell tells it which one that is"
     );
 
@@ -2293,8 +2316,8 @@ fn a_tab_group_says_its_name_and_collapsing_never_closes_anything() {
     // Not persisted, like the tabs themselves — asserted by absence.
     let ui_state = read("desktop/ui/src/lib/ui-state.ts");
     assert!(
-        !ui_state.contains("tabGroups") && !ui_state.contains("groups"),
-        "no group state is persisted"
+        !ui_state.contains("tabGroups") && ui_state.contains("workGroups: WorkGroups"),
+        "only participant relationships persist, never visual tab groups"
     );
 }
 
@@ -2527,7 +2550,7 @@ fn the_first_arrival_says_what_the_fleet_has_before_a_send_refuses() {
     // Proactive, not reactive: the face of the chip warns before the send is
     // refused, the same treatment the project chip gives a missing folder.
     assert!(
-        home.contains("const noFleet = $derived($fleet.length > 0 && launchable.length === 0)")
+        home.contains("const noFleet = $derived(agents.length > 0 && launchable.length === 0)")
             && home.contains("home.agent.none"),
         "an empty fleet is said on the chip's face"
     );
@@ -2615,11 +2638,10 @@ fn the_bar_reports_measured_consumption_or_none_at_all() {
         bar.contains("{#if $usageToday?.total}") && bar.contains("status.usage"),
         "measured consumption is shown"
     );
-    // Unmeasured: the reason, not a number. And nothing at all when there is
-    // no answer to give.
+    // Unmeasured consumption has no segment in the compact bar.
     assert!(
-        bar.contains("$usageToday.unreported > 0") && bar.contains("status.usage.unreported"),
-        "what was not reported says so instead of showing a figure"
+        bar.contains("{#if $usageToday?.total}") && !bar.contains("status.usage.unreported"),
+        "unmeasured usage adds neither a number nor a placeholder to the bar"
     );
 
     let store = read("desktop/ui/src/lib/stores.ts");
@@ -2696,15 +2718,15 @@ fn the_status_bar_says_what_is_being_worked_on_and_what_waits() {
     );
     let app = read("desktop/ui/src/App.svelte");
     assert!(
-        app.contains("<StatusBar onNavigate={navigate} />"),
+        app.contains("<StatusBar onGate={openGate} onNavigate={navigate} />"),
         "and the shell hands it its own navigation"
     );
 
     // The declared order of yielding width, and what never yields.
     let styles = bar.split("<style>").nth(1).expect("the bar's styles");
     let order: Vec<usize> = [
-        ".endpoint {\n      display: none",
-        ".version {\n      display: none",
+        ".usage {\n      display: none",
+        ".activity { display: none",
         ".project {\n      display: none",
     ]
     .iter()
@@ -2716,7 +2738,7 @@ fn the_status_bar_says_what_is_being_worked_on_and_what_waits() {
     .collect();
     assert!(
         order[0] < order[1] && order[1] < order[2],
-        "width is given up in the declared order: endpoint, version, project"
+        "width is given up in the declared order: usage, activity, project"
     );
     for never in [".ok {\n      display: none", ".warn {\n      display: none"] {
         assert!(
@@ -2831,11 +2853,14 @@ fn a_question_is_answered_in_the_composer_without_moving_anything() {
         "the question and its options are in the composer: {composer}"
     );
     assert!(
-        code.contains(r#"request("permission/decide""#),
-        "and it decides with the tray's own verb, not one of its own"
+        code.contains("await decidePending(waitingOn.requestId, optionId)")
+            && read("desktop/ui/src/lib/views/Permissions.svelte")
+                .contains("await decidePending(requestId, optionId, persistRule)")
+            && read("desktop/ui/src/lib/stores.ts").contains(r#"request("permission/decide""#),
+        "the composer and tray use the shared permission RPC"
     );
     assert_eq!(
-        code.matches(r#""permission/decide""#).count(),
+        code.matches("decidePending(").count(),
         1,
         "one call site, so there is one queue"
     );
@@ -3125,7 +3150,7 @@ fn two_chords_that_say_what_they_do() {
     // With a turn in flight, nothing is labelled "Send" — which is what keeps
     // `conversational-session`'s "sending does not interrupt" literally true.
     let row = detail
-        .split("<div class=\"composerRow\">")
+        .split("<div class=\"turnActions\">")
         .nth(1)
         .expect("the composer's row")
         .split("</div>")
@@ -3185,7 +3210,7 @@ fn two_chords_that_say_what_they_do() {
 fn interrupting_and_sending_sits_beside_the_send_that_queues() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     let row = detail
-        .split("<div class=\"composerRow\">")
+        .split("<div class=\"turnActions\">")
         .nth(1)
         .expect("the composer's row")
         .split("</div>")
@@ -3259,7 +3284,7 @@ fn interrupting_and_sending_sits_beside_the_send_that_queues() {
 fn stopping_is_within_reach_of_the_box_you_type_in() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     let row = detail
-        .split("<div class=\"composerRow\">")
+        .split("<div class=\"turnActions\">")
         .nth(1)
         .expect("the composer's row")
         .split("</div>")
@@ -3282,7 +3307,7 @@ fn stopping_is_within_reach_of_the_box_you_type_in() {
     assert_eq!(
         detail.matches("confirmCancel = true").count(),
         2,
-        "the header keeps its access and the composer gains one"
+        "the working and idle actions share one confirmation"
     );
     assert_eq!(
         detail.matches("<ConfirmDialog").count(),
@@ -4136,12 +4161,11 @@ fn arrival_and_state_change_are_worn_where_the_vocabulary_says() {
 #[test]
 fn a_tab_is_named_after_the_work_and_falls_back_when_it_cannot_be() {
     let tabs = read("desktop/ui/src/lib/components/SessionTabs.svelte");
-    // The title when the daemon could derive one; the old agent-plus-hash when
-    // it could not. The fallback is the same expression it always was, so an
-    // untitled session reads exactly as before.
     assert!(
-        tabs.contains("info?.title ?? `${agent} ${tab.sessionId.slice(0, 8)}`"),
-        "the tab is named after the work, and falls back to what it said before"
+        tabs.contains("info?.title ||")
+            && tabs.contains("clockTime(info.startedAt)")
+            && !tabs.contains("tab.sessionId.slice("),
+        "the tab uses a title or an agent and time, never a shortened ID"
     );
     // The identifier does not disappear: the tooltip still carries it whole,
     // with the project, which is what makes the strip unable to lie about
@@ -4479,8 +4503,8 @@ fn the_fleet_reads_by_agent_and_by_subscription() {
     );
     assert_eq!(
         fleet.matches("levelState(").count(),
-        2,
-        "the table and the detail both say the level through the tested words"
+        1,
+        "the detail explains the level, while the list offers the next action"
     );
     assert!(
         tests.contains("a verified level says which version it was measured against"),
@@ -4608,7 +4632,7 @@ fn no_floating_surface_scrolls_sideways_and_every_scrim_closes() {
     // And the palette specifically, since that is the one the maintainer hit.
     let palette = read("desktop/ui/src/lib/components/Palette.svelte");
     assert!(
-        palette.contains("onclick={onClose}"),
+        palette.contains(r#"onkeydown={onKeydown} onclick={() => onClose()}"#),
         "clicking outside the palette closes it"
     );
     // A confirmation may only ever be CANCELLED by a gesture outside it.
@@ -5918,9 +5942,9 @@ fn an_inline_permission_card_decides_the_same_queue_or_decides_nothing() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     // The same method the tray calls: another view of one queue, not a second.
     assert!(
-        detail.contains("\"permission/decide\"")
-            && detail.contains("requestId: waitingOn.requestId"),
-        "the card resolves the proxy's own request, by its id"
+        detail.contains("await decidePending(waitingOn.requestId, optionId)")
+            && detail.contains("decisionList?.querySelector<HTMLButtonElement>"),
+        "the card focuses the single composer control, which resolves the proxy's request by id"
     );
     // The request id lives in the queue, not in the log event, so a card is
     // actionable only WHILE the queue still holds a request for this session.
@@ -6098,12 +6122,12 @@ fn each_project_node_orders_its_sessions_by_what_they_ask_of_you() {
 #[test]
 fn a_session_row_says_what_it_is_about_and_whether_it_is_open() {
     let sidebar = read("desktop/ui/src/lib/components/Sidebar.svelte");
-    // The title the daemon derived, with the agent and a short id as the
-    // fallback — never a bare hash presented as a name.
+    // Untitled rows carry the agent and the local start time.
     assert!(
         sidebar.contains("if (session.title) return session.title;")
-            && sidebar.contains("session.sessionId.slice(0, 8)"),
-        "the row leads with the title, and says agent + short id without one"
+            && sidebar.contains("clockTime(session.startedAt)")
+            && !sidebar.contains("session.sessionId.slice("),
+        "the row leads with the title, and says agent and time without one"
     );
     assert!(
         sidebar.contains("{rowLabel(session)}"),
@@ -6375,8 +6399,8 @@ fn the_composer_arrives_focused_with_its_context_and_names_its_method() {
     );
     // The method each mode dispatches is declared before sending, not after.
     assert!(
-        home.contains("<code>{METHOD[mode]}</code>"),
-        "the method is on screen beside the send button"
+        home.contains("{METHOD[option]}") && home.contains("each MODES as option"),
+        "the mode menu names each method before it is selected"
     );
 
     // And it is never a method the parity matrix does not carry: read the map
@@ -6431,12 +6455,8 @@ fn sending_walks_in_and_every_entry_point_arrives_at_the_composer() {
     // One door, and every entry point goes through it.
     assert_eq!(
         app.matches("openComposer(").count(),
-        9,
-        "the definition plus its eight call sites: the shortcut, the chrome's \
-         primary action, the empty state of Sessions, the Project view's \
-         Propose, a project node of the nav, the `home` entry of the nav and \
-         the palette, and the two arrivals — a remembered `home` and a profile \
-         that remembered nothing"
+        12,
+        "all launch paths share the composer, including File, folder and Fleet"
     );
     for entry in [
         "openComposer();\n      return;",              // the shortcut
@@ -6763,7 +6783,9 @@ fn the_conversation_says_the_refused_lever_what_was_asked_and_why() {
     // learns an announced lever only when the session closes.
     assert!(
         detail.contains("lines[index].kind !== \"levers_applied\"")
-            && detail.contains("governed.model || governed.effort"),
+            && detail.contains("staticModel || staticEffort")
+            && detail.contains("governed.model")
+            && detail.contains("governed.effort"),
         "the chip shows what the agent confirmed, not only what the record says"
     );
 }
@@ -6918,12 +6940,13 @@ fn the_session_screen_keeps_its_measures() {
         header.contains("container-type: inline-size;") && header.contains("@container"),
         "what yields, yields by the header's own width"
     );
-    for never in [".badge", ".clock", ".destructive"] {
-        assert!(
-            !header.contains(never),
-            "the state, the clock and Cancel never yield: {never}"
-        );
-    }
+    assert!(
+        header.contains(".row .clock { width: 10ch;")
+            && !header.contains(".badge")
+            && detail.contains("<StatusBadge state={session.state}")
+            && detail.contains("class=\"participants\""),
+        "the clock may collapse, while identity and status remain separate from participants"
+    );
     assert!(
         detail.contains("{:else if !session && !gone}") && detail.contains("class=\"fieldRoom\""),
         "the field's room is taken before the session is known"
@@ -6959,11 +6982,12 @@ fn the_shell_neither_scrolls_nor_opens_on_another_view() {
     // through to Settings showed it for an instant on every launch — and for
     // good when the sidebar's own "New session" navigated there.
     assert!(
-        main_region(&app).contains("{:else if view !== \"home\"}"),
+        main_region(&app).contains("{:else if view === \"settings\"}")
+            && main_region(&app).contains("hidden={!showSessions}"),
         "the waiting state draws no other view"
     );
     let navigate = app
-        .split("function navigate(target: ViewId) {")
+        .split("function navigate(target: ViewId")
         .nth(1)
         .expect("navigate")
         .split("leaveEditor(")

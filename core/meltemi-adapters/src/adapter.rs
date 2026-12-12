@@ -24,7 +24,8 @@ use std::sync::{Arc, Mutex as StdMutex};
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, InitializeRequest, InitializeResponse,
     LoadSessionRequest, LoadSessionResponse, NewSessionRequest, NewSessionResponse, PromptRequest,
-    PromptResponse, SessionId, StopReason,
+    PromptResponse, SessionConfigOption, SessionId, SetSessionConfigOptionRequest,
+    SetSessionConfigOptionResponse, StopReason,
 };
 use agent_client_protocol::{Agent, Client, ConnectionTo, Stdio};
 use tokio::sync::Mutex;
@@ -82,6 +83,19 @@ pub trait ProviderSession: Send + Sync + 'static {
     /// erased by the turn it was meant for: nothing was sent to the provider,
     /// the whole turn ran, and the session still answered `cancelled`.
     fn begin_turn(&self);
+
+    /// Options safe to change between turns on this specific provider session.
+    fn options(&self) -> Vec<SessionConfigOption> {
+        Vec::new()
+    }
+
+    /// Return the refreshed options only after accepting the selection.
+    fn configure(
+        &self,
+        _request: &SetSessionConfigOptionRequest,
+    ) -> Option<Vec<SessionConfigOption>> {
+        None
+    }
 
     /// Runs one turn and answers with the ACP stop reason it earned.
     ///
@@ -329,8 +343,13 @@ pub async fn run<D: ProviderDialect>(dialect: D) -> agent_client_protocol::Resul
                                     // Under the id the dialect chose, which is
                                     // the provider's own wherever resuming
                                     // means naming it later.
+                                    let options = opened.session.options();
                                     sessions.register(&opened.id, opened.session).await;
-                                    responder.respond(NewSessionResponse::new(opened.id))
+                                    let mut response = NewSessionResponse::new(opened.id);
+                                    if !options.is_empty() {
+                                        response = response.config_options(options);
+                                    }
+                                    responder.respond(response)
                                 }
                                 Err(refusal) => responder.respond_with_error(refusal.into()),
                             }
@@ -362,6 +381,42 @@ pub async fn run<D: ProviderDialect>(dialect: D) -> agent_client_protocol::Resul
                         }
                     })?;
                     Ok(())
+                }
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        .on_receive_request(
+            {
+                let sessions = sessions.clone();
+                async move |request: SetSessionConfigOptionRequest, responder, _cx| {
+                    let Some(session) = sessions.get(&session_key(&request.session_id)).await
+                    else {
+                        return responder.respond_with_error(unknown_session(&spec).into());
+                    };
+                    let Some(provider) = session.provider().await else {
+                        return responder.respond_with_error(session_closed(&spec).into());
+                    };
+                    let accepted = session.with_lifecycle(|life| {
+                        if life.turn_state() == crate::bridge::TurnState::Idle {
+                            provider.configure(&request)
+                        } else {
+                            None
+                        }
+                    });
+                    match accepted {
+                        Some(options) => {
+                            responder.respond(SetSessionConfigOptionResponse::new(options))
+                        }
+                        None => responder.respond_with_error(
+                            Refusal::new(
+                                "option_unavailable",
+                                spec.provider_layer,
+                                "The option is unavailable or a turn is running.",
+                                "Wait for the turn to finish and choose an advertised value.",
+                            )
+                            .into(),
+                        ),
+                    }
                 }
             },
             agent_client_protocol::on_receive_request!(),

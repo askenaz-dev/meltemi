@@ -42,6 +42,7 @@ pub enum Attestation {
 pub struct Downloaded {
     pub path: PathBuf,
     pub attestation: Attestation,
+    pub(super) checksum: String,
 }
 
 /// Why a download was refused. The file is gone in every case.
@@ -120,6 +121,7 @@ pub fn download_verified(
     let Some(gh) = gh else {
         return Ok(Downloaded {
             path,
+            checksum: expected,
             attestation: Attestation::NotChecked,
         });
     };
@@ -132,6 +134,7 @@ pub fn download_verified(
     match checked {
         Ok(()) => Ok(Downloaded {
             path,
+            checksum: expected,
             attestation: Attestation::Verified,
         }),
         Err(said) => {

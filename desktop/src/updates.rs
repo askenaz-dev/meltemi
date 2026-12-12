@@ -7,11 +7,71 @@
 //! check runs at most once a day, and only while both the Settings switch and
 //! `config.toml` allow it; a check the user asks for always runs.
 
+use meltemi_client::updates::apply::{PreparedInstaller, prepare_installer};
 use meltemi_client::updates::{
     ApplyError, Memory, Outcome, Piece, Report, Row, Surface, apply_now, check_now, prefs,
     remembered,
 };
 use serde::Serialize;
+use std::sync::Mutex;
+
+static STAGED: Mutex<Option<PreparedInstaller>> = Mutex::new(None);
+
+fn exit_candidate() -> Option<Row> {
+    let state = UiState::load();
+    if !state.update_on_exit
+        || state.updates_enabled == Some(false)
+        || prefs::config_turns_off(&meltemi_client::paths::config_dir())
+    {
+        return None;
+    }
+    let data = meltemi_client::paths::data_dir();
+    view(remembered(Surface::Desktop, &data))
+        .notice
+        .into_iter()
+        .find(|row| row.piece == Piece::Desktop && row.is_offered())
+}
+
+/// Hold a verified download on the host until the surface checks activity again.
+#[tauri::command]
+pub async fn updates_prepare_exit() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let mut slot = STAGED.try_lock().map_err(|_| "update in progress")?;
+        if slot.is_some() {
+            return Ok(false);
+        }
+        let Some(row) = exit_candidate() else {
+            return Ok(false);
+        };
+        let file = prepare_installer(&row, &meltemi_client::paths::data_dir())
+            .map_err(|e| e.to_string())?;
+        *slot = Some(file);
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Consume or discard the prepared installer. No path, URL or version comes from JS.
+#[tauri::command]
+pub async fn updates_finish_exit(idle: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut slot = STAGED.try_lock().map_err(|_| "update in progress")?;
+        let Some(file) = slot.take() else {
+            return Ok(false);
+        };
+        if !idle {
+            return Ok(false);
+        }
+        let Some(row) = exit_candidate() else {
+            return Ok(false);
+        };
+        file.open(&row).map_err(|e| e.to_string())?;
+        Ok(true)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 use crate::bridge::BridgeError;
 use crate::uistate::UiState;
@@ -99,6 +159,13 @@ pub async fn updates_apply(
 ) -> Result<ApplyView, BridgeError> {
     tauri::async_runtime::spawn_blocking(move || {
         let data = meltemi_client::paths::data_dir();
+        let Some(_guard) = STAGED.try_lock().ok().filter(|slot| slot.is_none()) else {
+            return ApplyView {
+                outcome: None,
+                sessions: Vec::new(),
+                error: Some("update already in progress".into()),
+            };
+        };
         let Some(piece) = Piece::from_id(&piece) else {
             return ApplyView {
                 outcome: None,

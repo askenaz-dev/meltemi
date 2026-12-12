@@ -38,6 +38,14 @@ SmartScreen and macOS Gatekeeper ask before opening them. The checks above are
 what tell you the file is the one the release published. The
 [FAQ](faq.md#the-installer-warns-that-it-is-not-signed) shows the exact clicks.
 
+### Personalise your desktop and open your account
+
+In **Settings → Appearance**, choose the theme, language, text size and spacing.
+**Meltemi account → Sign in** opens GitHub or Google sign-in on the official
+identity site. Use **Manage account** to review your web sessions. The session
+stays in the browser. Local work needs no account. For Claude Code and Codex,
+sign in through the official CLI and use **Fleet → Configure** to manage profiles.
+
 ## 2. Check it worked
 
 ```

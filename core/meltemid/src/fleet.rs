@@ -1710,8 +1710,7 @@ login-hint = \"other login\"
         let catalog = build_catalog(&Config::default());
         for entry in &catalog.entries {
             let expected = match entry.id.as_str() {
-                "codex-cli" => Some(vec![Model, Effort]),
-                "claude-code" => Some(vec![Model]),
+                "codex-cli" | "claude-code" => Some(vec![Model, Effort]),
                 _ => None,
             };
             assert_eq!(entry.levers, expected, "`{}` declares its levers", entry.id);

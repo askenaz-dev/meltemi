@@ -6,7 +6,8 @@
   import { t } from "../i18n";
   import { fuzzyRank, highlightRuns } from "../fuzzy";
   import { groupOf, REGISTRY, type MethodGroup, type RegistryEntry, type ViewId } from "../registry";
-  import { activeProject } from "../stores";
+  import { activeProject, allSessions, changes, projects, refreshChanges } from "../stores";
+  import { agentLabelOf, groupSessions, projectName } from "../tree";
   import { frecencyBonus, recordPaletteUse } from "../ui-state";
   import { METHOD_FORMS } from "../generated/method-forms";
   import Icon from "./Icon.svelte";
@@ -15,7 +16,14 @@
   let {
     onClose,
     onNavigate,
-  }: { onClose: () => void; onNavigate: (view: ViewId) => void } = $props();
+    onOpenSession,
+    onOpenChange,
+  }: {
+    onClose: (restoreFocus?: boolean) => void;
+    onNavigate: (view: ViewId) => void;
+    onOpenSession: (id: string) => void;
+    onOpenChange: (name: string, artifact?: string) => void;
+  } = $props();
 
   const GROUP_ORDER: MethodGroup[] = [
     "session",
@@ -43,6 +51,10 @@
     input?.focus();
   });
 
+  $effect(() => {
+    if ($activeProject) void refreshChanges();
+  });
+
   /** Fuzzy over "method description", frecency-boosted, grouped by domain. */
   const ranked = $derived(
     fuzzyRank(
@@ -52,8 +64,6 @@
       (entry) => frecencyBonus(entry.method),
     ),
   );
-
-  const flat = $derived(ranked.map((row) => row.item));
 
   const grouped = $derived.by(() => {
     const groups = new Map<MethodGroup, typeof ranked>();
@@ -69,8 +79,46 @@
     }));
   });
 
+  const commands = $derived(grouped.flatMap((group) => group.rows.map((row) => row.item)));
+  type Jump = {
+    id: string;
+    label: string;
+    context: string;
+    root: string;
+    kind: "session" | "change";
+    artifact?: string;
+  };
+  const jumps = $derived.by(() => {
+    if (!query.trim()) return [];
+    const targets: Jump[] = groupSessions($projects, $allSessions).flatMap((project) => project.sessions.map((session) => ({
+      id: session.sessionId,
+      label: session.title || agentLabelOf(session),
+      context: project.name,
+      root: project.root,
+      kind: "session",
+    })));
+    if ($activeProject) {
+      for (const change of $changes) {
+        if (change.archived) continue;
+        targets.push({
+          id: change.name, label: change.name, context: projectName($activeProject),
+          root: $activeProject, kind: "change", artifact: change.gateArtifact,
+        });
+      }
+    }
+    return fuzzyRank(query, targets, (target) => `${target.label} ${target.context} ${target.id}`)
+      .slice(0, 8).map((row) => row.item);
+  });
+  const total = $derived(jumps.length + commands.length);
+
   function indexOf(entry: RegistryEntry): number {
-    return flat.indexOf(entry);
+    return jumps.length + commands.indexOf(entry);
+  }
+
+  function jump(target: Jump) {
+    onClose(false);
+    if (target.kind === "session") onOpenSession(target.id);
+    else onOpenChange(target.id, target.artifact);
   }
 
   function select(entry: RegistryEntry) {
@@ -118,6 +166,7 @@
   function onKeydown(event: KeyboardEvent) {
     // A text-entry context: keys stay local, Esc is the announced way out.
     event.stopPropagation();
+    if (event.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       if (selected) selected = null;
@@ -137,20 +186,25 @@
     }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      cursor = Math.min(cursor + 1, flat.length - 1);
+      cursor = Math.min(cursor + 1, Math.max(0, total - 1));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       cursor = Math.max(cursor - 1, 0);
     } else if (event.key === "Enter") {
       event.preventDefault();
-      const entry = flat[cursor];
-      if (entry) select(entry);
+      const index = Math.min(cursor, total - 1);
+      const target = jumps[index];
+      if (target) jump(target);
+      else {
+        const entry = commands[index - jumps.length];
+        if (entry) select(entry);
+      }
     }
   }
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<div class="scrim" role="presentation" onkeydown={onKeydown} onclick={onClose}>
+<div class="scrim" role="presentation" onkeydown={onKeydown} onclick={() => onClose()}>
   <div class="palette" role="dialog" aria-modal="true" aria-label={$t("palette.title")}>
     {#if !selected}
       <div class="searchRow">
@@ -166,6 +220,18 @@
       </div>
       <p class="hint">{$t("palette.hint")}</p>
       <div class="list" role="listbox" aria-label={$t("palette.title")}>
+        {#if jumps.length > 0}
+          <p class="group">{$t("palette.work")}</p>
+          {#each jumps as target, index (target.kind + ":" + target.id)}
+            <button role="option" aria-selected={index === cursor} class="row jump"
+              class:active={index === cursor} onfocus={() => (cursor = index)} onclick={() => jump(target)}>
+              <span>{target.label}</span>
+              <span class="desc" title={target.root}>
+                {$t(target.kind === "session" ? "palette.session" : "palette.change")} · {target.context}
+              </span>
+            </button>
+          {/each}
+        {/if}
         {#each grouped as bucket (bucket.group)}
           <p class="group">{$t(("palette.group." + bucket.group) as never)}</p>
           {#each bucket.rows as row (row.item.method)}
@@ -175,6 +241,7 @@
               aria-selected={index === cursor}
               class="row"
               class:active={index === cursor}
+              onfocus={() => (cursor = index)}
               onclick={() => select(row.item)}
             >
               <code>
@@ -192,7 +259,7 @@
             </button>
           {/each}
         {/each}
-        {#if flat.length === 0}
+        {#if total === 0}
           <p class="hint">{$t("palette.noMatch")}</p>
         {/if}
       </div>
@@ -207,7 +274,7 @@
             class="ghost navBtn"
             onclick={() => {
               const view = selected?.view;
-              onClose();
+              onClose(false);
               if (view) onNavigate(view);
             }}
           >
@@ -360,6 +427,10 @@
   .row.active::before {
     content: "▸";
     color: var(--accent);
+  }
+  .jump {
+    flex-wrap: wrap;
+    overflow-wrap: anywhere;
   }
   code {
     font-family: var(--font-mono);

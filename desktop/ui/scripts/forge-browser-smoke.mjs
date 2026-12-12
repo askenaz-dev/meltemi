@@ -11,13 +11,16 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 const chrome = process.env.CHROME_BIN;
 if (!chrome) throw Error("Set CHROME_BIN to an installed Chromium browser.");
 const root = fileURLToPath(new URL("../", import.meta.url));
+const permissions = process.argv[2] === "permissions";
+const entry = permissions ? "/tests/permissions-browser.mjs" : "/tests/forge-browser.mjs";
+const pass = permissions ? "PERMISSIONS-BROWSER-PASS" : "FORGE-BROWSER-PASS";
 const server = await createServer({
   root, configFile: false, logLevel: "error", plugins: [svelte(), {
     name: "forge-smoke",
     configureServer(vite) {
       vite.middlewares.use("/forge-smoke", (_, res) => {
         res.setHeader("Content-Type", "text/html");
-        res.end('<!doctype html><html lang="en"><body><div id="home"></div><div id="session"></div><p id="result"></p><script type="module" src="/tests/forge-browser.mjs"></script></body></html>');
+        res.end(`<!doctype html><html lang="en"><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><div id="home"></div><div id="session"></div><p id="result"></p><script type="module" src="${entry}"></script></body></html>`);
       });
     },
   }], server: { host: "127.0.0.1", port: 0 },
@@ -26,7 +29,7 @@ const userData = await mkdtemp(join(tmpdir(), "forge-ui-browser-"));
 try {
   await server.listen();
   const { port } = server.httpServer.address();
-  const browser = spawn(chrome, ["--headless", "--disable-background-networking", "--no-first-run", "--disable-gpu",
+  const browser = spawn(chrome, ["--headless", "--window-size=1280,840", "--disable-background-networking", "--no-first-run", "--disable-gpu",
     "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=5000", "--dump-dom",
     "http://127.0.0.1:" + port + "/forge-smoke"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let html = "";
@@ -34,10 +37,12 @@ try {
   const timer = setTimeout(() => browser.kill(), 60000);
   try {
     const code = await new Promise((resolve, reject) => { browser.once("error", reject); browser.once("exit", resolve); });
-    if (code || !html.includes('id="result">FORGE-BROWSER-PASS')) {
+    if (code || !html.includes(`id="result">${pass}`)) {
       throw Error(html.match(/id="result">([^<]*)/)?.[1] || "The browser did not complete the scenario.");
     }
-    console.log("Passed profile selection, session start, history preview and revision-bound capture.");
+    console.log(permissions
+      ? "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation."
+      : "Passed account actions, reading preferences, keyboard navigation, profile selection, session start, history preview, revision-bound capture and adding a second agent.");
   } finally { clearTimeout(timer); }
 } finally {
   await server.close();

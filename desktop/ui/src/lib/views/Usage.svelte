@@ -466,6 +466,7 @@
 
 <style>
   .usage {
+    height: 100%;
     display: flex;
     flex-direction: column;
     gap: var(--panel-pad);
@@ -474,6 +475,8 @@
     overflow-y: auto;
   }
   .controls {
+    border-bottom: 1px solid var(--hair);
+    padding-bottom: 14px;
     display: flex;
     align-items: center;
     gap: var(--sp-3);
@@ -486,7 +489,7 @@
   }
   .group .label,
   .pick {
-    font-size: var(--fs-caption);
+    font-size: var(--fs-dense);
     color: var(--text-muted);
     display: flex;
     align-items: center;
