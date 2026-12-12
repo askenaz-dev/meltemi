@@ -37,7 +37,9 @@ Vía completa. Un commit atómico por tarea, con referencia
 
 ## 4. Verificación
 
-- [ ] 4.1 *(tras la primera release que lo traiga)* Descargar
-  `capabilities.json` por la URL de última release, verificarlo con
-  `gh attestation verify` y comparar con `docs/capacidades.toml`; anotarlo aquí
+- [x] 4.1 La release [v0.2.48](https://github.com/askenaz-dev/meltemi/releases/tag/v0.2.48)
+  publicó `capabilities.json`. Se descargó desde la última release y coincidió
+  con `SHA256SUMS`. La atestación se verificó con el workflow de publicación.
+  Las cuatro capacidades coincidieron con `docs/capacidades.toml` del tag.
+  Los assets enumerados estaban publicados y todos declararon `platformSigned: false`.
 - [ ] 4.2 `meltemi validate` y `verify`; archivar
