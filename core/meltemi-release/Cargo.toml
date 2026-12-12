@@ -9,7 +9,7 @@ repository.workspace = true
 rust-version.workspace = true
 publish = false
 
-# No dependency at all, by design (release-con-el-push D2): the tool rewrites a
-# few lines of text and asks `git` and `cargo` questions, and the standard
-# library does both. It runs on the maintainer's machine and in the release
-# pipeline, and it ships in no archive.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true

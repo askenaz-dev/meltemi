@@ -1381,3 +1381,16 @@ fn android_packaging_keeps_the_unsigned_apk_outside_publication() {
     assert!(packaging.contains(r#"-gt "${MELTEMI_APK_BUDGET_BYTES}""#));
     assert!(packaging.contains("exit 1"));
 }
+
+#[test]
+fn the_capability_record_is_collected_with_the_attested_release_assets() {
+    let wf = read(&repo_root(), ".github/workflows/release.yml");
+    let version = job_block(&wf, "version");
+    let publish = job_block(&wf, "publish");
+    assert!(version.contains("capabilities --version"));
+    assert!(version.contains("name: meltemi-capabilities"));
+    assert!(version.contains("path: capabilities.json"));
+    assert!(publish.contains("pattern: meltemi-*"));
+    assert!(publish.contains("sha256sum * > SHA256SUMS"));
+    assert!(publish.contains("subject-checksums: release-assets/SHA256SUMS"));
+}

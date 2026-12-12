@@ -44,6 +44,9 @@ Cada release incluye también:
 - `SHA256SUMS`, con las huellas usadas para verificar los archivos de la versión.
 - `attestation.sigstore.json`, el archivo de atestación de la release.
 - `meltemi-companion-Android.apk`, cuando se haya verificado su firma de publicación.
+- `capabilities.json`, el registro bilingüe de capacidades de `docs/capacidades.toml`.
+  Queda cubierto por la atestación. `platformSigned: true` exige que el pipeline
+  haya verificado la firma de plataforma del archivo.
 - `release-manifest.json`, que registra la versión distribuida, el SHA exacto del código fuente
   y la CI aprobada.
 - `meltemi-desktop-Windows.zip`, el ejecutable del escritorio de Windows sin instalador. Es lo

@@ -123,6 +123,19 @@ jobs:
           name: release-notes
           path: release-notes.md
           if-no-files-found: error
+      - name: Generate the capability record
+        if: steps.reserve.outputs.release == 'true'
+        env:
+          RELEASE_VERSION: ${{ steps.reserve.outputs.version }}
+        shell: bash
+        run: cargo run --quiet --locked -p meltemi-release -- capabilities --version "$RELEASE_VERSION" --out capabilities.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: steps.reserve.outputs.release == 'true'
+        with:
+          overwrite: true
+          name: meltemi-capabilities
+          path: capabilities.json
+          if-no-files-found: error
 
   gates:
     name: release gates (${{ matrix.os }})
