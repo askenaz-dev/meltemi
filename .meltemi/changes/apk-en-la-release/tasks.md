@@ -22,6 +22,8 @@ firma de publicación es de `firma-de-plataforma`.
 - [x] 1.4 `core/meltemid/tests/release.rs`: el presupuesto del APK igual en
   los dos workflows, y el nombre `android-unsigned` fuera del patrón que
   recoge `publish` (D3, D4)
+- [x] 1.5 El manifiesto omite el APK cuando falta la firma. La publicación del
+  APK conserva el estado declarado hasta la prueba en un teléfono real.
 
 ## 2. Los documentos
 

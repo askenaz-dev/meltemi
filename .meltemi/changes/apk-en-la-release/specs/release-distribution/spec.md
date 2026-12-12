@@ -31,3 +31,4 @@ SHALL publicarse sin el APK y MUST NOT publicar un APK sin esa firma.
 - **IF** la firma de publicación del APK no está disponible
 - **THEN** la release SHALL publicarse sin el APK
 - **AND** SHALL NOT incluir un APK sin firmar ni con firma efímera
+- **AND** el manifiesto de capacidades SHALL omitir el APK de su lista de artefactos

@@ -200,10 +200,12 @@ impl CapabilityRecord {
                                 .iter()
                                 .all(|asset| signed.contains(&asset.as_str()))
                     });
+                    let assets_available =
+                        entry.published_note.is_none() || published_note.is_some();
                     ReleaseCapability {
                         id: &entry.id,
-                        state: if published_note.is_some() {
-                            State::Published
+                        state: if !assets_available && matches!(entry.state, State::Published) {
+                            State::InDevelopment
                         } else {
                             entry.state
                         },
@@ -212,6 +214,7 @@ impl CapabilityRecord {
                         assets: entry
                             .assets
                             .iter()
+                            .filter(|_| assets_available)
                             .map(|asset| ReleaseAsset {
                                 name: asset,
                                 platform_signed: signed.contains(&asset.as_str()),
