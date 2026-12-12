@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "lint:i18n": "node scripts/i18n-lint.mjs",
     "test:forge-ui": "node scripts/forge-browser-smoke.mjs",
+    "test:permissions-ui": "node scripts/forge-browser-smoke.mjs permissions",
     "gen:forms": "node scripts/gen-method-forms.mjs",
     "check:forms": "node scripts/gen-method-forms.mjs --check",
     "test": "node --test \"tests/*.test.ts\""

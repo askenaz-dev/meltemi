@@ -5,7 +5,7 @@
 
 import { get, writable } from "svelte/store";
 import { invoke } from "@tauri-apps/api/core";
-import { onIncoming, request } from "./daemon";
+import { conn, onIncoming, request } from "./daemon";
 // Imported, not only re-exported below: `export … from` creates no local
 // binding, so the push handlers in this module need the name in scope.
 import { pushNotice } from "./notices";
@@ -185,6 +185,12 @@ export const allSessions = writable<SessionInfo[]>([]);
 /** The known projects, most recently used first. */
 export const projects = writable<ProjectInfo[]>([]);
 export const pending = writable<PendingPermission[]>([]);
+export type ReadStatus = "loading" | "ready" | "error";
+export const pendingStatus = writable<ReadStatus>("loading");
+export const sessionListStatus = writable<ReadStatus>("loading");
+export const decidingPermissions = writable<ReadonlySet<string>>(new Set());
+let pendingRevision = 0;
+let sessionListRevision = 0;
 export const fleet = writable<FleetAgent[]>([]);
 /**
  * The active project's changes. Lifted out of the Project view so the status
@@ -261,11 +267,19 @@ export function switchProject(root: string): void {
  * worktree under it.
  */
 export async function refreshSessions(): Promise<void> {
-  const result = await request<{ sessions: SessionInfo[] }>("session/list", {});
-  const listed = keepUnchanged(get(allSessions), result.sessions);
-  allSessions.set(listed);
-  const root = get(activeProject);
-  sessions.set(root ? scopedTo(root, listed) : listed);
+  const revision = ++sessionListRevision;
+  try {
+    const result = await request<{ sessions: SessionInfo[] }>("session/list", {});
+    if (revision !== sessionListRevision) return;
+    const listed = keepUnchanged(get(allSessions), result.sessions);
+    allSessions.set(listed);
+    const root = get(activeProject);
+    sessions.set(root ? scopedTo(root, listed) : listed);
+    sessionListStatus.set("ready");
+  } catch (error) {
+    if (revision === sessionListRevision) sessionListStatus.set("error");
+    throw error;
+  }
 }
 
 /** The sessions of one project root, worktree sessions included. */
@@ -383,8 +397,54 @@ export async function refreshUsage(): Promise<void> {
 }
 
 export async function refreshPending(): Promise<void> {
-  const result = await request<{ pending: PendingPermission[] }>("permission/pending");
-  pending.set(result.pending);
+  const revision = ++pendingRevision;
+  try {
+    const result = await request<{ pending: PendingPermission[] }>("permission/pending");
+    if (revision !== pendingRevision) return;
+    pending.set(result.pending);
+    pendingStatus.set("ready");
+  } catch (error) {
+    if (revision === pendingRevision) pendingStatus.set("error");
+    throw error;
+  }
+}
+
+/** Retire permission responses requested through the previous connection. */
+export function invalidatePendingSnapshot(): void {
+  ++pendingRevision;
+  pendingStatus.set("loading");
+  pending.set([]);
+}
+
+export function resetCompanionSnapshots(): void {
+  invalidatePendingSnapshot();
+  ++sessionListRevision;
+  sessionListStatus.set("loading");
+  allSessions.set([]);
+  sessions.set([]);
+}
+
+export async function decidePending(
+  requestId: string,
+  optionId: string,
+  persistRule?: PermissionRule,
+): Promise<boolean> {
+  if (get(conn).state !== "connected" || get(pendingStatus) !== "ready" ||
+      get(decidingPermissions).has(requestId)) return false;
+  const item = get(pending).find((candidate) => candidate.requestId === requestId);
+  if (!item || item.expired || !item.options.some((option) => option.optionId === optionId)) {
+    return false;
+  }
+  decidingPermissions.update((ids) => new Set([...ids, requestId]));
+  try {
+    await request("permission/decide", { requestId, optionId, persistRule });
+    pending.update((items) => items.filter((candidate) => candidate.requestId !== requestId));
+    return true;
+  } finally {
+    // A lost reply is ambiguous. Read the current queue before unlocking the action.
+    if (get(conn).state === "connected") await refreshPending().catch(() => {});
+    decidingPermissions.update((ids) => new Set([...ids].filter((id) => id !== requestId)));
+  }
 }
 
 /**
@@ -585,8 +645,13 @@ export function startIncomingRouter(
         return;
       }
       case "permission/changed": {
-        const queue = (params.pending as PendingPermission[]) ?? [];
-        pending.set(queue);
+        if (!Array.isArray(params.pending)) return;
+        const queue = params.pending as PendingPermission[];
+        if (get(conn).state === "connected") {
+          ++pendingRevision;
+          pending.set(queue);
+          pendingStatus.set("ready");
+        }
         attention(queue.length);
         return;
       }

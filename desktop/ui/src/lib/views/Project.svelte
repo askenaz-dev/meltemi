@@ -144,9 +144,11 @@
               <td>
                 {#if change.gatePending}
                   <span class="gate">
-                    {change.gateArtifact
-                      ? $t("project.gateOn", { artifact: change.gateArtifact })
-                      : $t("project.gateWaiting")}
+                    {change.gateArtifact === "design"
+                      ? $t("project.reviewDesign")
+                      : change.gateArtifact
+                        ? $t("project.gateOn", { artifact: change.gateArtifact })
+                        : $t("project.gateWaiting")}
                   </span>
                 {:else}
                   <span class="muted">—</span>

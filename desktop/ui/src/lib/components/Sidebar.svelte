@@ -389,7 +389,9 @@
         <Icon name={item.icon} size={16} />
         <span class="label">{$t(("nav." + item.id) as never)}</span>
         {#if counter}
-          <span class="pill counter" class:warn={counter.warn}>{counter.value}</span>
+          <span class="pill counter" class:warn={counter.warn}>
+            {item.id === "sessions" ? $t("sessions.liveCount", { n: counter.value }) : counter.value}
+          </span>
         {:else if item.key}
           <kbd>{item.key}</kbd>
         {/if}

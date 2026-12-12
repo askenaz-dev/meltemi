@@ -15,16 +15,24 @@
   import { conn, request, startConnListener } from "./lib/daemon";
   import { t } from "./lib/i18n";
   import Icon from "./lib/components/Icon.svelte";
-  import { DESTINATIONS, type MobileView } from "./lib/mobile-nav";
+  import StatusBadge from "./lib/components/StatusBadge.svelte";
+  import { agentLabelOf } from "./lib/tree";
+  import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
   import {
     activeProject,
     allSessions,
+    decidePending,
+    decidingPermissions,
     pending,
+    pendingStatus,
     refreshPending,
     refreshSessions,
+    resetCompanionSnapshots,
+    sessionListStatus,
     startIncomingRouter,
     isLive,
+    type ReadStatus,
   } from "./lib/stores";
 
   let view: MobileView = $state("sessions");
@@ -59,7 +67,6 @@
     await Promise.all([
       refreshSessions().catch(() => {}),
       refreshPending().catch(() => {}),
-      readLanes().catch(() => {}),
     ]);
   }
 
@@ -137,9 +144,13 @@
     });
   });
 
-  // Connected is when there is something to reconcile against.
+  // A new connection must establish fresh snapshots before it can take decisions.
   $effect(() => {
-    if (connected) void reconcile();
+    const state = $conn.state;
+    untrack(() => {
+      resetCompanionSnapshots();
+      if (state === "connected") void reconcile();
+    });
   });
 
   onMount(() => {
@@ -168,6 +179,9 @@
       if (document.visibilityState === "visible") {
         if (remembered && !cancelled) void connect(remembered);
       } else {
+        resetCompanionSnapshots();
+        ++laneRevision;
+        lanesStatus = "loading";
         void invoke("companion_disconnect").catch(() => {});
       }
     };
@@ -179,7 +193,10 @@
     };
   });
 
-  const live = $derived($allSessions.filter((s) => isLive(s.state)));
+  const live = $derived($allSessions.filter((s) => isLive(s.state)).sort(
+    (left, right) => Number(right.state === "waiting_permission") - Number(left.state === "waiting_permission"),
+  ));
+  const sessionsById = $derived(new Map($allSessions.map((session) => [session.sessionId, session])));
 
   /** The session the composer is aimed at, when one is open. */
   let directing: string | null = $state(null);
@@ -197,13 +214,13 @@
   async function decide(requestId: string, optionId: string) {
     said = null;
     try {
-      await request("permission/decide", { requestId, optionId });
-      said = $t("mobile.permissions.decided");
+      if (await decidePending(requestId, optionId)) {
+        said = $t("mobile.permissions.decided");
+      }
     } catch (raw) {
       const e = raw as { message?: string };
       said = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
     }
-    await refreshPending().catch(() => {});
   }
 
   /** One worktree of the active project, as `worktree/list` reports it. */
@@ -215,11 +232,19 @@
   }
 
   let lanes: Lane[] = $state([]);
+  let lanesStatus: ReadStatus = $state("loading");
+  let laneRevision = 0;
+  const projectRoots = $derived([...new Set([$activeProject, ...$allSessions.map((session) => session.projectRoot)]
+    .filter((root): root is string => Boolean(root)))]);
+  let reviewProject = $state("");
+  const reviewRoot = $derived(projectRoots.includes(reviewProject) ? reviewProject : (projectRoots[0] ?? ""));
   let adopting: { lane: Lane; file: string } | null = $state(null);
 
   /** Reads the lanes of the active project, on demand and never on a timer. */
   async function readLanes() {
-    const root = $activeProject;
+    const revision = ++laneRevision;
+    const root = reviewRoot;
+    lanesStatus = "loading";
     if (!root) {
       lanes = [];
       return;
@@ -228,11 +253,22 @@
       const answer = await request<{ worktrees?: Lane[] }>("worktree/list", {
         projectRoot: root,
       });
+      if (revision !== laneRevision) return;
       lanes = answer.worktrees ?? [];
+      lanesStatus = "ready";
     } catch {
-      lanes = [];
+      if (revision === laneRevision) lanesStatus = "error";
     }
   }
+
+  $effect(() => {
+    const root = reviewRoot;
+    if (connected && view === "review" && root) void untrack(readLanes);
+    else {
+      ++laneRevision;
+      lanesStatus = "loading";
+    }
+  });
 
   /**
    * Adopting one file from a lane, and only after the user confirms.
@@ -289,6 +325,17 @@
   }
 </script>
 
+{#snippet dataStatus(status: ReadStatus, retry: () => void)}
+  {#if status === "error"}
+    <div class="actions sync" role="status">
+      <span>{$t("mobile.sync.failed")}</span>
+      <button onclick={retry}>{$t("mobile.sync.retry")}</button>
+    </div>
+  {:else}
+    <p class="hint sync" role="status">{$t(status === "ready" ? "mobile.sync.ready" : "mobile.sync.loading")}</p>
+  {/if}
+{/snippet}
+
 <!-- This app's key, which is the only half that leaves. Rendered once in the
      source and shown wherever it is needed, so the rule "no field pastes a
      private key" stays a rule about one block. -->
@@ -341,7 +388,7 @@
   </div>
 {/snippet}
 
-<div class="app">
+<div class="app" style:--touch-min={`${TOUCH_MIN_PX}px`}>
   {#if paired && view !== "settings"}
     <!-- Without a channel there is nothing to show, and that is deliberate.
          This screen says what is missing and how it is fixed — and offers the
@@ -404,19 +451,22 @@
     <main>
       {#if view === "sessions"}
         <h1>{$t("mobile.nav.sessions")}</h1>
-        {#if live.length === 0}
+        {@render dataStatus($sessionListStatus, () => void refreshSessions().catch(() => {}))}
+        {#if $sessionListStatus === "ready" && live.length === 0}
           <p class="hint">{$t("mobile.sessions.none")}</p>
-        {:else}
+        {:else if $sessionListStatus === "ready"}
           <ul class="rows">
             {#each live as session (session.sessionId)}
               <li>
                 <span class="name">{session.title ?? session.sessionId}</span>
-                <span class="hint">{session.state}</span>
+                <StatusBadge state={session.state} />
+                <span class="hint detail">{agentLabelOf(session)} · {session.projectRoot}</span>
                 {#if directing === session.sessionId}
                   <!-- Text for the agent, not content for a file: directing is
                        on the deciding side of the spec's line. -->
                   <textarea
                     bind:value={instruction}
+                    aria-label={$t("mobile.direct.placeholder")}
                     rows="3"
                     placeholder={$t("mobile.direct.placeholder")}
                   ></textarea>
@@ -445,28 +495,44 @@
         {/if}
       {:else if view === "permissions"}
         <h1>{$t("mobile.nav.permissions")}</h1>
-        {#if $pending.length === 0}
+        {@render dataStatus($pendingStatus, () => void refreshPending().catch(() => {}))}
+        {#if $pendingStatus === "ready" && $pending.length === 0}
           <p class="hint">{$t("mobile.permissions.none")}</p>
-        {:else}
+        {:else if $pendingStatus === "ready"}
           <ul class="rows">
             {#each $pending as waiting (waiting.requestId)}
+              {@const session = sessionsById.get(waiting.sessionId)}
+              {@const busy = $decidingPermissions.has(waiting.requestId)}
               <li>
                 <span class="name">{waiting.tool}</span>
-                <span class="hint">{waiting.summary}</span>
-                <!-- One decision per request, never in bulk, and each option is
-                     the agent's own word for it. The layout does not move while
-                     a timer runs, and the destructive option is not the one the
-                     thumb lands on. -->
-                <div class="actions wrap">
-                  {#each waiting.options as option (option.optionId)}
-                    <button
-                      class:primary={option.kind === "allow_once" || option.kind === "allow_always"}
-                      onclick={() => void decide(waiting.requestId, option.optionId)}
-                    >
-                      {option.name}
-                    </button>
-                  {/each}
-                </div>
+                <span class="hint detail">{waiting.summary}</span>
+                <dl class="permissionContext">
+                  <dt>{$t("permissions.session")}</dt>
+                  <dd>{session?.title || waiting.sessionId}</dd>
+                  <dt>{$t("mobile.permissions.project")}</dt>
+                  <dd>{session?.projectRoot || $t("mobile.permissions.unknown")}</dd>
+                  <dt>{$t("mobile.permissions.agent")}</dt>
+                  <dd>{session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${session.profile}` : ""}</dd>
+                </dl>
+                {#if waiting.expired}
+                  <span class="hint">{$t("permissions.expired")}</span>
+                {:else}
+                  {#if busy}<span class="hint" role="status">{$t("mobile.permissions.sending")}</span>{/if}
+                  <div class="actions wrap" aria-busy={busy}>
+                    {#each waiting.options as option (option.optionId)}
+                      <button
+                        class:primary={option.kind === "allow_once"}
+                        disabled={busy}
+                        onclick={() => void decide(waiting.requestId, option.optionId)}
+                      >
+                        {option.name}
+                        {#if option.kind === "allow_always" || option.kind === "deny_always"}
+                          <small>{$t("mobile.permissions.persistent")}</small>
+                        {/if}
+                      </button>
+                    {/each}
+                  </div>
+                {/if}
               </li>
             {/each}
           </ul>
@@ -477,9 +543,24 @@
              authoring here, and adopting is a governed decision that asks for
              confirmation rather than a place to type. -->
         <p class="hint">{$t("mobile.review.decide")}</p>
-        {#if lanes.length === 0}
-          <p class="hint">{$t("mobile.review.none")}</p>
+        {#if projectRoots.length > 0}
+          <label class="field">
+            {$t("mobile.permissions.project")}
+            <select value={reviewRoot} onchange={(event) => (reviewProject = event.currentTarget.value)}>
+              {#each projectRoots as root (root)}
+                <option value={root}>{root}</option>
+              {/each}
+            </select>
+          </label>
+          {@render dataStatus(lanesStatus, () => void readLanes())}
+        {:else if $sessionListStatus !== "ready"}
+          {@render dataStatus($sessionListStatus, () => void refreshSessions().catch(() => {}))}
         {:else}
+          <p class="hint">{$t("mobile.review.noProject")}</p>
+        {/if}
+        {#if lanesStatus === "ready" && lanes.length === 0}
+          <p class="hint">{$t("mobile.review.none")}</p>
+        {:else if lanesStatus === "ready"}
           <ul class="rows">
             {#each lanes as lane (lane.path)}
               <li>
@@ -579,7 +660,7 @@
     border-radius: var(--radius-control);
     /* Rows are targets too, and a target under the minimum is a target that
        gets missed. */
-    min-height: 44px;
+    min-height: var(--touch-min);
   }
   .name {
     font-weight: 500;
@@ -587,6 +668,26 @@
   .hint {
     color: var(--text-muted);
     font-size: var(--fs-caption);
+  }
+  .sync {
+    margin: 0 0 var(--sp-3);
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .permissionContext {
+    margin: var(--sp-2) 0 0;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--sp-2);
+    row-gap: var(--sp-1);
+    font-size: var(--fs-caption);
+  }
+  .permissionContext dt {
+    color: var(--text-muted);
+  }
+  .permissionContext dd {
+    margin: 0;
+    overflow-wrap: anywhere;
   }
   .label {
     display: block;
@@ -652,8 +753,12 @@
   .actions button:disabled {
     opacity: 0.5;
   }
+  .actions button small {
+    color: var(--text-muted);
+  }
   textarea,
-  input {
+  input,
+  select {
     margin-top: var(--sp-2);
     width: 100%;
     padding: var(--sp-2);
@@ -670,6 +775,9 @@
     margin-top: 0;
     min-height: var(--touch-min);
     font-family: var(--font-mono);
+  }
+  select {
+    min-height: var(--touch-min);
   }
   .confirm {
     position: fixed;

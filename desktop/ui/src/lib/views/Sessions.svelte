@@ -7,6 +7,7 @@
   import { absoluteTime, durationLabel, relativeTime } from "../time";
   import {
     isLive,
+    pending,
     refreshSessions,
     sessions,
     type SessionState,
@@ -22,10 +23,12 @@
     onOpen,
     onNavigate,
     onNewSession,
+    onReviewPermission,
   }: {
     onOpen: (sessionId: string) => void;
     onNavigate: (view: ViewId) => void;
     onNewSession: () => void;
+    onReviewPermission: (sessionId: string, requestId?: string) => void;
   } = $props();
 
   type SortKey = "started" | "agent" | "state";
@@ -77,6 +80,7 @@
       if (!needle) return true;
       return (
         session.sessionId.toLowerCase().includes(needle) ||
+        (session.title ?? "").toLowerCase().includes(needle) ||
         agentLabelOf(session).toLowerCase().includes(needle) ||
         (session.profile ?? "").toLowerCase().includes(needle) ||
         session.projectRoot.toLowerCase().includes(needle)
@@ -202,6 +206,7 @@
         </thead>
         <tbody>
           {#each rows as session (session.sessionId)}
+            {@const waiting = $pending.find((item) => item.sessionId === session.sessionId && !item.expired)}
             <tr>
               <td>
                 <!-- Title AND id, never one instead of the other: the title
@@ -253,6 +258,11 @@
                      the button opens it, where the composer is already focused
                      and already knows which of the two this session allows. -->
                 {#if isLive(session.state)}
+                  {#if waiting || session.state === "waiting_permission"}
+                    <button class="primary" onclick={() => onReviewPermission(session.sessionId, waiting?.requestId)}>
+                      {$t("sessions.reviewPermission")}
+                    </button>
+                  {/if}
                   <button class="ghost" onclick={() => onOpen(session.sessionId)}>
                     {$t("sessions.direct")}
                   </button>

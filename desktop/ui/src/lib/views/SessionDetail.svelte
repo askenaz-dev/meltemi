@@ -9,12 +9,14 @@
   import { binaryName } from "../agents";
   import {
     allSessions,
+    decidePending,
+    decidingPermissions,
     isLive,
     LIVE_STATE,
     onSessionEvent,
     pending,
+    pendingStatus,
     pushNotice,
-    refreshPending,
     refreshSessions,
     type SessionState,
   } from "../stores";
@@ -606,7 +608,9 @@
   let field: HTMLTextAreaElement | undefined = $state();
 
   /** The permission this session is stopped on, when it is stopped on one. */
-  const waitingOn = $derived($pending.find((item) => item.sessionId === sessionId));
+  const waitingOn = $derived($pending.find((item) => item.sessionId === sessionId && !item.expired));
+  const permissionUnavailable = $derived($pendingStatus !== "ready" ||
+    (waitingOn !== undefined && $decidingPermissions.has(waitingOn.requestId)));
 
   /**
    * Which card, if any, may still be acted on. The log's
@@ -624,15 +628,13 @@
   async function decide(optionId: string) {
     if (!waitingOn) return;
     try {
-      // The very method the tray uses: the conversation is another view of the
-      // same queue, never a second queue.
-      await request("permission/decide", { requestId: waitingOn.requestId, optionId });
-      pushNotice($t("permissions.decided"), "info");
+      if (await decidePending(waitingOn.requestId, optionId)) {
+        pushNotice($t("permissions.decided"), "info");
+      }
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null };
       pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");
     }
-    await refreshPending().catch(() => {});
   }
 
   /**
@@ -888,7 +890,7 @@
     {:else if live && waitingOn}
       <div class="cardOptions">
         {#each waitingOn.options as option (option.optionId)}
-          <button onclick={() => void decide(option.optionId)}>{option.name}</button>
+          <button disabled={permissionUnavailable} onclick={() => void decide(option.optionId)}>{option.name}</button>
         {/each}
       </div>
       <p class="cardMeta">{$t("conv.alsoInTray")}</p>
@@ -1312,6 +1314,7 @@
               class:sel={at === askCursor}
               role="option"
               aria-selected={at === askCursor}
+              disabled={permissionUnavailable}
               onclick={() => void decide(option.optionId)}
             >
               <span class="askIndex" aria-hidden="true">{at + 1}</span>

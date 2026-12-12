@@ -1,16 +1,34 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
-  import { request } from "../daemon";
+  import { tick } from "svelte";
   import { t } from "../i18n";
   import {
+    allSessions,
+    decidePending,
+    decidingPermissions,
     pending,
+    pendingStatus,
     pushNotice,
     refreshPending,
     type PermissionRule,
   } from "../stores";
   import EmptyState from "../components/EmptyState.svelte";
 
+  let { target, onShowAll }: {
+    target?: { sessionId: string; requestId?: string };
+    onShowAll?: () => void;
+  } = $props();
+  let heading: HTMLHeadingElement | undefined = $state();
   let persistRules: Record<string, boolean> = $state({});
+  const visible = $derived(target
+    ? $pending.filter((item) => item.sessionId === target?.sessionId &&
+        (!target.requestId || item.requestId === target.requestId))
+    : $pending);
+  const session = $derived($allSessions.find((item) => item.sessionId === target?.sessionId));
+
+  $effect(() => {
+    if (target) void tick().then(() => heading?.focus());
+  });
 
   $effect(() => {
     void refreshPending().catch(() => {});
@@ -31,29 +49,40 @@
     persistRule?: PermissionRule,
   ) {
     try {
-      await request("permission/decide", {
-        requestId,
-        optionId,
-        persistRule,
-      });
-      pushNotice($t("permissions.decided"), "info");
+      if (await decidePending(requestId, optionId, persistRule)) {
+        pushNotice($t("permissions.decided"), "info");
+      }
     } catch (raw) {
       const e = raw as { message?: string };
       pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
     }
-    await refreshPending().catch(() => {});
   }
 </script>
 
-{#if $pending.length === 0}
+{#if target}
+  <header class="scope">
+    <h2 bind:this={heading} tabindex="-1">{$t("permissions.focusTitle", { session: session?.title || target.sessionId })}</h2>
+    <button onclick={onShowAll}>{$t("permissions.showAll")}</button>
+  </header>
+{/if}
+
+{#if $pendingStatus === "error"}
+  <div class="scope" role="status">
+    <span>{$t("mobile.sync.failed")}</span>
+    <button onclick={() => void refreshPending().catch(() => {})}>{$t("mobile.sync.retry")}</button>
+  </div>
+{:else if $pendingStatus === "loading"}
+  <p class="scope" role="status">{$t("mobile.sync.loading")}</p>
+{:else if visible.length === 0}
   <EmptyState
     glyph="permissions"
-    title={$t("permissions.empty.title")}
-    hint={$t("permissions.empty.hint")}
+    title={$t(target ? "permissions.selectedUnavailable" : "permissions.empty.title")}
+    hint={$t(target ? "permissions.selectedUnavailable.hint" : "permissions.empty.hint")}
   />
 {:else}
   <ul aria-label={$t("permissions.title")}>
-    {#each $pending as item, index (item.requestId)}
+    {#each visible as item, index (item.requestId)}
+      {@const busy = $decidingPermissions.has(item.requestId)}
       <li class:expired={item.expired}>
         <div class="head">
           <strong>{item.summary}</strong>
@@ -75,15 +104,16 @@
         {#if !item.expired}
           {#if item.suggestedRule}
             <label class="rule">
-              <input type="checkbox" bind:checked={persistRules[item.requestId]} />
+              <input type="checkbox" bind:checked={persistRules[item.requestId]} disabled={busy} />
               {$t("permissions.persistRule")}
               <code>{ruleLabel(item.suggestedRule)}</code>
             </label>
           {/if}
-          <div class="options">
+          <div class="options" aria-busy={busy}>
             {#each item.options as option (option.optionId)}
               <button
                 data-autofocus={index === 0 ? "true" : undefined}
+                disabled={busy}
                 onclick={() =>
                   void decide(
                     item.requestId,
@@ -102,6 +132,18 @@
 {/if}
 
 <style>
+  .scope {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    padding: var(--panel-pad);
+  }
+  .scope h2 {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
   ul {
     list-style: none;
     margin: 0;

@@ -11,6 +11,7 @@
     activeProject,
     initProjectScope,
     pending,
+    invalidatePendingSnapshot,
     pushNotice,
     refreshChanges,
     refreshPending,
@@ -248,6 +249,7 @@
     // session shows up as its own inferred node — a worktree session looked
     // like a separate project until the switcher happened to be opened.
     const seed = conn.subscribe((state) => {
+      invalidatePendingSnapshot();
       if (state.state !== "connected") return;
       void refreshPending().catch(() => {});
       void refreshProjects().catch(() => {});
@@ -291,7 +293,9 @@
     go();
   }
 
-  function navigate(target: ViewId) {
+  let permissionTarget: { sessionId: string; requestId?: string } | undefined = $state();
+
+  function navigate(target: ViewId, permission?: { sessionId: string; requestId?: string }) {
     // `home` is a door, not a view: what it opens is the composer tab.
     if (target === "home") {
       openComposer();
@@ -299,6 +303,7 @@
     }
     leaveEditor(() => {
       view = target;
+      permissionTarget = target === "permissions" ? permission : undefined;
       // The tabs — and which one is in front — survive: approving a permission
       // must not cost three transcripts.
       reviewOpen = false;
@@ -306,7 +311,7 @@
       if (target === "editor") openProjectEditor();
       // Landing on the tray puts the focus on a pending request, whichever way
       // the user got there: the indicator, the sidebar, the palette or `a`.
-      if (target === "permissions") focusPendingRequest();
+      if (target === "permissions" && !permission) focusPendingRequest();
       setLastView(target);
     });
   }
@@ -584,6 +589,7 @@
               onOpen={(sessionId) => openSessionTab(sessionId)}
               onNavigate={navigate}
               onNewSession={() => openComposer()}
+              onReviewPermission={(sessionId, requestId) => navigate("permissions", { sessionId, requestId })}
             />
           </div>
           {#each openSessions as tab (tab.sessionId)}
@@ -632,7 +638,7 @@
           onPropose={() => openComposer("propose")}
         />
       {:else if view === "permissions"}
-        <Permissions />
+        <Permissions target={permissionTarget} onShowAll={() => navigate("permissions")} />
       {:else if view === "fleet"}
         <Fleet />
       {:else if view === "analytics"}

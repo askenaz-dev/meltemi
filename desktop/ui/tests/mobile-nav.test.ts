@@ -39,8 +39,8 @@ test("every destination's label is a message key and never text", () => {
   }
 });
 
-test("the touch target is the design system's own token", () => {
-  assert.equal(TOUCH_MIN_PX, 44);
+test("the companion touch target is at least 48 CSS pixels", () => {
+  assert.equal(TOUCH_MIN_PX, 48);
 });
 
 test("a destructive action never rests under the thumb", () => {
