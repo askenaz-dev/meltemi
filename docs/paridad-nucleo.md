@@ -37,6 +37,11 @@ future change — never a silent omission.
 | `session/direct` | `direct` | `direct` (drill-in, entrada de instrucción) | registry |
 | `session/set-config-option` | `set-option` | `set-option` (reservado) | registry + selector en la ficha de sesión |
 | `session/start` | `session` | `session` | registry |
+| `lead/start` | `lead start` | CLI | composer Lead Agent |
+| `lead/list` | `lead list` | CLI | active coordinators in composer |
+| `lead/status` | `lead status` | session detail | session detail |
+| `lead/stop` | `lead stop` | session detail confirmation | session detail confirmation |
+| `worktree/setup` | `lead setup` | lead setup | worktree setup in composer |
 | `repo/map` | — | `map` | registry |
 | `sdd/constitution` | `constitution` | `constitution` | registry |
 | `sdd/explore` | `explore` | `explore` | registry |
@@ -208,3 +213,5 @@ the surfaces can apply them in any order.
 | `permission/request` | request (held) | asked on the terminal; without one, refused with the agent's rejection | notice; tray decides | `daemon:incoming`; tray decides |
 | `permission/timeout` | notification | withdraws the open question, checked against the queue | persistent notice | persistent notice |
 | `permission/changed` | notification | withdraws the open question once the queue no longer lists it | tray counter | tray counter |
+
+`lead/tool` is the local MCP helper's capability-authenticated endpoint. It uses the private agent-method namespace before normal client initialization.

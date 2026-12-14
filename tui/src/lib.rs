@@ -15,6 +15,7 @@ pub mod decide;
 pub mod exit;
 pub mod follow;
 pub mod format;
+pub mod lead;
 pub mod lever;
 pub mod output;
 pub mod run;

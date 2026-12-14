@@ -163,6 +163,11 @@
           "type": "boolean",
           "description": "Whether it has already expired but is still shown (never dropped silently)."
         },
+        "coordinatorSessionId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Lead Agent session whose worker requested the permission."
+        },
         "suggestedRule": {
           "$ref": "#/$defs/rule",
           "description": "A rule suggested to end repeated identical approvals (anti-fatigue)."

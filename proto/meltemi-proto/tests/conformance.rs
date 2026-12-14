@@ -373,6 +373,7 @@ fn permission_rules_and_queue_conform() {
     );
 
     let pending = PendingPermission {
+        coordinator_session_id: None,
         request_id: "req-1".into(),
         session_id: "sess-1".into(),
         tool: "write-proposal".into(),
@@ -1586,6 +1587,13 @@ fn session_events_conform() {
                 path_prefix: Some("/repo".into()),
                 scope: PermissionRuleScope::Project,
             }),
+        },
+        SessionEventKind::LeadStarted {},
+        SessionEventKind::LeadWorker {
+            worker: serde_json::json!({"id":"1","task":"review","status":"completed","agent":"codex-cli"}),
+        },
+        SessionEventKind::LeadQuestion {
+            question: "Which report should I review?".into(),
         },
         SessionEventKind::McpInjected {
             servers: vec!["fs".into(), "search".into()],
@@ -3601,6 +3609,7 @@ fn subscription_link_and_unlink_conform() {
         &SubscriptionLinkParams {
             agent: "provider-a".into(),
             name: "work".into(),
+            context_var: None,
         },
     );
     let gesture = LoginGesture {

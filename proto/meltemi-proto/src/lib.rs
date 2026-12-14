@@ -19,6 +19,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const SESSION_EVENT_VERSION: u32 = 1;
 
 /// JSON-RPC method and notification names of the v1 contract.
+pub mod agent_methods {
+    /// Entry point for a capability-authenticated MCP helper before client initialization.
+    pub const LEAD_TOOL: &str = "lead/tool";
+}
+
 pub mod methods {
     /// Request: version negotiation; first message on every connection.
     pub const INITIALIZE: &str = "initialize";
@@ -63,6 +68,10 @@ pub mod methods {
     /// `worktree/dispatch` demands a change and a task. The government is the
     /// same as any other session's (lanzador-conversacional D1).
     pub const SESSION_START: &str = "session/start";
+    pub const LEAD_START: &str = "lead/start";
+    pub const LEAD_LIST: &str = "lead/list";
+    pub const LEAD_STATUS: &str = "lead/status";
+    pub const LEAD_STOP: &str = "lead/stop";
     /// List the Forge profiles installed for a project.
     pub const FORGE_PROFILES: &str = "forge/profiles";
     /// Read the bound profile and drawing references of one IDE session.
@@ -132,6 +141,7 @@ pub mod methods {
     /// that competitor's own resolved binary — the composable race primitive
     /// (flota-multiproveedor). Never ticks `tasks.md`.
     pub const WORKTREE_DISPATCH: &str = "worktree/dispatch";
+    pub const WORKTREE_SETUP: &str = "worktree/setup";
     /// Request: apply a human edit to a file of the project root or of a
     /// managed worktree, through the daemon — traceable as a `human_edit`
     /// event and governed by the soft-lock concurrency policy (edit-surface,
@@ -1198,7 +1208,7 @@ pub struct ProjectForgetResult {
 }
 
 /// Params of `subscription/link`: link a named subscription of a catalog
-/// agent whose registry entry declares its auth-context variable.
+/// agent with a provider-supported context directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionLinkParams {
@@ -1208,6 +1218,10 @@ pub struct SubscriptionLinkParams {
     /// The name of the link — it becomes the profile name and the context
     /// directory's name, so it must be a safe path component (kebab-case).
     pub name: String,
+    /// The provider's directory override for a manual profile. Built-in
+    /// isolation metadata takes precedence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_var: Option<String>,
 }
 
 /// The composed authentication gesture: everything the human needs to log the
@@ -2250,6 +2264,9 @@ pub struct PermissionRule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingPermission {
+    /// The Lead Agent whose worker requested this permission, if delegated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_session_id: Option<String>,
     /// Stable id of this pending request (used by `permission/decide`).
     pub request_id: String,
     /// The Meltemi session it belongs to.
@@ -2370,6 +2387,18 @@ pub enum SessionEventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<AutonomyMode>,
     },
+    /// Explicitly enabled a Lead Agent on this session.
+    LeadStarted {},
+    /// An audited stage of a locally approved worktree setup.
+    WorktreeSetup {
+        stage: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
+    /// A delegated worker's last known state as persisted in the coordinator's log.
+    LeadWorker { worker: serde_json::Value },
+    /// The coordinator asked the person to continue or clarify.
+    LeadQuestion { question: String },
     /// A prompt was sent to the agent.
     PromptSent {
         /// The prompt text.

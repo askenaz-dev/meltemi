@@ -186,6 +186,43 @@ fn handle_action(
         }
     }
 
+    if state.top_overlay().is_none() && state.view() == View::Sessions && state.is_drilled() {
+        if let Action::Back = action
+            && let Some(parent) = live.lead_return.take()
+            && let Some(index) = live.sessions.iter().position(|row| row.id == parent)
+        {
+            live.selected = index;
+            inspect_session(live, commands);
+            return false;
+        }
+        if let Some(lead) = live.lead.as_ref() {
+            let ordered = lead.ordered_workers();
+            match action {
+                Action::Move(Direction::Right) if !ordered.is_empty() => {
+                    live.lead_selected = (live.lead_selected + 1).min(ordered.len() - 1);
+                    return false;
+                }
+                Action::Move(Direction::Left) if !ordered.is_empty() => {
+                    live.lead_selected = live.lead_selected.saturating_sub(1);
+                    return false;
+                }
+                Action::DrillIn => {
+                    if let Some(id) = ordered
+                        .get(live.lead_selected)
+                        .and_then(|worker| worker.session_id.as_ref())
+                        && let Some(index) = live.sessions.iter().position(|row| &row.id == id)
+                    {
+                        live.lead_return = live.selected_session().map(|row| row.id.clone());
+                        live.selected = index;
+                        inspect_session(live, commands);
+                    }
+                    return false;
+                }
+                _ => {}
+            }
+        }
+    }
+
     // Selection and transcript scroll are live concerns, handled only in the
     // Sessions view with no overlay open.
     if state.top_overlay().is_none() && state.view() == View::Sessions {
@@ -226,7 +263,15 @@ fn handle_action(
         Some(Effect::Quit) => return true,
         Some(Effect::CancelActiveSession) => {
             if let Some(row) = live.selected_session() {
-                let _ = commands.send(Command::CancelSession(row.id.clone()));
+                let command = if live.lead.as_ref().is_some_and(|lead| lead.running) {
+                    Command::StopLead {
+                        session_id: row.id.clone(),
+                        project_root: row.project_root.clone(),
+                    }
+                } else {
+                    Command::CancelSession(row.id.clone())
+                };
+                let _ = commands.send(command);
             }
         }
         Some(Effect::ShutdownDaemon) => {
@@ -362,6 +407,15 @@ fn handle_action(
         // The registry verbs take a path the user typed, and it goes to the
         // daemon exactly as written: the daemon validates and canonicalizes it,
         // the shell does not second-guess a path it did not author.
+        Some(Effect::WorktreeSetup {
+            action,
+            fingerprint,
+        }) => {
+            let _ = commands.send(Command::WorktreeSetup {
+                action,
+                fingerprint,
+            });
+        }
         Some(Effect::RegisterProject(root)) => {
             let _ = commands.send(Command::RegisterProject(root));
         }
@@ -398,30 +452,52 @@ fn handle_action(
     // `session/log`; a live one shows the streamed transcript.
     let drilled_now = !was_drilled && state.is_drilled() && state.view() == View::Sessions;
     if drilled_now {
-        match live.selected_session() {
-            Some(row) if row.is_historical() => {
-                let (id, root) = (row.id.clone(), row.project_root.clone());
-                live.observe_session_log(Some(id.clone()));
-                let _ = commands.send(Command::FetchSessionLog {
-                    session_id: id,
-                    project_root: root,
-                });
-            }
-            Some(row) => {
-                // A live session: no log to fetch, but its transcript is the
-                // only one this view accepts.
-                live.observed_live = Some(row.id.clone());
-                live.observe_session_log(None);
-            }
-            None => live.observe_session_log(None),
-        }
+        inspect_session(live, commands);
     } else if was_drilled && !state.is_drilled() {
-        // Left the detail view: forget the fetched historical log and stop
-        // filtering the streamed transcript.
         live.observe_session_log(None);
         live.observed_live = None;
+        live.lead = None;
+        live.lead_scope = None;
+        live.lead_return = None;
+        let _ = commands.send(Command::WatchLead(None));
     }
     false
+}
+
+fn inspect_session(live: &mut LiveData, commands: &tokio::sync::mpsc::UnboundedSender<Command>) {
+    let selected = live.selected_session().map(|row| {
+        (
+            row.id.clone(),
+            row.project_root.clone(),
+            row.is_historical(),
+        )
+    });
+    live.lead = None;
+    live.lead_selected = 0;
+    live.lead_scope = selected.as_ref().map(|(id, _, _)| id.clone());
+    let _ = commands.send(Command::WatchLead(
+        selected
+            .as_ref()
+            .map(|(id, root, _)| (id.clone(), root.clone())),
+    ));
+    match selected {
+        Some((id, root, true)) => {
+            live.observed_live = None;
+            live.observe_session_log(Some(id.clone()));
+            let _ = commands.send(Command::FetchSessionLog {
+                session_id: id,
+                project_root: root,
+            });
+        }
+        Some((id, _, false)) => {
+            if live.lead_return.is_some() {
+                live.transcript.clear();
+            }
+            live.observed_live = Some(id);
+            live.observe_session_log(None);
+        }
+        None => live.observe_session_log(None),
+    }
 }
 
 /// Maps a raw key event to a [`Key`], rejecting keys outside the robust set

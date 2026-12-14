@@ -1689,19 +1689,23 @@ fn the_agent_drawer_links_a_subscription_where_the_registry_declares_the_variabl
         fleet.contains("{#if selected.authContextVar}"),
         "linking is offered exactly where the variable is declared"
     );
-    // One field: the name. The daemon composes everything else.
     let link_box = fleet
-        .split("{#if selected.authContextVar}")
+        .split("{#snippet linkForm(manual: boolean)}")
         .nth(1)
-        .expect("link section")
-        .split("{:else if")
+        .expect("shared link form")
+        .split("{/snippet}")
         .next()
-        .expect("section body");
-    assert_eq!(
-        link_box.matches("<input").count(),
-        1,
-        "the form asks only the name: {link_box}"
-    );
+        .expect("link form body");
+    let (automatic_fields, manual_fields) = link_box
+        .split_once("{#if manual}")
+        .expect("the provider variable is only requested for a manual profile");
+    assert_eq!(automatic_fields.matches("<input").count(), 1);
+    assert_eq!(manual_fields.matches("<input").count(), 1);
+    assert!(automatic_fields.contains("bind:value={linkName}"));
+    assert!(manual_fields.contains("bind:value={contextVar}"));
+    assert!(fleet.contains("{@render linkForm(false)}"));
+    assert!(fleet.contains("{@render linkForm(true)}"));
+    assert!(link_box.contains("(manual && !contextVar.trim())"));
     // The request is the contract's, and the catalog re-reads without reload.
     assert!(
         fleet.contains("request<") && fleet.contains("\"subscription/link\""),

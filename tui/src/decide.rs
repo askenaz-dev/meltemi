@@ -382,6 +382,7 @@ mod tests {
 
     fn entry(request: &str, title: &str, options: Vec<PermissionOption>) -> PendingPermission {
         PendingPermission {
+            coordinator_session_id: None,
             request_id: request.into(),
             session_id: "0b7c2f1e-sess".into(),
             tool: "execute".into(),

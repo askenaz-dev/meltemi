@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! MCP passthrough (mcp-passthrough D2/D3): declared servers are injected into
-//! the agent at session creation, but only when the agent announced MCP
-//! support in its handshake. Sensitive values are `$VAR` references resolved
+//! the agent at session creation. ACP requires stdio support. HTTP needs an
+//! explicit capability in the handshake. Sensitive values are `$VAR` references resolved
 //! from the user's environment at injection time and **never logged** — the
 //! audit records only server names.
 
@@ -12,10 +12,12 @@ use agent_client_protocol::schema::v1::{
 
 use crate::config::{McpServerConfig, McpTransport};
 
-/// Whether the agent announced MCP support (any transport). Without this, the
-/// session opens but no servers are delivered — honest degradation.
-pub fn announces_mcp(caps: &McpCapabilities) -> bool {
-    caps.http || caps.sse
+/// Filters configured servers according to the ACP transport capabilities.
+pub fn deliverable(server: &McpServerConfig, caps: &McpCapabilities) -> bool {
+    match server.transport {
+        McpTransport::Stdio { .. } => true,
+        McpTransport::Http { .. } => caps.http,
+    }
 }
 
 /// Converts a declared server to the ACP shape, resolving `$VAR` env
@@ -52,6 +54,7 @@ pub fn resolve_ref(value: &str) -> String {
 }
 
 /// The names of the declared servers (the only thing safe to log/surface).
+#[cfg(test)]
 pub fn names(servers: &[McpServerConfig]) -> Vec<String> {
     servers.iter().map(|s| s.name.clone()).collect()
 }

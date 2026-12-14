@@ -84,6 +84,7 @@
     {#each visible as item, index (item.requestId)}
       {@const busy = $decidingPermissions.has(item.requestId)}
       {@const owner = $allSessions.find((session) => session.sessionId === item.sessionId)}
+      {@const coordinator = $allSessions.find((session) => session.sessionId === item.coordinatorSessionId)}
       <li class:expired={item.expired}>
         <div class="head">
           <strong>{item.summary}</strong>
@@ -99,7 +100,8 @@
         </div>
         <p class="meta">
           {$t("permissions.tool")}: <code>{item.tool}</code> ·
-          {$t("permissions.session")}: <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span> ·
+          {$t("permissions.session")}: <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span>
+          {#if item.coordinatorSessionId} · {$t("lead.title")} {coordinator?.title ?? item.coordinatorSessionId.slice(0, 8)}{/if} ·
           {$t("permissions.waitingFor", { s: item.waitingSeconds })}
         </p>
         {#if !item.expired}

@@ -17,6 +17,7 @@ pub mod commit;
 pub mod config;
 pub mod conformance;
 pub mod context;
+mod delegation;
 pub mod edits;
 pub mod events;
 pub mod fleet;
@@ -49,6 +50,7 @@ pub mod subscriptions;
 pub mod title;
 pub mod user_scope;
 pub mod verify;
+mod worktree_setup;
 pub mod worktrees;
 
 // The client-side stack (transport, JSON-RPC peer, bootstrap, paths) lives in

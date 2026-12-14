@@ -389,13 +389,22 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
                 let mut servers = Vec::new();
                 if !mcp_servers.is_empty() {
                     let mut log = log.lock().await;
-                    if crate::mcp::announces_mcp(&init.agent_capabilities.mcp_capabilities) {
-                        servers = mcp_servers.iter().map(crate::mcp::to_acp).collect();
-                        let _ = log.append(SessionEventKind::McpInjected { servers: crate::mcp::names(&mcp_servers) });
-                    } else if forge.is_some() {
+                    let (supported, skipped): (Vec<_>, Vec<_>) = mcp_servers.iter().partition(|server|
+                        crate::mcp::deliverable(server, &init.agent_capabilities.mcp_capabilities)
+                    );
+                    if forge.is_some() && skipped.iter().any(|server| server.name == "meltemi-diagrams") {
                         return Err(fail("The installed adapter cannot deliver the required Diagrams connection."));
-                    } else {
-                        let _ = log.append(SessionEventKind::McpNotDelivered { reason: "the agent does not announce MCP support".into() });
+                    }
+                    if !skipped.is_empty() {
+                        let names: Vec<_> = skipped.iter().map(|server| server.name.as_str()).collect();
+                        let _ = log.append(SessionEventKind::McpNotDelivered { reason: format!(
+                            "the agent does not announce HTTP MCP support for {}", names.join(", ")
+                        ) });
+                    }
+                    if !supported.is_empty() {
+                        servers = supported.iter().map(|server| crate::mcp::to_acp(server)).collect();
+                        let names = supported.iter().map(|server| server.name.clone()).collect();
+                        let _ = log.append(SessionEventKind::McpInjected { servers: names });
                     }
                 }
                 let (acp_session_id, announced_options) = match &load_session_id {

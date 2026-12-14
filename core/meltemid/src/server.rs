@@ -51,6 +51,8 @@ pub struct DaemonState {
     /// Per-tree activity and pending human-edit notes (edit-surface soft lock,
     /// gui-tauri-paridad design D4/D5).
     pub edits: Arc<crate::edits::EditHub>,
+    pub(crate) delegation: crate::delegation::Delegation,
+    subscription_store: tokio::sync::Mutex<()>,
     /// Signals the accept loop to begin the orderly shutdown.
     shutdown: mpsc::Sender<()>,
 }
@@ -72,6 +74,8 @@ impl DaemonState {
             clients: crate::clients::ClientRegistry::default(),
             events,
             edits: Arc::default(),
+            delegation: crate::delegation::Delegation::default(),
+            subscription_store: tokio::sync::Mutex::new(()),
             shutdown,
         })
     }
@@ -167,7 +171,7 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                             peer.notify(
                                 methods::PERMISSION_CHANGED,
                                 &PermissionChangedParams {
-                                    pending: state.pending.snapshot().await,
+                                    pending: state.delegation.permission_snapshot(state.pending.snapshot().await).await,
                                 },
                             );
                         }
@@ -252,6 +256,13 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                             }
                         }
                     }
+                    continue;
+                }
+                if !initialized && method == meltemi_proto::agent_methods::LEAD_TOOL {
+                    // The private stdio helper has a scoped session capability.
+                    // It must stay outside the set of human approval clients.
+                    let result = crate::delegation::tool(params, &state, &peer).await;
+                    peer.respond(id, result);
                     continue;
                 }
                 if !initialized {
@@ -442,8 +453,14 @@ async fn dispatch_request(
             .map_err(RpcError::internal)
         }
         methods::SESSION_START => {
-            crate::free_session::handle_session_start(params, state, peer).await
+            crate::free_session::handle_session_start(params, state, peer, false).await
         }
+        methods::LEAD_START => {
+            crate::free_session::handle_session_start(params, state, peer, true).await
+        }
+        methods::LEAD_LIST => Ok(crate::delegation::list(state).await),
+        methods::LEAD_STATUS => crate::delegation::status(params, state).await,
+        methods::LEAD_STOP => crate::delegation::stop(params, state).await,
         methods::REPO_MAP => handle_repo_map(params).await,
         methods::SDD_EXPLORE => crate::sdd_flow::handle_explore(params, state, peer).await,
         methods::SDD_CONSTITUTION => {
@@ -465,6 +482,7 @@ async fn dispatch_request(
         methods::WORKTREE_MERGE_FILE => handle_worktree_merge_file(params).await,
         methods::WORKTREE_APPLY_EDIT => handle_worktree_apply_edit(params, state).await,
         methods::WORKTREE_DISPATCH => handle_worktree_dispatch(params, state, peer).await,
+        methods::WORKTREE_SETUP => crate::worktree_setup::request(params, &state.config_dir),
         methods::CHECKPOINT_CREATE => handle_checkpoint_create(params).await,
         methods::CHECKPOINT_LIST => handle_checkpoint_list(params).await,
         methods::CHECKPOINT_REVERT => handle_checkpoint_revert(params).await,
@@ -947,13 +965,21 @@ async fn handle_worktree_dispatch(
     state: &Arc<DaemonState>,
     peer: &Peer,
 ) -> Result<Value, RpcError> {
-    use meltemi_proto::{
-        DispatchResolution, SessionEventKind, WorktreeDispatchParams, WorktreeDispatchResult,
-    };
-
-    let params: WorktreeDispatchParams = serde_json::from_value(params)
+    let params = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("worktree/dispatch: {e}")))?;
+    dispatch_worktree(params, state, peer, None).await
+}
+
+pub(crate) async fn dispatch_worktree(
+    params: meltemi_proto::WorktreeDispatchParams,
+    state: &Arc<DaemonState>,
+    peer: &Peer,
+    assignment: Option<&crate::delegation::Assignment>,
+) -> Result<Value, RpcError> {
+    use meltemi_proto::{DispatchResolution, SessionEventKind, WorktreeDispatchResult};
+
     let root = require_git_root(&params.project_root)?;
+    let mode = assignment.and(params.mode);
 
     let config = crate::config::Config::load(&state.config_dir, Some(&root));
     for d in &config.fleet_diagnostics {
@@ -987,15 +1013,18 @@ async fn handle_worktree_dispatch(
     let announced_levers = crate::levels::route_levers(&mut resolved, &agent_command)?;
 
     // The common base is fixed by the assignment; create/reuse the worktree.
-    let base = crate::git::head_rev(&root).ok_or_else(|| {
-        RpcError::application(
-            error_codes::WORKTREE_UNAVAILABLE,
-            "the repository has no commit to dispatch from",
-            "worktree_unavailable",
-            "make an initial commit before dispatching",
-            Some("Commit something first.".into()),
-        )
-    })?;
+    let base = assignment
+        .map(|worker| worker.base.clone())
+        .or_else(|| crate::git::head_rev(&root))
+        .ok_or_else(|| {
+            RpcError::application(
+                error_codes::WORKTREE_UNAVAILABLE,
+                "the repository has no commit to dispatch from",
+                "worktree_unavailable",
+                "make an initial commit before dispatching",
+                Some("Commit something first.".into()),
+            )
+        })?;
     let wt = crate::worktrees::create(&root, &params.change, &params.task, &params.agent, &base)
         .map_err(|e| {
             RpcError::application(
@@ -1007,13 +1036,6 @@ async fn handle_worktree_dispatch(
             )
         })?;
     let worktree = PathBuf::from(&wt.path);
-    let _ = crate::checkpoints::create(
-        &root,
-        &worktree,
-        &params.change,
-        &params.task,
-        &params.agent,
-    );
 
     // Session setup mirroring implement, but for a single competitor turn.
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -1034,11 +1056,10 @@ async fn handle_worktree_dispatch(
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(SessionEventKind::SessionStarted {
         resumed_from: None,
-        mode: None,
+        mode,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
         project_root: worktree.display().to_string(),
-        // A lane is named by its change and task, not by a sentence (D2).
         title: None,
     });
     let _ = log.append(SessionEventKind::AgentResolved {
@@ -1084,11 +1105,10 @@ async fn handle_worktree_dispatch(
             resumed_from: None,
             agent_id: resolved.agent_id.clone(),
             profile: resolved.profile.clone(),
-            mode: None,
+            mode,
             model,
             effort,
             source: Some(resolved.source),
-            // A race lane is not born from a sentence (design D2).
             title: None,
         }
     };
@@ -1122,15 +1142,90 @@ async fn handle_worktree_dispatch(
     })
     .unwrap_or_else(|| format!("task {}", params.task));
     let artifact = worktree.join(format!("task-{}.md", params.task.replace('.', "-")));
-    let prompt = format!(
-        "Implement task {} of change {} ({}): {}\nPROPOSAL_PATH: {}",
-        params.task,
-        params.change,
-        params.agent,
-        description,
-        artifact.display()
+    let mut prompt = assignment.map_or_else(
+        || format!(
+            "Implement task {} of change {} ({}): {}\nPROPOSAL_PATH: {}",
+            params.task, params.change, params.agent, description, artifact.display()
+        ),
+        |work| format!(
+            "A Meltemi Lead Agent delegated this task. Stay in this worktree. The human decides permissions. \
+             Summarize what you changed, verification and any blockers in your final response.\n\n{}",
+            work.instruction
+        ),
+    );
+    if let Some(worker) = assignment {
+        if let Some(spec) = &worker.specification {
+            let requirements = crate::commit::requirement_refs(&worker.requirements).join(", ");
+            prompt.push_str(&format!(
+                "\n\nChange {} · task {} — {}\nRequirements: {requirements}\nRead .meltemi/changes/{}/tasks.md and the named specs. Leave the task checklist for human review.",
+                spec.change, spec.task, worker.description, spec.change,
+            ));
+        }
+        worker.started(state, &session_id, &wt.path, &log).await?;
+    }
+
+    if let Err(error) = crate::worktree_setup::run(
+        &root,
+        &worktree,
+        &wt.base_rev,
+        &state.config_dir,
+        &reg,
+        &log,
+    )
+    .await
+    {
+        append(
+            &log,
+            SessionEventKind::WorktreeSetup {
+                stage: "failed".into(),
+                detail: Some(error.clone()),
+            },
+        )
+        .await;
+        append(
+            &log,
+            SessionEventKind::SessionEnded {
+                reason: "worktree_setup_failed".into(),
+            },
+        )
+        .await;
+        let _ = crate::session_index::append(
+            &state.data_dir,
+            &project_key,
+            &dispatch_record(
+                Some(crate::clock::now_rfc3339()),
+                Some(meltemi_proto::TurnStatus::Refused),
+                None,
+                false,
+                resolved.model.clone(),
+                resolved.effort.clone(),
+            ),
+        );
+        state
+            .sessions
+            .set_state(&session_id, meltemi_proto::SessionState::Ended)
+            .await;
+        return Err(RpcError::invalid_params(error));
+    }
+    let _ = crate::checkpoints::create(
+        &root,
+        &worktree,
+        &params.change,
+        &params.task,
+        &params.agent,
     );
 
+    let mut mcp_servers = config.mcp_servers.clone();
+    if let Some(worker) = assignment
+        && resolved.agent_id.as_deref() == Some("claude-code")
+    {
+        worker
+            .attach_worker_tools(&session_id, &mut resolved.env, &mut mcp_servers)
+            .await?;
+    }
+    if let Some(worker) = assignment {
+        worker.ready().await;
+    }
     let edit_scope = state.edits.enter(&worktree, &session_id, log.clone());
     let outcome = crate::acp::run_session(crate::acp::SessionParams {
         agent_command: agent_command.clone(),
@@ -1146,17 +1241,20 @@ async fn handle_worktree_dispatch(
         // would hold an agent for a flow with nothing more to say.
         idle_timeout: std::time::Duration::ZERO,
         max_idle_sessions: 0,
-        wait: config.autonomous_wait(),
+        wait: if assignment.is_some() {
+            config.interactive_wait()
+        } else {
+            config.autonomous_wait()
+        },
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
         rules,
-        // Declared per session at start; these flows declare none.
-        mode: None,
+        mode,
         pending: state.pending.clone(),
         forge: None,
         load_session_id: None,
-        mcp_servers: config.mcp_servers.clone(),
+        mcp_servers,
         env: resolved.env.clone(),
         // A competitor dispatch is a single self-managed turn, not directable.
         instruction_queue: None,
@@ -1204,8 +1302,16 @@ async fn handle_worktree_dispatch(
         .unwrap_or(meltemi_proto::TurnStatus::Refused);
 
     // Commit with traceability, but NEVER tick tasks.md (D3).
+    let (commit_change, commit_task) = assignment
+        .and_then(|work| work.specification.as_ref())
+        .map_or((params.change.as_str(), params.task.as_str()), |spec| {
+            (spec.change.as_str(), spec.task.as_str())
+        });
+    let (commit_title, requirements) = assignment.map_or((description.as_str(), &[][..]), |work| {
+        (work.description.as_str(), work.requirements.as_slice())
+    });
     let message =
-        crate::commit::build_message(&params.change, &params.task, &description, None, &[]);
+        crate::commit::build_message(commit_change, commit_task, commit_title, None, requirements);
     let cp_ref = crate::checkpoints::ref_for(&params.change, &params.task, &params.agent);
     let (committed, sha, changed_files) = match crate::commit::commit(&worktree, &message, &cp_ref)
     {
@@ -1213,11 +1319,11 @@ async fn handle_worktree_dispatch(
             append(
                 &log,
                 SessionEventKind::TaskCommitted {
-                    change: params.change.clone(),
-                    task: params.task.clone(),
+                    change: commit_change.into(),
+                    task: commit_task.into(),
                     agent: params.agent.clone(),
                     sha: done.sha.clone(),
-                    requirements: Vec::new(),
+                    requirements: crate::commit::requirement_refs(requirements),
                 },
             )
             .await;
@@ -2883,6 +2989,7 @@ async fn handle_subscription_link(
 
     // The entry must exist and declare its auth-context variable — that
     // knowledge is registry data, never code (D3).
+    let _store = state.subscription_store.lock().await;
     let config = crate::config::Config::load(&state.config_dir, None);
     let catalog = crate::fleet::build_catalog(&config);
     let Some(entry) = catalog.entries.iter().find(|e| e.id == params.agent) else {
@@ -2891,15 +2998,32 @@ async fn handle_subscription_link(
             "List the catalog with `meltemi fleet` and link one of its ids.",
         ));
     };
-    let Some(var) = entry.auth_context_var.clone() else {
-        return Err(subscription_refused(
-            format!(
-                "`{}` declares no authentication-context variable in the registry",
-                params.agent
-            ),
-            "Write the profile by hand in config.toml ([[fleet.profile]]) — see docs/agentes.md.",
-        ));
+    let var = match (&entry.auth_context_var, params.context_var) {
+        (Some(var), _) => var.clone(),
+        (None, Some(var)) if crate::subscriptions::is_context_var(&var) => var,
+        (None, _) => {
+            return Err(subscription_refused(
+                format!("{} needs a valid provider context variable", params.agent),
+                "Enter the provider's documented directory override, or define the profile in config.toml ([[fleet.profile]]).",
+            ));
+        }
     };
+    if catalog.entries.iter().any(|agent| agent.id == params.name) {
+        return Err(subscription_refused(
+            format!("{} already names a fleet agent", params.name),
+            "Choose a different profile name.",
+        ));
+    }
+    if config
+        .fleet_profiles
+        .iter()
+        .any(|profile| profile.name == params.name)
+    {
+        return Err(subscription_refused(
+            format!("{} already names a launch profile", params.name),
+            "Unlink it first, if managed by Meltemi, or pick another name.",
+        ));
+    }
 
     // The context directory: created empty, owned by the provider's binary
     // from here on. A directory that already exists (a relinked name) is
@@ -2924,6 +3048,9 @@ async fn handle_subscription_link(
                 "Unlink it first (`meltemi unlink <name>`) or pick another name.",
             ));
         }
+        Err(crate::subscriptions::AddError::Storage(error)) => {
+            return Err(RpcError::internal(error));
+        }
         Err(crate::subscriptions::AddError::InvalidName) => {
             return Err(subscription_refused(
                 format!("`{}` is not a valid link name", params.name),
@@ -2934,16 +3061,26 @@ async fn handle_subscription_link(
 
     // The composed login gesture: data for the human to run. The daemon never
     // runs it and never checks whether it was run (fair play).
-    let hint = entry
-        .login_hint
-        .clone()
-        .unwrap_or_else(|| "see the provider's login documentation".to_string());
+    let posix_value = value.replace('\'', "'\\''");
+    let powershell_value = value.replace('\'', "''");
+    let (hint, posix, powershell) = match &entry.login_hint {
+        Some(command) => (
+            command.clone(),
+            format!("{var}='{posix_value}' {command}"),
+            format!("$env:{var} = '{powershell_value}'; {command}"),
+        ),
+        None => (
+            "Run the provider's official login after setting its context directory.".into(),
+            format!("export {var}='{posix_value}'"),
+            format!("$env:{var} = '{powershell_value}'"),
+        ),
+    };
     let gesture = LoginGesture {
-        var: var.clone(),
-        value: value.clone(),
-        hint: hint.clone(),
-        posix: format!("{var}='{value}' {hint}"),
-        powershell: format!("$env:{var} = \"{value}\"; {hint}"),
+        var,
+        value,
+        hint,
+        posix,
+        powershell,
     };
     let result = SubscriptionLinkResult {
         profile: params.name,
@@ -2967,7 +3104,10 @@ async fn handle_subscription_unlink(
     let params: SubscriptionUnlinkParams = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("subscription/unlink: {e}")))?;
 
-    match crate::subscriptions::remove(&state.config_dir, &params.name) {
+    let _store = state.subscription_store.lock().await;
+    match crate::subscriptions::remove(&state.config_dir, &params.name)
+        .map_err(RpcError::internal)?
+    {
         Some(removed) => {
             let context_dir = removed
                 .env
@@ -3125,7 +3265,10 @@ async fn handle_context_project(
 /// `permission/pending`: the current queue snapshot (survives reconnection).
 async fn handle_permission_pending(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
     let result = PermissionPendingResult {
-        pending: state.pending.snapshot().await,
+        pending: state
+            .delegation
+            .permission_snapshot(state.pending.snapshot().await)
+            .await,
     };
     Ok(serde_json::to_value(result).expect("PermissionPendingResult serializes"))
 }

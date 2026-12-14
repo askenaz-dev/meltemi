@@ -10,6 +10,7 @@ import { get } from "svelte/store";
 import { loadUiState, uiState } from "../src/lib/ui-state";
 import Settings from "../src/lib/views/Settings.svelte";
 import Home from "../src/lib/views/Home.svelte";
+import Fleet from "../src/lib/views/Fleet.svelte";
 import ForgeSession from "../src/lib/components/ForgeSession.svelte";
 import { setLocale } from "../src/lib/i18n";
 import { startConnListener } from "../src/lib/daemon";
@@ -21,6 +22,10 @@ const rows = [
   { ...base, installation: "private-installation", default: false, diagrams: { mode: "account", project: "private-project" } },
 ];
 let started;
+let leadStarted;
+let leadStopped;
+let linked;
+let workerState = "running";
 let sessions = [];
 let capture;
 let openProject;
@@ -41,6 +46,17 @@ mockIPC(async (command, { method, params, url, state, action, lang } = {}) => {
   if (command !== "daemon_request") return null;
   switch (method) {
     case "forge/profiles": return rows;
+    case "harness/effective": return { rules: [] };
+    case "lead/list": return { sessions: [] };
+    case "lead/start": leadStarted = params; return { sessionId: "lead" };
+    case "lead/status": return params.sessionId === "lead" ? {
+      enabled: true, running: true, stopping: false, questions: [],
+      workers: [{id:"worker", task:"review", status:workerState, agent:"codex-cli", sessionId:"B"}],
+    } : { enabled: false };
+    case "lead/stop": leadStopped = params; return { requested: true };
+    case "subscription/link":
+      linked = params;
+      return { profile:params.name, gesture:{powershell:"provider login",posix:"provider login"} };
     case "session/start": {
       started = params;
       await emit("daemon:incoming", {method: "session/event", params: {sessionId: "other", event: {type: "session_started"}}});
@@ -53,7 +69,7 @@ mockIPC(async (command, { method, params, url, state, action, lang } = {}) => {
       delayNextDrawing = false;
       return new Promise((resolve) => { delayedDrawing = resolve; });
     case "forge/capture": capture = params; return snapshots.output;
-    case "fleet/list": return { agents: [{ id: "claude-code", displayName: "Claude Code", detected: true, configured: true }, {id:"codex-cli", displayName:"Codex CLI", detected:true }] };
+    case "fleet/list": return { agents: [{ id: "claude-code", displayName: "Claude Code", detected: true, configured: true, source:"registry", authContextVar:"CLAUDE_CONFIG_DIR" }, {id:"codex-cli", displayName:"Codex CLI", detected:true, source:"registry", authContextVar:"CODEX_HOME" }] };
     case "project/list": return { projects: [] };
     case "session/list": return { sessions };
     default: return {};
@@ -190,6 +206,54 @@ try {
   assert(picker()?.options.length === 2, "Missing work after reconnect");
   allSessions.set(sessions.slice(1)); await settled();
   assert(!picker() && button(target,"Add agent"), "Partial history blocked further work");
+  button(home, "Lead Agent").click();
+  await tick();
+  textarea.value = "Coordinate the guide review";
+  textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  await tick();
+  home.querySelector(".send").click();
+  await settled();
+  assert(leadStarted?.agent === "claude-code" && leadStarted.projectRoot === "/guides",
+    "The composer did not start the selected Lead Agent");
+  const leadTarget = document.createElement("div");
+  document.body.append(leadTarget);
+  sessions.push({ ...sessions[0], sessionId:"lead", title:"Review the guide", state:"active" });
+  allSessions.set([...sessions]);
+  const activeLead = mount(SessionDetail, {target:leadTarget, props:{sessionId:"lead", onOpenSession(id) {opened=id;}}});
+  await settled();
+  assert(leadTarget.textContent.includes("Delegated tasks") && leadTarget.textContent.includes("Running"),
+    "The coordinator transcript did not show its worker");
+  workerState = "completed";
+  await emit("daemon:incoming", { method:"session/event", params:{ sessionId:"lead", event:{type:"lead_worker"} } });
+  await settled();
+  assert(leadTarget.querySelector('aside[aria-label="Lead Agent"]').textContent.includes("Completed"),
+    "The worker's completed state did not reach the panel");
+  button(leadTarget, "Open session").click();
+  await settled();
+  assert(opened === "B", "The worker link did not open its session");
+  button(leadTarget, "Stop Lead Agent").click();
+  await tick();
+  button(leadTarget, "Stop the whole team").click();
+  await settled();
+  assert(leadStopped?.sessionId === "lead" && !leadStopped.keepWorkers, "Stop targeted a different session");
+  await unmount(activeLead);
+
+  const fleetTarget = document.createElement("div");
+  document.body.append(fleetTarget);
+  const fleetView = mount(Fleet, {target:fleetTarget, props:{onStart() {}}});
+  await settled();
+  button(fleetTarget, "Add account").click();
+  await settled();
+  const accountField = fleetTarget.querySelector(".linkForm input");
+  assert(document.activeElement === accountField, "Add account did not focus the Claude profile field");
+  accountField.value = "second-account";
+  accountField.dispatchEvent(new Event("input", { bubbles:true }));
+  await tick();
+  button(fleetTarget, "Link").click();
+  await settled();
+  assert(linked?.agent === "claude-code" && linked.name === "second-account",
+    "Fleet did not link a separate Claude account");
+  await unmount(fleetView);
   document.getElementById("result").textContent = "FORGE-BROWSER-PASS";
 } catch (error) {
   document.getElementById("result").textContent = "FAIL " + error.stack;

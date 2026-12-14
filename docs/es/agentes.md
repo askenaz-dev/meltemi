@@ -322,6 +322,33 @@ Si un agente que instalaste aparece como no detectado:
 4. Los enlaces simbólicos se siguen, por lo que un enlace al directorio de scripts
    intermediarios de un gestor de versiones funciona igual que un binario real.
 
+## Lead Agent
+
+En el compositor del IDE, abre un proyecto Git y selecciona **Lead Agent**.
+Elige un perfil de Claude Code para coordinar y nombra los perfiles de Claude
+Code o Codex que deban trabajar. El compositor lista los coordinadores activos.
+La sesión muestra las preguntas, los permisos pendientes y las sesiones de
+los trabajadores. En la TUI, usa las flechas izquierda y derecha para elegir
+un trabajador y Enter para abrirlo.
+
+En la configuración de usuario, `[lead]` admite
+`depth = 1` (hasta 3), `parallel = 2` (hasta 8 por coordinador) y
+`attempts = 3` (hasta 8 por tarea). Los trabajadores de Claude Code pueden
+subdelegar dentro de la profundidad configurada. Puedes indicar al coordinador
+un cambio, una tarea de `tasks.md` y requisitos opcionales de la forma
+`capacidad/requisito`. El commit conserva esas referencias.
+
+Para preparar worktrees, declara `[worktree-setup]` en
+`.meltemi/config.toml` y registra el cambio con Git. Los campos
+`command` y `copy` son listas de argumentos y de rutas ignoradas por Git,
+respectivamente. Revisa y autoriza el plan en **Preparación de worktrees** o usa
+`meltemi lead setup <proyecto>` para ver el comando, las rutas y la huella.
+La aprobación se vincula al commit. La preparación registra sus etapas y
+el código de salida ante un fallo.
+
+Usa `meltemi lead list`, `meltemi lead status <proyecto> <sesión>` o
+`meltemi lead stop <proyecto> <sesión>` desde la terminal.
+
 ## Varias cuentas y suscripciones
 
 ### Mediante vinculación (recomendado)
@@ -333,7 +360,7 @@ vincular una suscripción es una sola acción desde cualquier interfaz:
 meltemi link claude-code personal
 ```
 
-También puedes usar el formulario «Vincular suscripción» de la tarjeta del agente en la Flota
+También puedes usar **Flota → Añadir cuenta** en la fila del proveedor
 o el comando `link` del shell interactivo. La vinculación escribe un perfil de inicio cuyo
 entorno fija esa variable en un directorio nuevo y vacío dentro del directorio de datos de
 Meltemi, y responde con la **acción de inicio de sesión** que debes ejecutar una vez. El binario
@@ -344,7 +371,7 @@ Las variables son datos del catálogo, verificados con las CLI reales:
 
 | Entrada       | Variable            | Acción de inicio de sesión          | Verificación                                                                                             |
 | ------------- | ------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `claude-code` | `CLAUDE_CONFIG_DIR` | `claude` y ejecutar `/login` dentro | 2026-08-08: un contexto vacío informa de que no hay sesión, mientras el predeterminado sigue autenticado |
+| `claude-code` | `CLAUDE_CONFIG_DIR` | `claude auth login --claudeai` | 2026-08-08: un contexto vacío informa de que no hay sesión, mientras el predeterminado sigue autenticado |
 | `codex-cli`   | `CODEX_HOME`        | `codex login`                       | 2026-08-08, misma comprobación                                                                           |
 
 Los perfiles vinculados viven en `subscriptions.toml`, junto a tu `config.toml`. Se gestionan
@@ -354,6 +381,10 @@ un agente resuelven al mismo contexto, se informa explícitamente: es una suscri
 dos nombres.
 
 ### Mediante configuración manual
+
+**Flota → Añadir perfil** acepta la variable de directorio documentada por el
+proveedor. Selecciona ese contexto en una terminal e inicia sesión con su CLI.
+
 
 Los perfiles de inicio permiten ejecutar varias cuentas del mismo proveedor, como dos
 suscripciones de Claude, una laboral y otra personal, redirigiendo el **contexto de

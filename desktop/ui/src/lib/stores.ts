@@ -90,6 +90,7 @@ export interface PermissionRule {
 }
 
 export interface PendingPermission {
+  coordinatorSessionId?: string;
   requestId: string;
   sessionId: string;
   tool: string;

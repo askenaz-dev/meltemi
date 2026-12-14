@@ -21,6 +21,7 @@ path = "src/lib.rs"
 meltemi-client.workspace = true
 meltemi-proto.workspace = true
 ratatui.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = [
     "rt-multi-thread",

@@ -714,6 +714,7 @@ mod tests {
 
     fn entry(tool: &str, suggested_rule: Option<PermissionRule>) -> PendingPermission {
         PendingPermission {
+            coordinator_session_id: None,
             request_id: "perm-1".into(),
             session_id: "sess-1".into(),
             tool: tool.into(),

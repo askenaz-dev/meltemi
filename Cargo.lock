@@ -2853,6 +2853,7 @@ dependencies = [
  "meltemi-proto",
  "meltemid",
  "ratatui",
+ "serde",
  "serde_json",
  "tokio",
 ]

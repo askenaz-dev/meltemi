@@ -290,7 +290,7 @@ fn find_block(text: &str) -> Option<(usize, usize, String)> {
 
 /// Atomically writes `content` to `path`: write a sibling temp file, then
 /// rename over the target (replaces on both Unix and Windows).
-fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, content: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }

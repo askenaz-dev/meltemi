@@ -12,6 +12,54 @@ use meltemi_proto::{
 use crate::shell::pulse::Pulse;
 use crate::shell::render::ConnState;
 
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LeadTree {
+    pub enabled: bool,
+    pub running: bool,
+    pub workers: Vec<LeadWorker>,
+    pub questions: Vec<String>,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeadWorker {
+    id: String,
+    parent_id: Option<String>,
+    #[serde(default)]
+    pub depth: usize,
+    pub task: String,
+    pub agent: String,
+    pub status: String,
+    pub session_id: Option<String>,
+    pub summary: Option<String>,
+}
+
+impl LeadTree {
+    pub fn ordered_workers(&self) -> Vec<&LeadWorker> {
+        fn visit<'a>(
+            rows: &'a [LeadWorker],
+            parent: Option<&str>,
+            out: &mut Vec<&'a LeadWorker>,
+            depth: usize,
+        ) {
+            if depth > 3 {
+                return;
+            }
+            for worker in rows
+                .iter()
+                .filter(|worker| worker.parent_id.as_deref() == parent)
+            {
+                out.push(worker);
+                visit(rows, Some(&worker.id), out, depth + 1);
+            }
+        }
+        let mut rows = Vec::new();
+        visit(&self.workers, None, &mut rows, 1);
+        rows
+    }
+}
+
 /// One session row materialized from `session/list` (active or historical).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionRow {
@@ -284,6 +332,7 @@ pub enum Update {
     Machines(MachinesSnapshot),
     /// The diagnosis, composed in the client (meltemi-doctor).
     Doctor(meltemi_client::doctor::Report),
+    WorktreeSetup(serde_json::Value),
     /// The known-project registry was (re)queried.
     Projects(Vec<ProjectRow>),
     /// The lanes of a race were (re)read for the board.
@@ -299,7 +348,14 @@ pub enum Update {
     /// A streamed transcript line, with the session it belongs to: the daemon
     /// can now stream more than one session to a connection, so the line says
     /// whose it is (eventos-para-tardios D7).
-    TranscriptLine { session_id: String, line: String },
+    TranscriptLine {
+        session_id: String,
+        line: String,
+    },
+    Lead {
+        session_id: String,
+        tree: LeadTree,
+    },
     /// The fetched log of a historical session (summarized lines).
     SessionLog {
         session_id: String,
@@ -361,6 +417,11 @@ pub struct LiveData {
     /// session id it belongs to (so a stale fetch is ignored).
     pub session_log: Vec<String>,
     pub session_log_for: Option<String>,
+    pub lead: Option<LeadTree>,
+    pub lead_scope: Option<String>,
+    pub lead_selected: usize,
+    pub lead_return: Option<String>,
+    pub worktree_setup: Option<serde_json::Value>,
     /// The live session the detail view is showing, when one is open. While
     /// set, transcript lines of any other session are dropped instead of
     /// interleaving two transcripts in one buffer.
@@ -401,6 +462,11 @@ impl LiveData {
             notices: Vec::new(),
             session_log: Vec::new(),
             session_log_for: None,
+            lead: None,
+            lead_scope: None,
+            lead_selected: 0,
+            lead_return: None,
+            worktree_setup: None,
             observed_live: None,
             pulse: Pulse::default(),
         }
@@ -500,6 +566,14 @@ impl LiveData {
                     self.session_log = lines;
                 }
             }
+            Update::Lead { session_id, tree } => {
+                if self.lead_scope.as_deref() == Some(session_id.as_str()) {
+                    self.lead_selected =
+                        self.lead_selected.min(tree.workers.len().saturating_sub(1));
+                    self.lead = tree.enabled.then_some(tree);
+                }
+            }
+            Update::WorktreeSetup(setup) => self.worktree_setup = Some(setup),
             Update::Notice(text) => self.notices.push(text),
         }
     }

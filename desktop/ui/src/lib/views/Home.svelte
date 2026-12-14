@@ -34,6 +34,7 @@
   import Chip from "../components/Chip.svelte";
   import Icon from "../components/Icon.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
+  import WorktreeSetup from "../components/WorktreeSetup.svelte";
 
   /** The three modes of the composer. Free is the default; the rest are offers. */
   type Mode = "free" | "propose" | "explore";
@@ -90,6 +91,8 @@
     box?.focus();
   }
   let mode: Mode = $state(untrack(() => initialMode));
+  let lead = $state(false);
+  const coordinating = $derived(lead && mode === "free" && !participant);
   /** The chosen fleet entry id, or "" for the project's configured agent. */
   let agent = $state(untrack(() => participant?.agent ?? ""));
   let agents = $state<FleetAgent[]>([]);
@@ -186,6 +189,19 @@
   );
 
   const chosen = $derived(launchable.find((entry) => entry.id === agent));
+  const leadAgents = $derived(launchable.filter((entry) => (entry.underlyingAgent ?? entry.id) === "claude-code"));
+  function toggleLead() {
+    lead = !lead;
+    refusal = null;
+    if (lead && !leadAgents.some((entry) => entry.id === agent)) {
+      chooseAgent(leadAgents[0]?.id ?? "");
+    }
+  }
+  $effect(() => {
+    if (coordinating && !leadAgents.some((entry) => entry.id === agent)) {
+      chooseAgent(leadAgents[0]?.id ?? "");
+    }
+  });
   const effectiveAgent = $derived(chosen ?? agents.find((entry) => entry.configured));
   const harness = $derived(effectiveAgent?.underlyingAgent ?? effectiveAgent?.id);
   const levels = $derived(harness === "codex-cli" ? ["low", "medium", "high", "xhigh"] :
@@ -264,7 +280,7 @@
   /** What the agent menu offers: the refusal's candidates once there is one. */
   const offered = $derived.by<AgentOption[]>(() => {
     const refused = refusal;
-    if (refused) {
+    if (refused && !coordinating) {
       return refused.candidates.map((candidate) => ({
         id: candidate.id,
         name: candidate.id,
@@ -275,7 +291,7 @@
         remedy: candidate.remedy ?? null,
       }));
     }
-    return launchable.map((entry) => ({
+    return (coordinating ? leadAgents : launchable).map((entry) => ({
       id: entry.id,
       name: entry.underlyingAgent ?? entry.displayName,
       profile: entry.source === "profile" ? entry.displayName : null,
@@ -285,6 +301,20 @@
       remedy: null,
     }));
   });
+
+  let activeLeadIds = $state<string[]>([]);
+  $effect(() => {
+    if ($conn.state !== "connected" || participant || !focused) return;
+    // Session state affirmations keep the global launcher current even when a
+    // coordinator starts or stops from a different client.
+    void $allSessions;
+    let current = true;
+    void request<{ sessions: { sessionId: string }[] }>("lead/list", {})
+      .then(({ sessions }) => { if (current) activeLeadIds = sessions.map(({ sessionId }) => sessionId); })
+      .catch(() => { if (current) activeLeadIds = []; });
+    return () => { current = false; };
+  });
+  const activeLeads = $derived($allSessions.filter((session) => activeLeadIds.includes(session.sessionId)));
 
   /** The most recent sessions of this project: a conversation to walk back into. */
   let recentScope = $state("");
@@ -306,7 +336,7 @@
     }).slice(0, 4);
   });
 
-  const ready = $derived(text.trim() !== "" && root !== "" && !running && !loading && (!agent || !!chosen) && (!selectedInstallation || !!selected));
+  const ready = $derived(text.trim() !== "" && root !== "" && !running && !loading && (!agent || !!chosen) && (!selectedInstallation || !!selected) && (!coordinating || harness === "claude-code"));
 
   onMount(() => {
     void refreshProjects().catch(() => {});
@@ -415,7 +445,8 @@
       onOpenSession(message.sessionId);
     });
     try {
-      const result = await request<{ sessionId?: string }>(METHOD[dispatched], paramsFor(dispatched));
+      const method = coordinating ? "lead/start" : METHOD[dispatched];
+      const result = await request<{ sessionId?: string }>(method, paramsFor(dispatched));
       if (dispatched === "free" && result.sessionId) {
         text = "";
         void refreshSessions().catch(() => {});
@@ -546,6 +577,7 @@
                 <p class="none">{refusal.remedy}</p>
               {/if}
             {:else if !noFleet}
+              {#if !coordinating}
               <button
                 class="item"
                 aria-current={agent === "" ? "true" : undefined}
@@ -557,6 +589,7 @@
                 <span class="itemName">{$t("home.agent.default")}</span>
                 <span class="itemMeta">{$t("home.agent.default.hint")}</span>
               </button>
+              {/if}
             {/if}
             {#if offered.length === 0}
               <p class="none">{$t("session.new.noAgents")}</p>
@@ -604,6 +637,18 @@
             {/each}
           {/snippet}
         </Chip>
+
+        {#if !participant && mode === "free"}
+          <button class="ghost adjust" aria-pressed={coordinating}
+            title={$t(leadAgents.length ? "lead.hint" : "lead.noClaude")}
+            disabled={!leadAgents.length && !coordinating} onclick={toggleLead}>
+            {#if coordinating}<Icon name="check" size={14}/>{/if}{$t("lead.title")}
+          </button>
+        {/if}
+
+        {#if coordinating && root}
+          {#key root}<WorktreeSetup projectRoot={root} />{/key}
+        {/if}
 
         {#if mode === "free" && compatible.length}
           <Chip compact label={$t("forge.profile")} title={selected ? destination(selected) : undefined} value={selected?.profile ?? $t("forge.choose")} bind:open={forgeMenu}>
@@ -805,6 +850,18 @@
       <p class="warnLine" role="alert">{$t("work.unavailable")}</p>
     {:else if launchError}
       <p class="warnLine" role="alert">{launchError}</p>
+    {/if}
+
+    {#if activeLeads.length && !participant}
+      <div class="recent" aria-label={$t("lead.active")}>
+        <span class="recentLabel">{$t("lead.active")}</span>
+        {#each activeLeads as session (session.sessionId)}
+          <button class="recentItem ghost" onclick={() => onOpenSession(session.sessionId)}>
+            <span class="recentName">{session.title ?? $t("lead.title")}</span>
+            <span>{projectName(session.projectRoot)}</span>
+          </button>
+        {/each}
+      </div>
     {/if}
 
     {#if !participant && recent.length > 0}

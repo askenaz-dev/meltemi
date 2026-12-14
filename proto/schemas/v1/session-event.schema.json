@@ -183,6 +183,43 @@
       },
       "oneOf": [
         {
+          "required": ["type"],
+          "properties": { "type": { "const": "lead_started" } }
+        },
+        {
+          "properties": {
+            "type": { "const": "worktree_setup" },
+            "payload": {
+              "type": "object",
+              "required": ["stage"],
+              "properties": {
+                "stage": { "enum": ["untrusted", "copy", "command", "completed", "failed"] },
+                "detail": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "lead_worker" },
+            "payload": {
+              "type": "object",
+              "required": ["worker"],
+              "properties": { "worker": { "type": "object" } }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "lead_question" },
+            "payload": {
+              "type": "object",
+              "required": ["question"],
+              "properties": { "question": { "type": "string" } }
+            }
+          }
+        },
+        {
           "properties": {
             "type": { "const": "session_started" },
             "payload": {

@@ -37,6 +37,7 @@
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import ForgeSession from "../components/ForgeSession.svelte";
+  import LeadPanel from "../components/LeadPanel.svelte";
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
@@ -96,6 +97,10 @@
   /** Glyph + tone per known event type; unknown types stay neutral. */
   const EVENT_STYLE: Record<string, { glyph: string; tone: string }> = {
     session_started: { glyph: "◌", tone: "info" },
+    lead_started: { glyph: "◎", tone: "accent" },
+    lead_worker: { glyph: "▸", tone: "info" },
+    lead_question: { glyph: "?", tone: "warn" },
+    worktree_setup: { glyph: "◇", tone: "info" },
     prompt_sent: { glyph: "▸", tone: "accent" },
     agent_update: { glyph: "·", tone: "text" },
     refs_expanded: { glyph: "·", tone: "faint" },
@@ -1146,6 +1151,9 @@
     </div>
   {/if}
   </header>
+  {#if projectRoot}
+    <LeadPanel {sessionId} {projectRoot} {onOpenSession} />
+  {/if}
 
   {#if gone}
     <p class="danger" role="alert">{$t("sessions.detail.goneAfterReconnect")}</p>

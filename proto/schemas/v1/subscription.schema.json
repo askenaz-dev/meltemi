@@ -11,13 +11,18 @@
         "agent": {
           "type": "string",
           "minLength": 1,
-          "description": "Catalog id of the agent the subscription runs. The entry must declare its auth-context variable in the registry snapshot."
+          "description": "Catalog id of the agent the subscription runs. The registry's auth-context variable is used when present."
         },
         "name": {
           "type": "string",
           "minLength": 1,
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
           "description": "Link name: becomes the profile name and the context directory's name, so it is a safe kebab-case path component."
+        },
+        "contextVar": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,79}$",
+          "description": "Directory override documented by the provider for agents without built-in isolation metadata."
         }
       }
     },
