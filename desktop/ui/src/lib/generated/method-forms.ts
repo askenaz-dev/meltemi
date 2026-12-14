@@ -904,6 +904,11 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
         "name": "name",
         "kind": "string",
         "required": true
+      },
+      {
+        "name": "contextVar",
+        "kind": "string",
+        "required": false
       }
     ]
   },

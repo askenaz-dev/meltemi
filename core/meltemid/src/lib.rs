@@ -17,6 +17,7 @@ pub mod commit;
 pub mod config;
 pub mod conformance;
 pub mod context;
+mod delegation;
 pub mod edits;
 pub mod events;
 pub mod fleet;

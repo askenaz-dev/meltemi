@@ -801,6 +801,18 @@ fn summarize_log_line(line: &str, lang: Lang) -> String {
             if kind == "turn_empty" {
                 return format!("{ts}  {}", text(Msg::EmptyTurn, lang));
             }
+            if kind == "lead_worker" {
+                let worker = &event["payload"]["worker"];
+                let task = worker["task"].as_str().unwrap_or("");
+                let agent = worker["agent"].as_str().unwrap_or("");
+                let status = worker["status"].as_str().unwrap_or("");
+                return format!("{ts}  Lead Agent · {task} · {agent} · {status}");
+            }
+            if kind == "lead_question"
+                && let Some(question) = event["payload"]["question"].as_str()
+            {
+                return format!("{ts}  Lead Agent · {question}");
+            }
             if let Some(line) = lever_said(kind, event.get("payload"), lang) {
                 return format!("{ts}  {line}");
             }

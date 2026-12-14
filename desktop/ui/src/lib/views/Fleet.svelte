@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import { tick } from "svelte";
   import { t } from "../i18n";
   import { request } from "../daemon";
   let { onStart }: { onStart: (id: string) => void } = $props();
@@ -104,13 +105,21 @@
       link answered with — kept until another entry is selected, because the
       login is the one thing the user still has to run. */
   let linkName = $state("");
+  let contextVar = $state("");
+  let linkField: HTMLInputElement | undefined = $state();
+
+  async function addAccount(agent: string) {
+    selectedId = agent;
+    await tick();
+    linkField?.focus();
+  }
   let linking = $state(false);
   let gesture: { profile: string; powershell: string; posix: string } | null = $state(null);
 
   $effect(() => {
     // Selecting another entry drops the composed state.
     void selectedId;
-    linkName = "";
+    linkName = contextVar = "";
     gesture = null;
   });
 
@@ -118,13 +127,16 @@
       the daemon writes the profile and answers with the login gesture it
       never runs — shown here, copyable, the user's to execute. */
   async function linkSubscription() {
-    if (!selected || !linkName.trim() || linking) return;
+    if (!selected || !linkName.trim() || (!selected.authContextVar && !contextVar.trim()) || linking) return;
     linking = true;
     try {
       const result = await request<{
         profile: string;
         gesture: { powershell: string; posix: string };
-      }>("subscription/link", { agent: selected.id, name: linkName.trim() });
+      }>("subscription/link", {
+        agent: selected.id, name: linkName.trim(),
+        ...(!selected.authContextVar ? { contextVar: contextVar.trim() } : {}),
+      });
       gesture = {
         profile: result.profile,
         powershell: result.gesture.powershell,
@@ -242,6 +254,11 @@
                 </span>
               </td>
               <td>
+                {#if !row.child}
+                  <button class="ghost" onclick={() => void addAccount(agent.id)}>
+                    <Icon name="plus" size={14}/>{$t(agent.authContextVar ? "fleet.addAccount" : "fleet.addProfile")}
+                  </button>
+                {/if}
                 {#if ready}
                   <button class="ghost configure" onclick={() => (selectedId = agent.id)}>
                     <Icon name="adjust" size={14}/>{$t("prefs.agentSettings")}
@@ -354,25 +371,31 @@
         </p>
       {/if}
 
-      <!-- Linking a subscription (vincular-suscripciones): offered exactly
-           where the registry declares the auth-context variable; everywhere
-           else the manual path is named instead of a dead control. -->
-      {#if selected.authContextVar}
+      {#if selected.source !== "profile"}
         <div class="linkBox">
-          <span class="layersTitle">{$t("fleet.link.title")}</span>
+          <span class="layersTitle">{$t(selected.authContextVar ? "fleet.link.title" : "fleet.addProfile")}</span>
+          {#if !selected.authContextVar}
+            <p class="hint">{$t("fleet.link.contextHint")}</p>
+          {/if}
           <div class="linkForm">
             <input
               type="text"
+              bind:this={linkField}
               bind:value={linkName}
               placeholder={$t("fleet.link.placeholder")}
               aria-label={$t("fleet.link.placeholder")}
             />
-            <button disabled={linking || !linkName.trim()} onclick={() => void linkSubscription()}>
+            {#if !selected.authContextVar}
+              <input bind:value={contextVar} placeholder={$t("fleet.link.contextVar")}
+                aria-label={$t("fleet.link.contextVar")} spellcheck="false" />
+            {/if}
+            <button disabled={linking || !linkName.trim() || (!selected.authContextVar && !contextVar.trim())}
+              onclick={() => void linkSubscription()}>
               {$t("fleet.link.action")}
             </button>
           </div>
           {#if gesture}
-            <p class="hint">{$t("fleet.link.gestureHint", { profile: gesture.profile })}</p>
+            <p class="hint">{$t(selected.authContextVar ? "fleet.link.gestureHint" : "fleet.link.manualGesture", { profile: gesture.profile })}</p>
             <div class="command">
               <code>{gesture.powershell}</code>
               <button
@@ -395,15 +418,13 @@
             </div>
           {/if}
         </div>
-      {:else if selected.source === "profile"}
+      {:else}
         <div class="linkBox">
           <button onclick={() => void unlinkSubscription()}>
             {$t("fleet.unlink.action")}
           </button>
           <p class="hint">{$t("fleet.unlink.keeps")}</p>
         </div>
-      {:else if selected.source === "registry"}
-        <p class="hint">{$t("fleet.link.manualHint")}</p>
       {/if}
 
       <!-- The harness this agent runs under, read only, with the layer each

@@ -44,6 +44,15 @@ pub fn is_valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
 }
 
+/// Accepts a provider's directory override, excluding Meltemi's own variables.
+pub fn is_context_var(var: &str) -> bool {
+    let mut chars = var.bytes();
+    var.len() <= 80
+        && !var.starts_with("MELTEMI_")
+        && chars.next().is_some_and(|c| c.is_ascii_uppercase())
+        && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+}
+
 /// The linked profiles, in file order. A missing file is an empty store; an
 /// unreadable one is reported by the caller-facing operations, not here.
 #[must_use]
@@ -127,6 +136,8 @@ pub enum AddError {
     InvalidName,
     /// The store already holds a link by that name.
     AlreadyLinked,
+    /// The updated store could not be written.
+    Storage(String),
 }
 
 /// Adds a link, rewriting the store. Refuses before touching anything: an
@@ -141,30 +152,25 @@ pub fn add(config_dir: &Path, profile: FleetProfile) -> Result<(), AddError> {
         return Err(AddError::AlreadyLinked);
     }
     profiles.push(profile);
-    write(config_dir, &profiles);
-    Ok(())
+    write(config_dir, &profiles).map_err(|error| AddError::Storage(error.to_string()))
 }
 
 /// Removes a link by name, rewriting the store. Returns the removed profile —
 /// its env names the context directory the caller must report as left behind —
 /// or `None` when the store holds no such link (a hand-written profile lives
 /// elsewhere and is not this store's to remove).
-pub fn remove(config_dir: &Path, name: &str) -> Option<FleetProfile> {
+pub fn remove(config_dir: &Path, name: &str) -> std::io::Result<Option<FleetProfile>> {
     let mut profiles = load(config_dir);
-    let index = profiles.iter().position(|p| p.name == name)?;
+    let Some(index) = profiles.iter().position(|p| p.name == name) else {
+        return Ok(None);
+    };
     let removed = profiles.remove(index);
-    write(config_dir, &profiles);
-    Some(removed)
+    write(config_dir, &profiles)?;
+    Ok(Some(removed))
 }
 
-fn write(config_dir: &Path, profiles: &[FleetProfile]) {
-    let path = store_path(config_dir);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    if let Err(e) = std::fs::write(&path, render(profiles)) {
-        tracing::warn!(path = %path.display(), error = %e, "could not write subscriptions store");
-    }
+fn write(config_dir: &Path, profiles: &[FleetProfile]) -> std::io::Result<()> {
+    crate::context::atomic_write(&store_path(config_dir), &render(profiles))
 }
 
 #[cfg(test)]
@@ -231,10 +237,10 @@ mod tests {
         let d = dir("taken");
         add(&d, profile("work")).unwrap();
         assert_eq!(add(&d, profile("work")), Err(AddError::AlreadyLinked));
-        let removed = remove(&d, "work").expect("linked, so removable");
+        let removed = remove(&d, "work").unwrap().expect("linked, so removable");
         assert_eq!(removed.env[0].0, "PROVIDER_CONTEXT_DIR");
         assert!(load(&d).is_empty());
-        assert!(remove(&d, "work").is_none(), "already gone");
+        assert!(remove(&d, "work").unwrap().is_none(), "already gone");
         let _ = std::fs::remove_dir_all(&d);
     }
 }

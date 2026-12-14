@@ -154,7 +154,7 @@ legal-note = "Meltemi's own adapter pilots the official CLI with the session you
 # login gesture. Verified 2026-08-08 on the dev machine: an empty context dir
 # answers "not logged in" while the default context stays logged in.
 auth-context-var = "CLAUDE_CONFIG_DIR"
-login-hint = "claude (and run /login inside)"
+login-hint = "claude auth login --claudeai"
 
 [[agents]]
 id = "codex-cli"

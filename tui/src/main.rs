@@ -15,6 +15,18 @@ use meltemi::cli::plan;
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    let lead_result = match args.first().map(String::as_str) {
+        Some("lead-mcp") => Some(meltemi::lead::serve().await),
+        Some("lead") => Some(meltemi::lead::command(&args[1..]).await),
+        _ => None,
+    };
+    if let Some(result) = lead_result {
+        if let Err(error) = result {
+            eprintln!("meltemi lead: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let stdout_is_tty = io::stdout().is_terminal();
     let planned = plan(&args, stdout_is_tty);
 

@@ -324,6 +324,19 @@ If an agent you installed shows as not detected:
 4. A symbolic link is followed, so a link into a version manager's shim
    directory works as well as a real binary.
 
+## Lead Agent
+
+In the desktop composer, open a Git project and select **Lead Agent**. Choose a
+Claude Code profile for the coordinator. In the instruction, name the Claude
+Code or Codex profiles to use for specific tasks. The coordinator can send two
+workers at a time, each in its own worktree based on the starting commit.
+The session panel shows questions, approvals waiting for you, and worker results.
+It links to each worker's session and lets you stop the coordinator and its
+workers. The launcher lists active coordinators across projects.
+
+Run `meltemi lead list`, `meltemi lead status <project> <session-id>` or
+`meltemi lead stop <project> <session-id>` for the same controls from a terminal.
+
 ## Multiple accounts and subscriptions
 
 ### The linked way (recommended)
@@ -335,7 +348,7 @@ linking a subscription is one gesture from any surface:
 meltemi link claude-code personal
 ```
 
-— or the "Link a subscription" form on the agent's card in the Fleet, or the
+— or **Fleet → Add account** on the provider row, or the
 `link` verb in the interactive shell. Linking writes a launch profile whose
 env pins that variable to a fresh, empty directory under Meltemi's data dir,
 and answers with the **login gesture** to run once — the provider's official
@@ -346,7 +359,7 @@ The variables are registry data, verified against the real CLIs:
 
 | Entry | Variable | Login gesture | Verified |
 |---|---|---|---|
-| `claude-code` | `CLAUDE_CONFIG_DIR` | `claude` (and run `/login` inside) | 2026-08-08: an empty context answers logged-out while the default stays logged in |
+| `claude-code` | `CLAUDE_CONFIG_DIR` | `claude auth login --claudeai` | 2026-08-08: an empty context answers logged-out while the default stays logged in |
 | `codex-cli` | `CODEX_HOME` | `codex login` | 2026-08-08, same probe |
 
 Linked profiles live in `subscriptions.toml` beside your `config.toml`,
@@ -356,6 +369,11 @@ profiles of one agent resolving the same context are diagnosed out loud: that
 is one subscription under two names.
 
 ### The manual way
+
+In Fleet, **Add profile** accepts the directory environment variable documented
+by a provider. Meltemi creates a context directory and shows the shell command
+to select it. Sign in from that terminal with the provider CLI. This option
+requires a provider that supports a separate authentication directory.
 
 Launch profiles let you run several accounts of the same provider — two Claude
 subscriptions, work and personal — by redirecting the **authentication context**

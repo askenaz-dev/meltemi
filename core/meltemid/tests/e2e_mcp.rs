@@ -54,7 +54,8 @@ fn fixture(root: &Path, mock_args: &str) {
         format!(
             "[agent]\ncommand = ['{}'{mock_args}]\n\n\
              [[mcp.servers]]\nname = \"fs\"\ncommand = \"mcp-fs\"\n\
-             [mcp.servers.env]\nKEY = \"$MELTEMI_TEST_TOKEN\"\n",
+             [mcp.servers.env]\nKEY = \"$MELTEMI_TEST_TOKEN\"\n\n\
+             [[mcp.servers]]\nname = \"web\"\nurl = \"https://example.invalid/mcp\"\n",
             mock.display()
         ),
     )
@@ -158,12 +159,15 @@ async fn mcp_is_injected_by_name_when_the_agent_announces_support() {
 }
 
 #[tokio::test]
-async fn mcp_non_delivery_is_declared_without_support() {
-    // Scenario: Degradación honesta sin soporte.
+async fn stdio_is_delivered_without_optional_http_support() {
+    // Stdio is mandatory in ACP. HTTP without the capability is audited.
     let log = run("without", "").await;
     assert!(
         log.contains("mcp_not_delivered"),
         "the non-delivery is declared, never silent: {log}"
     );
-    assert!(!log.contains("mcp_injected"), "nothing was injected: {log}");
+    assert!(
+        log.contains(r#""servers":["fs"]"#),
+        "only stdio was injected: {log}"
+    );
 }

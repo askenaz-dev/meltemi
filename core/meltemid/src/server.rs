@@ -51,6 +51,8 @@ pub struct DaemonState {
     /// Per-tree activity and pending human-edit notes (edit-surface soft lock,
     /// gui-tauri-paridad design D4/D5).
     pub edits: Arc<crate::edits::EditHub>,
+    pub(crate) delegation: crate::delegation::Delegation,
+    subscription_store: tokio::sync::Mutex<()>,
     /// Signals the accept loop to begin the orderly shutdown.
     shutdown: mpsc::Sender<()>,
 }
@@ -72,6 +74,8 @@ impl DaemonState {
             clients: crate::clients::ClientRegistry::default(),
             events,
             edits: Arc::default(),
+            delegation: crate::delegation::Delegation::default(),
+            subscription_store: tokio::sync::Mutex::new(()),
             shutdown,
         })
     }
@@ -252,6 +256,13 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                             }
                         }
                     }
+                    continue;
+                }
+                if !initialized && method == methods::LEAD_TOOL {
+                    // The private stdio helper has a scoped session capability.
+                    // It must stay outside the set of human approval clients.
+                    let result = crate::delegation::tool(params, &state, &peer).await;
+                    peer.respond(id, result);
                     continue;
                 }
                 if !initialized {
@@ -442,8 +453,14 @@ async fn dispatch_request(
             .map_err(RpcError::internal)
         }
         methods::SESSION_START => {
-            crate::free_session::handle_session_start(params, state, peer).await
+            crate::free_session::handle_session_start(params, state, peer, false).await
         }
+        methods::LEAD_START => {
+            crate::free_session::handle_session_start(params, state, peer, true).await
+        }
+        methods::LEAD_LIST => Ok(crate::delegation::list(state).await),
+        methods::LEAD_STATUS => crate::delegation::status(params, state).await,
+        methods::LEAD_STOP => crate::delegation::stop(params, state).await,
         methods::REPO_MAP => handle_repo_map(params).await,
         methods::SDD_EXPLORE => crate::sdd_flow::handle_explore(params, state, peer).await,
         methods::SDD_CONSTITUTION => {
@@ -947,13 +964,21 @@ async fn handle_worktree_dispatch(
     state: &Arc<DaemonState>,
     peer: &Peer,
 ) -> Result<Value, RpcError> {
-    use meltemi_proto::{
-        DispatchResolution, SessionEventKind, WorktreeDispatchParams, WorktreeDispatchResult,
-    };
-
-    let params: WorktreeDispatchParams = serde_json::from_value(params)
+    let params = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("worktree/dispatch: {e}")))?;
+    dispatch_worktree(params, state, peer, None).await
+}
+
+pub(crate) async fn dispatch_worktree(
+    params: meltemi_proto::WorktreeDispatchParams,
+    state: &Arc<DaemonState>,
+    peer: &Peer,
+    assignment: Option<&crate::delegation::Assignment>,
+) -> Result<Value, RpcError> {
+    use meltemi_proto::{DispatchResolution, SessionEventKind, WorktreeDispatchResult};
+
     let root = require_git_root(&params.project_root)?;
+    let mode = assignment.and(params.mode);
 
     let config = crate::config::Config::load(&state.config_dir, Some(&root));
     for d in &config.fleet_diagnostics {
@@ -987,15 +1012,18 @@ async fn handle_worktree_dispatch(
     let announced_levers = crate::levels::route_levers(&mut resolved, &agent_command)?;
 
     // The common base is fixed by the assignment; create/reuse the worktree.
-    let base = crate::git::head_rev(&root).ok_or_else(|| {
-        RpcError::application(
-            error_codes::WORKTREE_UNAVAILABLE,
-            "the repository has no commit to dispatch from",
-            "worktree_unavailable",
-            "make an initial commit before dispatching",
-            Some("Commit something first.".into()),
-        )
-    })?;
+    let base = assignment
+        .map(|worker| worker.base.clone())
+        .or_else(|| crate::git::head_rev(&root))
+        .ok_or_else(|| {
+            RpcError::application(
+                error_codes::WORKTREE_UNAVAILABLE,
+                "the repository has no commit to dispatch from",
+                "worktree_unavailable",
+                "make an initial commit before dispatching",
+                Some("Commit something first.".into()),
+            )
+        })?;
     let wt = crate::worktrees::create(&root, &params.change, &params.task, &params.agent, &base)
         .map_err(|e| {
             RpcError::application(
@@ -1034,12 +1062,11 @@ async fn handle_worktree_dispatch(
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(SessionEventKind::SessionStarted {
         resumed_from: None,
-        mode: None,
+        mode,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
         project_root: worktree.display().to_string(),
-        // A lane is named by its change and task, not by a sentence (D2).
-        title: None,
+        title: assignment.and_then(|work| crate::title::derive(&work.instruction)),
     });
     let _ = log.append(SessionEventKind::AgentResolved {
         // Only what travelled by flag (modelo-por-opcion-anunciada D6).
@@ -1084,12 +1111,11 @@ async fn handle_worktree_dispatch(
             resumed_from: None,
             agent_id: resolved.agent_id.clone(),
             profile: resolved.profile.clone(),
-            mode: None,
+            mode,
             model,
             effort,
             source: Some(resolved.source),
-            // A race lane is not born from a sentence (design D2).
-            title: None,
+            title: assignment.and_then(|work| crate::title::derive(&work.instruction)),
         }
     };
     let _ = crate::session_index::append(
@@ -1122,14 +1148,20 @@ async fn handle_worktree_dispatch(
     })
     .unwrap_or_else(|| format!("task {}", params.task));
     let artifact = worktree.join(format!("task-{}.md", params.task.replace('.', "-")));
-    let prompt = format!(
-        "Implement task {} of change {} ({}): {}\nPROPOSAL_PATH: {}",
-        params.task,
-        params.change,
-        params.agent,
-        description,
-        artifact.display()
+    let prompt = assignment.map_or_else(
+        || format!(
+            "Implement task {} of change {} ({}): {}\nPROPOSAL_PATH: {}",
+            params.task, params.change, params.agent, description, artifact.display()
+        ),
+        |work| format!(
+            "A Meltemi Lead Agent delegated this task. Stay in this worktree. The human decides permissions. \
+             Summarize what you changed, verification and any blockers in your final response.\n\n{}",
+            work.instruction
+        ),
     );
+    if let Some(worker) = assignment {
+        worker.started(state, &session_id, &wt.path).await?;
+    }
 
     let edit_scope = state.edits.enter(&worktree, &session_id, log.clone());
     let outcome = crate::acp::run_session(crate::acp::SessionParams {
@@ -1146,13 +1178,16 @@ async fn handle_worktree_dispatch(
         // would hold an agent for a flow with nothing more to say.
         idle_timeout: std::time::Duration::ZERO,
         max_idle_sessions: 0,
-        wait: config.autonomous_wait(),
+        wait: if assignment.is_some() {
+            config.interactive_wait()
+        } else {
+            config.autonomous_wait()
+        },
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
         rules,
-        // Declared per session at start; these flows declare none.
-        mode: None,
+        mode,
         pending: state.pending.clone(),
         forge: None,
         load_session_id: None,
@@ -2883,6 +2918,7 @@ async fn handle_subscription_link(
 
     // The entry must exist and declare its auth-context variable — that
     // knowledge is registry data, never code (D3).
+    let _store = state.subscription_store.lock().await;
     let config = crate::config::Config::load(&state.config_dir, None);
     let catalog = crate::fleet::build_catalog(&config);
     let Some(entry) = catalog.entries.iter().find(|e| e.id == params.agent) else {
@@ -2891,15 +2927,32 @@ async fn handle_subscription_link(
             "List the catalog with `meltemi fleet` and link one of its ids.",
         ));
     };
-    let Some(var) = entry.auth_context_var.clone() else {
-        return Err(subscription_refused(
-            format!(
-                "`{}` declares no authentication-context variable in the registry",
-                params.agent
-            ),
-            "Write the profile by hand in config.toml ([[fleet.profile]]) — see docs/agentes.md.",
-        ));
+    let var = match (&entry.auth_context_var, params.context_var) {
+        (Some(var), _) => var.clone(),
+        (None, Some(var)) if crate::subscriptions::is_context_var(&var) => var,
+        (None, _) => {
+            return Err(subscription_refused(
+                format!("{} needs a valid provider context variable", params.agent),
+                "Enter the provider's documented directory override, or define the profile in config.toml ([[fleet.profile]]).",
+            ));
+        }
     };
+    if catalog.entries.iter().any(|agent| agent.id == params.name) {
+        return Err(subscription_refused(
+            format!("{} already names a fleet agent", params.name),
+            "Choose a different profile name.",
+        ));
+    }
+    if config
+        .fleet_profiles
+        .iter()
+        .any(|profile| profile.name == params.name)
+    {
+        return Err(subscription_refused(
+            format!("{} already names a launch profile", params.name),
+            "Unlink it first, if managed by Meltemi, or pick another name.",
+        ));
+    }
 
     // The context directory: created empty, owned by the provider's binary
     // from here on. A directory that already exists (a relinked name) is
@@ -2924,6 +2977,9 @@ async fn handle_subscription_link(
                 "Unlink it first (`meltemi unlink <name>`) or pick another name.",
             ));
         }
+        Err(crate::subscriptions::AddError::Storage(error)) => {
+            return Err(RpcError::internal(error));
+        }
         Err(crate::subscriptions::AddError::InvalidName) => {
             return Err(subscription_refused(
                 format!("`{}` is not a valid link name", params.name),
@@ -2934,16 +2990,26 @@ async fn handle_subscription_link(
 
     // The composed login gesture: data for the human to run. The daemon never
     // runs it and never checks whether it was run (fair play).
-    let hint = entry
-        .login_hint
-        .clone()
-        .unwrap_or_else(|| "see the provider's login documentation".to_string());
+    let posix_value = value.replace('\'', "'\\''");
+    let powershell_value = value.replace('\'', "''");
+    let (hint, posix, powershell) = match &entry.login_hint {
+        Some(command) => (
+            command.clone(),
+            format!("{var}='{posix_value}' {command}"),
+            format!("$env:{var} = '{powershell_value}'; {command}"),
+        ),
+        None => (
+            "Run the provider's official login after setting its context directory.".into(),
+            format!("export {var}='{posix_value}'"),
+            format!("$env:{var} = '{powershell_value}'"),
+        ),
+    };
     let gesture = LoginGesture {
-        var: var.clone(),
-        value: value.clone(),
-        hint: hint.clone(),
-        posix: format!("{var}='{value}' {hint}"),
-        powershell: format!("$env:{var} = \"{value}\"; {hint}"),
+        var,
+        value,
+        hint,
+        posix,
+        powershell,
     };
     let result = SubscriptionLinkResult {
         profile: params.name,
@@ -2967,7 +3033,10 @@ async fn handle_subscription_unlink(
     let params: SubscriptionUnlinkParams = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("subscription/unlink: {e}")))?;
 
-    match crate::subscriptions::remove(&state.config_dir, &params.name) {
+    let _store = state.subscription_store.lock().await;
+    match crate::subscriptions::remove(&state.config_dir, &params.name)
+        .map_err(RpcError::internal)?
+    {
         Some(removed) => {
             let context_dir = removed
                 .env

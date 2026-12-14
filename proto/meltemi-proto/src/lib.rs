@@ -63,6 +63,11 @@ pub mod methods {
     /// `worktree/dispatch` demands a change and a task. The government is the
     /// same as any other session's (lanzador-conversacional D1).
     pub const SESSION_START: &str = "session/start";
+    pub const LEAD_START: &str = "lead/start";
+    pub const LEAD_LIST: &str = "lead/list";
+    pub const LEAD_STATUS: &str = "lead/status";
+    pub const LEAD_STOP: &str = "lead/stop";
+    pub const LEAD_TOOL: &str = "lead/tool";
     /// List the Forge profiles installed for a project.
     pub const FORGE_PROFILES: &str = "forge/profiles";
     /// Read the bound profile and drawing references of one IDE session.
@@ -1198,7 +1203,7 @@ pub struct ProjectForgetResult {
 }
 
 /// Params of `subscription/link`: link a named subscription of a catalog
-/// agent whose registry entry declares its auth-context variable.
+/// agent with a provider-supported context directory.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionLinkParams {
@@ -1208,6 +1213,10 @@ pub struct SubscriptionLinkParams {
     /// The name of the link — it becomes the profile name and the context
     /// directory's name, so it must be a safe path component (kebab-case).
     pub name: String,
+    /// The provider's directory override for a manual profile. Built-in
+    /// isolation metadata takes precedence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_var: Option<String>,
 }
 
 /// The composed authentication gesture: everything the human needs to log the
@@ -2370,6 +2379,12 @@ pub enum SessionEventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<AutonomyMode>,
     },
+    /// Explicitly enabled a Lead Agent on this session.
+    LeadStarted {},
+    /// A delegated worker's last known state as persisted in the coordinator's log.
+    LeadWorker { worker: serde_json::Value },
+    /// The coordinator asked the person to continue or clarify.
+    LeadQuestion { question: String },
     /// A prompt was sent to the agent.
     PromptSent {
         /// The prompt text.

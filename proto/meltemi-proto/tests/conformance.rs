@@ -1587,6 +1587,13 @@ fn session_events_conform() {
                 scope: PermissionRuleScope::Project,
             }),
         },
+        SessionEventKind::LeadStarted {},
+        SessionEventKind::LeadWorker {
+            worker: serde_json::json!({"id":"1","task":"review","status":"completed","agent":"codex-cli"}),
+        },
+        SessionEventKind::LeadQuestion {
+            question: "Which report should I review?".into(),
+        },
         SessionEventKind::McpInjected {
             servers: vec!["fs".into(), "search".into()],
         },
@@ -3601,6 +3608,7 @@ fn subscription_link_and_unlink_conform() {
         &SubscriptionLinkParams {
             agent: "provider-a".into(),
             name: "work".into(),
+            context_var: None,
         },
     );
     let gesture = LoginGesture {

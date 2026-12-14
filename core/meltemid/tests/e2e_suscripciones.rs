@@ -280,6 +280,30 @@ async fn refusals_name_their_cause_and_their_remedy() {
         .expect_err("no declared variable refuses");
     assert_eq!(no_var.code, 2005, "{no_var}");
 
+    let alternate = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({"agent":"provider-b","name":"spare","contextVar":"PROVIDER_B_HOME"}),
+        )
+        .await
+        .expect("a documented directory override can be supplied explicitly");
+    assert_eq!(alternate["gesture"]["var"], "PROVIDER_B_HOME");
+    assert!(
+        alternate["gesture"]["posix"]
+            .as_str()
+            .unwrap()
+            .starts_with("export PROVIDER_B_HOME=")
+    );
+    let unsafe_var = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({"agent":"provider-b","name":"bad","contextVar":"HOME; echo invalid"}),
+        )
+        .await
+        .expect_err("shell syntax isn't a variable");
+    assert_eq!(unsafe_var.code, 2005);
+    assert!(!base.join("data/subscriptions/bad").exists());
+
     // An invalid name refuses before any directory exists.
     let bad = peer
         .request(

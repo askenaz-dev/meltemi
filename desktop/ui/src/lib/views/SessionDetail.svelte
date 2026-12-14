@@ -37,6 +37,7 @@
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import ForgeSession from "../components/ForgeSession.svelte";
+  import LeadPanel from "../components/LeadPanel.svelte";
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
@@ -1146,6 +1147,9 @@
     </div>
   {/if}
   </header>
+  {#if projectRoot}
+    <LeadPanel {sessionId} {projectRoot} {onOpenSession} />
+  {/if}
 
   {#if gone}
     <p class="danger" role="alert">{$t("sessions.detail.goneAfterReconnect")}</p>
