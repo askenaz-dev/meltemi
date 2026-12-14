@@ -97,6 +97,10 @@
   /** Glyph + tone per known event type; unknown types stay neutral. */
   const EVENT_STYLE: Record<string, { glyph: string; tone: string }> = {
     session_started: { glyph: "◌", tone: "info" },
+    lead_started: { glyph: "◎", tone: "accent" },
+    lead_worker: { glyph: "▸", tone: "info" },
+    lead_question: { glyph: "?", tone: "warn" },
+    worktree_setup: { glyph: "◇", tone: "info" },
     prompt_sent: { glyph: "▸", tone: "accent" },
     agent_update: { glyph: "·", tone: "text" },
     refs_expanded: { glyph: "·", tone: "faint" },

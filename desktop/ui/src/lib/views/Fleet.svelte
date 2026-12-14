@@ -178,6 +178,49 @@
 
 </script>
 
+{#snippet linkForm(manual: boolean)}
+  <div class="linkBox">
+    <span class="layersTitle">{$t(manual ? "fleet.addProfile" : "fleet.link.title")}</span>
+    <form class="linkForm" onsubmit={(event) => {
+      event.preventDefault();
+      void linkSubscription();
+    }}>
+      <input
+        type="text"
+        bind:this={linkField}
+        bind:value={linkName}
+        placeholder={$t("fleet.link.placeholder")}
+        aria-label={$t("fleet.link.placeholder")}
+      />
+      {#if manual}
+        <input bind:value={contextVar} placeholder={$t("fleet.link.contextVar")}
+          aria-label={$t("fleet.link.contextVar")} spellcheck="false" />
+      {/if}
+      <button disabled={linking || !linkName.trim() || (manual && !contextVar.trim())}>
+        {$t("fleet.link.action")}
+      </button>
+    </form>
+    {#if gesture}
+      <p class="hint">{$t(manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", { profile: gesture.profile })}</p>
+      <div class="command">
+        <code>{gesture.powershell}</code>
+        <button class="ghost" aria-label={$t("fleet.copyCommand")}
+          onclick={() => void copyCommand(gesture!.powershell)}>
+          <Icon name="copy" size={13} />
+        </button>
+      </div>
+      <div class="command">
+        <code>{gesture.posix}</code>
+        <button class="ghost" aria-label={$t("fleet.copyCommand")}
+          onclick={() => void copyCommand(gesture!.posix)}>
+          <Icon name="copy" size={13} />
+        </button>
+      </div>
+    {/if}
+  </div>
+{/snippet}
+
+
 <div class="wrap">
   <div class="main">
     {#if $fleet.length === 0}
@@ -371,60 +414,19 @@
         </p>
       {/if}
 
-      {#if selected.source !== "profile"}
-        <div class="linkBox">
-          <span class="layersTitle">{$t(selected.authContextVar ? "fleet.link.title" : "fleet.addProfile")}</span>
-          {#if !selected.authContextVar}
-            <p class="hint">{$t("fleet.link.contextHint")}</p>
-          {/if}
-          <div class="linkForm">
-            <input
-              type="text"
-              bind:this={linkField}
-              bind:value={linkName}
-              placeholder={$t("fleet.link.placeholder")}
-              aria-label={$t("fleet.link.placeholder")}
-            />
-            {#if !selected.authContextVar}
-              <input bind:value={contextVar} placeholder={$t("fleet.link.contextVar")}
-                aria-label={$t("fleet.link.contextVar")} spellcheck="false" />
-            {/if}
-            <button disabled={linking || !linkName.trim() || (!selected.authContextVar && !contextVar.trim())}
-              onclick={() => void linkSubscription()}>
-              {$t("fleet.link.action")}
-            </button>
-          </div>
-          {#if gesture}
-            <p class="hint">{$t(selected.authContextVar ? "fleet.link.gestureHint" : "fleet.link.manualGesture", { profile: gesture.profile })}</p>
-            <div class="command">
-              <code>{gesture.powershell}</code>
-              <button
-                class="ghost"
-                aria-label={$t("fleet.copyCommand")}
-                onclick={() => void copyCommand(gesture!.powershell)}
-              >
-                <Icon name="copy" size={13} />
-              </button>
-            </div>
-            <div class="command">
-              <code>{gesture.posix}</code>
-              <button
-                class="ghost"
-                aria-label={$t("fleet.copyCommand")}
-                onclick={() => void copyCommand(gesture!.posix)}
-              >
-                <Icon name="copy" size={13} />
-              </button>
-            </div>
-          {/if}
-        </div>
-      {:else}
+      {#if selected.authContextVar}
+        {@render linkForm(false)}
+      {:else if selected.source === "profile"}
         <div class="linkBox">
           <button onclick={() => void unlinkSubscription()}>
             {$t("fleet.unlink.action")}
           </button>
           <p class="hint">{$t("fleet.unlink.keeps")}</p>
         </div>
+      {:else}
+        <p class="hint">{$t("fleet.link.contextHint")}</p>
+        {@render linkForm(true)}
+        <p class="hint">{$t("fleet.link.manualHint")}</p>
       {/if}
 
       <!-- The harness this agent runs under, read only, with the layer each

@@ -576,7 +576,8 @@
               {#if refusal.remedy}
                 <p class="none">{refusal.remedy}</p>
               {/if}
-            {:else if !noFleet && !coordinating}
+            {:else if !noFleet}
+              {#if !coordinating}
               <button
                 class="item"
                 aria-current={agent === "" ? "true" : undefined}
@@ -588,6 +589,7 @@
                 <span class="itemName">{$t("home.agent.default")}</span>
                 <span class="itemMeta">{$t("home.agent.default.hint")}</span>
               </button>
+              {/if}
             {/if}
             {#if offered.length === 0}
               <p class="none">{$t("session.new.noAgents")}</p>

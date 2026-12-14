@@ -73,7 +73,7 @@
 </dialog>
 
 <style>
-  dialog { color: var(--ink); background: var(--panel); border: 1px solid var(--hair); border-radius: var(--radius-panel); padding: var(--sp-5); max-width: min(48rem, 85vw); }
+  dialog { color: var(--text); background: var(--panel); border: 1px solid var(--hair); border-radius: var(--radius-panel); padding: var(--sp-4); max-width: min(48rem, 85vw); }
   dialog::backdrop { background: rgb(0 0 0 / 0.4); }
   pre { white-space: pre-wrap; overflow-wrap: anywhere; }
   .actions { display: flex; justify-content: flex-end; gap: var(--sp-2); margin-top: var(--sp-4); }
