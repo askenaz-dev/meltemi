@@ -1060,7 +1060,7 @@ pub(crate) async fn dispatch_worktree(
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
         project_root: worktree.display().to_string(),
-        title: assignment.and_then(|work| crate::title::derive(&work.instruction)),
+        title: None,
     });
     let _ = log.append(SessionEventKind::AgentResolved {
         // Only what travelled by flag (modelo-por-opcion-anunciada D6).
@@ -1109,7 +1109,7 @@ pub(crate) async fn dispatch_worktree(
             model,
             effort,
             source: Some(resolved.source),
-            title: assignment.and_then(|work| crate::title::derive(&work.instruction)),
+            title: None,
         }
     };
     let _ = crate::session_index::append(
