@@ -258,7 +258,7 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                     }
                     continue;
                 }
-                if !initialized && method == methods::LEAD_TOOL {
+                if !initialized && method == meltemi_proto::agent_methods::LEAD_TOOL {
                     // The private stdio helper has a scoped session capability.
                     // It must stay outside the set of human approval clients.
                     let result = crate::delegation::tool(params, &state, &peer).await;

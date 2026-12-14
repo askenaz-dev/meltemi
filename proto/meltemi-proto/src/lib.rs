@@ -19,6 +19,11 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const SESSION_EVENT_VERSION: u32 = 1;
 
 /// JSON-RPC method and notification names of the v1 contract.
+pub mod agent_methods {
+    /// Entry point for a capability-authenticated MCP helper before client initialization.
+    pub const LEAD_TOOL: &str = "lead/tool";
+}
+
 pub mod methods {
     /// Request: version negotiation; first message on every connection.
     pub const INITIALIZE: &str = "initialize";
@@ -67,7 +72,6 @@ pub mod methods {
     pub const LEAD_LIST: &str = "lead/list";
     pub const LEAD_STATUS: &str = "lead/status";
     pub const LEAD_STOP: &str = "lead/stop";
-    pub const LEAD_TOOL: &str = "lead/tool";
     /// List the Forge profiles installed for a project.
     pub const FORGE_PROFILES: &str = "forge/profiles";
     /// Read the bound profile and drawing references of one IDE session.

@@ -61,7 +61,13 @@ pub const ENTRIES: &[Entry] = &[
     Entry {
         name: "sessions",
         reserved: false,
-        methods: &[m::SESSION_LIST, m::SESSION_LOG, m::SESSION_WATCH],
+        methods: &[
+            m::SESSION_LIST,
+            m::SESSION_LOG,
+            m::SESSION_WATCH,
+            m::LEAD_STATUS,
+            m::LEAD_STOP,
+        ],
         desc_es: "ir a Sesiones (activas e históricas)",
         desc_en: "go to Sessions (active and historical)",
     },
@@ -71,6 +77,20 @@ pub const ENTRIES: &[Entry] = &[
         methods: &[m::SESSION_START],
         desc_es: "sesión libre sobre el proyecto: sin change, sin spec, sin gate",
         desc_en: "a free session on the project: no change, no spec, no gate",
+    },
+    Entry {
+        name: "lead",
+        reserved: true,
+        methods: &[m::LEAD_START, m::LEAD_LIST],
+        desc_es: "iniciar o listar coordinadores mediante el CLI",
+        desc_en: "launch or list coordinators through the CLI",
+    },
+    Entry {
+        name: "lead setup",
+        reserved: false,
+        methods: &[m::WORKTREE_SETUP],
+        desc_es: "revisar el plan; lead setup trust <huella> o lead setup revoke",
+        desc_en: "inspect the plan; lead setup trust <fingerprint> or lead setup revoke",
     },
     Entry {
         name: "forge",

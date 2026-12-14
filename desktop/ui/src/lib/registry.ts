@@ -47,7 +47,7 @@ export interface RegistryEntry {
 
 /** The group a method belongs to, derived from its contract family. */
 export function groupOf(method: string): MethodGroup {
-  if (method.startsWith("session/") || method.startsWith("forge/") || method === "propose") {
+  if (method.startsWith("lead/") || method.startsWith("session/") || method.startsWith("forge/") || method === "propose") {
     return "session";
   }
   if (method.startsWith("sdd/")) return "sdd";
@@ -82,6 +82,28 @@ export const REGISTRY: RegistryEntry[] = [
     template: { projectRoot: "" },
     injectRoot: "projectRoot",
     view: "fleet",
+  }),
+  R("lead/start", "palette.m.lead.start", {
+    template: { projectRoot: "", instruction: "", agent: "claude-code", detach: true },
+    injectRoot: "projectRoot",
+    view: "home",
+  }),
+  R("lead/list", "palette.m.lead.list", { view: "home" }),
+  R("lead/status", "palette.m.lead.status", {
+    template: { projectRoot: "", sessionId: "" },
+    injectRoot: "projectRoot",
+    view: "sessions",
+  }),
+  R("lead/stop", "palette.m.lead.stop", {
+    template: { projectRoot: "", sessionId: "", keepWorkers: false },
+    injectRoot: "projectRoot",
+    view: "sessions",
+    dangerous: true,
+  }),
+  R("worktree/setup", "palette.m.worktree.setup", {
+    template: { projectRoot: "", action: "inspect" },
+    injectRoot: "projectRoot",
+    view: "home",
   }),
   R("context/project", "palette.m.context.project", {
     template: { projectRoot: "" },

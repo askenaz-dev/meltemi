@@ -69,7 +69,7 @@ pub async fn serve() -> Result<(), Box<dyn Error>> {
                 let params = request.get("params").unwrap_or(&Value::Null);
                 let result = peer
                     .request(
-                        methods::LEAD_TOOL,
+                        meltemi_proto::agent_methods::LEAD_TOOL,
                         &json!({
                             "token": token,
                             "name": params.get("name"),
