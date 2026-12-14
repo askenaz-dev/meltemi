@@ -34,6 +34,7 @@
   import Chip from "../components/Chip.svelte";
   import Icon from "../components/Icon.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
+  import WorktreeSetup from "../components/WorktreeSetup.svelte";
 
   /** The three modes of the composer. Free is the default; the rest are offers. */
   type Mode = "free" | "propose" | "explore";
@@ -641,6 +642,10 @@
             disabled={!leadAgents.length && !coordinating} onclick={toggleLead}>
             {#if coordinating}<Icon name="check" size={14}/>{/if}{$t("lead.title")}
           </button>
+        {/if}
+
+        {#if coordinating && root}
+          {#key root}<WorktreeSetup projectRoot={root} />{/key}
         {/if}
 
         {#if mode === "free" && compatible.length}

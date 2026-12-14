@@ -240,7 +240,10 @@ SUBCOMMANDS:
     lead start <project> <claude-profile> <instruction>
                         start a Lead Agent for a Git project
     lead list           list active coordinators across projects
-    lead status|stop <project> <session-id>
+    lead setup <project> [trust <fingerprint> | revoke]
+                        inspect or approve the project's committed worktree setup
+    lead status <project> <session-id>
+    lead stop <project> <session-id> [coordinator-only]
                         inspect or stop the coordinator and its workers
     help                print this help
 

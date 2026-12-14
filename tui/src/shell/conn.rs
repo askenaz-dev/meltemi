@@ -48,7 +48,9 @@ pub enum Command {
     FleetList,
     /// Read the effective harness (`harness/effective`), optionally narrowed
     /// to one catalog agent.
-    Harness { agent: Option<String> },
+    Harness {
+        agent: Option<String>,
+    },
     /// Read the user's mesh identity (identidad-propia design D6).
     Identity,
     /// List the machines this user configured (maquinas-remotas design D6).
@@ -58,9 +60,13 @@ pub enum Command {
     /// daemon. Works connected or not.
     Doctor,
     /// Talk to another machine from now on.
-    SwitchMachine { name: String },
+    SwitchMachine {
+        name: String,
+    },
     /// Ask for the linking gesture. The terminal prints it and never runs it.
-    IdentityLink { hostname: Option<String> },
+    IdentityLink {
+        hostname: Option<String>,
+    },
     /// Query the known-project registry (`project/list`).
     ProjectList,
     /// Set the project every scoped call is made against; `None` returns to the
@@ -68,6 +74,15 @@ pub enum Command {
     SetScope(Option<String>),
     /// Regenerate the projected context (`context/project`).
     ProjectContext,
+    WorktreeSetup {
+        action: String,
+        fingerprint: Option<String>,
+    },
+    WatchLead(Option<(String, String)>),
+    StopLead {
+        session_id: String,
+        project_root: String,
+    },
     /// Fetch a historical session's log (`session/log`) for the detail view.
     FetchSessionLog {
         session_id: String,
@@ -82,11 +97,17 @@ pub enum Command {
         instruction: String,
     },
     /// Link a subscription (`subscription/link`); the name travels verbatim.
-    LinkSubscription { agent: String, name: String },
+    LinkSubscription {
+        agent: String,
+        name: String,
+    },
     /// Unlink a subscription (`subscription/unlink`).
     UnlinkSubscription(String),
     /// Read the lanes of a task for the race board (`worktree/diff`).
-    RaceDiff { change: String, task: String },
+    RaceDiff {
+        change: String,
+        task: String,
+    },
     /// Run a competitor's turn over its worktree (`worktree/dispatch`).
     RaceDispatch {
         change: String,
@@ -228,6 +249,7 @@ async fn serve_connection(
     // The project every scoped call is made against; `None` means the working
     // directory the surface was started in.
     let mut scope: Option<String> = None;
+    let mut observed: Option<(String, String)> = None;
     refresh_gate(&peer, updates, scope.as_ref()).await;
     loop {
         tokio::select! {
@@ -272,6 +294,12 @@ async fn serve_connection(
                     let _ = updates.send(Update::Notice("permiso vencido: denegado por plazo".into()));
                 }
                 Some(Incoming::Notification { method, params }) if method == methods::SESSION_EVENT => {
+                    if let Some((id, project)) = observed.as_ref()
+                        && params["sessionId"].as_str() == Some(id)
+                        && params["event"]["type"].as_str().is_some_and(|kind| kind.starts_with("lead_") || kind == "session_ended")
+                    {
+                        fetch_lead(&peer, updates, id, project).await;
+                    }
                     if let Some(line) = summarize_event(&params, lang) {
                         let session_id = params
                             .get("sessionId")
@@ -434,6 +462,37 @@ async fn serve_connection(
                 }
                 Some(Command::ProjectContext) => {
                     project_context(&peer, updates, scope.as_deref()).await
+                }
+                Some(Command::WorktreeSetup { action, fingerprint }) => {
+                    if let Some(root) = scope.clone().or_else(|| std::env::current_dir().ok().map(|path| path.display().to_string())) {
+                        match peer.request(methods::WORKTREE_SETUP, &serde_json::json!({
+                            "action":action,"fingerprint":fingerprint,"projectRoot":root,
+                        })).await {
+                            Ok(value) => {
+                                let _ = updates.send(Update::WorktreeSetup(value));
+                            }
+                            Err(error) => {
+                                let _ = updates.send(Update::Notice(error.message));
+                            }
+                        }
+                    }
+                }
+                Some(Command::WatchLead(next)) => {
+                    if let Some((id, _)) = observed.take() {
+                        let _ = peer.request(methods::SESSION_WATCH, &serde_json::json!({"sessionId":id,"watch":false})).await;
+                    }
+                    if let Some((id, project)) = next.as_ref() {
+                        let _ = peer.request(methods::SESSION_WATCH, &serde_json::json!({"sessionId":id,"watch":true})).await;
+                        fetch_lead(&peer, updates, id, project).await;
+                    }
+                    observed = next;
+                }
+                Some(Command::StopLead { session_id, project_root }) => {
+                    if let Err(error) = peer.request(methods::LEAD_STOP, &serde_json::json!({
+                        "sessionId":session_id,"projectRoot":project_root
+                    })).await {
+                        let _ = updates.send(Update::Notice(error.message));
+                    }
                 }
                 Some(Command::FetchSessionLog { session_id, project_root }) => {
                     fetch_session_log(&peer, updates, &session_id, &project_root, lang).await;
@@ -762,6 +821,24 @@ async fn forget_project(peer: &Peer, updates: &UnboundedSender<Update>, lang: La
 
 /// Fetches a historical session's log (tail page) and forwards a summarized
 /// transcript for the detail view.
+async fn fetch_lead(peer: &Peer, updates: &UnboundedSender<Update>, id: &str, project: &str) {
+    if let Ok(value) = peer
+        .request(
+            methods::LEAD_STATUS,
+            &serde_json::json!({
+                "sessionId":id,"projectRoot":project
+            }),
+        )
+        .await
+        && let Ok(tree) = serde_json::from_value(value)
+    {
+        let _ = updates.send(Update::Lead {
+            session_id: id.to_string(),
+            tree,
+        });
+    }
+}
+
 async fn fetch_session_log(
     peer: &Peer,
     updates: &UnboundedSender<Update>,
@@ -800,6 +877,11 @@ fn summarize_log_line(line: &str, lang: Lang) -> String {
             let ts = event.get("ts").and_then(Value::as_str).unwrap_or("");
             if kind == "turn_empty" {
                 return format!("{ts}  {}", text(Msg::EmptyTurn, lang));
+            }
+            if kind == "worktree_setup" {
+                let stage = event["payload"]["stage"].as_str().unwrap_or("");
+                let detail = event["payload"]["detail"].as_str().unwrap_or("");
+                return format!("{ts}  Worktree setup · {stage} {detail}");
             }
             if kind == "lead_worker" {
                 let worker = &event["payload"]["worker"];

@@ -332,7 +332,21 @@ Code or Codex profiles to use for specific tasks. The coordinator can send two
 workers at a time, each in its own worktree based on the starting commit.
 The session panel shows questions, approvals waiting for you, and worker results.
 It links to each worker's session and lets you stop the coordinator and its
-workers. The launcher lists active coordinators across projects.
+workers. The launcher lists active coordinators across projects. In the TUI
+session view, use the left and right arrows to select a worker and Enter to open it.
+
+In user config, `[lead]` accepts `depth = 1` (up to 3), `parallel = 2`
+(up to 8 per coordinator), and `attempts = 3` (up to 8 per task). Claude Code
+workers can delegate within the configured depth. Give the coordinator a change,
+a task from `tasks.md`, and optional `capability/requirement` references
+to record in the commit.
+
+For worktree setup, declare `[worktree-setup]` in a committed
+`.meltemi/config.toml`. Use `command` for an argument vector and `copy`
+for Git-ignored relative paths. Inspect and approve the exact plan under
+**Worktree setup**, or get the plan and its fingerprint with
+`meltemi lead setup <project>`. Approval is bound to the commit. Setup
+records its stages and the exit code if the command fails.
 
 Run `meltemi lead list`, `meltemi lead status <project> <session-id>` or
 `meltemi lead stop <project> <session-id>` for the same controls from a terminal.

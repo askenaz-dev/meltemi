@@ -54,7 +54,11 @@ pub async fn serve() -> Result<(), Box<dyn Error>> {
             Some("tools/list") => Ok(json!({"tools": [
                 {"name":"delegate","description":"Start one governed Claude Code or Codex worker on an independent task. Use a stable lowercase task ID and a launch profile selected for the worker.",
                     "inputSchema":{"type":"object","required":["task","agent","instruction"],"properties":{
-                        "task":{"type":"string"},"agent":{"type":"string"},"instruction":{"type":"string"}
+                        "task":{"type":"string"},"agent":{"type":"string"},"instruction":{"type":"string"},
+                        "specification":{"type":"object","required":["change","task"],"properties":{
+                            "change":{"type":"string"},"task":{"type":"string"},
+                            "requirements":{"type":"array","items":{"type":"string","description":"capability/requirement-slug"}}
+                        }}
                     }}},
                 {"name":"report","description":"Read the status, worktree, commit, and final answer. Optionally wait for workers to finish, up to 25 seconds.",
                     "inputSchema":{"type":"object","properties":{"workerId":{"type":"string"},"waitSeconds":{"type":"integer","minimum":0,"maximum":25}}}},
@@ -96,16 +100,28 @@ pub async fn serve() -> Result<(), Box<dyn Error>> {
 /// Access the same controls the desktop uses.
 pub async fn command(args: &[String]) -> Result<(), Box<dyn Error>> {
     let (method, payload) = match args {
+        [verb, project] if verb == "setup" => (
+            methods::WORKTREE_SETUP, json!({"projectRoot":project}),
+        ),
+        [verb, project, action] if verb == "setup" && action == "revoke" => (
+            methods::WORKTREE_SETUP, json!({"projectRoot":project,"action":action}),
+        ),
+        [verb, project, action, fingerprint] if verb == "setup" && action == "trust" => (
+            methods::WORKTREE_SETUP, json!({"projectRoot":project,"action":action,"fingerprint":fingerprint}),
+        ),
         [verb] if verb == "list" => (methods::LEAD_LIST, json!({})),
         [verb, project, agent, instruction] if verb == "start" => (
             methods::LEAD_START,
             json!({"projectRoot":project,"agent":agent,"instruction":instruction,"detach":true}),
         ),
+        [verb, project, session, option] if verb == "stop" && option == "coordinator-only" => (
+            methods::LEAD_STOP, json!({"projectRoot":project,"sessionId":session,"keepWorkers":true}),
+        ),
         [verb, project, session] if verb == "status" || verb == "stop" => (
             if verb == "status" { methods::LEAD_STATUS } else { methods::LEAD_STOP },
             json!({"projectRoot":project,"sessionId":session}),
         ),
-        _ => return Err("Usage: meltemi lead start <project> <claude-profile> <instruction>\n       meltemi lead list\n       meltemi lead status|stop <project> <session-id>".into()),
+        _ => return Err("Usage: meltemi lead start <project> <claude-profile> <instruction>\n       meltemi lead list\n       meltemi lead status <project> <session-id>\n       meltemi lead stop <project> <session-id> [coordinator-only]\n       meltemi lead setup <project> [trust <fingerprint> | revoke]".into()),
     };
     let endpoint = meltemi_client::paths::endpoint();
     let stream = meltemi_client::bootstrap::connect_or_start(&endpoint).await?;

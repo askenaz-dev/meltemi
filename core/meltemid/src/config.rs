@@ -99,6 +99,8 @@ pub enum McpTransport {
 /// Resolved daemon configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Config {
+    /// User-owned delegation limits, read once for each coordinator.
+    pub lead: LeadLimits,
     /// The agent command line, e.g. `["npx", "-y", "some-acp-agent"]`.
     /// Takes precedence over [`Config::agent_id`] when both are set.
     pub agent_command: Option<Vec<String>>,
@@ -160,6 +162,34 @@ pub struct Config {
     pub lever_wait: Option<u64>,
     /// Diagnostics for invalid `[sessions]` values (default kept).
     pub session_diagnostics: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "kebab-case")]
+pub struct LeadLimits {
+    pub(crate) depth: usize,
+    pub(crate) parallel: usize,
+    pub(crate) attempts: usize,
+}
+
+impl Default for LeadLimits {
+    fn default() -> Self {
+        Self {
+            depth: 1,
+            parallel: 2,
+            attempts: 3,
+        }
+    }
+}
+
+impl LeadLimits {
+    pub(crate) fn bounded(self) -> Self {
+        Self {
+            depth: self.depth.clamp(1, 3),
+            parallel: self.parallel.clamp(1, 8),
+            attempts: self.attempts.clamp(1, 8),
+        }
+    }
 }
 
 impl Config {
@@ -238,6 +268,8 @@ struct RawIdentity {
 
 #[derive(Debug, Default, Deserialize)]
 struct RawConfig {
+    #[serde(default)]
+    lead: LeadLimits,
     #[serde(default)]
     agent: RawAgent,
     #[serde(default)]
@@ -472,6 +504,7 @@ impl Config {
         }
         if let Some(raw) = read_config_file(&config_dir.join("config.toml")) {
             config.apply_identity(raw.identity_ref());
+            config.lead = raw.lead.bounded();
             config.apply(raw);
         }
         if let Some(root) = project_root

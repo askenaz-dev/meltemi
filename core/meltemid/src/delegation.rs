@@ -16,6 +16,7 @@ use std::{
 use tokio::sync::{Mutex, Notify};
 
 use crate::{
+    config::LeadLimits as Limits,
     rpc::{Peer, RpcError},
     server::DaemonState,
     session_log::SessionLog,
@@ -23,8 +24,6 @@ use crate::{
 
 pub(crate) const SERVER: &str = "meltemi-lead";
 pub(crate) const TOKEN_ENV: &str = "MELTEMI_LEAD_SESSION_TOKEN";
-const PARALLEL: usize = 2;
-const ATTEMPTS: usize = 3;
 const JOB_LIMIT: usize = 24;
 const INSTRUCTION_LIMIT: usize = 16_000;
 const SUMMARY_LIMIT: usize = 4_000;
@@ -33,9 +32,15 @@ const SUMMARY_LIMIT: usize = 4_000;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Worker {
     id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    parent_id: Option<String>,
+    #[serde(default)]
+    depth: usize,
     task: String,
     agent: String,
     status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    specification: Option<SpecTask>,
     #[serde(skip_serializing_if = "Option::is_none")]
     session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -48,7 +53,10 @@ pub(crate) struct Worker {
 
 impl Worker {
     fn active(&self) -> bool {
-        matches!(self.status.as_str(), "queued" | "running" | "stopping")
+        matches!(
+            self.status.as_str(),
+            "queued" | "preparing" | "running" | "stopping"
+        )
     }
 }
 
@@ -58,11 +66,40 @@ struct Jobs {
     questions: Vec<String>,
     stopping: bool,
     coordinator_ended: bool,
+    closing: bool,
+    tokens: HashMap<String, WorkerScope>,
 }
 
 impl Jobs {
-    fn check_launch(&self, task: &str) -> Result<(), RpcError> {
-        if self.stopping || self.coordinator_ended {
+    fn check_launch(
+        &self,
+        task: &str,
+        parent: Option<&str>,
+        depth: usize,
+        limits: Limits,
+    ) -> Result<(), RpcError> {
+        if depth > limits.depth {
+            return Err(RpcError::invalid_params(format!(
+                "Limit: {} levels of delegation.",
+                limits.depth
+            )));
+        }
+        if let Some(parent) = parent
+            && !self
+                .workers
+                .iter()
+                .any(|worker| worker.id == parent && worker.status == "running")
+        {
+            return Err(RpcError::invalid_params(
+                "This worker no longer has an active turn.",
+            ));
+        }
+        let siblings = || {
+            self.workers
+                .iter()
+                .filter(|worker| worker.parent_id.as_deref() == parent)
+        };
+        if self.stopping || self.closing || self.coordinator_ended {
             return Err(RpcError::invalid_params(
                 "This Lead Agent is stopping or has ended.",
             ));
@@ -72,22 +109,22 @@ impl Jobs {
                 "Limit: 24 workers per Lead Agent session.",
             ));
         }
-        if self.workers.iter().filter(|worker| worker.active()).count() >= PARALLEL {
-            return Err(RpcError::invalid_params(
-                "Limit: 2 concurrent workers. Read their reports before dispatching another.",
-            ));
+        if siblings().filter(|worker| worker.active()).count() >= limits.parallel {
+            return Err(RpcError::invalid_params(format!(
+                "Limit: {} concurrent workers for this coordinator.",
+                limits.parallel
+            )));
         }
-        if self
-            .workers
-            .iter()
-            .any(|old| old.task == task && old.active())
-        {
+        if siblings().any(|old| old.task == task && old.active()) {
             return Err(RpcError::invalid_params(
                 "That task already has an active worker.",
             ));
         }
-        if self.workers.iter().filter(|old| old.task == task).count() >= ATTEMPTS {
-            return Err(RpcError::invalid_params("Limit: 3 attempts for this task."));
+        if siblings().filter(|old| old.task == task).count() >= limits.attempts {
+            return Err(RpcError::invalid_params(format!(
+                "Limit: {} attempts for this task.",
+                limits.attempts
+            )));
         }
         Ok(())
     }
@@ -98,9 +135,17 @@ pub(crate) struct Lead {
     token: String,
     root: PathBuf,
     base: String,
+    limits: Limits,
     log: Arc<Mutex<SessionLog>>,
     jobs: Mutex<Jobs>,
     finished: Notify,
+}
+
+#[derive(Clone)]
+struct WorkerScope {
+    worker: String,
+    session: String,
+    depth: usize,
 }
 
 #[derive(Default)]
@@ -113,6 +158,10 @@ pub(crate) struct Assignment {
     id: String,
     pub(crate) instruction: String,
     pub(crate) base: String,
+    pub(crate) specification: Option<SpecTask>,
+    pub(crate) requirements: Vec<crate::commit::Requirement>,
+    pub(crate) description: String,
+    depth: usize,
 }
 
 impl Lead {
@@ -150,6 +199,7 @@ impl Delegation {
         session: &str,
         root: &Path,
         base: String,
+        limits: Limits,
         log: Arc<Mutex<SessionLog>>,
     ) -> Result<String, RpcError> {
         let token = uuid::Uuid::new_v4().to_string();
@@ -158,6 +208,7 @@ impl Delegation {
             token: token.clone(),
             root: root.to_owned(),
             base,
+            limits,
             log,
             jobs: Mutex::default(),
             finished: Notify::new(),
@@ -165,6 +216,29 @@ impl Delegation {
         lead.audit(SessionEventKind::LeadStarted {}).await?;
         self.leads.lock().await.insert(session.into(), lead);
         Ok(token)
+    }
+
+    pub(crate) async fn permission_snapshot(
+        &self,
+        mut pending: Vec<meltemi_proto::PendingPermission>,
+    ) -> Vec<meltemi_proto::PendingPermission> {
+        if pending.is_empty() {
+            return pending;
+        }
+        let leads: Vec<_> = self.leads.lock().await.values().cloned().collect();
+        for lead in leads {
+            let jobs = lead.jobs.lock().await;
+            for item in &mut pending {
+                if jobs
+                    .workers
+                    .iter()
+                    .any(|worker| worker.session_id.as_deref() == Some(&item.session_id))
+                {
+                    item.coordinator_session_id = Some(lead.session.clone());
+                }
+            }
+        }
+        pending
     }
 
     pub(crate) async fn coordinator_ended(&self, session: &str) {
@@ -178,14 +252,20 @@ impl Delegation {
         }
     }
 
-    async fn by_token(&self, token: &str) -> Result<Arc<Lead>, RpcError> {
-        self.leads
-            .lock()
-            .await
-            .values()
-            .find(|lead| lead.token == token)
-            .cloned()
-            .ok_or_else(|| RpcError::invalid_params("Lead Agent authorization expired."))
+    async fn by_token(&self, token: &str) -> Result<(Arc<Lead>, Option<WorkerScope>), RpcError> {
+        let leads: Vec<_> = self.leads.lock().await.values().cloned().collect();
+        for lead in leads {
+            if lead.token == token {
+                return Ok((lead, None));
+            }
+            let scope = lead.jobs.lock().await.tokens.get(token).cloned();
+            if let Some(scope) = scope {
+                return Ok((lead, Some(scope)));
+            }
+        }
+        Err(RpcError::invalid_params(
+            "Lead Agent authorization expired.",
+        ))
     }
 }
 
@@ -206,6 +286,8 @@ fn checked_text(text: &str) -> bool {
 struct Scope {
     session_id: String,
     project_root: String,
+    #[serde(default)]
+    keep_workers: bool,
 }
 
 pub(crate) async fn list(state: &DaemonState) -> Value {
@@ -247,7 +329,8 @@ pub(crate) async fn status(params: Value, state: &DaemonState) -> Result<Value, 
         let jobs = lead.jobs.lock().await;
         return Ok(
             json!({"enabled":true, "workers":jobs.workers, "questions":jobs.questions,
-            "running": running || jobs.workers.iter().any(Worker::active), "stopping":jobs.stopping}),
+            "running": running || jobs.workers.iter().any(Worker::active), "stopping":jobs.stopping,
+            "limits":lead.limits}),
         );
     }
     if uuid::Uuid::parse_str(&scope.session_id).is_err() {
@@ -316,9 +399,14 @@ pub(crate) async fn stop(params: Value, state: &DaemonState) -> Result<Value, Rp
         ));
     }
     let mut jobs = lead.jobs.lock().await;
-    jobs.stopping = true;
+    jobs.closing = true;
+    jobs.stopping |= !scope.keep_workers;
     lead.finished.notify_waiters();
-    for worker in jobs.workers.iter_mut().filter(|worker| worker.active()) {
+    for worker in jobs
+        .workers
+        .iter_mut()
+        .filter(|worker| !scope.keep_workers && worker.active())
+    {
         worker.status = "stopping".into();
         if let Some(session) = &worker.session_id {
             state.sessions.cancel(session).await;
@@ -342,11 +430,97 @@ struct Tool {
     arguments: Value,
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct SpecTask {
+    pub(crate) change: String,
+    pub(crate) task: String,
+    #[serde(default)]
+    pub(crate) requirements: Vec<String>,
+}
+
+impl SpecTask {
+    fn resolve(
+        &self,
+        root: &Path,
+        base: &str,
+    ) -> Result<(String, Vec<crate::commit::Requirement>), RpcError> {
+        if !crate::subscriptions::is_valid_name(&self.change)
+            || !task_id(&self.task)
+            || self.requirements.len() > 16
+        {
+            return Err(RpcError::invalid_params(
+                "Use a change slug, task ID and at most 16 requirement references.",
+            ));
+        }
+        let tasks = crate::git::run(
+            root,
+            &[
+                "show",
+                &format!("{base}:.meltemi/changes/{}/tasks.md", self.change),
+            ],
+        )
+        .map_err(|_| {
+            RpcError::invalid_params(
+                "The change needs a committed tasks.md at the Lead Agent's base.",
+            )
+        })?;
+        let task = crate::implement::parse_tasks(&tasks)
+            .into_iter()
+            .find(|task| task.id == self.task)
+            .ok_or_else(|| {
+                RpcError::invalid_params(
+                    "The specified task is absent from tasks.md at the Lead Agent's base.",
+                )
+            })?;
+        let mut requirements = Vec::new();
+        for reference in &self.requirements {
+            let (capability, slug) = reference
+                .split_once('/')
+                .filter(|(cap, slug)| {
+                    crate::subscriptions::is_valid_name(cap)
+                        && crate::subscriptions::is_valid_name(slug)
+                })
+                .ok_or_else(|| {
+                    RpcError::invalid_params(
+                        "Each requirement must be capability/requirement-slug.",
+                    )
+                })?;
+            let paths = [
+                format!(
+                    "{base}:.meltemi/changes/{}/specs/{capability}/spec.md",
+                    self.change
+                ),
+                format!("{base}:.meltemi/specs/{capability}/spec.md"),
+            ];
+            let heading = paths
+                .iter()
+                .filter_map(|path| crate::git::run(root, &["show", path]).ok())
+                .find_map(|spec| {
+                    spec.lines()
+                        .filter_map(|line| line.strip_prefix("### Requirement: "))
+                        .find(|heading| crate::commit::slug_requirement(heading) == slug)
+                        .map(str::to_owned)
+                })
+                .ok_or_else(|| {
+                    RpcError::invalid_params(format!(
+                        "Requirement {reference} is absent at the Lead Agent's base."
+                    ))
+                })?;
+            requirements.push(crate::commit::Requirement {
+                capability: capability.into(),
+                requirement: heading,
+            });
+        }
+        Ok((task.description, requirements))
+    }
+}
+
 #[derive(Deserialize)]
 struct Delegate {
     task: String,
     agent: String,
     instruction: String,
+    specification: Option<SpecTask>,
 }
 
 pub(crate) async fn tool(
@@ -356,8 +530,11 @@ pub(crate) async fn tool(
 ) -> Result<Value, RpcError> {
     let tool: Tool = serde_json::from_value(params)
         .map_err(|_| RpcError::invalid_params("Invalid Lead Agent tool request."))?;
-    let lead = state.delegation.by_token(&tool.token).await?;
-    if !state.sessions.is_running(&lead.session).await {
+    let (lead, caller) = state.delegation.by_token(&tool.token).await?;
+    let caller_session = caller
+        .as_ref()
+        .map_or(lead.session.as_str(), |scope| scope.session.as_str());
+    if !state.sessions.is_running(caller_session).await {
         return Err(RpcError::invalid_params(
             "This Lead Agent session has ended.",
         ));
@@ -367,7 +544,7 @@ pub(crate) async fn tool(
             let params: Delegate = serde_json::from_value(tool.arguments).map_err(|_| {
                 RpcError::invalid_params("Delegate requires task, agent and instruction.")
             })?;
-            delegate(lead, params, state, peer).await
+            delegate(lead, caller, params, state, peer).await
         }
         "report" => {
             let id = tool.arguments.get("workerId").and_then(Value::as_str);
@@ -376,7 +553,13 @@ pub(crate) async fn tool(
                 .get("waitSeconds")
                 .and_then(Value::as_u64)
                 .unwrap_or(0);
-            report(&lead, id, wait).await
+            report(
+                &lead,
+                caller.as_ref().map(|scope| scope.worker.as_str()),
+                id,
+                wait,
+            )
+            .await
         }
         "ask_human" => {
             let question = tool
@@ -386,7 +569,7 @@ pub(crate) async fn tool(
                 .filter(|text| checked_text(text))
                 .ok_or_else(|| RpcError::invalid_params("Ask requires a bounded question."))?;
             let mut jobs = lead.jobs.lock().await;
-            if jobs.stopping || jobs.coordinator_ended || jobs.questions.len() >= JOB_LIMIT {
+            if jobs.closing || jobs.coordinator_ended || jobs.questions.len() >= JOB_LIMIT {
                 return Err(RpcError::invalid_params(
                     "This Lead Agent cannot record another question.",
                 ));
@@ -404,7 +587,12 @@ pub(crate) async fn tool(
     }
 }
 
-async fn report(lead: &Lead, id: Option<&str>, wait_seconds: u64) -> Result<Value, RpcError> {
+async fn report(
+    lead: &Lead,
+    parent: Option<&str>,
+    id: Option<&str>,
+    wait_seconds: u64,
+) -> Result<Value, RpcError> {
     let deadline =
         tokio::time::Instant::now() + std::time::Duration::from_secs(wait_seconds.min(25));
     loop {
@@ -416,6 +604,9 @@ async fn report(lead: &Lead, id: Option<&str>, wait_seconds: u64) -> Result<Valu
             let workers: Vec<_> = jobs
                 .workers
                 .iter()
+                .filter(|worker| {
+                    parent.is_none_or(|parent| worker.parent_id.as_deref() == Some(parent))
+                })
                 .filter(|worker| id.is_none_or(|id| worker.id == id))
                 .collect();
             if id.is_some() && workers.is_empty() {
@@ -423,7 +614,8 @@ async fn report(lead: &Lead, id: Option<&str>, wait_seconds: u64) -> Result<Valu
                     "Unknown worker in this Lead Agent.",
                 ));
             }
-            if jobs.stopping
+            if jobs.closing
+                || jobs.coordinator_ended
                 || tokio::time::Instant::now() >= deadline
                 || !workers.iter().any(|worker| worker.active())
             {
@@ -439,6 +631,7 @@ async fn report(lead: &Lead, id: Option<&str>, wait_seconds: u64) -> Result<Valu
 
 async fn delegate(
     lead: Arc<Lead>,
+    caller: Option<WorkerScope>,
     params: Delegate,
     state: &Arc<DaemonState>,
     peer: &Peer,
@@ -466,12 +659,28 @@ async fn delegate(
         ));
     }
 
+    let depth = caller.as_ref().map_or(1, |scope| scope.depth + 1);
+    let parent_id = caller.map(|scope| scope.worker);
+    let (description, requirements) = params
+        .specification
+        .as_ref()
+        .map(|spec| spec.resolve(&lead.root, &lead.base))
+        .transpose()?
+        .unwrap_or_else(|| {
+            (
+                format!("Implement delegated task {}", params.task),
+                Vec::new(),
+            )
+        });
     let id = uuid::Uuid::new_v4().simple().to_string();
     let worker = Worker {
         id: id.clone(),
+        parent_id,
+        depth,
         task: params.task,
         agent: params.agent.clone(),
         status: "queued".into(),
+        specification: params.specification.clone(),
         session_id: None,
         worktree: None,
         sha: None,
@@ -479,7 +688,12 @@ async fn delegate(
     };
     {
         let mut jobs = lead.jobs.lock().await;
-        jobs.check_launch(&worker.task)?;
+        jobs.check_launch(
+            &worker.task,
+            worker.parent_id.as_deref(),
+            depth,
+            lead.limits,
+        )?;
         lead.worker_event(&worker).await?;
         jobs.workers.push(worker.clone());
     }
@@ -488,6 +702,10 @@ async fn delegate(
         id,
         base: lead.base.clone(),
         instruction: params.instruction,
+        specification: params.specification,
+        requirements,
+        description,
+        depth,
     };
     let dispatch = WorktreeDispatchParams {
         project_root: lead.root.to_string_lossy().into_owned(),
@@ -509,7 +727,49 @@ async fn delegate(
     Ok(reply)
 }
 
+pub(crate) fn attach_tools(
+    token: String,
+    command: String,
+    env: &mut Vec<(String, String)>,
+    servers: &mut Vec<crate::config::McpServerConfig>,
+) {
+    env.retain(|(key, _)| key != TOKEN_ENV && key != "MELTEMI_LEAD_ENDPOINT");
+    env.push((TOKEN_ENV.into(), token));
+    env.push(("MELTEMI_LEAD_ENDPOINT".into(), crate::paths::endpoint()));
+    servers.retain(|server| server.name != SERVER);
+    servers.push(crate::config::McpServerConfig {
+        name: SERVER.into(),
+        transport: crate::config::McpTransport::Stdio {
+            command,
+            args: vec!["lead-mcp".into()],
+            env: Vec::new(),
+        },
+    });
+}
+
 impl Assignment {
+    pub(crate) async fn attach_worker_tools(
+        &self,
+        session: &str,
+        env: &mut Vec<(String, String)>,
+        servers: &mut Vec<crate::config::McpServerConfig>,
+    ) -> Result<(), RpcError> {
+        if self.depth < self.lead.limits.depth {
+            let command = coordinator_command()?;
+            let token = uuid::Uuid::new_v4().to_string();
+            self.lead.jobs.lock().await.tokens.insert(
+                token.clone(),
+                WorkerScope {
+                    worker: self.id.clone(),
+                    session: session.into(),
+                    depth: self.depth,
+                },
+            );
+            attach_tools(token, command, env, servers);
+        }
+        Ok(())
+    }
+
     pub(crate) async fn started(
         &self,
         state: &DaemonState,
@@ -525,15 +785,28 @@ impl Assignment {
             .ok_or_else(|| RpcError::invalid_params("Unknown delegated worker."))?;
         worker.session_id = Some(session_id.into());
         worker.worktree = Some(worktree.into());
-        worker.status = if stopping { "stopping" } else { "running" }.into();
+        worker.status = if stopping { "stopping" } else { "preparing" }.into();
         if stopping {
             state.sessions.cancel(session_id).await;
         }
         self.lead.worker_event(worker).await
     }
 
+    pub(crate) async fn ready(&self) {
+        let mut jobs = self.lead.jobs.lock().await;
+        if let Some(worker) = jobs.workers.iter_mut().find(|worker| worker.id == self.id)
+            && worker.status == "preparing"
+        {
+            worker.status = "running".into();
+            if self.lead.worker_event(worker).await.is_err() {
+                tracing::warn!("Could not record the start of a delegated worker's turn");
+            }
+        }
+    }
+
     async fn finish(&self, state: &DaemonState, result: Result<Value, RpcError>) {
         let mut jobs = self.lead.jobs.lock().await;
+        jobs.tokens.retain(|_, scope| scope.worker != self.id);
         let Some(worker) = jobs.workers.iter_mut().find(|worker| worker.id == self.id) else {
             return;
         };
@@ -625,9 +898,12 @@ mod tests {
     fn worker(id: &str, task: &str, status: &str) -> Worker {
         Worker {
             id: id.into(),
+            parent_id: None,
+            depth: 1,
             task: task.into(),
             agent: "codex-cli".into(),
             status: status.into(),
+            specification: None,
             session_id: None,
             worktree: None,
             sha: None,
@@ -641,18 +917,66 @@ mod tests {
             workers: vec![worker("1", "read", "running")],
             ..Jobs::default()
         };
-        assert!(jobs.check_launch("review").is_ok());
-        assert!(jobs.check_launch("read").is_err());
+        assert!(
+            jobs.check_launch("review", None, 1, Limits::default())
+                .is_ok()
+        );
+        assert!(
+            jobs.check_launch("read", None, 1, Limits::default())
+                .is_err()
+        );
         jobs.workers.push(worker("2", "review", "queued"));
-        assert!(jobs.check_launch("verify").is_err());
+        assert!(
+            jobs.check_launch("verify", None, 1, Limits::default())
+                .is_err()
+        );
         jobs.workers[0].status = "completed".into();
         jobs.workers[1].status = "completed".into();
         jobs.workers.push(worker("3", "read", "refused"));
-        assert!(jobs.check_launch("read").is_ok());
+        assert!(
+            jobs.check_launch("read", None, 1, Limits::default())
+                .is_ok()
+        );
         jobs.workers.push(worker("4", "read", "failed"));
-        assert!(jobs.check_launch("read").is_err());
+        assert!(
+            jobs.check_launch("read", None, 1, Limits::default())
+                .is_err()
+        );
         jobs.stopping = true;
-        assert!(jobs.check_launch("verify").is_err());
+        assert!(
+            jobs.check_launch("verify", None, 1, Limits::default())
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn depth_and_parallel_limits_are_per_coordinator() {
+        let limits = Limits {
+            depth: 2,
+            parallel: 1,
+            attempts: 2,
+        };
+        let mut jobs = Jobs {
+            workers: vec![worker("parent", "read", "running")],
+            ..Jobs::default()
+        };
+        assert!(jobs.check_launch("verify", None, 1, limits).is_err());
+        assert!(
+            jobs.check_launch("verify", Some("parent"), 2, limits)
+                .is_ok()
+        );
+        assert!(
+            jobs.check_launch("verify", Some("parent"), 3, limits)
+                .is_err()
+        );
+        let mut child = worker("child", "verify", "running");
+        child.parent_id = Some("parent".into());
+        child.depth = 2;
+        jobs.workers.push(child);
+        assert!(
+            jobs.check_launch("another", Some("parent"), 2, limits)
+                .is_err()
+        );
     }
 
     #[tokio::test]
@@ -665,25 +989,25 @@ mod tests {
         ));
         let delegation = Delegation::default();
         let token = delegation
-            .register(&id, &root, "base".into(), log.clone())
+            .register(&id, &root, "base".into(), Limits::default(), log.clone())
             .await
             .unwrap();
         assert!(delegation.by_token(&id).await.is_err());
         assert!(delegation.by_token("invalid").await.is_err());
-        let lead = delegation.by_token(&token).await.unwrap();
+        let (lead, _) = delegation.by_token(&token).await.unwrap();
         lead.jobs
             .lock()
             .await
             .workers
             .push(worker("worker", "review", "running"));
         assert_eq!(
-            report(&lead, Some("worker"), 0).await.unwrap()["status"],
+            report(&lead, None, Some("worker"), 0).await.unwrap()["status"],
             "running"
         );
-        assert!(report(&lead, Some("unknown"), 0).await.is_err());
+        assert!(report(&lead, None, Some("unknown"), 0).await.is_err());
         let receiver = tokio::spawn({
             let lead = lead.clone();
-            async move { report(&lead, Some("worker"), 5).await.unwrap() }
+            async move { report(&lead, None, Some("worker"), 5).await.unwrap() }
         });
         tokio::task::yield_now().await;
         lead.jobs.lock().await.workers[0].status = "completed".into();

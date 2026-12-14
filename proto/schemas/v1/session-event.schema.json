@@ -188,6 +188,19 @@
         },
         {
           "properties": {
+            "type": { "const": "worktree_setup" },
+            "payload": {
+              "type": "object",
+              "required": ["stage"],
+              "properties": {
+                "stage": { "enum": ["untrusted", "copy", "command", "completed", "failed"] },
+                "detail": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
             "type": { "const": "lead_worker" },
             "payload": {
               "type": "object",

@@ -171,7 +171,7 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                             peer.notify(
                                 methods::PERMISSION_CHANGED,
                                 &PermissionChangedParams {
-                                    pending: state.pending.snapshot().await,
+                                    pending: state.delegation.permission_snapshot(state.pending.snapshot().await).await,
                                 },
                             );
                         }
@@ -482,6 +482,7 @@ async fn dispatch_request(
         methods::WORKTREE_MERGE_FILE => handle_worktree_merge_file(params).await,
         methods::WORKTREE_APPLY_EDIT => handle_worktree_apply_edit(params, state).await,
         methods::WORKTREE_DISPATCH => handle_worktree_dispatch(params, state, peer).await,
+        methods::WORKTREE_SETUP => crate::worktree_setup::request(params, &state.config_dir),
         methods::CHECKPOINT_CREATE => handle_checkpoint_create(params).await,
         methods::CHECKPOINT_LIST => handle_checkpoint_list(params).await,
         methods::CHECKPOINT_REVERT => handle_checkpoint_revert(params).await,
@@ -1035,13 +1036,6 @@ pub(crate) async fn dispatch_worktree(
             )
         })?;
     let worktree = PathBuf::from(&wt.path);
-    let _ = crate::checkpoints::create(
-        &root,
-        &worktree,
-        &params.change,
-        &params.task,
-        &params.agent,
-    );
 
     // Session setup mirroring implement, but for a single competitor turn.
     let session_id = uuid::Uuid::new_v4().to_string();
@@ -1148,7 +1142,7 @@ pub(crate) async fn dispatch_worktree(
     })
     .unwrap_or_else(|| format!("task {}", params.task));
     let artifact = worktree.join(format!("task-{}.md", params.task.replace('.', "-")));
-    let prompt = assignment.map_or_else(
+    let mut prompt = assignment.map_or_else(
         || format!(
             "Implement task {} of change {} ({}): {}\nPROPOSAL_PATH: {}",
             params.task, params.change, params.agent, description, artifact.display()
@@ -1160,9 +1154,78 @@ pub(crate) async fn dispatch_worktree(
         ),
     );
     if let Some(worker) = assignment {
+        if let Some(spec) = &worker.specification {
+            let requirements = crate::commit::requirement_refs(&worker.requirements).join(", ");
+            prompt.push_str(&format!(
+                "\n\nChange {} · task {} — {}\nRequirements: {requirements}\nRead .meltemi/changes/{}/tasks.md and the named specs. Leave the task checklist for human review.",
+                spec.change, spec.task, worker.description, spec.change,
+            ));
+        }
         worker.started(state, &session_id, &wt.path).await?;
     }
 
+    if let Err(error) = crate::worktree_setup::run(
+        &root,
+        &worktree,
+        &wt.base_rev,
+        &state.config_dir,
+        &reg,
+        &log,
+    )
+    .await
+    {
+        append(
+            &log,
+            SessionEventKind::WorktreeSetup {
+                stage: "failed".into(),
+                detail: Some(error.clone()),
+            },
+        )
+        .await;
+        append(
+            &log,
+            SessionEventKind::SessionEnded {
+                reason: "worktree_setup_failed".into(),
+            },
+        )
+        .await;
+        let _ = crate::session_index::append(
+            &state.data_dir,
+            &project_key,
+            &dispatch_record(
+                Some(crate::clock::now_rfc3339()),
+                Some(meltemi_proto::TurnStatus::Refused),
+                None,
+                false,
+                resolved.model.clone(),
+                resolved.effort.clone(),
+            ),
+        );
+        state
+            .sessions
+            .set_state(&session_id, meltemi_proto::SessionState::Ended)
+            .await;
+        return Err(RpcError::invalid_params(error));
+    }
+    let _ = crate::checkpoints::create(
+        &root,
+        &worktree,
+        &params.change,
+        &params.task,
+        &params.agent,
+    );
+
+    let mut mcp_servers = config.mcp_servers.clone();
+    if let Some(worker) = assignment
+        && resolved.agent_id.as_deref() == Some("claude-code")
+    {
+        worker
+            .attach_worker_tools(&session_id, &mut resolved.env, &mut mcp_servers)
+            .await?;
+    }
+    if let Some(worker) = assignment {
+        worker.ready().await;
+    }
     let edit_scope = state.edits.enter(&worktree, &session_id, log.clone());
     let outcome = crate::acp::run_session(crate::acp::SessionParams {
         agent_command: agent_command.clone(),
@@ -1191,7 +1254,7 @@ pub(crate) async fn dispatch_worktree(
         pending: state.pending.clone(),
         forge: None,
         load_session_id: None,
-        mcp_servers: config.mcp_servers.clone(),
+        mcp_servers,
         env: resolved.env.clone(),
         // A competitor dispatch is a single self-managed turn, not directable.
         instruction_queue: None,
@@ -1239,8 +1302,16 @@ pub(crate) async fn dispatch_worktree(
         .unwrap_or(meltemi_proto::TurnStatus::Refused);
 
     // Commit with traceability, but NEVER tick tasks.md (D3).
+    let (commit_change, commit_task) = assignment
+        .and_then(|work| work.specification.as_ref())
+        .map_or((params.change.as_str(), params.task.as_str()), |spec| {
+            (spec.change.as_str(), spec.task.as_str())
+        });
+    let (commit_title, requirements) = assignment.map_or((description.as_str(), &[][..]), |work| {
+        (work.description.as_str(), work.requirements.as_slice())
+    });
     let message =
-        crate::commit::build_message(&params.change, &params.task, &description, None, &[]);
+        crate::commit::build_message(commit_change, commit_task, commit_title, None, requirements);
     let cp_ref = crate::checkpoints::ref_for(&params.change, &params.task, &params.agent);
     let (committed, sha, changed_files) = match crate::commit::commit(&worktree, &message, &cp_ref)
     {
@@ -1248,11 +1319,11 @@ pub(crate) async fn dispatch_worktree(
             append(
                 &log,
                 SessionEventKind::TaskCommitted {
-                    change: params.change.clone(),
-                    task: params.task.clone(),
+                    change: commit_change.into(),
+                    task: commit_task.into(),
                     agent: params.agent.clone(),
                     sha: done.sha.clone(),
-                    requirements: Vec::new(),
+                    requirements: crate::commit::requirement_refs(requirements),
                 },
             )
             .await;
@@ -3194,7 +3265,10 @@ async fn handle_context_project(
 /// `permission/pending`: the current queue snapshot (survives reconnection).
 async fn handle_permission_pending(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
     let result = PermissionPendingResult {
-        pending: state.pending.snapshot().await,
+        pending: state
+            .delegation
+            .permission_snapshot(state.pending.snapshot().await)
+            .await,
     };
     Ok(serde_json::to_value(result).expect("PermissionPendingResult serializes"))
 }

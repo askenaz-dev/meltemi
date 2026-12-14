@@ -150,6 +150,10 @@ pub enum Effect {
         interrupt: bool,
     },
     /// Add this root to the project registry (`project/register`), as typed.
+    WorktreeSetup {
+        action: String,
+        fingerprint: Option<String>,
+    },
     RegisterProject(String),
     /// Drop this root from the registry's listing (`project/forget`), as typed.
     ForgetProject(String),
@@ -539,6 +543,28 @@ impl ShellState {
                         self.view = View::Sessions;
                         self.drill = None;
                         Some(Effect::RefreshStatus)
+                    }
+                    "lead setup" | "lead setup revoke" => {
+                        self.view = View::Project;
+                        self.drill = None;
+                        Some(Effect::WorktreeSetup {
+                            action: if command.ends_with("revoke") {
+                                "revoke"
+                            } else {
+                                "inspect"
+                            }
+                            .into(),
+                            fingerprint: None,
+                        })
+                    }
+                    _ if command.starts_with("lead setup trust ") => {
+                        let fingerprint = command.trim_start_matches("lead setup trust ").trim();
+                        self.view = View::Project;
+                        self.drill = None;
+                        Some(Effect::WorktreeSetup {
+                            action: "trust".into(),
+                            fingerprint: Some(fingerprint.into()),
+                        })
                     }
                     "project" | "proyecto" => {
                         self.view = View::Project;

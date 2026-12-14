@@ -7,8 +7,9 @@
 - [x] 2.2 Hacer visible el vínculo de otra cuenta desde la fila de Flota.
 - [x] 3.1 Verificar las herramientas con agentes de prueba y auditar el adaptador de Claude Code.
 
-## Alcance pendiente de la propuesta original
+## Cierre de la propuesta
 
-- [ ] Vincular tareas delegadas a un cambio y sus requisitos.
-- [ ] Preparar las calles a través de `calle-lista-para-trabajar`.
-- [ ] Exponer la configuración de cotas y un árbol navegable en la TUI.
+- [x] 4.1 Resolver tareas y requisitos contra el commit base. Incluir sus referencias en el commit y el registro del trabajador.
+- [x] 4.2 Preparar worktrees con autorización local vinculada al commit y copias acotadas.
+- [x] 4.3 Configurar profundidad, concurrencia e intentos. Mostrar el árbol en el escritorio y la TUI.
+- [x] 4.4 Identificar el coordinador en las peticiones de permisos y ofrecer detener el equipo o solo el coordinador.

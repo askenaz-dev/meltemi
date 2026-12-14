@@ -285,6 +285,7 @@ impl PendingQueue {
                     }
                 });
                 PendingPermission {
+                    coordinator_session_id: None,
                     request_id: e.request_id.clone(),
                     session_id: e.session_id.clone(),
                     tool: e.tool.clone(),

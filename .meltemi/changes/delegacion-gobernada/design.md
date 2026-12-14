@@ -16,11 +16,13 @@ ser trabajadores. El rol está disponible desde cualquier proyecto Git del IDE.
 - El servidor MCP por stdio expone delegar, consultar resultados y preguntar a la
   persona. Su autorización efímera se hereda en el entorno de la sesión coordinadora
   y se limita a una sola sesión. Las herramientas no exponen decisiones de permisos.
-- La primera entrega permite un nivel de trabajadores, dos simultáneos y tres
-  despachos para un mismo identificador de tarea. El buzón se guarda como eventos
-  en el registro del coordinador. Un turno de un trabajador entrega su respuesta
-  final como datos para revisión. Detener el trabajo solicita la cancelación de los
-  procesos y el estado queda pendiente hasta recibir el resultado.
+- La configuración de usuario fija profundidad (1 a 3), concurrencia por
+  coordinador (1 a 8) e intentos por tarea (1 a 8). Los valores iniciales son
+  1, 2 y 3. Los trabajadores de Claude Code pueden recibir una autorización
+  propia para subdelegar. El árbol completo tiene un máximo de 24 trabajadores.
+- El buzón persiste en el registro del coordinador. El texto de un resultado
+  es un dato para revisión. Detener permite solicitar la salida del coordinador
+  y, opcionalmente, la de sus trabajadores. El estado se afirma con la salida.
 - Reusar el enlace de suscripciones de Flota, con una acción directa por proveedor
   en el escritorio. Para otros agentes se puede introducir la variable que el
   proveedor documenta para aislar su directorio. La CLI oficial inicia sesión
@@ -28,9 +30,18 @@ ser trabajadores. El rol está disponible desde cualquier proyecto Git del IDE.
 - El inicio lista los coordinadores activos de todos los proyectos. Cada
   coordinador recibe un solo proyecto y usa su base Git fija. En la sesión se
   muestran las peticiones pendientes del trabajador y se puede abrir su registro.
-- El despacho usa una calle limpia. La preparación mediante scripts de
-  confianza, las cotas configurables y el vínculo a tareas de un cambio
-  quedan en la propuesta para la siguiente entrega.
+- La referencia opcional de un despacho se resuelve sobre el commit base. Debe
+  nombrar una tarea de `tasks.md` y puede enlazar requisitos del cambio o de la
+  especificación vigente. El commit recibe los tráileres existentes y el
+  checklist queda disponible para revisión humana.
+- `[worktree-setup]` declara un comando y rutas Git-ignoradas. Aprobar en
+  escritorio, TUI o CLI fija el proyecto y el commit exacto en la configuración
+  local. Hasta 16 archivos y 16 MiB pueden copiarse sin enlaces ni sobrescritura.
+  La preparación se ejecuta antes del primer turno y se registra por etapa.
+  Un rechazo informa el código de salida para evitar persistir valores
+  sensibles que el script pueda imprimir.
+- Ambos clientes muestran el árbol jerárquico y abren las sesiones de trabajador.
+  La bandeja identifica su coordinador con datos del daemon.
 
 ## Verificación
 

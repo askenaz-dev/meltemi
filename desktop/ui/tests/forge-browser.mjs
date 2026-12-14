@@ -232,8 +232,10 @@ try {
   await settled();
   assert(opened === "B", "The worker link did not open its session");
   button(leadTarget, "Stop Lead Agent").click();
+  await tick();
+  button(leadTarget, "Stop the whole team").click();
   await settled();
-  assert(leadStopped?.sessionId === "lead", "Stop targeted a different session");
+  assert(leadStopped?.sessionId === "lead" && !leadStopped.keepWorkers, "Stop targeted a different session");
   await unmount(activeLead);
 
   const fleetTarget = document.createElement("div");

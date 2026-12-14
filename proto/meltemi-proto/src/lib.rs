@@ -137,6 +137,7 @@ pub mod methods {
     /// that competitor's own resolved binary — the composable race primitive
     /// (flota-multiproveedor). Never ticks `tasks.md`.
     pub const WORKTREE_DISPATCH: &str = "worktree/dispatch";
+    pub const WORKTREE_SETUP: &str = "worktree/setup";
     /// Request: apply a human edit to a file of the project root or of a
     /// managed worktree, through the daemon — traceable as a `human_edit`
     /// event and governed by the soft-lock concurrency policy (edit-surface,
@@ -2259,6 +2260,9 @@ pub struct PermissionRule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingPermission {
+    /// The Lead Agent whose worker requested this permission, if delegated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_session_id: Option<String>,
     /// Stable id of this pending request (used by `permission/decide`).
     pub request_id: String,
     /// The Meltemi session it belongs to.
@@ -2381,6 +2385,12 @@ pub enum SessionEventKind {
     },
     /// Explicitly enabled a Lead Agent on this session.
     LeadStarted {},
+    /// An audited stage of a locally approved worktree setup.
+    WorktreeSetup {
+        stage: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<String>,
+    },
     /// A delegated worker's last known state as persisted in the coordinator's log.
     LeadWorker { worker: serde_json::Value },
     /// The coordinator asked the person to continue or clarify.

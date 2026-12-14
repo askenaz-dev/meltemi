@@ -373,6 +373,7 @@ fn permission_rules_and_queue_conform() {
     );
 
     let pending = PendingPermission {
+        coordinator_session_id: None,
         request_id: "req-1".into(),
         session_id: "sess-1".into(),
         tool: "write-proposal".into(),

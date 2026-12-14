@@ -1347,6 +1347,56 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
         Line::from(""),
     ];
 
+    if let Some(lead) = &live.lead {
+        let ordered = lead.ordered_workers();
+        lines.push(Line::styled(
+            format!("Lead Agent · {}", ordered.len()),
+            ctx.heading(),
+        ));
+        let help = if ctx.lang == Lang::Es {
+            "← → elige · Enter abre · x detiene equipo"
+        } else {
+            "← → select · Enter open · x stop team"
+        };
+        lines.push(Line::from(help));
+        let room = (area.height as usize).saturating_sub(10).max(1);
+        let offset = live.lead_selected.saturating_sub(room - 1);
+        for (index, worker) in ordered.iter().enumerate().skip(offset).take(room) {
+            let selected = live.lead_selected == index;
+            let indent = "  ".repeat(worker.depth.saturating_sub(1).min(2));
+            let pending = worker.session_id.as_ref().is_some_and(|id| {
+                live.permission_queue
+                    .iter()
+                    .any(|item| &item.session_id == id)
+            });
+            let status = if pending {
+                if ctx.lang == Lang::Es {
+                    "esperando permiso"
+                } else {
+                    "awaiting approval"
+                }
+            } else {
+                worker.status.as_str()
+            };
+            let arrow = if selected { "›" } else { " " };
+            lines.push(Line::from(format!(
+                "{indent}{arrow} {} · {} · {status}",
+                worker.task, worker.agent
+            )));
+        }
+        if let Some(summary) = ordered
+            .get(live.lead_selected)
+            .and_then(|worker| worker.summary.as_ref())
+        {
+            lines.push(Line::from(
+                summary.lines().next().unwrap_or_default().to_string(),
+            ));
+        }
+        if let Some(question) = lead.questions.last() {
+            lines.push(Line::from(format!("? {question}")));
+        }
+    }
+
     let source = if historical {
         &live.session_log
     } else {
@@ -1360,7 +1410,7 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
         }));
     }
     // Show the tail of the transcript that fits.
-    let capacity = area.height.saturating_sub(4) as usize;
+    let capacity = (area.height as usize).saturating_sub(lines.len());
     let start = source.len().saturating_sub(capacity);
     for line in &source[start..] {
         lines.push(Line::from(line.clone()));
@@ -1370,6 +1420,39 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
 
 fn render_project(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &ShellCtx) {
     let mut lines: Vec<Line> = Vec::new();
+    if let Some(setup) = &live.worktree_setup {
+        let label = if ctx.lang == Lang::Es {
+            "Preparación de worktrees"
+        } else {
+            "Worktree setup"
+        };
+        lines.push(Line::styled(label, ctx.heading()));
+        if setup["plan"].is_null() {
+            lines.push(Line::from(if ctx.lang == Lang::Es {
+                "Sin plan en el commit."
+            } else {
+                "No plan in this commit."
+            }));
+        } else {
+            let trusted = setup["trusted"].as_bool().unwrap_or_default();
+            let fingerprint = setup["fingerprint"].as_str().unwrap_or_default();
+            lines.push(Line::from(if trusted {
+                ": lead setup revoke".to_string()
+            } else {
+                format!(": lead setup trust {fingerprint}")
+            }));
+            lines.push(Line::from(format!(
+                "command = {}",
+                setup["plan"]["command"]
+            )));
+            if let Some(files) = setup["plan"]["copy"].as_array() {
+                for file in files {
+                    lines.push(Line::from(format!("copy {}", file)));
+                }
+            }
+        }
+        lines.push(Line::from(""));
+    }
     if ctx.project {
         lines.extend(read_meltemi_entries().into_iter().map(Line::from));
         lines.push(Line::from(""));
@@ -3337,6 +3420,7 @@ mod tests {
 
     fn pending(request_id: &str, tool: &str, expired: bool, suggest: bool) -> PendingPermission {
         PendingPermission {
+            coordinator_session_id: None,
             request_id: request_id.into(),
             session_id: "sess-1".into(),
             tool: tool.into(),

@@ -894,6 +894,7 @@ mod tests {
 
     fn entry(session: &str, request_id: &str) -> PendingPermission {
         PendingPermission {
+            coordinator_session_id: None,
             request_id: request_id.into(),
             session_id: session.into(),
             tool: "edit".into(),
