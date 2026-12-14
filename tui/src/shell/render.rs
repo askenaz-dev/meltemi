@@ -1580,6 +1580,20 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
         } else {
             lines.push(Line::from(label));
         }
+        if let Some(coordinator) = &row.coordinator_session_id {
+            let session_label = |id: &str| {
+                live.sessions
+                    .iter()
+                    .find(|session| session.id == id)
+                    .and_then(|session| session.title.clone())
+                    .unwrap_or_else(|| id.chars().take(8).collect())
+            };
+            lines.push(Line::from(format!(
+                "    {} · Lead Agent {}",
+                session_label(&row.session_id),
+                session_label(coordinator)
+            )));
+        }
         if row.suggested_rule.is_some() {
             lines.push(Line::from(format!("    {}", ctx.msg(Msg::TrayFatigueHint))));
         }

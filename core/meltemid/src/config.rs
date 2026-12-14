@@ -183,11 +183,19 @@ impl Default for LeadLimits {
 }
 
 impl LeadLimits {
-    pub(crate) fn bounded(self) -> Self {
+    fn read(value: Option<&toml::Value>) -> Self {
+        let defaults = Self::default();
+        let bounded = |field, fallback, upper| {
+            value
+                .and_then(|value| value.get(field))
+                .and_then(toml::Value::as_integer)
+                .and_then(|n| usize::try_from(n).ok())
+                .map_or(fallback, |n| n.clamp(1, upper))
+        };
         Self {
-            depth: self.depth.clamp(1, 3),
-            parallel: self.parallel.clamp(1, 8),
-            attempts: self.attempts.clamp(1, 8),
+            depth: bounded("depth", defaults.depth, 3),
+            parallel: bounded("parallel", defaults.parallel, 8),
+            attempts: bounded("attempts", defaults.attempts, 8),
         }
     }
 }
@@ -268,8 +276,7 @@ struct RawIdentity {
 
 #[derive(Debug, Default, Deserialize)]
 struct RawConfig {
-    #[serde(default)]
-    lead: LeadLimits,
+    lead: Option<toml::Value>,
     #[serde(default)]
     agent: RawAgent,
     #[serde(default)]
@@ -504,7 +511,7 @@ impl Config {
         }
         if let Some(raw) = read_config_file(&config_dir.join("config.toml")) {
             config.apply_identity(raw.identity_ref());
-            config.lead = raw.lead.bounded();
+            config.lead = LeadLimits::read(raw.lead.as_ref());
             config.apply(raw);
         }
         if let Some(root) = project_root

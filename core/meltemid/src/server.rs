@@ -1161,7 +1161,7 @@ pub(crate) async fn dispatch_worktree(
                 spec.change, spec.task, worker.description, spec.change,
             ));
         }
-        worker.started(state, &session_id, &wt.path).await?;
+        worker.started(state, &session_id, &wt.path, &log).await?;
     }
 
     if let Err(error) = crate::worktree_setup::run(

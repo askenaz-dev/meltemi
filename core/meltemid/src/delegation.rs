@@ -775,6 +775,7 @@ impl Assignment {
         state: &DaemonState,
         session_id: &str,
         worktree: &str,
+        log: &Mutex<SessionLog>,
     ) -> Result<(), RpcError> {
         let mut jobs = self.lead.jobs.lock().await;
         let stopping = jobs.stopping;
@@ -789,7 +790,14 @@ impl Assignment {
         if stopping {
             state.sessions.cancel(session_id).await;
         }
-        self.lead.worker_event(worker).await
+        self.lead.worker_event(worker).await?;
+        let mut record = json!(worker);
+        record["coordinatorSessionId"] = json!(self.lead.session);
+        log.lock()
+            .await
+            .append(SessionEventKind::LeadWorker { worker: record })
+            .map_err(RpcError::internal)?;
+        Ok(())
     }
 
     pub(crate) async fn ready(&self) {
