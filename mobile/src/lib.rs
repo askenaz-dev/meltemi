@@ -25,6 +25,7 @@ mod account;
 pub mod dial;
 pub mod host;
 pub mod keys;
+mod pairing;
 pub mod ssh;
 pub mod store;
 pub mod vault;
@@ -35,7 +36,10 @@ pub mod vault;
 /// bundle the desktop builds, at its own entry.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_meltemi_qr_scanner::init());
+    builder
         // The keystore, for the host and never for the webview: there is no
         // capability for it because there is no command the surface could
         // call. The Rust side seals and opens; the surface sees a key line.
@@ -53,6 +57,8 @@ pub fn run() {
             host::companion_destination,
             host::companion_connect,
             host::companion_pair,
+            pairing::companion_scan_pairing,
+            pairing::companion_cancel_pairing,
             host::companion_disconnect,
             host::companion_forget_host,
             host::companion_forget_destination,

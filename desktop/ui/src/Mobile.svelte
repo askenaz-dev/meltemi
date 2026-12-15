@@ -9,7 +9,7 @@
   // which is almost everything that matters. What is the companion's own is
   // the pairing: the key to authorise, the destination to dial, and the
   // actor's life, which is this app's time in front.
-  import { invoke } from "@tauri-apps/api/core";
+  import { Channel, invoke } from "@tauri-apps/api/core";
   import { onMount, tick, untrack } from "svelte";
   import { get } from "svelte/store";
   import { conn, request, resetConnection, startConnListener } from "./lib/daemon";
@@ -43,7 +43,13 @@
 
   let view: MobileView = $state("sessions");
   let content: HTMLElement | undefined = $state();
-  let confirmHost: { destination: string; detail: string } | null = $state(null);
+  let confirmHost: { destination: string; detail: string; rescan?: boolean } | null = $state(null);
+  let qrBusy = $state(false);
+  let qrCode: { destination: string; code: string } | null = $state(null);
+  let qrManual = $state(false);
+  let qrError = $state("");
+  type QrProgress = { stage: "code"; destination: string; code: string }
+    | { stage: "hostChanged"; destination: string };
   let sessionScroll = 0;
   let reviewScroll = 0;
   let previousEndpoint: string | undefined;
@@ -104,6 +110,68 @@
       attempts = 0;
     } catch (raw) {
       said = `${$t("common.error")}: ${String(raw)}`;
+    }
+  }
+
+  async function scanQr() {
+    if (qrBusy) return;
+    qrBusy = true;
+    qrError = "";
+    const progress = new Channel<QrProgress>();
+    progress.onmessage = (step) => {
+      if (step.stage === "hostChanged") {
+        confirmHost = {
+          destination: step.destination,
+          detail: $t("mobile.refused.hostKeyChanged", { destination: step.destination }),
+          rescan: true,
+        };
+      } else if (document.visibilityState === "visible") {
+        qrCode = step;
+      } else {
+        void invoke("companion_cancel_pairing").catch(() => {});
+      }
+    };
+    let result: string | null = null;
+    try {
+      result = await invoke<string | null>("companion_scan_pairing", {
+        prompt: $t("mobile.qr.prompt"), progress,
+      });
+      if (result) {
+        remembered = typed = result;
+        cancelled = false;
+        attempts = 0;
+        view = "sessions";
+      }
+    } catch (cause) {
+      if (String(cause) === "Camera unavailable.") {
+        qrManual = true;
+        qrError = $t("mobile.qr.unavailable");
+      } else {
+        qrError = String(cause);
+      }
+    } finally {
+      qrCode = null;
+      qrBusy = false;
+      if (!result && !confirmHost && remembered && !cancelled && !connected
+        && document.visibilityState === "visible") {
+        void connect(remembered);
+      }
+    }
+  }
+
+  async function confirmHostChange() {
+    const target = confirmHost;
+    if (!target) return;
+    if (!target.rescan) {
+      await forgetHostAndConnect(target.destination);
+      return;
+    }
+    confirmHost = null;
+    try {
+      await invoke("companion_forget_host", { destination: target.destination });
+      qrError = $t("mobile.qr.scanAgain");
+    } catch (cause) {
+      qrError = String(cause);
     }
   }
 
@@ -214,7 +282,7 @@
     // cancelled, in which case connecting again is theirs to do.
     const onVisible = () => {
       if (document.visibilityState === "visible") {
-        if (remembered && !cancelled) void connect(remembered);
+        if (remembered && !cancelled && !qrBusy && !confirmHost) void connect(remembered);
       } else {
         resetConnection();
         resetCompanionSnapshots();
@@ -491,6 +559,31 @@
   </div>
 {/snippet}
 
+{#snippet qrLink()}
+  <div class="field">
+    {#if qrCode}
+      <div role="status">
+        <p>{$t("mobile.qr.compare", { destination: qrCode.destination })}</p>
+        <output class="qr-code">{qrCode.code}</output>
+      </div>
+      <button onclick={() => void invoke("companion_cancel_pairing").catch(() => {})}>
+        {$t("mobile.pair.cancel")}
+      </button>
+    {:else}
+      <button class="primary" disabled={qrBusy} onclick={() => void scanQr()}>{$t("mobile.qr.scan")}</button>
+    {/if}
+    {#if qrError}<p class="hint" role="alert">{qrError}</p>{/if}
+  </div>
+{/snippet}
+
+{#snippet manualLink()}
+  <details bind:open={qrManual}>
+    <summary>{$t("lan.qr.manual")}</summary>
+    {@render keyBlock()}
+    {@render destinationField()}
+  </details>
+{/snippet}
+
 <div class="app" style:--touch-min={`${TOUCH_MIN_PX}px`}>
   {#if paired && view !== "settings" && !(view === "sessions" && openedSession &&
     paired.kind === "connecting")}
@@ -501,10 +594,9 @@
     <main class="pairing">
       <h1>{$t("mobile.nochannel.title")}</h1>
       <p>{$t("mobile.nochannel.body")}</p>
+      {@render qrLink()}
       {#if paired.kind === "unpaired"}
-        <p class="hint">{$t("mobile.nochannel.how")}</p>
-        {@render keyBlock()}
-        {@render destinationField()}
+        {@render manualLink()}
         <p class="hint">{$t("mobile.pair.sameNetwork")}</p>
       {:else if paired.kind === "connecting"}
         <!-- A glyph of connection, not of error: nothing failed. The count
@@ -728,8 +820,8 @@
         <RemoteAccount surface="mobile" onChange={() => {
           if (remembered) void connect(remembered);
         }} />
-        {@render keyBlock()}
-        {@render destinationField()}
+        {@render qrLink()}
+        {@render manualLink()}
         <p class="hint">{$t("mobile.pair.sameNetwork")}</p>
       {/if}
     </main>
@@ -740,7 +832,7 @@
       message={$t("mobile.pair.confirmHostHint", { detail: confirmHost.detail })}
       confirmLabel={$t("mobile.refused.forgetHost")}
       onCancel={() => void dismissHostConfirmation()}
-      onConfirm={() => { if (confirmHost) void forgetHostAndConnect(confirmHost.destination); }} />
+      onConfirm={() => void confirmHostChange()} />
   {/if}
 
   {#if adopting && connected}
@@ -772,6 +864,15 @@
 </div>
 
 <style>
+  .qr-code {
+    font: 600 1.8rem var(--font-mono, monospace);
+    letter-spacing: .15em;
+  }
+
+  summary {
+    min-height: var(--touch-min);
+    align-content: center;
+  }
   .app {
     display: grid;
     grid-template-rows: 1fr auto;

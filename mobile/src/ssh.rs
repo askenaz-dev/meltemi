@@ -257,20 +257,15 @@ pub async fn open(
     open_on(destination, key, hosts, stream).await
 }
 
-/// Authenticates SSH over an already opened byte stream, including the relay.
-///
-/// # Errors
-/// Reports host-key changes, authentication refusal and transport errors.
-pub async fn open_on<S>(
+async fn authenticate_on<S>(
     destination: &Destination,
     key: russh::keys::PrivateKey,
-    hosts: &mut dyn HostKeys,
+    remembered: Option<String>,
     stream: S,
-) -> Result<(meltemi_client::transport::Stream, Tunnel), Refusal>
+) -> Result<(Handle<Dialogue>, Option<String>), Refusal>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let remembered = hosts.remembered(&destination.host);
     let offered = Arc::new(std::sync::Mutex::new(None));
     let changed = Arc::new(std::sync::Mutex::new(false));
     let dialogue = Dialogue {
@@ -318,6 +313,86 @@ where
         )));
     }
 
+    let seen = offered.lock().ok().and_then(|value| value.clone());
+    Ok((session, seen))
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn request_pairing(
+    invite: meltemi_remote::pairing::Invitation,
+    key: russh::keys::PrivateKey,
+    device: String,
+    show_code: impl FnOnce(String) -> Result<(), String>,
+) -> Result<(), String> {
+    use meltemi_remote::pairing::{self, Reply, Request};
+    let link = Destination::parse(&format!("{}@{}", pairing::USER, invite.address))?;
+    let begin = async {
+        let stream = tokio::net::TcpStream::connect(invite.address)
+            .await
+            .map_err(|_| "Could not reach the IDE on the local network.")?;
+        let (session, _) = authenticate_on(&link, key, Some(invite.host_key), stream)
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut channel = session
+            .channel_open_session()
+            .await
+            .map_err(|_| "Could not open a pairing channel.")?;
+        channel
+            .request_subsystem(true, pairing::SUBSYSTEM)
+            .await
+            .map_err(|_| "The IDE did not open the pairing channel.")?;
+        if !matches!(channel.wait().await, Some(russh::ChannelMsg::Success)) {
+            return Err("The IDE refused the pairing channel.".into());
+        }
+        let mut channel = channel.into_stream();
+        pairing::write(
+            &mut channel,
+            &Request {
+                token: invite.token,
+                device,
+            },
+        )
+        .await?;
+        match pairing::read::<Reply>(&mut channel).await? {
+            Reply::Code(code)
+                if code.len() == 6 && code.bytes().all(|byte| byte.is_ascii_digit()) =>
+            {
+                show_code(code)?;
+                Ok::<_, String>((session, channel))
+            }
+            _ => Err("Pairing expired or was declined. Create a new QR in the IDE.".into()),
+        }
+    };
+    let (_session, mut channel) = tokio::time::timeout(pairing::HANDSHAKE, begin)
+        .await
+        .map_err(|_| "The IDE did not respond to the pairing request in time.")??;
+    let reply = tokio::time::timeout(pairing::LIFETIME, pairing::read::<Reply>(&mut channel)).await;
+    match reply {
+        Ok(Ok(Reply::Approved)) => Ok(()),
+        _ => Err("Pairing expired or was declined. Create a new QR in the IDE.".into()),
+    }
+}
+
+/// Authenticates SSH over an already opened byte stream, including the relay.
+///
+/// # Errors
+/// Reports host-key changes, authentication refusal and transport errors.
+pub async fn open_on<S>(
+    destination: &Destination,
+    key: russh::keys::PrivateKey,
+    hosts: &mut dyn HostKeys,
+    stream: S,
+) -> Result<(meltemi_client::transport::Stream, Tunnel), Refusal>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    let (session, seen) = authenticate_on(
+        destination,
+        key,
+        hosts.remembered(&destination.host),
+        stream,
+    )
+    .await?;
     let mut channel = session
         .channel_open_session()
         .await
@@ -357,7 +432,6 @@ where
     // boxed `AsyncRead + AsyncWrite + Unpin + Send`, and an SSH channel is one.
     // Nothing in `meltemi-client` knows a phone exists.
     let stream: meltemi_client::transport::Stream = Box::new(channel.into_stream());
-    let seen = offered.lock().ok().and_then(|o| o.clone());
     if let Some(fingerprint) = &seen {
         hosts.remember(&destination.host, fingerprint);
     }

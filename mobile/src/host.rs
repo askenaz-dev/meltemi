@@ -11,16 +11,17 @@
 //! here holds a socket while the app is in the background, because nothing
 //! here holds an actor then.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use serde_json::{Value, json};
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 use tokio::sync::{mpsc, oneshot};
 
-use meltemi_client::bridge::{BridgeCommand, BridgeError, BridgeEvent, bridge_actor};
+use meltemi_client::bridge::{BridgeCommand, BridgeError, BridgeEvent, ConnState, bridge_actor};
 use tauri_plugin_meltemi_vault::Vault;
 
+use crate::account::LinkedHost;
 use crate::dial::SshDialer;
 use crate::keys::AppKey;
 use crate::ssh::Destination;
@@ -37,6 +38,7 @@ const NO_TUNNEL: &str = "no tunnel: the companion is not connected";
 #[derive(Default)]
 pub struct Host {
     actor: Mutex<ActiveBridge>,
+    qr: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 #[derive(Default)]
@@ -46,6 +48,40 @@ struct ActiveBridge {
 }
 
 impl Host {
+    #[cfg(target_os = "android")]
+    pub(crate) fn start_qr(&self) -> Result<oneshot::Receiver<()>, String> {
+        let mut active = self
+            .qr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if active.as_ref().is_some_and(|sender| !sender.is_closed()) {
+            return Err("A pairing request is already active.".into());
+        }
+        let (cancel, cancelled) = oneshot::channel();
+        *active = Some(cancel);
+        Ok(cancelled)
+    }
+
+    pub(crate) fn cancel_qr(&self) {
+        if let Some(cancel) = self
+            .qr
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            let _ = cancel.send(());
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    pub(crate) fn stop_generation(&self, generation: u64) {
+        let mut active = self.active();
+        if active.generation == generation {
+            active.sender = None;
+            active.generation += 1;
+        }
+    }
+
     fn active(&self) -> std::sync::MutexGuard<'_, ActiveBridge> {
         self.actor
             .lock()
@@ -73,7 +109,7 @@ pub(crate) fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String
 }
 
 /// This app's key, through the keystore: made once, opened every time after.
-fn app_key<R: Runtime>(app: &AppHandle<R>) -> Result<AppKey, String> {
+pub(crate) fn app_key<R: Runtime>(app: &AppHandle<R>) -> Result<AppKey, String> {
     let dir = data_dir(app)?;
     let sealer = app.state::<Vault<R>>();
     let mut vault = Sealed::open(&dir, &*sealer)?;
@@ -141,7 +177,11 @@ pub fn companion_key<R: Runtime>(app: AppHandle<R>) -> Result<String, String> {
 /// The destination remembered from the last connection, if any.
 #[tauri::command]
 pub fn companion_destination<R: Runtime>(app: AppHandle<R>) -> Result<Option<String>, String> {
-    Ok(Remembered::in_dir(&data_dir(&app)?).read())
+    let dir = data_dir(&app)?;
+    Ok(LinkedHost::load(&dir)?
+        .filter(|link| link.current)
+        .map(|link| link.destination)
+        .or_else(|| Remembered::in_dir(&dir).read()))
 }
 
 /// Approves the host key that the desktop supplied out-of-band, before dialling.
@@ -185,37 +225,86 @@ pub fn companion_connect<R: Runtime>(
     let dir = data_dir(&app)?;
     let key = app_key(&app)?;
     let hosts = KnownHosts::open(&dir)?;
-    Remembered::in_dir(&dir).write(&destination)?;
-
+    let saved = LinkedHost::load(&dir)?;
+    let selected = saved
+        .as_ref()
+        .is_some_and(|link| link.current && link.destination == destination.trim());
+    if !selected {
+        Remembered::in_dir(&dir).write(&destination)?;
+        if let Some(mut old) = saved.filter(|link| link.current) {
+            old.current = false;
+            old.save(&dir)?;
+        }
+    }
     let mut dialer = SshDialer::new(parsed, key.private(), Box::new(hosts));
     if let Some(pinned) = crate::account::linked_pin(&dir, destination.trim())? {
         let grant = crate::account::grant(&app, &dir).ok().flatten();
         dialer = dialer.with_link(pinned, grant);
     }
+    host.cancel_qr();
+    start_bridge(app, &host, dialer, None);
+    Ok(())
+}
+
+pub(crate) struct Staged {
+    pub dir: PathBuf,
+    pub link: LinkedHost,
+    pub ready: oneshot::Sender<Result<(), String>>,
+}
+
+pub(crate) fn start_bridge<R: Runtime>(
+    app: AppHandle<R>,
+    host: &Host,
+    dialer: SshDialer,
+    mut staged: Option<Staged>,
+) -> u64 {
     let (command_tx, command_rx) = mpsc::unbounded_channel();
     let (event_tx, mut events) = mpsc::unbounded_channel();
     let generation = host.replace(Some(command_tx));
-    // No notice emitter: a phone has no command of the user's to run, and the
-    // notice that brings them back comes from their own infrastructure (D2).
+    // The phone has no notice command; wakeups come from the user's own infrastructure.
     tauri::async_runtime::spawn(bridge_actor(dialer, command_rx, event_tx, None, CLIENT));
-    let surface = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
-            let host = surface.state::<Host>();
-            let active = host.active();
+            let host = app.state::<Host>();
+            let mut active = host.active();
             if active.generation != generation {
                 break;
             }
-            forward(&surface, event);
+            if let Some(stage) = staged.as_ref() {
+                let outcome = match &event {
+                    BridgeEvent::State(ConnState::Connected { .. }) if !stage.ready.is_closed() => {
+                        stage.link.save(&stage.dir)
+                    }
+                    BridgeEvent::State(ConnState::Refused { detail, .. }) => Err(detail.clone()),
+                    BridgeEvent::State(ConnState::Connected { .. }) => {
+                        Err("Pairing was cancelled.".into())
+                    }
+                    _ => continue,
+                };
+                if outcome.is_err() {
+                    active.sender = None;
+                }
+                let failed = outcome.is_err();
+                let _ = staged
+                    .take()
+                    .expect("an active pairing")
+                    .ready
+                    .send(outcome);
+                if failed {
+                    break;
+                }
+            }
+            forward(&app, event);
         }
     });
-    Ok(())
+    generation
 }
 
 /// Ends the actor. The surface calls this when it leaves the front: suspended
 /// is not connected, and nothing holds the socket in the background.
 #[tauri::command]
 pub fn companion_disconnect(host: State<'_, Host>) {
+    host.cancel_qr();
     host.replace(None);
 }
 
@@ -231,8 +320,19 @@ pub fn companion_forget_host<R: Runtime>(
 ) -> Result<bool, String> {
     let parsed = Destination::parse(&destination)?;
     let dir = data_dir(&app)?;
-    crate::account::forget_link(&dir)?;
-    KnownHosts::open(&dir)?.forget(&parsed.host)
+    forget_pin(&dir, &parsed)
+}
+
+pub(crate) fn forget_pin(dir: &Path, parsed: &Destination) -> Result<bool, String> {
+    let saved = LinkedHost::load(dir)?.is_some_and(|old| {
+        Destination::parse(&old.destination).is_ok_and(|old| old.host == parsed.host)
+    });
+    if saved {
+        crate::account::forget_link(dir)?;
+    }
+    KnownHosts::open(dir)?
+        .forget(&parsed.host)
+        .map(|forgotten| saved || forgotten)
 }
 
 /// Forgets the destination and ends the actor.
@@ -241,6 +341,7 @@ pub fn companion_forget_destination<R: Runtime>(
     app: AppHandle<R>,
     host: State<'_, Host>,
 ) -> Result<(), String> {
+    host.cancel_qr();
     host.replace(None);
     let dir = data_dir(&app)?;
     crate::account::forget_link(&dir)?;
