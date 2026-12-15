@@ -13,6 +13,7 @@
   let status: ReadStatus = $state("loading");
   let events: FoldEvent[] = $state([]);
   let restart = $state(0);
+  let nextOffset: number | undefined;
   const activity = $derived(fold(events).filter((item) =>
     item.kind === "human" || item.kind === "agent" || item.kind === "empty" ||
     (item.kind === "system" && ["error", "session_ended"].includes(item.type)),
@@ -32,17 +33,17 @@
       if (message.sessionId === sessionId) tail?.ring();
     });
     status = "loading";
-    events = [];
     void (async () => {
       await request("session/watch", { sessionId, watch: true }).catch(() => {});
       if (disposed) return;
-      const head = await read(0, 1);
+      const offset = nextOffset ?? Math.max(0, (await read(0, 1)).total - RECENT_LINES);
       if (disposed) return;
       tail = tailLog({
         read,
-        startOffset: Math.max(0, head.total - RECENT_LINES),
+        startOffset: offset,
         onRead: (received) => (status = received ? "ready" : "error"),
         admit(lines, first) {
+          nextOffset = first - 1 + lines.length;
           const parsed = lines.flatMap((line, index) => {
             try {
               const event = JSON.parse(line) as Omit<FoldEvent, "id">;
@@ -73,7 +74,9 @@
 
 <section aria-labelledby="mobile-activity">
   <h2 id="mobile-activity">{$t("mobile.session.activity")}</h2>
-  {#if status === "loading"}
+  {#if $conn.state !== "connected"}
+    <p role="status">{$t("mobile.history.stale")}</p>
+  {:else if status === "loading"}
     <p role="status">{$t("mobile.sync.loading")}</p>
   {:else if status === "error"}
     <div role="status">

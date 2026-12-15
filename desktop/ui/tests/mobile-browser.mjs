@@ -47,7 +47,7 @@ const published = () => emit("daemon:incoming", {
 mockIPC(async (command, { method, params } = {}) => {
   if (command === "companion_key") return "ssh-ed25519 fixture meltemi-mobile";
   if (command === "companion_destination") return null;
-  if (command === "companion_connect") { await connection("connected"); return; }
+  if (command === "companion_pair") { await connection("connected"); return endpoint; }
   if (command !== "daemon_request") return;
   if (!isOnline) throw Error("fixture disconnected");
   switch (method) {
@@ -101,13 +101,12 @@ try {
   setLocale("en");
   mount(Mobile, { target: app });
   await until(() => button("Connect"), "The local pairing form did not open.");
-  replaceText(app.querySelector("input"), endpoint);
+  replaceText(app.querySelector("input"), "meltemi-lan:1:192.168.1.20:6768:fixture");
   await until(() => !button("Connect").disabled, "The LAN destination was not accepted.");
   button("Connect").click();
-  await until(() => button(session.title), "Expected an account-free connection and the Atlas session.");
-  button(session.title).click();
+  await until(() => button("Open session"), "Expected an account-free connection and the Atlas session.");
+  button("Open session").click();
   await until(() => visible("Before leaving"), "The session history did not load.");
-  button("Direct").click();
   await until(() => app.querySelector("textarea"), "The composer did not open.");
   replaceText(app.querySelector("textarea"), "Keep this draft");
 
@@ -141,7 +140,7 @@ try {
   await connection("unreachable");
   await connection("connected");
   button("Permissions").click();
-  await until(() => visible("Could not refresh."), "A failed permission query was not disclosed.");
+  await until(() => visible("Could not refresh"), "A failed permission query was not disclosed.");
   if (visible("Nothing is waiting on you.")) throw Error("A failed query was shown as an empty tray.");
   failPermissions = false;
   waiting = [pendingPermission];
@@ -150,7 +149,8 @@ try {
   const allow = button("Allow once");
   allow.click();
   allow.click();
-  await until(() => allow.disabled && finishDecision, "Pending decision did not disable the button.");
+  await until(() => button("Allow once")?.disabled && finishDecision,
+    "Pending decision did not disable the button.");
   if (decisions !== 1) throw Error("A rapid double tap sent more than one decision.");
   finishDecision();
   await until(() => visible("Nothing is waiting on you.") && visible("Decided."), "The resolved permission remained actionable.");

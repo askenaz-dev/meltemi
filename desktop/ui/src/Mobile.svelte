@@ -12,7 +12,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { onMount, tick, untrack } from "svelte";
   import { get } from "svelte/store";
-  import { conn, request, startConnListener } from "./lib/daemon";
+  import { conn, request, resetConnection, startConnListener } from "./lib/daemon";
   import { t } from "./lib/i18n";
   import RemoteAccount from "./lib/views/RemoteAccount.svelte";
   import Icon from "./lib/components/Icon.svelte";
@@ -37,6 +37,7 @@
     startIncomingRouter,
     isLive,
     type ReadStatus,
+    type SessionInfo,
     type SessionState,
   } from "./lib/stores";
 
@@ -88,9 +89,12 @@
   async function connect(destination: string) {
     said = null;
     cancelled = false;
+    const target = destination.trim();
+    const invitation = target.startsWith("meltemi-lan:1:");
+    if (invitation || (previousEndpoint !== undefined && target !== remembered)) clearHostWork();
+    resetConnection();
     try {
-      const target = destination.trim();
-      if (target.startsWith("meltemi-lan:1:")) {
+      if (invitation) {
         remembered = await invoke<string>("companion_pair", { invitation: target });
       } else {
         await invoke("companion_connect", { destination: target });
@@ -115,6 +119,8 @@
     said = null;
     try {
       await invoke("companion_forget_destination");
+      clearHostWork();
+      resetConnection();
       remembered = null;
       typed = "";
       attempts = 0;
@@ -133,6 +139,7 @@
     said = null;
     try {
       await invoke("companion_forget_host", { destination });
+      clearHostWork();
       await connect(destination);
     } catch (raw) {
       said = `${$t("common.error")}: ${String(raw)}`;
@@ -173,11 +180,7 @@
       resetCompanionSnapshots();
       if (connection.state !== "connected") return;
       if (previousEndpoint !== undefined && previousEndpoint !== connection.endpoint) {
-        openedSessionId = null;
-        focusedPermissionId = null;
-        reviewing = null;
-        adopting = null;
-        reviewProject = "";
+        clearHostWork();
       }
       previousEndpoint = connection.endpoint;
       void reconcile();
@@ -210,6 +213,7 @@
       if (document.visibilityState === "visible") {
         if (remembered && !cancelled) void connect(remembered);
       } else {
+        resetConnection();
         resetCompanionSnapshots();
         ++laneRevision;
         lanesStatus = "loading";
@@ -234,7 +238,15 @@
   const sessionsById = $derived(new Map($allSessions.map((session) => [session.sessionId, session])));
 
   let openedSessionId: string | null = $state(null);
-  const openedSession = $derived(openedSessionId ? sessionsById.get(openedSessionId) : undefined);
+  let lastOpenedSession: SessionInfo | undefined = $state.raw();
+  const currentSession = $derived(openedSessionId ? sessionsById.get(openedSessionId) : undefined);
+  const openedSession = $derived(currentSession ?? (
+    $sessionListStatus !== "ready" && lastOpenedSession?.sessionId === openedSessionId
+      ? lastOpenedSession : undefined
+  ));
+  $effect(() => {
+    if (currentSession || $sessionListStatus === "ready") lastOpenedSession = currentSession;
+  });
   let focusedPermissionId: string | null = $state(null);
   const shownPermissions = $derived(focusedPermissionId
     ? $pending.filter((item) => item.requestId === focusedPermissionId)
@@ -244,6 +256,18 @@
   let drafts: Record<string, string> = $state({});
   let sending = $state(false);
   let said: string | null = $state(null);
+
+  function clearHostWork() {
+    openedSessionId = null;
+    lastOpenedSession = undefined;
+    focusedPermissionId = null;
+    reviewing = null;
+    adopting = null;
+    reviewProject = "";
+    ++laneRevision;
+    lanes = [];
+    drafts = {};
+  }
 
   async function openSession(sessionId: string) {
     sessionScroll = content?.scrollTop ?? 0;
@@ -384,7 +408,7 @@
    */
   async function direct(sessionId: string) {
     const text = drafts[sessionId]?.trim();
-    if (!text || sending) return;
+    if (!text || sending || !connected || $sessionListStatus !== "ready") return;
     sending = true;
     said = null;
     try {
@@ -464,7 +488,8 @@
 {/snippet}
 
 <div class="app" style:--touch-min={`${TOUCH_MIN_PX}px`}>
-  {#if paired && view !== "settings"}
+  {#if paired && view !== "settings" && !(view === "sessions" && openedSession &&
+    paired.kind === "connecting")}
     <!-- Without a channel there is nothing to show, and that is deliberate.
          This screen says what is missing and how it is fixed — and offers the
          way, right here: the key, the destination, connect. It is not an
@@ -554,7 +579,7 @@
                 oninput={(event) => drafts[id] = event.currentTarget.value}></textarea>
             </label>
             <div class="actions">
-              <button class="primary" disabled={sending || !drafts[id]?.trim()}
+              <button class="primary" disabled={sending || !connected || $sessionListStatus !== "ready" || !drafts[id]?.trim()}
                 onclick={() => void direct(id)}>{$t("mobile.direct.send")}</button>
             </div>
           {/if}
