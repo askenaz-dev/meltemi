@@ -50,9 +50,12 @@ agente.
 - [ ] 3.2 *(mantenedor)* El proveedor de Windows elegido entre los del design
   D4, su alta y su credencial en el Terraform; el sujeto del certificado en
   `scripts/signing-identities.toml`
-- [ ] 3.3 *(mantenedor)* La clave del APK generada en su máquina, respaldada
-  fuera de línea en dos lugares, configurada en Workspace, y su huella pública
-  fijada en `scripts/android-signing-cert.sha256` (D5). La activación se verifica por separado.
+- [x] 3.3 *(mantenedor)* Generar la clave del APK en su máquina, conservar dos
+  copias cifradas en destinos externos con acceso independiente, configurar la
+  clave en Workspace y fijar su huella pública en
+  `scripts/android-signing-cert.sha256` (D5). Se cotejó la huella del certificado
+  y se comprobó que cada cuenta privada conserva su propia copia. La
+  activación se verifica por separado.
 
 ## 4. Los textos y la verificación
 
