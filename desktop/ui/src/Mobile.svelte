@@ -193,14 +193,17 @@
       startIncomingRouter((key, vars) => get(t)(key, vars)),
     ];
 
+    let disposed = false;
     void (async () => {
+      await Promise.all(cleanups);
+      if (disposed) return;
       try {
         keyLine = await invoke<string>("companion_key");
       } catch (raw) {
         keyError = String(raw);
       }
       const known = await invoke<string | null>("companion_destination").catch(() => null);
-      if (known) {
+      if (!disposed && known) {
         typed = known;
         await connect(known);
       }
@@ -223,6 +226,7 @@
     document.addEventListener("visibilitychange", onVisible);
 
     return () => {
+      disposed = true;
       document.removeEventListener("visibilitychange", onVisible);
       for (const cleanup of cleanups) void cleanup.then((unlisten) => unlisten());
     };
