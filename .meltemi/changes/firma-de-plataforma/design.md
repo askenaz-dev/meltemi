@@ -118,10 +118,10 @@ máquina:
 keytool -genkeypair -alias meltemi-companion -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-La respalda fuera de línea en dos lugares. **Perderla es irreversible**:
-Android no instala una actualización firmada con otra clave, y cada usuario
-tendría que desinstalar. Por eso el inventario (D7) la trata distinto de las
-otras.
+El mantenedor conserva dos copias cifradas en destinos externos con acceso
+independiente. Para la activación inicial eligió dos cuentas privadas de
+Google Drive con propiedad separada. Android exige la misma identidad de
+firma para actualizar una instalación existente y conservar sus datos.
 
 ### D6 — Verificar contra una identidad fijada, sin secretos
 
