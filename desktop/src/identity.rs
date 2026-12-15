@@ -50,8 +50,11 @@ pub async fn desktop_account_finish(state: State<'_, DesktopAccount>) -> Result<
 }
 
 #[tauri::command]
-pub async fn desktop_account_status(state: State<'_, DesktopAccount>) -> Result<bool, String> {
-    Ok(state.grant().await.is_some())
+pub async fn desktop_account_status(state: State<'_, DesktopAccount>) -> Option<bool> {
+    if !meltemi_remote::available() {
+        return None;
+    }
+    Some(state.grant().await.is_some())
 }
 
 #[tauri::command]

@@ -9,6 +9,7 @@
     onChange: (signedIn: boolean) => void;
   } = $props();
 
+  let available = $state(false);
   let signedIn = $state(false);
   let code = $state("");
   let busy = $state(false);
@@ -16,7 +17,9 @@
   let error = $state("");
 
   onMount(() => {
-    void invoke<boolean>(surface + "_account_status").then((ready) => {
+    void invoke<boolean | null>(surface + "_account_status").then((ready) => {
+      if (ready == null) return;
+      available = true;
       signedIn = ready;
       if (surface === "desktop") onChange(ready);
     }).catch((cause) => { error = String(cause); });
@@ -51,6 +54,7 @@
   }
 </script>
 
+{#if available}
 <section aria-labelledby="native-account">
   <h2 id="native-account">{$t("remote.account.title")}</h2>
   <p>{$t("remote.account.hint")}</p>
@@ -67,3 +71,6 @@
     <button disabled={busy} onclick={() => void perform("start")}>{$t("prefs.signIn")}</button>
   {/if}
 </section>
+{:else if error}
+  <p role="alert">{error}</p>
+{/if}

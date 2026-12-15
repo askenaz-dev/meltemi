@@ -20,17 +20,29 @@ use tokio_tungstenite::{
 
 pub type RelaySocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
+#[must_use]
+pub fn available() -> bool {
+    origin().is_ok()
+}
+
 fn origin() -> Result<Url, String> {
-    let text = option_env!("MELTEMI_REMOTE_ORIGIN").unwrap_or("https://id.meltemi.dev");
+    let text = option_env!("MELTEMI_REMOTE_ORIGIN").ok_or("The remote pilot is disabled")?;
     let url = Url::parse(text).map_err(|_| "Invalid Identity origin")?;
-    if url.scheme() == "https"
+    let secure = url.scheme() == "https"
         || (cfg!(debug_assertions)
             && url.scheme() == "http"
-            && matches!(url.host_str(), Some("localhost" | "127.0.0.1")))
+            && matches!(url.host_str(), Some("localhost" | "127.0.0.1")));
+    if secure
+        && url.host_str().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.path() == "/"
+        && url.query().is_none()
+        && url.fragment().is_none()
     {
         Ok(url)
     } else {
-        Err("Identity requires HTTPS".into())
+        Err("Configure a bare HTTPS origin for the Identity pilot".into())
     }
 }
 

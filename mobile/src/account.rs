@@ -45,6 +45,9 @@ pub fn forget_link(dir: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn grant<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> Result<Option<Grant>, String> {
+    if !meltemi_remote::available() {
+        return Ok(None);
+    }
     let bytes = match std::fs::read(dir.join(CREDENTIAL)) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -97,8 +100,11 @@ pub async fn mobile_account_finish<R: Runtime>(
 }
 
 #[tauri::command]
-pub fn mobile_account_status<R: Runtime>(app: AppHandle<R>) -> Result<bool, String> {
-    Ok(grant(&app, &data_dir(&app)?)?.is_some())
+pub fn mobile_account_status<R: Runtime>(app: AppHandle<R>) -> Result<Option<bool>, String> {
+    if !meltemi_remote::available() {
+        return Ok(None);
+    }
+    Ok(Some(grant(&app, &data_dir(&app)?)?.is_some()))
 }
 
 #[tauri::command]

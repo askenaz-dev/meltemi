@@ -18,4 +18,6 @@ La enmienda de Constitución §3 y del Rumbo fue ratificada el 11 de diciembre d
 
 ## Entrega
 
+Los clientes ordinarios ofrecen LAN y SSH. La ruta de relé aparece únicamente en compilaciones que declaran el origen Identity del piloto mediante `MELTEMI_REMOTE_ORIGIN`.
+
 Primero construir la continuidad sobre el SSH actual, que ya está distribuido. Probar el relé con un equipo y un teléfono de laboratorio antes de integrar el login en producción. El piloto define disponibilidad, coste, revocación activa y la gestión de macOS dormido. El proceso remoto y los proveedores de agentes conservan autenticación independiente.

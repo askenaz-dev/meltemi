@@ -66,7 +66,8 @@ IPv4 address and port, then authorize the public key shown in the Android
 app. Paste the IDE's invitation in Android and connect on Wi-Fi. This part
 works with both clients signed out.
 
-For a remote pilot, sign in to the same Meltemi account in each client and
+For a remote pilot, build both clients with `MELTEMI_REMOTE_ORIGIN` set to the
+pilot Identity origin. Sign in to the same Meltemi account in each client and
 enable remote access in the IDE. Keep the IDE running and the computer awake.
 Open a running session in Android, then turn off Wi-Fi with mobile data active
 and proceed in that same session. Add an event from the IDE during the switch.
