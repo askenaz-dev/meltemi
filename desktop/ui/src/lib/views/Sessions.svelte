@@ -264,7 +264,7 @@
                     </button>
                   {/if}
                   <button class="ghost" onclick={() => onOpen(session.sessionId)}>
-                    {$t("sessions.direct")}
+                    {$t(session.state === "waiting_permission" ? "sessions.reviewPermission" : "sessions.direct")}
                   </button>
                   <button
                     class="ghost destructive"

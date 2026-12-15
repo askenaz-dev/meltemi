@@ -259,7 +259,7 @@ fn account_links_stay_on_the_identity_service() {
     );
 }
 
-fn open_official_page(url: String) -> Result<(), BridgeError> {
+pub(crate) fn open_official_page(url: String) -> Result<(), BridgeError> {
     #[cfg(windows)]
     spawn_detached("rundll32.exe", &["url.dll,FileProtocolHandler".into(), url])?;
     #[cfg(target_os = "macos")]

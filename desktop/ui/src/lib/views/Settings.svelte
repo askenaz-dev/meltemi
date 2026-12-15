@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import LanSettings from "./LanSettings.svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { get } from "svelte/store";
   import { conn, request } from "../daemon";
@@ -580,6 +581,7 @@
     tabindex="0"
     hidden={category !== "settings-connections"}
   >
+    <LanSettings />
     <section aria-labelledby="machines">
       <h2 id="machines">{$t("settings.machines")}</h2>
       <p class="hint">{$t("settings.machines.hint")}</p>

@@ -36,30 +36,34 @@ const NO_TUNNEL: &str = "no tunnel: the companion is not connected";
 /// The running actor's command sender, while the app is in front.
 #[derive(Default)]
 pub struct Host {
-    actor: Mutex<Option<mpsc::UnboundedSender<BridgeCommand>>>,
+    actor: Mutex<ActiveBridge>,
+}
+
+#[derive(Default)]
+struct ActiveBridge {
+    generation: u64,
+    sender: Option<mpsc::UnboundedSender<BridgeCommand>>,
 }
 
 impl Host {
-    fn sender(&self) -> Option<mpsc::UnboundedSender<BridgeCommand>> {
+    fn active(&self) -> std::sync::MutexGuard<'_, ActiveBridge> {
         self.actor
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
     }
 
-    /// Installs `next` as the actor, which ends the previous one: dropping
-    /// its sender is how the actor learns the host is gone, and its tunnel
-    /// falls with it.
-    fn replace(&self, next: Option<mpsc::UnboundedSender<BridgeCommand>>) {
-        *self
-            .actor
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = next;
+    /// Replacing the sender ends the old actor. Its queued events must not be
+    /// published to the new connection, even when both actors use one host.
+    fn replace(&self, sender: Option<mpsc::UnboundedSender<BridgeCommand>>) -> u64 {
+        let mut active = self.active();
+        active.generation += 1;
+        active.sender = sender;
+        active.generation
     }
 }
 
 /// Where the companion keeps its files, made on first use.
-fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+pub(crate) fn data_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()
@@ -83,20 +87,29 @@ pub async fn daemon_request(
     method: String,
     params: Option<Value>,
 ) -> Result<Value, BridgeError> {
-    let sender = host
-        .sender()
-        .ok_or_else(|| BridgeError::unreachable(NO_TUNNEL))?;
     let (reply, response) = oneshot::channel();
-    sender
-        .send(BridgeCommand::Request {
-            method,
-            params: params.unwrap_or_else(|| json!({})),
-            reply,
-        })
-        .map_err(|_| BridgeError::unreachable("bridge stopped"))?;
-    response
+    let generation = {
+        let active = host.active();
+        let sender = active
+            .sender
+            .as_ref()
+            .ok_or_else(|| BridgeError::unreachable(NO_TUNNEL))?;
+        sender
+            .send(BridgeCommand::Request {
+                method,
+                params: params.unwrap_or_else(|| json!({})),
+                reply,
+            })
+            .map_err(|_| BridgeError::unreachable("bridge stopped"))?;
+        active.generation
+    };
+    let result = response
         .await
-        .map_err(|_| BridgeError::unreachable("bridge stopped"))?
+        .map_err(|_| BridgeError::unreachable("bridge stopped"))?;
+    if host.active().generation != generation {
+        return Err(BridgeError::unreachable("the companion connection changed"));
+    }
+    result
 }
 
 /// Fire-and-forget notification passthrough (e.g. `session/cancel`).
@@ -106,8 +119,10 @@ pub fn daemon_notify(
     method: String,
     params: Option<Value>,
 ) -> Result<(), BridgeError> {
-    let sender = host
-        .sender()
+    let active = host.active();
+    let sender = active
+        .sender
+        .as_ref()
         .ok_or_else(|| BridgeError::unreachable(NO_TUNNEL))?;
     sender
         .send(BridgeCommand::Notify {
@@ -129,6 +144,32 @@ pub fn companion_destination<R: Runtime>(app: AppHandle<R>) -> Result<Option<Str
     Ok(Remembered::in_dir(&data_dir(&app)?).read())
 }
 
+/// Approves the host key that the desktop supplied out-of-band, before dialling.
+#[tauri::command]
+pub fn companion_pair<R: Runtime>(
+    app: AppHandle<R>,
+    host: State<'_, Host>,
+    invitation: String,
+) -> Result<String, String> {
+    let text = invitation
+        .trim()
+        .strip_prefix("meltemi-lan:1:")
+        .ok_or("This is not a Meltemi LAN invitation.")?;
+    let (address, pinned) = text.rsplit_once(':').ok_or("Missing host key.")?;
+    let address: std::net::SocketAddrV4 = address.parse().map_err(|_| "Invalid LAN address.")?;
+    if !address.ip().is_private() || address.port() == 0 || pinned.len() > 128 {
+        return Err("Invalid private LAN address or host key.".into());
+    }
+    let key = russh::keys::PublicKey::from_openssh(&format!("ssh-ed25519 {pinned}"))
+        .map_err(|_| "Invalid host key.")?;
+    let pinned = russh::keys::PublicKeyBase64::public_key_base64(&key);
+    let dir = data_dir(&app)?;
+    let destination = format!("meltemi@{address}");
+    crate::account::remember_link(&dir, &destination, &pinned)?;
+    companion_connect(app, host, destination.clone())?;
+    Ok(destination)
+}
+
 /// Dials `destination`, and keeps dialling it until told to stop — or refused.
 ///
 /// Parsed before anything else: a destination that does not read as
@@ -146,16 +187,25 @@ pub fn companion_connect<R: Runtime>(
     let hosts = KnownHosts::open(&dir)?;
     Remembered::in_dir(&dir).write(&destination)?;
 
-    let dialer = SshDialer::new(parsed, key.private(), Box::new(hosts));
+    let mut dialer = SshDialer::new(parsed, key.private(), Box::new(hosts));
+    if let Some(pinned) = crate::account::linked_pin(&dir, destination.trim())? {
+        let grant = crate::account::grant(&app, &dir).ok().flatten();
+        dialer = dialer.with_link(pinned, grant);
+    }
     let (command_tx, command_rx) = mpsc::unbounded_channel();
     let (event_tx, mut events) = mpsc::unbounded_channel();
-    host.replace(Some(command_tx));
+    let generation = host.replace(Some(command_tx));
     // No notice emitter: a phone has no command of the user's to run, and the
     // notice that brings them back comes from their own infrastructure (D2).
     tauri::async_runtime::spawn(bridge_actor(dialer, command_rx, event_tx, None, CLIENT));
     let surface = app.clone();
     tauri::async_runtime::spawn(async move {
         while let Some(event) = events.recv().await {
+            let host = surface.state::<Host>();
+            let active = host.active();
+            if active.generation != generation {
+                break;
+            }
             forward(&surface, event);
         }
     });
@@ -180,7 +230,9 @@ pub fn companion_forget_host<R: Runtime>(
     destination: String,
 ) -> Result<bool, String> {
     let parsed = Destination::parse(&destination)?;
-    KnownHosts::open(&data_dir(&app)?)?.forget(&parsed.host)
+    let dir = data_dir(&app)?;
+    crate::account::forget_link(&dir)?;
+    KnownHosts::open(&dir)?.forget(&parsed.host)
 }
 
 /// Forgets the destination and ends the actor.
@@ -190,7 +242,9 @@ pub fn companion_forget_destination<R: Runtime>(
     host: State<'_, Host>,
 ) -> Result<(), String> {
     host.replace(None);
-    Remembered::in_dir(&data_dir(&app)?).clear()
+    let dir = data_dir(&app)?;
+    crate::account::forget_link(&dir)?;
+    Remembered::in_dir(&dir).clear()
 }
 
 /// The actor's events, as the webview expects them: the desktop's two names.

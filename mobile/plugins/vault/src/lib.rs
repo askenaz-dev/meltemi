@@ -45,6 +45,32 @@ pub struct Vault<R: Runtime> {
 const NO_KEYSTORE: &str =
     "this platform has no keystore to seal the key with; the companion's key stays unmade";
 
+impl<R: Runtime> Vault<R> {
+    /// Opens the Identity service's verified approval page in the system browser.
+    ///
+    /// # Errors
+    /// The browser or platform can refuse to open the page.
+    pub fn browser(&self, url: &str) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        {
+            self.handle
+                .run_mobile_plugin::<()>("browser", {
+                    #[derive(serde::Serialize)]
+                    struct Request<'a> {
+                        url: &'a str,
+                    }
+                    Request { url }
+                })
+                .map_err(|error| format!("could not open the browser: {error}"))
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = url;
+            Err("the companion's browser action requires Android".into())
+        }
+    }
+}
+
 impl<R: Runtime> Sealer for Vault<R> {
     fn seal(&self, plain: &[u8]) -> Result<Vec<u8>, String> {
         #[cfg(target_os = "android")]

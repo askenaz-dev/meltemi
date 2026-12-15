@@ -97,6 +97,7 @@ export function actions(state: Pairing): Action[] {
  */
 export function worthSending(typed: string): boolean {
   const text = typed.trim();
+  if (text.startsWith("meltemi-lan:1:")) return text.length <= 200 && !/\s/.test(text);
   const at = text.indexOf("@");
   return at > 0 && at < text.length - 1 && !/\s/.test(text);
 }

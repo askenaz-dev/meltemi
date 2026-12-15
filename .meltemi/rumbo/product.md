@@ -27,6 +27,8 @@ ratificador: Guillmar Ortiz
 
 **Qué NO es**: ni un editor de propósito general (la superficie de código admite edición utilitaria al servicio del bucle agéntico; la autoría sostenida vive en el editor del usuario), ni otro agente de codificación (el motor propio de fase 2 es opcional), ni un servicio en la nube, ni CI/CD, ni un marketplace.
 
+**Continuidad**: el agente y el historial viven en el equipo del usuario. La ruta LAN funciona sin cuenta. El relé optativo requiere una cuenta Meltemi y la autorización del equipo para ese dispositivo.
+
 **Para quién (MVP, en orden)**: (1) el desarrollador individual que ya usa y paga agentes CLI y trabaja en terminal; (2) el tech lead que quiere disciplina de specs sin imponer herramientas; (3) mantenedores open source en bases de código maduras.
 
 **El lema**: "Un rumbo, muchas velas." Una spec clara impulsa cualquier número de agentes, de cualquier fabricante, sin atarse a ninguno.

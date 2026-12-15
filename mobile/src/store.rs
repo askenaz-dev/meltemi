@@ -131,7 +131,7 @@ impl Remembered {
 
 /// Writes `bytes` to `path` whole: a neighbour first, then a rename, so a
 /// crash mid-write leaves the old file and never half of the new one.
-fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let staged = path.with_extension("tmp");
     std::fs::write(&staged, bytes)
         .map_err(|e| format!("could not write {}: {e}", staged.display()))?;

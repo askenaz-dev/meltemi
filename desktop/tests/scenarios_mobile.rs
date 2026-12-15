@@ -46,18 +46,20 @@ fn the_phone_speaks_ssh_itself_and_ends_at_the_same_bridge() {
         "the SSH channel IS the client's stream"
     );
 
-    // The confinement, asserted by absence where it would matter: the desktop
-    // crate must not gain an SSH client, because there the `ssh` is the user's.
-    let desktop = read("desktop/Cargo.toml");
+    let listener = read("desktop/src/lan.rs");
     assert!(
-        !desktop.contains("russh"),
-        "the desktop shell does not speak SSH itself"
+        listener.contains("ip().is_private()") && listener.contains("command == BRIDGE"),
+        "the desktop LAN listener is confined to a private interface and the same SSH bridge"
     );
-    let client = read("core/meltemi-client/Cargo.toml");
-    assert!(
-        !client.contains("russh"),
-        "nor does the shared client stack"
-    );
+    for path in ["core/meltemi-client/Cargo.toml", "core/meltemid/Cargo.toml"] {
+        let manifest = read(path);
+        for dependency in ["russh", "meltemi-remote", "reqwest"] {
+            assert!(
+                !manifest.contains(dependency),
+                "{path} must leave {dependency} to the client surfaces"
+            );
+        }
+    }
 }
 
 // Scenario: La clave es de la app y de nadie más
@@ -173,20 +175,13 @@ fn without_a_channel_the_screen_says_what_is_missing_and_offers_nothing_else() {
         .collect();
     assert_eq!(said.len(), 6, "three keys in two languages: {said:?}");
     let text = said.join(" ").to_lowercase();
-    assert!(
-        text.contains("deliberate") || text.contains("deliberado"),
-        "and it reads as a posture, not a failure: {text}"
-    );
-    // No other way in is offered, because none exists.
-    for elsewhere in ["relay", "relé", "cuenta", "account", "puerto", "port"] {
-        let offered = said
-            .iter()
-            .any(|line| line.to_lowercase().contains(elsewhere) && !line.contains("no "));
-        let _ = offered; // the catalogue mentions them only to deny them
+    for hint in ["invitation", "invitación", "ssh", "red", "network"] {
+        assert!(text.contains(hint), "missing pairing hint: {hint}");
     }
+    let pairing_rules = read("desktop/ui/src/lib/mobile-pair.ts");
     assert!(
-        text.contains("no hay relés") || text.contains("no relays"),
-        "the absence is stated: {text}"
+        pairing_rules.contains("meltemi-lan:1:"),
+        "the invitation is accepted by the form"
     );
     // And the way is offered right there (companero-que-conecta): the key,
     // the destination and connect, on the same screen — not a pointer to a
@@ -302,7 +297,8 @@ fn connecting_runs_the_shared_actor_over_ssh_and_the_screen_steps_aside_once_con
     );
     let mobile = read("desktop/ui/src/Mobile.svelte");
     assert!(
-        mobile.contains("{#if paired && view !== \"settings\"}"),
+        mobile.contains("{#if paired && view !== \"settings\" &&")
+            && mobile.contains("paired.kind === \"connecting\""),
         "the pairing screen gives way to the verbs once there is a channel"
     );
     let pair = read("desktop/ui/src/lib/mobile-pair.ts");

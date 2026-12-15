@@ -30,6 +30,7 @@ let finishRead;
 let delayRead = false;
 let adopted;
 let forgottenHosts = 0;
+let companionStarted = false;
 const lanePath = "/Alpha/.meltemi/worktrees/lane";
 const diff = [
   "diff --git a/one.txt b/one.txt", "--- a/one.txt", "+++ b/one.txt",
@@ -41,6 +42,7 @@ const diff = [
 
 mockIPC((command, { method, params }) => {
   if (command === "companion_destination") return "fixture@example.invalid";
+  if (command === "companion_connect") { companionStarted = true; return null; }
   if (command === "companion_key") return "ssh-ed25519 fixture";
   if (command === "ui_state_load") return { locale: "en", activeProject: "/Alpha", lastView: "home", updatesEnabled: false };
   if (command === "onboarding_seen") return true;
@@ -111,7 +113,7 @@ async function until(predicate, message) {
 try {
   setLocale("en");
   const mobile = mount(Mobile, { target: mobileRoot });
-  await tick();
+  await until(() => companionStarted, "The companion did not start its native transport");
   await emit("daemon:state", { state: "connected", version: "fixture", endpoint: "fixture" });
   await until(() => button(mobileRoot, "Permissions"), "Companion navigation did not mount");
   button(mobileRoot, "Permissions").click();

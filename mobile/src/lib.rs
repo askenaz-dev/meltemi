@@ -21,6 +21,7 @@
 //! platform's keystore ([`vault`]); what it remembers that is not secret lives
 //! in plain files ([`store`]).
 
+mod account;
 pub mod dial;
 pub mod host;
 pub mod keys;
@@ -40,12 +41,18 @@ pub fn run() {
         // call. The Rust side seals and opens; the surface sees a key line.
         .plugin(tauri_plugin_meltemi_vault::init())
         .manage(host::Host::default())
+        .manage(account::Account::default())
         .invoke_handler(tauri::generate_handler![
+            account::mobile_account_start,
+            account::mobile_account_finish,
+            account::mobile_account_status,
+            account::mobile_account_logout,
             host::daemon_request,
             host::daemon_notify,
             host::companion_key,
             host::companion_destination,
             host::companion_connect,
+            host::companion_pair,
             host::companion_disconnect,
             host::companion_forget_host,
             host::companion_forget_destination,

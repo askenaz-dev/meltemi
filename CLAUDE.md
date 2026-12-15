@@ -1,6 +1,6 @@
 @AGENTS.md
 
-<!-- meltemi:context:begin sha256=d8ae8c6a3f6f953239d6f769549f5f1128b5fe7949d02f520fa63c819879b7ce -->
+<!-- meltemi:context:begin sha256=ec162b405c487d0a460f0ee1afa9d804cdbca0c5edb089a6bde5b25145811cef -->
 # Meltemi — contexto proyectado
 
 _Compilado desde `.meltemi/` por `meltemi project`. El contenido del bloque gestionado se regenera; no editarlo a mano._
@@ -12,6 +12,8 @@ _Compilado desde `.meltemi/` por `meltemi project`. El contenido del bloque gest
 > **Estado: RATIFICADA v1.0** — 11 de julio de 2026, por Guillmar Ortiz (`fase-0-fundacion` 1.2).
 > Estos son los principios no negociables del proyecto. Se inyectan como contexto en toda propuesta de cambio y en toda sesión de agente que trabaje sobre este repositorio. Toda modificación de este documento requiere una propuesta de cambio aprobada.
 
+> **§3 ratificado el 11 de diciembre de 2026 por Guillmar Ortiz** (continuidad-entre-dispositivos).
+
 ## Principios
 
 ### 1. Spec-first, proporcional
@@ -21,7 +23,7 @@ Ninguna funcionalidad se implementa sin una propuesta de cambio aprobada (propos
 Meltemi ejecuta únicamente los binarios oficiales de los agentes, con la autenticación que cada agente gestiona. Prohibido: leer, almacenar o reutilizar credenciales de agentes; suplantar el tráfico o la identidad de otro cliente; empaquetar agentes de terceros sin permiso expreso de su licencia. Ante la duda, la respuesta es no.
 
 ### 3. Seguridad por defecto
-El daemon escucha solo en socket local con permisos exclusivos del usuario; el acceso remoto es únicamente vía túnel SSH. Sin cliente conectado, toda petición de permiso se deniega. Los agentes operan en worktrees aislados. Las acciones con efectos externos irreversibles requieren aprobación explícita incluso en modo autónomo.
+El daemon escucha en un socket local con permisos exclusivos del usuario. Los clientes remotos acceden al puente por SSH autenticado y cifrado. La ruta directa en la red local funciona sin cuenta Meltemi. El usuario puede habilitar un conector en su equipo para transportar un canal SSH mediante un relé de Meltemi. El conector inicia conexiones salientes y el equipo autoriza cada dispositivo expresamente. Sin cliente efectivo conectado se deniegan las peticiones según la gracia vigente. Los agentes operan en worktrees aislados. Las acciones con efectos externos irreversibles requieren aprobación explícita incluso en modo autónomo.
 
 ### 4. Paridad de núcleo
 Toda capacidad nueva del daemon debe ser consumible desde la TUI y la GUI por igual. Está prohibido añadir al daemon funcionalidad accesible desde una sola superficie.
@@ -76,6 +78,8 @@ El núcleo, los clientes y el SDK son Apache 2.0 y no cambiarán de licencia. Ni
 **La familia**: Meltemi es tres productos que sirven solos y cierran un bucle juntos. **Meltemi Diagrams** es el diseño como código; **Meltemi Forge** es el perfil versionado con que un equipo equipa a sus agentes; el **IDE** es la sesión gobernada. Diseñar, equipar, trabajar gobernado y volver al resultado: cada sesión puede decir con qué diseño empezó, con qué perfil corrió y qué dejó. El IDE nunca exige a los otros dos: sin ellos sigue completo, y lo que se integra se anuncia por capacidad.
 
 **Qué NO es**: ni un editor de propósito general (la superficie de código admite edición utilitaria al servicio del bucle agéntico; la autoría sostenida vive en el editor del usuario), ni otro agente de codificación (el motor propio de fase 2 es opcional), ni un servicio en la nube, ni CI/CD, ni un marketplace.
+
+**Continuidad**: el agente y el historial viven en el equipo del usuario. La ruta LAN funciona sin cuenta. El relé optativo requiere una cuenta Meltemi y la autorización del equipo para ese dispositivo.
 
 **Para quién (MVP, en orden)**: (1) el desarrollador individual que ya usa y paga agentes CLI y trabaja en terminal; (2) el tech lead que quiere disciplina de specs sin imponer herramientas; (3) mantenedores open source en bases de código maduras.
 
@@ -144,7 +148,7 @@ completo en `docs/harness.md`.
 
 **Lenguaje**: Rust estable (toolchain pineado en `rust-toolchain.toml`). Un solo lenguaje de sistemas en todo el producto.
 
-**Arquitectura**: daemon headless `meltemid` (toda la lógica) + clientes finos (TUI `meltemi`, GUI Tauri) vía JSON-RPC 2.0 con delimitación por líneas sobre socket local (UDS 0700 en macOS/Linux; named pipe con ACL de usuario en Windows). Sin puertos de red, jamás.
+**Arquitectura**: daemon headless `meltemid` (toda la lógica) + clientes finos (TUI `meltemi`, GUI Tauri) vía JSON-RPC 2.0 con delimitación por líneas sobre socket local (UDS 0700 en macOS/Linux; named pipe con ACL de usuario en Windows). El daemon carece de puertos de red. Un componente del cliente puede aceptar SSH en la LAN y, previa activación, conectar por fuera al relé de Meltemi para el mismo puente cifrado.
 
 **Dependencias clave (pineadas)**: `tokio` (runtime async), crate oficial del Agent Client Protocol (integración de agentes), `serde` (tipos del contrato `proto/`), `directories` (rutas por plataforma). Toda dependencia nueva se justifica en el design de su change.
 

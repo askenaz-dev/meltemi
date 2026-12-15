@@ -5,6 +5,7 @@ members = [
     "core/meltemi-client",
     "core/meltemi-process",
     "core/meltemi-release",
+    "core/meltemi-remote",
     "core/meltemid",
     "core/meltemi-spec",
     "core/mock-agent",
@@ -32,6 +33,7 @@ meltemi-proto = { path = "proto/meltemi-proto" }
 # the desktop client (gui-tauri-paridad design D1; anticipated by cli-contrato
 # design D6).
 meltemi-client = { path = "core/meltemi-client" }
+meltemi-remote = { path = "core/meltemi-remote" }
 # The spec engine: parsing of `.meltemi/` and the pure context-projection
 # compiler the daemon writes into agent instruction files.
 meltemi-spec = { path = "core/meltemi-spec" }
