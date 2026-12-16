@@ -11,6 +11,7 @@ pub mod bridge;
 pub mod fsops;
 mod identity;
 mod lan;
+mod lan_pairing;
 pub mod lsp;
 pub mod reveal;
 pub mod uistate;
@@ -487,6 +488,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             lan::lan_status,
             lan::lan_start,
+            lan::lan_qr_start,
+            lan::lan_address_suggest,
+            lan::lan_qr_decide,
+            lan::lan_qr_cancel,
             lan::lan_stop,
             lan::lan_relay,
             identity::desktop_account_start,

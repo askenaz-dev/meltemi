@@ -18,18 +18,38 @@ const CREDENTIAL: &str = "identity.sealed";
 pub struct Account(Mutex<Option<Login>>);
 
 #[derive(Serialize, Deserialize)]
-struct LinkedHost {
-    destination: String,
-    pinned: String,
+pub(crate) struct LinkedHost {
+    pub(crate) destination: String,
+    pub(crate) pinned: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) current: bool,
+}
+
+impl LinkedHost {
+    pub(crate) fn save(&self, dir: &Path) -> Result<(), String> {
+        let bytes = serde_json::to_vec(self).map_err(|error| error.to_string())?;
+        write_whole(&dir.join(LINK), &bytes)
+    }
+
+    pub(crate) fn load(dir: &Path) -> Result<Option<Self>, String> {
+        let bytes = match std::fs::read(dir.join(LINK)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|error| error.to_string())
+    }
 }
 
 pub fn remember_link(dir: &Path, destination: &str, pinned: &str) -> Result<(), String> {
-    let link = LinkedHost {
+    LinkedHost {
         destination: destination.into(),
         pinned: pinned.into(),
-    };
-    let bytes = serde_json::to_vec(&link).map_err(|error| error.to_string())?;
-    write_whole(&dir.join(LINK), &bytes)
+        current: false,
+    }
+    .save(dir)
 }
 
 fn remove(path: &Path) -> Result<(), String> {
@@ -59,13 +79,9 @@ pub(crate) fn grant<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> Result<Option
 }
 
 pub fn linked_pin(dir: &Path, destination: &str) -> Result<Option<String>, String> {
-    let bytes = match std::fs::read(dir.join(LINK)) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.to_string()),
-    };
-    let link: LinkedHost = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-    Ok((link.destination == destination).then_some(link.pinned))
+    Ok(LinkedHost::load(dir)?
+        .filter(|link| link.destination == destination)
+        .map(|link| link.pinned))
 }
 
 #[tauri::command]

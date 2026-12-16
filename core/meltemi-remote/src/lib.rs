@@ -18,6 +18,8 @@ use tokio_tungstenite::{
     Connector, MaybeTlsStream, WebSocketStream, connect_async_tls_with_config,
 };
 
+pub mod pairing;
+
 pub type RelaySocket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
 
 #[must_use]

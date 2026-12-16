@@ -34,6 +34,9 @@ tauri.workspace = true
 tauri-plugin-meltemi-vault = { path = "plugins/vault" }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "io-util"] }
 
+[target.'cfg(target_os = "android")'.dependencies]
+tauri-plugin-meltemi-qr-scanner = { path = "plugins/qr-scanner" }
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
 # The channel e2e spins an in-process daemon over the real transport, the

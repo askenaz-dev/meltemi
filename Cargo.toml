@@ -15,6 +15,7 @@ members = [
     "desktop",
     "mobile",
     "mobile/plugins/vault",
+    "mobile/plugins/qr-scanner",
     "proto/meltemi-proto",
     "tui",
 ]
