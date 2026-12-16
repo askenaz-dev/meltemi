@@ -5,13 +5,15 @@ use tauri::{AppHandle, Runtime, State, ipc::Channel};
 
 use crate::host::Host;
 
+#[cfg(any(target_os = "android", test))]
+use crate::{account::LinkedHost, ssh::Destination};
+
 #[cfg(target_os = "android")]
 use {
     crate::{
-        account::LinkedHost,
         dial::SshDialer,
         host::{self, Staged},
-        ssh::{self, Destination, HostKeys},
+        ssh::{self, HostKeys},
         store::KnownHosts,
     },
     meltemi_remote::pairing::{HANDSHAKE, Invitation},
@@ -58,15 +60,12 @@ pub async fn companion_scan_pairing<R: Runtime>(
         let dir = host::data_dir(&app)?;
         let known = KnownHosts::open(&dir)?;
         let saved = LinkedHost::load(&dir)?;
-        let pin_changed = saved.as_ref().is_some_and(|old| {
-            Destination::parse(&old.destination).is_ok_and(|old| old.host == parsed.host)
-                && old.pinned != invite.host_key
-        });
-        if pin_changed
-            || known
-                .remembered(&parsed.host)
-                .is_some_and(|old| old != invite.host_key)
-        {
+        if pin_changed(
+            saved.as_ref(),
+            known.remembered(&parsed.host).as_deref(),
+            &parsed,
+            &invite.host_key,
+        ) {
             progress
                 .send(Progress::HostChanged { destination })
                 .map_err(|_| "Pairing screen closed.")?;
@@ -121,4 +120,57 @@ pub async fn companion_scan_pairing<R: Runtime>(
 #[tauri::command]
 pub fn companion_cancel_pairing(host: State<'_, Host>) {
     host.cancel_qr();
+}
+
+#[cfg(any(target_os = "android", test))]
+fn pin_changed(
+    saved: Option<&LinkedHost>,
+    known: Option<&str>,
+    target: &Destination,
+    offered: &str,
+) -> bool {
+    let same_host = saved.filter(|old| {
+        Destination::parse(&old.destination).is_ok_and(|old| old.host == target.host)
+    });
+    same_host.is_some_and(|old| old.pinned != offered) || known.is_some_and(|old| old != offered)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_qr_cannot_replace_a_known_host_key_even_if_the_port_changes() {
+        let saved = LinkedHost {
+            destination: "meltemi@192.168.10.2:6768".into(),
+            pinned: "saved-ed25519".into(),
+            current: true,
+        };
+        let changed_port = Destination::parse("meltemi@192.168.10.2:37669").unwrap();
+        let other_host = Destination::parse("meltemi@192.168.10.3:6768").unwrap();
+        assert!(pin_changed(
+            Some(&saved),
+            None,
+            &changed_port,
+            "different-ed25519"
+        ));
+        assert!(!pin_changed(
+            Some(&saved),
+            None,
+            &changed_port,
+            &saved.pinned
+        ));
+        assert!(pin_changed(
+            None,
+            Some("known-ed25519"),
+            &changed_port,
+            "different-ed25519"
+        ));
+        assert!(!pin_changed(
+            Some(&saved),
+            None,
+            &other_host,
+            "different-ed25519"
+        ));
+    }
 }

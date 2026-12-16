@@ -183,9 +183,8 @@ fn without_a_channel_the_screen_says_what_is_missing_and_offers_nothing_else() {
         pairing_rules.contains("meltemi-lan:1:"),
         "the invitation is accepted by the form"
     );
-    // And the way is offered right there (companero-que-conecta): the key,
-    // the destination and connect, on the same screen — not a pointer to a
-    // Settings view that, before this change, was a title and a sentence.
+    // Both methods stay on the same screen. The manual controls live in
+    // the expandable snippet that the QR error can also open.
     let pairing = mobile
         .split("<main class=\"pairing\">")
         .nth(1)
@@ -193,14 +192,23 @@ fn without_a_channel_the_screen_says_what_is_missing_and_offers_nothing_else() {
         .split("</main>")
         .next()
         .expect("closed");
-    for offered in [
-        "keyBlock()",
-        "destinationField()",
-        "mobile.pair.sameNetwork",
-    ] {
+    for offered in ["qrLink()", "manualLink()", "mobile.pair.sameNetwork"] {
         assert!(
             pairing.contains(offered),
             "the screen without a channel offers `{offered}`"
+        );
+    }
+    let manual = mobile
+        .split("{#snippet manualLink()}")
+        .nth(1)
+        .expect("the manual pairing snippet")
+        .split("{/snippet}")
+        .next()
+        .expect("closed");
+    for offered in ["keyBlock()", "destinationField()", "mobile.nochannel.how"] {
+        assert!(
+            manual.contains(offered),
+            "manual pairing exposes `{offered}`"
         );
     }
     assert!(
@@ -258,8 +266,10 @@ fn the_destination_is_typed_once_remembered_by_the_host_and_redialled_on_return(
         "the remembered destination is read on arrival"
     );
     assert!(
-        mobile.contains("if (remembered && !cancelled) void connect(remembered);"),
-        "and redialled when the app comes back to the front, unless cancelled"
+        mobile.contains(
+            "if (remembered && !cancelled && !qrBusy && !confirmHost) void connect(remembered);"
+        ),
+        "and redialled when the app comes back, after any QR or trust confirmation"
     );
     assert!(
         mobile.contains("void invoke(\"companion_disconnect\")"),

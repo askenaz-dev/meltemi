@@ -579,6 +579,7 @@
 {#snippet manualLink()}
   <details bind:open={qrManual}>
     <summary>{$t("lan.qr.manual")}</summary>
+    <p class="hint">{$t("mobile.nochannel.how")}</p>
     {@render keyBlock()}
     {@render destinationField()}
   </details>
