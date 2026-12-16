@@ -596,8 +596,8 @@
       <h1>{$t("mobile.nochannel.title")}</h1>
       <p>{$t("mobile.nochannel.body")}</p>
       {@render qrLink()}
+      {@render manualLink()}
       {#if paired.kind === "unpaired"}
-        {@render manualLink()}
         <p class="hint">{$t("mobile.pair.sameNetwork")}</p>
       {:else if paired.kind === "connecting"}
         <!-- A glyph of connection, not of error: nothing failed. The count
@@ -622,7 +622,7 @@
             : $t("mobile.refused.rejected", { destination: paired.destination })}
         </p>
         <p class="hint detail">{paired.detail}</p>
-        {#if actions(paired).includes("copyKey")}
+        {#if actions(paired).includes("copyKey") && !qrManual}
           {@render keyBlock()}
         {/if}
         <div class="actions wrap">

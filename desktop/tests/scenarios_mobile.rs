@@ -198,6 +198,13 @@ fn without_a_channel_the_screen_says_what_is_missing_and_offers_nothing_else() {
             "the screen without a channel offers `{offered}`"
         );
     }
+    assert!(
+        pairing
+            .split("{#if paired.kind")
+            .next()
+            .is_some_and(|always| always.contains("manualLink()")),
+        "camera denial can expose manual pairing even with a remembered device"
+    );
     let manual = mobile
         .split("{#snippet manualLink()}")
         .nth(1)
