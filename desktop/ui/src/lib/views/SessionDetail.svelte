@@ -34,6 +34,7 @@
     type SystemLine,
   } from "../conversation";
   import { eventDetail, ruleCovers, toolLabel } from "../event-words";
+  import { inWords, kindWord, optionWord } from "../permission-words";
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import ForgeSession from "../components/ForgeSession.svelte";
@@ -1402,7 +1403,7 @@
               onclick={() => void decide(option.optionId)}
             >
               <span class="askIndex" aria-hidden="true">{at + 1}</span>
-              {option.name}
+              {inWords($t, optionWord(option), option.name)}
             </button>
           {/each}
           <!-- The escape, last and always. Its label says what it will really
@@ -1535,7 +1536,7 @@
             <span class="remedy">{$t("common.remedy")}: {refused.remedy}</span>
           {/if}
         {:else if waitingOn}
-          <span class="waiting">{$t("conv.waiting", { tool: waitingOn.tool })}</span>
+          <span class="waiting">{$t("conv.waiting", { tool: inWords($t, kindWord(waitingOn.tool), waitingOn.tool) })}</span>
         {:else if outcome?.relayed}
           <span class="queued">{$t("conv.relayed")}</span>
         {:else if outcome}

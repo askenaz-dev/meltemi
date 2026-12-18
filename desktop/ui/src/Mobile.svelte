@@ -23,6 +23,7 @@
   import { agentLabelOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
+  import { inWords, kindWord, optionWord } from "./lib/permission-words";
   import {
     activeProject,
     allSessions,
@@ -718,7 +719,7 @@
               {@const session = sessionsById.get(waiting.sessionId)}
               {@const busy = $decidingPermissions.has(waiting.requestId)}
               <li>
-                <span class="name">{waiting.tool}</span>
+                <span class="name">{inWords($t, kindWord(waiting.tool), waiting.tool)}</span>
                 <span class="hint detail">{waiting.summary}</span>
                 <dl class="permissionContext">
                   <dt>{$t("permissions.session")}</dt>
@@ -739,7 +740,7 @@
                         disabled={busy}
                         onclick={() => void decide(waiting.requestId, option.optionId)}
                       >
-                        {option.name}
+                        {inWords($t, optionWord(option), option.name)}
                         {#if option.kind === "allow_always" || option.kind === "deny_always"}
                           <small>{$t("mobile.permissions.persistent")}</small>
                         {/if}

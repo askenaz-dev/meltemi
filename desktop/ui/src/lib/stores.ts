@@ -12,6 +12,7 @@ import { pushNotice } from "./notices";
 import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
 import { decide, type Announced, type Moment } from "./attention";
+import { kindWord, type PermissionWord } from "./permission-words";
 import type { IdentityStatus } from "./identity";
 import type { MachineList, ProbeResult } from "./machines";
 export { isLive, LIVE_STATE } from "./session-state";
@@ -565,6 +566,7 @@ export function startIncomingRouter(
     key:
       | "permissions.timeout.notice"
       | "permissions.timeout.unknownTool"
+      | PermissionWord
       | "window.title"
       | "window.title.pending",
     vars: Record<string, string>,
@@ -681,8 +683,9 @@ export function startIncomingRouter(
         const expired = get(pending).find(
           (candidate) => candidate.sessionId === sessionId,
         );
+        const kind = expired && kindWord(expired.tool);
         const tool =
-          expired?.tool ??
+          (kind ? translate(kind, {}) : expired?.tool) ??
           (typeof params.toolCallId === "string" && params.toolCallId.length > 0
             ? params.toolCallId
             : translate("permissions.timeout.unknownTool", {}));

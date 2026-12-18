@@ -7383,3 +7383,28 @@ fn a_permission_leaves_no_notice_unless_it_is_lost() {
         );
     }
 }
+
+// Scenario: Un rótulo genérico se dice en el idioma de la superficie
+// Scenario: La espera se explica en el idioma de la superficie
+#[test]
+fn every_surface_says_a_permission_in_its_own_words() {
+    for (path, item) in [
+        ("desktop/ui/src/lib/views/SessionDetail.svelte", "waitingOn"),
+        ("desktop/ui/src/lib/views/Permissions.svelte", "item"),
+        ("desktop/ui/src/Mobile.svelte", "waiting"),
+    ] {
+        let view = read(path);
+        assert!(
+            view.contains("inWords($t, optionWord(option), option.name)"),
+            "{path}: a generic label is the surface's to say"
+        );
+        assert!(
+            view.contains(&format!("inWords($t, kindWord({item}.tool), {item}.tool)")),
+            "{path}: the kind of operation is said in words"
+        );
+        assert!(
+            !view.contains(&format!("<code>{{{item}.tool}}</code>")),
+            "{path}: and never by the protocol's identifier"
+        );
+    }
+}
