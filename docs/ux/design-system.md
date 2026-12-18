@@ -203,10 +203,14 @@ A lower-priority signal never occludes a higher one.
   affordances (hover menus without keyboard path) are forbidden.
 - High contrast: honor `prefers-contrast` / forced-colors mode — in
   forced-colors, rely on system colors and the symbol+word rule.
-- In a composer, `Ctrl/Cmd+Enter` dispatches now and `Ctrl/Cmd+Shift+Enter`
-  queues behind the turn in flight; each control carries its chord in a `kbd`
-  beside its label, and with a turn in flight no control is named "Send"
-  (`sesiones-en-la-barra`, 2026-09-15).
+- In a composer, `Enter` sends and `Shift+Enter` adds a line. With a turn in
+  flight `Enter` queues behind it: the key is pressed out of habit, and
+  interrupting costs the turn's work. `Ctrl/Cmd+Enter` dispatches now and
+  `Ctrl/Cmd+Shift+Enter` queues. An `Enter` that accepts an input-method
+  composition sends nothing. Each control carries its key in a `kbd` beside its
+  label, and with a turn in flight no control is named "Send"
+  (`pulido-de-la-sesion`, 2026-12-18; it replaces the rule of
+  `sesiones-en-la-barra`, where a bare `Enter` was a line break).
 
 ## Motion
 

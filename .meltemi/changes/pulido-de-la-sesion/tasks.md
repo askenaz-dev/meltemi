@@ -19,7 +19,7 @@ Vía rápida: gate único al final. Un commit atómico por tarea, con referencia
 
 ## 3. Lo que se toca
 
-- [ ] 3.1 `send-key.ts`: Enter envía o encola, Mayús+Enter salta de línea y la
+- [x] 3.1 `send-key.ts`: Enter envía o encola, Mayús+Enter salta de línea y la
   composición IME se respeta, en los dos compositores (design D6), con pruebas.
   Design system, ayuda y enmienda de `escritorio-compacto` E4
 - [ ] 3.2 El ancho de la barra lateral se ajusta y se recuerda (design D7), con

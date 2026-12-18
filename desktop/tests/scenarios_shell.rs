@@ -3103,9 +3103,11 @@ fn every_session_state_is_declared_by_every_surface_that_shows_state() {
 // Scenario: Ctrl+Enter mientras trabaja avisa antes y releva
 // Scenario: Con el compositor vacío no hay nada que relevar
 // Scenario: Los acordes viejos no se pisan
-// Scenario: Enter sigue siendo salto de línea
+// Scenario: Enter envía cuando la sesión espera
+// Scenario: Enter inicia la sesión nueva
+// Scenario: Enter con un turno en vuelo encola
 #[test]
-fn two_chords_that_say_what_they_do() {
+fn the_sending_keys_say_what_they_do() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     let keys = detail
         .split("function onDraftKeydown")
@@ -3118,32 +3120,19 @@ fn two_chords_that_say_what_they_do() {
         .next()
         .expect("body");
 
-    // A bare Enter is a newline, still: only a chord sends anything.
+    // What a press means is read in one module, whose own test executes it; a
+    // press it does not claim stays with the field, the line break included.
     assert!(
-        keys.contains("if (event.key !== \"Enter\" || !(event.ctrlKey || event.metaKey)) return;"),
-        "Enter on its own is a line break: {keys}"
+        keys.contains("const act = sendAct(event);") && keys.contains("if (!act) return;"),
+        "the composer reads its keys where every composer does: {keys}"
     );
-    // Shift+chord queues, and the queueing path never carries `interrupt`.
+    // Only the dispatching chord may interrupt, and only when there is a turn to
+    // relay and something to relay with, which is what `relays` answers. Enter
+    // and the queueing chord reach the same call without it.
     assert!(
-        keys.contains(
-            "if (event.shiftKey) {
-      void direct();"
-        ),
-        "Ctrl+Shift+Enter queues: {keys}"
-    );
-    assert!(
-        !keys.contains("event.shiftKey")
-            || !keys.contains(
-                "direct(true)
-"
-            ),
-        "and it is never the one that interrupts"
-    );
-    // The plain chord dispatches NOW: relaying only when there is a turn to
-    // relay and something to relay with, which is what `relays` answers.
-    assert!(
-        keys.contains("void direct(relays);"),
-        "Ctrl+Enter dispatches now, relaying only when relaying is what now means: {keys}"
+        keys.contains("void direct(act === \"dispatch\" && relays);")
+            && !keys.contains("direct(true)"),
+        "Enter queues behind a turn in flight and never interrupts it: {keys}"
     );
     // The pair of buttons is drawn under the SAME answer, so the keys and the
     // labels cannot disagree about what the chord will do.
@@ -3187,12 +3176,12 @@ fn two_chords_that_say_what_they_do() {
         palette.contains("(event.ctrlKey || event.metaKey) && !event.shiftKey"),
         "the palette answers the plain chord and leaves the other alone"
     );
-    // And the new-session composer sends on both, because there is no turn
-    // behind which to queue.
+    // And the new-session composer sends on all of them, because there is no
+    // turn behind which to queue.
     let home = read("desktop/ui/src/lib/views/Home.svelte");
     assert!(
-        home.contains("if (event.key === \"Enter\" && (event.ctrlKey || event.metaKey)) {"),
-        "a new session starts on either chord"
+        home.contains("if (!sendAct(event)) return;\n    event.preventDefault();\n    void send();"),
+        "a new session starts on any sending key"
     );
 
     // `help.keys` names them, in both languages.

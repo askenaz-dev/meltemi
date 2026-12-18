@@ -39,7 +39,7 @@ El compositor SHALL priorizar el mensaje, el contexto y la acción principal. La
 
 - **WHEN** la sesión está lista para una instrucción
 - **THEN** la flecha de envío SHALL medir 34 por 34 píxeles, mostrar foco y exponer nombre y atajo accesibles.
-- **AND** sin texto válido SHALL quedar deshabilitada y Enter sin modificadores insertará una línea.
+- **AND** sin texto válido SHALL quedar deshabilitada; Enter SHALL enviar y Mayús+Enter insertar una línea (enmendado el 2026-12-18 por `pulido-de-la-sesion`).
 
 #### Scenario: Turno activo
 

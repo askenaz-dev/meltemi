@@ -22,6 +22,7 @@
   } from "../stores";
   import { agentLabelOf, projectName } from "../tree";
   import { scopeKey, membersOf } from "../work-groups";
+  import { sendAct } from "../send-key";
   import { sessionFailure } from "../session-failure";
   import { linkParticipant, uiState } from "../ui-state";
   import Home from "./Home.svelte";
@@ -874,40 +875,30 @@
   }
 
   /**
-   * The two chords (design D5).
+   * The keys of the composer, read in `send-key.ts` (pulido-de-la-sesion D6).
    *
-   * `Ctrl+Shift+Enter` QUEUES, always and without exception: it never carries
-   * `interrupt`, so a turn in flight finishes. It is checked first, because a
-   * chord that is a superset of another has to be.
+   * `Enter` sends the next turn; with one in flight it QUEUES, like
+   * `Ctrl+Shift+Enter`: neither ever carries `interrupt`, so a turn in flight
+   * finishes. `Ctrl+Enter` dispatches NOW: with a turn in flight and something
+   * written it relays — interrupts and sends — which is the only way "now" can
+   * differ from "queued". With the box empty nothing happens, which is the
+   * standing rule of `redirigir-turno`: there is nothing to relay with.
    *
-   * `Ctrl+Enter` dispatches NOW. With a turn in flight and something written it
-   * relays — interrupts and sends — which is the only way "now" can differ from
-   * "queued". With the box empty it offers nothing, which is the standing rule
-   * of `redirigir-turno`: there is nothing to relay with.
-   *
-   * The normative text never calls the relaying chord "send", and with a turn
-   * in flight no control is labelled "Send": "sending does not interrupt" stays
-   * true word for word.
+   * With a turn in flight no control is labelled "Send": "sending does not
+   * interrupt" stays true word for word.
    */
   function onDraftKeydown(event: KeyboardEvent) {
     event.stopPropagation();
-    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+    const act = sendAct(event);
+    if (!act) return;
     event.preventDefault();
     // While a question is open, the box answers the question rather than
     // queueing a turn — that is what the user was told it would do.
-    if (waitingOn && freeText) {
-      if (event.shiftKey) {
-        void direct();
-        return;
-      }
+    if (waitingOn && freeText && act !== "queue") {
       void answerFreely();
       return;
     }
-    if (event.shiftKey) {
-      void direct();
-      return;
-    }
-    void direct(relays);
+    void direct(act === "dispatch" && relays);
   }
 
   /**
@@ -1428,7 +1419,7 @@
         aria-label={$t("conv.placeholder")}
         placeholder={waitingOn && freeText
           ? $t("conv.ask.relayPlaceholder")
-          : $t("conv.placeholder")}
+          : $t("conv.placeholder") + "\n" + $t("composer.newline")}
       ></textarea>
     {:else if !session && !gone}
       <!-- A session just started is not in the list yet. Its field will be, so
