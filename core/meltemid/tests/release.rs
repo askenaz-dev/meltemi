@@ -890,6 +890,36 @@ fn installers_are_auditable_and_create_the_mel_alias() {
         ps.contains("meltemid.exe"),
         "windows installer places the daemon"
     );
+    // ...on the user's PATH, which is what the scenario promises: the user PATH
+    // in HKCU\Environment, written back unexpanded so the user's own
+    // %VARIABLE% entries survive, and Windows told of it, so the desktop app
+    // Explorer launches finds the daemon too.
+    for (fragment, what) in [
+        (
+            "CreateSubKey(\"Environment\")",
+            "opens the user environment",
+        ),
+        (
+            "DoNotExpandEnvironmentNames",
+            "reads the user PATH unexpanded",
+        ),
+        (
+            "RegistryValueKind]::ExpandString",
+            "writes it back as REG_EXPAND_SZ",
+        ),
+        ("@($dir) + $entries", "puts the install directory first"),
+        ("SendMessageTimeout", "broadcasts the environment change"),
+        (
+            "$env:Path = \"$dir;$env:Path\"",
+            "updates the running shell",
+        ),
+    ] {
+        assert!(ps.contains(fragment), "windows installer {what}");
+    }
+    assert!(
+        !ps.contains("Ensure $InstallDir is on your PATH"),
+        "windows installer puts itself on the PATH instead of asking the user to"
+    );
 }
 
 #[test]
