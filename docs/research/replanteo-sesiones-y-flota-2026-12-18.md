@@ -356,7 +356,9 @@ que el skill sugiere. Mandan los tokens de `design-system/`.
 - La causa del parpadeo se leyó en el código y coincide con el ritmo de 2 s
   medido en el video. No se reprodujo con una compilación corregida.
 - Por qué una llamada pide permiso dos veces. Puede ser el CLI, que consulta
-  dos veces cuando la llamada toca una ruta sensible, o el adaptador.
+  dos veces cuando la llamada toca una ruta sensible, o el adaptador. Comprobado
+  después: las cuatro parejas son idénticas en todos sus campos, así que una regla
+  de sesión precisa las resolvería.
 - Que el acceso controlado a carpetas de Windows se pueda leer sin
   privilegios de administrador, y que explique por sí solo el `ENOENT`. La
   coincidencia en el tiempo entre el aviso de Windows y los tres fallos es

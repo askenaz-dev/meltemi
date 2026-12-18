@@ -12,7 +12,7 @@ Vía rápida: gate único al final. Un commit atómico por tarea, con referencia
 
 ## 2. Cierre
 
-- [ ] 2.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
+- [x] 2.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
-- [ ] 2.2 La tarjeta y la píldora en la app compilada, con una versión nueva simulada.
+- [x] 2.2 La tarjeta y la píldora en la app compilada, con una versión nueva simulada.
   Nota en `docs/qa/`

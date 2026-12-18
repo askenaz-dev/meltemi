@@ -33,7 +33,7 @@ Vía rápida: gate único al final. Un commit atómico por tarea, con referencia
 
 ## 4. Cierre
 
-- [ ] 4.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
+- [x] 4.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
-- [ ] 4.2 Una sesión con permisos en la app compilada: nada parpadea ni se apila, y
+- [x] 4.2 Una sesión con permisos en la app compilada: nada parpadea ni se apila, y
   Enter envía. Nota en `docs/qa/`

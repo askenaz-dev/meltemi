@@ -2012,6 +2012,17 @@ de los agentes, inyectar prompt de sistema en la config de un agente,
 herramientas dinámicas, alias de nombres de método; y los huérfanos por crash
 del daemon en macOS/Linux, que son otra clase y otro remedio.
 
+### `pulido-de-la-sesion` y `aviso-de-version-en-calma` — abiertas e implementadas el 2026-12-18, vía rápida
+
+Salen del video en que el propietario usa una sesión real de v0.2.57. La primera
+quita el parpadeo de la cola de permisos —el puente repetía su estado cada dos
+segundos y la interfaz lo tomaba por una conexión nueva—, la pila de avisos y el JSON
+de la conversación; dice los permisos en el idioma de la superficie, hace que Enter
+envíe y deja ajustar la barra lateral. La segunda saca el botón de la franja y hace que
+una aplicación abierta se entere de una versión nueva. Análisis y orden de lo que
+sigue: `docs/research/replanteo-sesiones-y-flota-2026-12-18.md`. Nota:
+`docs/qa/2026-12-18-pulido-de-la-sesion-smoke.md`.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |
