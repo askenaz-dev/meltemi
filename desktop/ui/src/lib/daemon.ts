@@ -5,13 +5,16 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { readonly, writable, type Readable } from "svelte/store";
+import { get, readonly, writable, type Readable } from "svelte/store";
+import { sameLink } from "./link";
 
 export type ConnState =
   | { state: "connecting" }
   | {
       state: "connected";
       version: string;
+      /** As of the moment the link was made: a later report of the same link is
+          not published (link.ts). */
       uptimeSeconds: number;
       sessions: number;
       endpoint: string;
@@ -80,6 +83,7 @@ export function resetConnection(): void {
 /** Starts the connection-state listener; returns its unlisten handle. */
 export function startConnListener(): Promise<UnlistenFn> {
   return listen<ConnState>("daemon:state", (event) => {
+    if (sameLink(get(connStore), event.payload)) return;
     connStore.set(event.payload);
   });
 }

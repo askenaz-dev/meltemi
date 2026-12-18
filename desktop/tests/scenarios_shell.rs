@@ -7293,3 +7293,55 @@ fn the_webview_asks_the_host_and_never_the_network() {
         "otherwise it answers from memory, with no request"
     );
 }
+
+// Scenario: Un permiso pendiente se queda quieto
+// Scenario: Reconectar sí reconcilia
+#[test]
+fn a_status_of_the_same_link_reaches_nobody() {
+    let daemon = read("desktop/ui/src/lib/daemon.ts");
+    assert!(
+        daemon.contains("if (sameLink(get(connStore), event.payload)) return;"),
+        "the store drops a report that says nothing new, before any reader runs"
+    );
+    let app = read("desktop/ui/src/App.svelte");
+    let seed = app
+        .split("const seed = conn.subscribe((state) => {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    });").next())
+        .expect("the shell seeds itself from the connection");
+    assert!(
+        seed.contains("invalidatePendingSnapshot();") && seed.contains("refreshPending()"),
+        "a new link drops the old queue and asks for the current one: {seed}"
+    );
+    // What the daemon never announces is asked for again, and never emptied.
+    let quiet = app
+        .split("const quiet = setInterval(() => {")
+        .nth(1)
+        .and_then(|rest| rest.split("}, QUIET_REFRESH_MS);").next())
+        .expect("the quiet refresh");
+    assert!(
+        quiet.contains("refreshProjects()") && quiet.contains("refreshChanges()"),
+        "the registry and the changes have no push of their own: {quiet}"
+    );
+    assert!(
+        !quiet.contains("invalidate") && !quiet.contains("refreshIdentity"),
+        "it empties nothing, and it never runs the user's mesh client on a timer: {quiet}"
+    );
+}
+
+// Scenario: Una sesión que termina dice si se puede reanudar
+#[test]
+fn an_ending_session_is_read_once_more() {
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    let state = stores
+        .split("case \"session/state\": {")
+        .nth(1)
+        .and_then(|rest| rest.split("case \"permission/changed\"").next())
+        .expect("the state affirmation");
+    assert!(
+        state.contains(
+            "if (isLive(known[at].state) && !isLive(state)) void refreshSessions().catch(() => {});"
+        ),
+        "the affirmation does not say whether it can be resumed, so the list does: {state}"
+    );
+}

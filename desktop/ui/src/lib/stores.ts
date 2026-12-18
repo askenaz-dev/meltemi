@@ -9,7 +9,7 @@ import { conn, onIncoming, request } from "./daemon";
 // Imported, not only re-exported below: `export … from` creates no local
 // binding, so the push handlers in this module need the name in scope.
 import { pushNotice } from "./notices";
-import { keepUnchanged } from "./session-state";
+import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
 import { decide, type Announced, type Moment } from "./attention";
 import type { IdentityStatus } from "./identity";
@@ -642,6 +642,9 @@ export function startIncomingRouter(
           void refreshSessions().catch(() => {});
           return;
         }
+        // The affirmation says where the session stands and not whether it can be
+        // resumed, which is only known once it ends: one fetch, at that moment.
+        if (isLive(known[at].state) && !isLive(state)) void refreshSessions().catch(() => {});
         const patched = known.slice();
         patched[at] = { ...patched[at], state };
         allSessions.set(patched);

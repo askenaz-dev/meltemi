@@ -5,6 +5,7 @@
   import { invoke } from "@tauri-apps/api/core";
   import { listen } from "@tauri-apps/api/event";
   import { conn, request, startConnListener } from "./lib/daemon";
+  import { QUIET_REFRESH_MS } from "./lib/link";
   import { via } from "./lib/via";
   import { setLocale, t } from "./lib/i18n";
   import type { ViewId } from "./lib/registry";
@@ -287,8 +288,17 @@
       void refreshIdentity().catch(() => {});
     });
 
+    // The registry and the changes have no push of their own. Asked for again in
+    // place, never through an empty state (pulido-de-la-sesion D2).
+    const quiet = setInterval(() => {
+      if (get(conn).state !== "connected") return;
+      void refreshProjects().catch(() => {});
+      void refreshChanges().catch(() => {});
+    }, QUIET_REFRESH_MS);
+
     return () => {
       seed();
+      clearInterval(quiet);
       for (const pendingCleanup of cleanups) {
         void pendingCleanup.then((unlisten) => unlisten());
       }
