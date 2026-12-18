@@ -5,8 +5,8 @@
 El cliente SHALL poder consultar, para cada pieza de Meltemi instalada en la
 máquina —el núcleo, el escritorio y el CLI de Diagrams—, si su última release es
 más nueva que la instalada, y SHALL decirlo en una sola lista con la versión
-instalada y la nueva de cada una. El escritorio SHALL consultarlo al abrir y como
-mucho una vez al día. Esa consulta automática SHALL poder apagarse desde Ajustes
+instalada y la nueva de cada una. El escritorio SHALL consultarlo al abrir y
+también mientras sigue abierto, como mucho una vez al día. Esa consulta automática SHALL poder apagarse desde Ajustes
 y desde la configuración, y apagada NO SHALL hacerse; la consulta que el usuario
 pide SHALL hacerse siempre. Sin respuesta, el cliente SHALL decir que no pudo
 consultar, sin bloquear nada más.
@@ -27,10 +27,16 @@ consultar, sin bloquear nada más.
 - **THEN** NO SHALL hacer ninguna petición de red
 - **AND** SHALL comparar las versiones guardadas con lo instalado ahora
 
+#### Scenario: Una aplicación abierta varios días se entera
+
+- **WHILE** el escritorio sigue abierto
+- **WHEN** pasa más de un día desde la última consulta automática
+- **THEN** SHALL consultar sin que nadie lo pida
+
 #### Scenario: Apagada no se consulta sola
 
 - **WHILE** la consulta automática está apagada en Ajustes o en la configuración
-- **WHEN** el escritorio abre
+- **WHEN** el escritorio abre o sigue abierto
 - **THEN** NO SHALL hacer ninguna petición de red para buscar versiones
 
 #### Scenario: Sin red se dice y se sigue
