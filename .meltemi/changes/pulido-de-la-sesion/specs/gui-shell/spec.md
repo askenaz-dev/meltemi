@@ -15,7 +15,8 @@ enviar la instrucción como su relevo—. En ese estado SHALL estar a la vista
 con el compositor vacío NO SHALL ofrecerse ninguno de los dos. Los manejadores que
 atienden `Ctrl+Enter` SHALL comprobar que `Shift` no está pulsado, de modo que los
 dos acordes nunca disparen la misma acción. Una tecla que confirma una composición
-IME NO SHALL enviar.
+IME NO SHALL enviar. El campo vacío SHALL decir qué hará `Enter` en el estado en que
+está la sesión.
 
 #### Scenario: Enter envía cuando la sesión espera
 
@@ -45,6 +46,11 @@ IME NO SHALL enviar.
 - **WHILE** un método de entrada compone texto
 - **WHEN** se pulsa `Enter` para confirmarlo
 - **THEN** nada SHALL enviarse
+
+#### Scenario: El campo dice lo que hará la tecla
+
+- **WHILE** un turno está en vuelo
+- **THEN** el campo vacío SHALL decir que `Enter` encola, y no que envía
 
 #### Scenario: Ctrl+Enter despacha cuando la sesión espera
 

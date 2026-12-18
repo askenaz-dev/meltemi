@@ -767,6 +767,14 @@
     Boolean(canSend && session && WORKING.includes(session.state) && draft.trim() !== ""),
   );
 
+  /**
+   * What `Enter` will do here and now, said where it is pressed. Nothing while a
+   * question is open: there the list above answers with the same key and says so.
+   */
+  const keyHint = $derived(
+    waitingOn ? "" : "\n" + $t(working ? "composer.newline.queue" : "composer.newline"),
+  );
+
   async function direct(interrupt = false) {
     const instruction = draft.trim();
     if (!instruction || sending || optionBusy || !canSend || !session) return;
@@ -1419,7 +1427,7 @@
         aria-label={$t("conv.placeholder")}
         placeholder={waitingOn && freeText
           ? $t("conv.ask.relayPlaceholder")
-          : $t("conv.placeholder") + "\n" + $t("composer.newline")}
+          : $t("conv.placeholder") + keyHint}
       ></textarea>
     {:else if !session && !gone}
       <!-- A session just started is not in the list yet. Its field will be, so
@@ -2288,6 +2296,19 @@
   .turnActions .stop { color: var(--danger); font-size: var(--fs-dense); }
   .composerRow .primary {
     font-size: var(--fs-dense);
+  }
+  /* The key beside the word it performs, as the palette's is in the top bar. */
+  .turnActions button:has(kbd) {
+    align-items: center;
+  }
+  .turnActions kbd {
+    font: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    padding: 0 5px;
+    border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+    border-radius: 3px;
+    white-space: nowrap;
   }
   .empty {
     margin: var(--sp-3);

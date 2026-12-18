@@ -181,6 +181,7 @@ try {
 
   // --- Enter behind a turn in flight queues ------------------------------------
   const field = [...root.querySelectorAll("textarea")].find((node) => node.offsetParent);
+  assert(field.placeholder.includes("Enter encola"), "The field did not say that Enter queues");
   write(field, "y luego esto");
   await until(() => button("Encolar"), "With a turn in flight the pair was not offered");
   key(field, "Enter");

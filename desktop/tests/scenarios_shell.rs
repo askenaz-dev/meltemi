@@ -3106,6 +3106,7 @@ fn every_session_state_is_declared_by_every_surface_that_shows_state() {
 // Scenario: Enter envía cuando la sesión espera
 // Scenario: Enter inicia la sesión nueva
 // Scenario: Enter con un turno en vuelo encola
+// Scenario: El campo dice lo que hará la tecla
 #[test]
 fn the_sending_keys_say_what_they_do() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
@@ -3139,6 +3140,14 @@ fn the_sending_keys_say_what_they_do() {
     assert!(
         detail.contains("{#if relays}"),
         "the labels are drawn from the same condition the keys read"
+    );
+    // And the empty field says which of the two it will be, in the state the
+    // session is in; with a question open, the list above says it.
+    assert!(
+        detail.contains(
+            "waitingOn ? \"\" : \"\\n\" + $t(working ? \"composer.newline.queue\" : \"composer.newline\")"
+        ),
+        "the field never says it sends when it queues"
     );
     // With a turn in flight, nothing is labelled "Send" — which is what keeps
     // `conversational-session`'s "sending does not interrupt" literally true.
