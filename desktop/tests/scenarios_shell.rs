@@ -7513,3 +7513,63 @@ fn a_new_version_put_off_waits_in_the_status_bar() {
     );
     assert!(menu.contains("[\"updates\",\"settings.updates\""));
 }
+
+// Scenario: Mayús+Enter salta de línea
+// Scenario: Confirmar una composición no envía
+// Scenario: El rótulo propio del agente no se toca
+// Scenario: El mismo error dos veces es una línea
+// Scenario: Pensar sin texto no pinta líneas
+#[test]
+fn the_rules_that_are_pure_are_executed_where_they_live() {
+    // `npm test` runs these on every platform; here it is checked that each one
+    // is still there and still exercises the module the surface imports.
+    for (test, module, witness) in [
+        (
+            "send-key.test.ts",
+            "../src/lib/send-key.ts",
+            "Shift+Enter is the field's, like every other key",
+        ),
+        (
+            "send-key.test.ts",
+            "../src/lib/send-key.ts",
+            "the Enter that accepts a composition sends nothing, however it is reported",
+        ),
+        (
+            "permission-words.test.ts",
+            "../src/lib/permission-words.ts",
+            "an option the agent wrote keeps its words, whatever its kind",
+        ),
+        (
+            "notices.test.ts",
+            "../src/lib/notices.ts",
+            "a notice that repeats another renews it and adds no line",
+        ),
+        (
+            "conversation.test.ts",
+            "../src/lib/conversation.ts",
+            "a fragment with nothing in it is counted and draws nothing",
+        ),
+    ] {
+        let source = read(&format!("desktop/ui/tests/{test}"));
+        assert!(
+            source.contains(module) && source.contains(witness),
+            "{test} no longer holds «{witness}»"
+        );
+    }
+    // And the same rules on the real shell, with a fake daemon behind it.
+    let browser = read("desktop/ui/tests/polish-browser.mjs");
+    for witness in [
+        "The waiting permission blinked",
+        "Twelve permissions piled notices",
+        "The conversation showed the protocol",
+        "A line break or a composition started a session",
+        "Enter interrupted the turn in flight",
+        "The width was not remembered",
+        "The version put off was lost",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
