@@ -73,6 +73,11 @@ pub struct UiState {
     #[serde(default)]
     pub nav_split: Option<u32>,
 
+    /// Width of the sidebar in px, as its edge left it. Absent means the
+    /// default, which follows the window (pulido-de-la-sesion D7).
+    #[serde(default)]
+    pub nav_width: Option<u32>,
+
     /// Whether the composer already acknowledged the detected fleet once
     /// (primer-arranque-del-home D3). Absent means not yet. Without this field
     /// every save dropped it, and the greeting came back with every window —

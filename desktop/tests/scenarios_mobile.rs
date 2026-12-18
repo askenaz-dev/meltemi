@@ -467,8 +467,9 @@ fn a_permission_is_decided_one_at_a_time_in_the_agents_own_words() {
         "one decision per request, by option"
     );
     assert!(
-        mobile.contains("{option.name}"),
-        "with the agent's own word for each option, not a Yes/No invented here"
+        mobile.contains("{inWords($t, optionWord(option), option.name)}"),
+        "with the agent's own word for each option, not a Yes/No invented here: only a \
+         generic label is said in the reader's language (pulido-de-la-sesion D5)"
     );
 }
 

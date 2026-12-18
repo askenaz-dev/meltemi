@@ -64,8 +64,9 @@ muevan solo con las notificaciones.
 - `docs/ux/design-system.md` cambia su regla de envío.
 - Enmienda dos escenarios de la change abierta `escritorio-compacto` (E4), que
   citaban la regla anterior.
-- El compañero móvil comparte el almacén de conexión y gana la misma corrección.
-  Su compositor no cambia: en un teclado táctil Enter sigue saltando de línea.
+- El compañero móvil comparte el almacén de conexión y las palabras de los
+  permisos, y gana las dos correcciones. Su compositor no cambia: en un teclado
+  táctil Enter sigue saltando de línea.
 
 ## Fuera de alcance
 

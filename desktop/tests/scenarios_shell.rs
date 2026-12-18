@@ -3180,7 +3180,9 @@ fn the_sending_keys_say_what_they_do() {
     // turn behind which to queue.
     let home = read("desktop/ui/src/lib/views/Home.svelte");
     assert!(
-        home.contains("if (!sendAct(event)) return;\n    event.preventDefault();\n    void send();"),
+        home.contains(
+            "if (!sendAct(event)) return;\n    event.preventDefault();\n    void send();"
+        ),
         "a new session starts on any sending key"
     );
 
@@ -4886,7 +4888,7 @@ fn the_split_is_remembered_beside_the_other_layout_preferences() {
 
     // A remembered split is re-clamped against the bar that exists now.
     assert!(
-        sidebar.contains("<svelte:window onresize={reclamp} />"),
+        sidebar.contains("<svelte:window bind:innerWidth={windowWidth} onresize={reclamp} />"),
         "a smaller window re-clamps the split"
     );
     let reclamp = sidebar
@@ -7396,4 +7398,60 @@ fn every_surface_says_a_permission_in_its_own_words() {
             "{path}: and never by the protocol's identifier"
         );
     }
+}
+
+// Scenario: El arrastre ajusta y se recuerda
+// Scenario: El teclado llega a los mismos límites
+// Scenario: La vista conserva su sitio
+#[test]
+fn the_edge_of_the_sidebar_is_a_control_that_remembers() {
+    let sidebar = read("desktop/ui/src/lib/components/Sidebar.svelte");
+    let edge = sidebar
+        .split("class=\"edge\"")
+        .nth(1)
+        .and_then(|rest| rest.split("></div>").next())
+        .expect("the bar's edge");
+    for needed in [
+        "role=\"separator\"",
+        "tabindex=\"0\"",
+        "aria-orientation=\"vertical\"",
+        "aria-valuenow=",
+        "aria-valuemin=",
+        "aria-valuemax=",
+        "onkeydown={onEdgeKeys}",
+        "ondblclick={resetWidth}",
+    ] {
+        assert!(
+            edge.contains(needed),
+            "the edge declares `{needed}`: {edge}"
+        );
+    }
+    // Written on release and never mid-drag, like the split inside the bar.
+    let body = |name: &str| {
+        sidebar
+            .split(&format!("function {name}("))
+            .nth(1)
+            .and_then(|rest| rest.split("\n  }").next())
+            .unwrap_or_else(|| panic!("{name}"))
+            .to_string()
+    };
+    assert!(body("endEdge").contains("setNavWidth(navWidth)"));
+    assert!(
+        !body("onEdgeMove").contains("setNavWidth("),
+        "a drag writes once, when it ends"
+    );
+    // What is drawn is what the window admits; what is remembered is untouched.
+    assert!(
+        sidebar.contains("clampNavWidth(navWidth, windowWidth)")
+            && sidebar.contains("bind:innerWidth={windowWidth}"),
+        "a narrow window borrows the room and gives it back"
+    );
+    assert!(
+        sidebar.contains("{#if !folded}\n    <!-- The bar's own edge"),
+        "the rail offers no width to adjust"
+    );
+    assert!(
+        read("desktop/src/uistate.rs").contains("pub nav_width: Option<u32>"),
+        "the host keeps the field instead of dropping it on save"
+    );
 }
