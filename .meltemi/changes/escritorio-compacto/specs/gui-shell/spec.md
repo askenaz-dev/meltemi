@@ -57,7 +57,7 @@ Las pestañas abiertas SHALL conservar sus borradores en memoria durante la nave
 
 ### Requirement: E6 Acceso a la actualización del escritorio
 
-La barra superior y Ayuda SHALL llevar a la misma pestaña Actualizaciones en Ajustes.
+Ayuda SHALL llevar a la pestaña Actualizaciones en Ajustes. La franja superior NO SHALL llevar un control permanente de actualización (enmendado el 2026-12-18 por `aviso-de-version-en-calma`).
 
 #### Scenario: Consulta diaria y manual
 

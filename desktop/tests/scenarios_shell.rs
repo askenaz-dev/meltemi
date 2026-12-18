@@ -7455,3 +7455,61 @@ fn the_edge_of_the_sidebar_is_a_control_that_remembers() {
         "the host keeps the field instead of dropping it on save"
     );
 }
+
+// Scenario: Una aplicación abierta varios días se entera
+#[test]
+fn an_open_app_keeps_asking_the_host() {
+    let app = read("desktop/ui/src/App.svelte");
+    let again = app
+        .split("const checkAgain = setInterval(() => {")
+        .nth(1)
+        .and_then(|rest| rest.split("}, CHECK_EVERY_MS);").next())
+        .expect("the repeated check");
+    assert!(
+        again.contains("checkUpdates(false)"),
+        "it is the automatic check, so the host keeps its once-a-day rule: {again}"
+    );
+    assert!(
+        again.contains("get(flow).step === \"idle\""),
+        "and it never runs over an update in progress: {again}"
+    );
+    assert!(app.contains("clearInterval(checkAgain)"));
+    // Only opens: the card may be open because the person asked for it back.
+    let module = read("desktop/ui/src/lib/updates.ts");
+    assert!(
+        module.contains("if (opensCard(force, view.notice)) noticeOpen.set(true);"),
+        "an answer opens the card or leaves it as it was"
+    );
+}
+
+// Scenario: Lo pendiente queda en la barra de estado
+// Scenario: Sin versión nueva no hay control
+#[test]
+fn a_new_version_put_off_waits_in_the_status_bar() {
+    let bar = read("desktop/ui/src/lib/components/StatusBar.svelte");
+    assert!(
+        bar.contains("{#if newer.length > 0 && !$noticeOpen}"),
+        "it exists only while there is something to apply, and not beside the card"
+    );
+    let pill = bar
+        .split("class=\"seg newer\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</button>").next())
+        .expect("the segment");
+    assert!(
+        pill.contains("noticeOpen.set(true)") && pill.contains("status.newVersion"),
+        "in words, and it brings the card back: {pill}"
+    );
+    let notice = read("desktop/ui/src/lib/components/UpdateNotice.svelte");
+    assert!(
+        notice.contains("applicable($updates?.report.rows ?? [])"),
+        "the card names what can be applied, put off or not"
+    );
+    // The top strip carries no permanent control; Help keeps the way in.
+    let menu = read("desktop/ui/src/lib/components/DesktopMenu.svelte");
+    assert!(
+        !menu.contains("class=\"ghost update\"") && !menu.contains("$updates"),
+        "the strip says nothing about updates"
+    );
+    assert!(menu.contains("[\"updates\",\"settings.updates\""));
+}

@@ -869,6 +869,8 @@ const es = {
   "status.usage": "{tokens} tokens hoy",
   "status.usage.unreported": "consumo no reportado",
   "status.permissions": "Permisos · {n}",
+  "status.newVersion": "Versión nueva {version}",
+  "status.newVersions": "Versiones nuevas",
 
   "permissions.waitingWord": "esperando",
 
@@ -955,7 +957,7 @@ const es = {
   "updates.apply": "Actualizar",
   "updates.applying": "Actualizando…",
   "updates.notes": "Novedades",
-  "updates.later": "Ahora no",
+  "updates.later": "Más tarde",
   "updates.running": "Actualizando {piece}…",
   "updates.guard": "Actualizar el escritorio cierra la app, y hay cambios sin guardar en: {files}.",
   "updates.sessions": "Actualizar el núcleo detiene el daemon, y eso termina {count} sesiones vivas: {list}. Podrás reanudar las que el agente permita.",
@@ -2006,6 +2008,8 @@ const en: Record<MessageKey, string> = {
   "status.usage": "{tokens} tokens today",
   "status.usage.unreported": "consumption not reported",
   "status.permissions": "Permissions · {n}",
+  "status.newVersion": "New version {version}",
+  "status.newVersions": "New versions",
 
   "permissions.waitingWord": "waiting",
 
@@ -2092,7 +2096,7 @@ const en: Record<MessageKey, string> = {
   "updates.apply": "Update",
   "updates.applying": "Updating…",
   "updates.notes": "What's new",
-  "updates.later": "Not now",
+  "updates.later": "Later",
   "updates.running": "Updating {piece}…",
   "updates.guard": "Updating the desktop closes the app, and there are unsaved changes in: {files}.",
   "updates.sessions": "Updating the core stops the daemon, which ends {count} live sessions: {list}. You can resume the ones their agent allows.",

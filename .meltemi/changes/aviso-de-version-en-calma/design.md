@@ -28,4 +28,4 @@ punto de color. Cuando no hay nada que aplicar no existe.
 ## Risks / Trade-offs
 
 - Quien buscaba el botón no lo encontrará. Ayuda conserva la entrada con el mismo
-  nombre, y la paleta la encuentra por «actualizaciones».
+  nombre.

@@ -22,8 +22,8 @@ Además, descartar el aviso lo hace desaparecer del todo. Sin el botón, quien d
 
 ## What Changes
 
-- El botón sale de la franja superior. La consulta manual sigue en el menú Ayuda, en
-  la paleta y en Ajustes.
+- El botón sale de la franja superior. La consulta manual sigue en el menú Ayuda y en
+  Ajustes.
 - La consulta automática se repite con la aplicación abierta. Su regla no cambia: una
   petición de red al día como mucho, y ninguna si está apagada.
 - «Más tarde» guarda el aviso en una píldora de la barra de estado, que existe solo
