@@ -25,6 +25,12 @@ Vía rápida: gate único al final. Un commit atómico por tarea, con referencia
 - [x] 3.2 El ancho de la barra lateral se ajusta y se recuerda (design D7), con
   pruebas
 
+- [x] 3.3 Prueba de navegador sobre la app real con un daemon simulado
+  (`npm run test:polish-ui`): el parpadeo, la pila de avisos, las teclas, el ancho y
+  el aviso de versión
+  <!-- 2026-12-18: sin D1 falla con «The waiting permission blinked»; sin D4, con
+  «A fragment with nothing in it drew a line». -->
+
 ## 4. Cierre
 
 - [ ] 4.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
