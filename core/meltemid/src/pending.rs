@@ -88,15 +88,13 @@ pub struct PendingQueue {
     inner: Arc<Mutex<Inner>>,
     /// Ticks whenever the queue changes; connections re-broadcast a snapshot.
     changed: broadcast::Sender<()>,
+    /// How long an expired entry stays in the snapshot.
+    grace: Duration,
 }
 
 impl Default for PendingQueue {
     fn default() -> Self {
-        let (changed, _) = broadcast::channel(64);
-        Self {
-            inner: Arc::new(Mutex::new(Inner::default())),
-            changed,
-        }
+        Self::with_grace(EXPIRED_GRACE)
     }
 }
 
@@ -113,6 +111,15 @@ pub struct NewRequest {
 }
 
 impl PendingQueue {
+    fn with_grace(grace: Duration) -> Self {
+        let (changed, _) = broadcast::channel(64);
+        Self {
+            inner: Arc::new(Mutex::new(Inner::default())),
+            changed,
+            grace,
+        }
+    }
+
     /// Subscribes to change ticks; a connection forwards a fresh snapshot on
     /// each tick as `permission/changed`.
     pub fn subscribe(&self) -> broadcast::Receiver<()> {
@@ -245,6 +252,16 @@ impl PendingQueue {
         }
         drop(inner);
         let _ = self.changed.send(());
+        // Leaving the queue is a change too, and only the clock causes it: with
+        // no tick a client that trusts the notifications would count a lost
+        // request as waiting until something else happened
+        // (pulido-de-la-sesion D8).
+        let changed = self.changed.clone();
+        let grace = self.grace;
+        tokio::spawn(async move {
+            tokio::time::sleep(grace).await;
+            let _ = changed.send(());
+        });
     }
 
     /// Drops a request outright (session cancelled); no grace.
@@ -262,7 +279,7 @@ impl PendingQueue {
         let now = Instant::now();
         inner.entries.retain(|e| {
             e.expired_at
-                .is_none_or(|at| now.duration_since(at) < EXPIRED_GRACE)
+                .is_none_or(|at| now.duration_since(at) < self.grace)
         });
         inner
             .entries
@@ -449,6 +466,27 @@ mod tests {
         assert_eq!(
             queue.resolve(&id, allow_resolution()).await,
             PermissionDecideStatus::AlreadyResolved
+        );
+    }
+
+    // Scenario: Un vencido que sale de la cola se notifica
+    #[tokio::test]
+    async fn an_expired_entry_leaves_the_queue_with_a_tick_of_its_own() {
+        let queue = PendingQueue::with_grace(Duration::from_millis(40));
+        let (id, _rx) = queue.register(new_request("cargo test")).await;
+        let mut ticks = queue.subscribe();
+        queue.expire(&id).await;
+
+        ticks.recv().await.expect("the expiry itself");
+        assert_eq!(queue.snapshot().await.len(), 1, "still shown as expired");
+
+        tokio::time::timeout(Duration::from_secs(5), ticks.recv())
+            .await
+            .expect("its leaving is announced, with nothing else happening")
+            .expect("tick");
+        assert!(
+            queue.snapshot().await.is_empty(),
+            "and the snapshot that tick asks for no longer holds it"
         );
     }
 
