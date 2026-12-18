@@ -88,3 +88,40 @@ test("holding a transient notice stops its clock, and leaving restarts it", (t) 
   t.mock.timers.tick(2);
   assert.equal(get(notices).length, 0);
 });
+
+// Scenario: El mismo error dos veces es una línea
+test("a notice that repeats another renews it and adds no line", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  dismissAllNotices();
+
+  pushNotice("no se pudo guardar", "danger");
+  const [first] = get(notices);
+  pushNotice("otra cosa falló", "danger");
+  t.mock.timers.tick(5000);
+  pushNotice("no se pudo guardar", "danger");
+
+  assert.equal(get(notices).length, 2, "two facts, two lines");
+  const last = get(notices)[1];
+  assert.equal(last.id, first.id, "the same line, back at the front");
+  assert.equal(last.at - first.at, 5000, "with the hour of the last time");
+
+  // The same words with another consequence are another notice.
+  pushNotice("no se pudo guardar", "info");
+  assert.equal(get(notices).length, 3);
+});
+
+test("renewing a confirmation restarts its clock, unless someone is reading it", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  dismissAllNotices();
+
+  pushNotice("copiado", "info");
+  t.mock.timers.tick(NOTICE_TTL_MS - 1);
+  pushNotice("copiado", "info");
+  t.mock.timers.tick(NOTICE_TTL_MS - 1);
+  assert.equal(get(notices).length, 1, "it lasts its whole time again");
+
+  holdNotice(get(notices)[0].id);
+  pushNotice("copiado", "info");
+  t.mock.timers.tick(NOTICE_TTL_MS * 5);
+  assert.equal(get(notices).length, 1, "the hand reading it still holds it");
+});

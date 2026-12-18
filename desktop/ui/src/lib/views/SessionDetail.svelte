@@ -692,9 +692,7 @@
   async function decide(optionId: string) {
     if (!waitingOn || permissionUnavailable) return;
     try {
-      if (await decidePending(waitingOn.requestId, optionId)) {
-        pushNotice($t("permissions.decided"), "info");
-      }
+      await decidePending(waitingOn.requestId, optionId);
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null };
       pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");

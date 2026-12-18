@@ -49,9 +49,7 @@
     persistRule?: PermissionRule,
   ) {
     try {
-      if (await decidePending(requestId, optionId, persistRule)) {
-        pushNotice($t("permissions.decided"), "info");
-      }
+      await decidePending(requestId, optionId, persistRule);
     } catch (raw) {
       const e = raw as { message?: string };
       pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");

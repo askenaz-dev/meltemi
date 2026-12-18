@@ -564,7 +564,6 @@ export function startIncomingRouter(
   translate: (
     key:
       | "permissions.timeout.notice"
-      | "permissions.arrived.notice"
       | "permissions.timeout.unknownTool"
       | "window.title"
       | "window.title.pending",
@@ -665,13 +664,9 @@ export function startIncomingRouter(
       }
       case "permission/request": {
         // The push is held unanswered on purpose (the tray decides); it is the
-        // earliest moment we can reclaim the user's attention.
-        pushNotice(
-          translate("permissions.arrived.notice", {
-            session: String(params.sessionId ?? "?"),
-          }),
-          "warn",
-        );
+        // earliest moment we can reclaim the user's attention. No notice inside
+        // the surface: a request is something waiting, and it waits in the
+        // conversation, the tray and the counter (pulido-de-la-sesion D3).
         void refreshPending()
           .then(() => attention(get(pending).length))
           .catch(() => {});
@@ -691,9 +686,10 @@ export function startIncomingRouter(
           (typeof params.toolCallId === "string" && params.toolCallId.length > 0
             ? params.toolCallId
             : translate("permissions.timeout.unknownTool", {}));
+        const owner = get(allSessions).find((s) => s.sessionId === sessionId);
         pushNotice(
           translate("permissions.timeout.notice", {
-            session: sessionId || "?",
+            session: owner?.title || sessionId || "?",
             tool,
           }),
           "warn",

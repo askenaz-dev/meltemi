@@ -190,7 +190,6 @@ const es = {
   "permissions.expired": "vencida",
   "permissions.timeout.notice":
     "permiso vencido: denegado por plazo (sesión {session}, operación {tool})",
-  "permissions.decided": "decisión enviada",
   "permissions.persistRule": "guardar la regla sugerida al decidir",
 
   "fleet.title": "Flota",
@@ -853,7 +852,6 @@ const es = {
   "status.permissions": "Permisos · {n}",
 
   "permissions.waitingWord": "esperando",
-  "permissions.arrived.notice": "permiso solicitado en la sesión {session}: espera tu decisión",
 
   "palette.open": "Buscar o ejecutar",
   "palette.noMatch": "ningún método coincide",
@@ -1310,7 +1308,6 @@ const en: Record<MessageKey, string> = {
   "permissions.expired": "expired",
   "permissions.timeout.notice":
     "permission expired: denied on deadline (session {session}, operation {tool})",
-  "permissions.decided": "decision sent",
   "permissions.persistRule": "save the suggested rule when deciding",
 
   "fleet.title": "Fleet",
@@ -1973,7 +1970,6 @@ const en: Record<MessageKey, string> = {
   "status.permissions": "Permissions · {n}",
 
   "permissions.waitingWord": "waiting",
-  "permissions.arrived.notice": "permission requested in session {session}: it awaits your decision",
 
   "palette.open": "Search or command",
   "palette.noMatch": "no method matches",

@@ -178,8 +178,8 @@ nombrando la sesión por su título.
 
 ### Requirement: Un aviso repetido no se apila
 
-Un aviso con el mismo texto y la misma consecuencia que otro todavía a la vista
-SHALL renovarlo en su lugar y NO SHALL añadir una segunda línea.
+Un aviso con el mismo texto y la misma consecuencia que otro todavía sin retirar
+SHALL renovarlo, con la hora de la última vez, y NO SHALL añadir una segunda línea.
 
 #### Scenario: El mismo error dos veces es una línea
 

@@ -7345,3 +7345,41 @@ fn an_ending_session_is_read_once_more() {
         "the affirmation does not say whether it can be resumed, so the list does: {state}"
     );
 }
+
+// Scenario: Doce permisos no apilan nada
+// Scenario: El vencimiento nombra la sesión
+#[test]
+fn a_permission_leaves_no_notice_unless_it_is_lost() {
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    let arrival = stores
+        .split("case \"permission/request\": {")
+        .nth(1)
+        .and_then(|rest| rest.split("case \"permission/timeout\"").next())
+        .expect("the arrival of a request");
+    assert!(
+        !arrival.contains("pushNotice(") && arrival.contains("attention("),
+        "a request calls the person and piles nothing: {arrival}"
+    );
+    let timeout = stores
+        .split("case \"permission/timeout\": {")
+        .nth(1)
+        .and_then(|rest| rest.split("case \"session/event\"").next())
+        .expect("a request that timed out");
+    assert!(
+        timeout.contains("pushNotice(")
+            && timeout.contains("session: owner?.title || sessionId || \"?\""),
+        "what was lost is said, by the session's title: {timeout}"
+    );
+    for view in ["SessionDetail", "Permissions"] {
+        let source = read(&format!("desktop/ui/src/lib/views/{view}.svelte"));
+        let decide = source
+            .split("async function decide(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n  }").next())
+            .expect("the decision");
+        assert!(
+            decide.contains("await decidePending(") && decide.matches("pushNotice(").count() == 1,
+            "{view}: deciding says nothing but its failure: {decide}"
+        );
+    }
+}

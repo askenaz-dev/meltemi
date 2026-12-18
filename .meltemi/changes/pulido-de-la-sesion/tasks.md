@@ -5,9 +5,9 @@ Vía rápida: gate único al final. Un commit atómico por tarea, con referencia
 
 ## 1. Lo que parpadea y lo que se apila
 
-- [ ] 1.1 `link.ts` y el almacén de conexión: un enlace igual no se publica otra vez;
+- [x] 1.1 `link.ts` y el almacén de conexión: un enlace igual no se publica otra vez;
   los datos sin notificación se refrescan en su lugar (design D1, D2), con pruebas
-- [ ] 1.2 Pedir y decidir un permiso no deja avisos; un aviso repetido se renueva; el
+- [x] 1.2 Pedir y decidir un permiso no deja avisos; un aviso repetido se renueva; el
   vencimiento nombra la sesión (design D3), con pruebas
 
 ## 2. Lo que se lee
