@@ -54,6 +54,7 @@
   import Notices from "./lib/components/Notices.svelte";
   import UpdateNotice from "./lib/components/UpdateNotice.svelte";
   import { checkUpdates, flow, updates, checking, updateOnExit } from "./lib/updates";
+  import { CHECK_EVERY_MS } from "./lib/update-rows";
   import Palette from "./lib/components/Palette.svelte";
   import ProjectSwitcher from "./lib/components/ProjectSwitcher.svelte";
   import Onboarding from "./lib/components/Onboarding.svelte";
@@ -262,6 +263,10 @@
     // last answer is more than a day old; otherwise it answers from memory
     // (actualizar-desde-el-cliente design D5). Never blocks anything else.
     void checkUpdates(false);
+    // And again while the app stays open: the same question, the same rule.
+    const checkAgain = setInterval(() => {
+      if (!get(checking) && get(flow).step === "idle") void checkUpdates(false);
+    }, CHECK_EVERY_MS);
 
     // Closing the window asks the surface first when work is unsaved.
     cleanups.push(
@@ -299,6 +304,7 @@
     return () => {
       seed();
       clearInterval(quiet);
+      clearInterval(checkAgain);
       for (const pendingCleanup of cleanups) {
         void pendingCleanup.then((unlisten) => unlisten());
       }

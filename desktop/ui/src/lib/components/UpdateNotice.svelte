@@ -13,11 +13,14 @@
     startUpdate,
     updates,
   } from "../updates";
+  import { applicable } from "../update-rows";
   import { dirtyFiles } from "../editor/dirty";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import UpdateResults from "./UpdateResults.svelte";
 
-  const rows = $derived($updates?.notice ?? []);
+  // What can be applied, put off or not: the card the person asks back from the
+  // status bar names the same as the one that opened on its own.
+  const rows = $derived(applicable($updates?.report.rows ?? []));
   const running = $derived($flow.step === "running");
 </script>
 

@@ -7,6 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { get, writable } from "svelte/store";
 import { dirtyFiles, requestSaveAll } from "./editor/dirty";
 import type { MessageKey } from "./messages";
+import { opensCard } from "./update-rows";
 
 export type Piece = "core" | "desktop" | "diagramsCli";
 
@@ -106,9 +107,10 @@ export async function loadUpdates(): Promise<void> {
 }
 
 /**
- * Checks. `force` is the person's "Check now"; without it this is the check at
- * opening, which the host answers from memory unless a day has passed and the
- * check is on. Only the opening check opens the notice.
+ * Checks. `force` is the person's "Check now"; without it this is the automatic
+ * check —at opening, and again while the app stays open—, which the host answers
+ * from memory unless a day has passed and the check is on. Only the automatic
+ * one opens the notice, and no answer closes it.
  */
 export async function checkUpdates(force: boolean): Promise<void> {
   checking.set(true);
@@ -116,7 +118,7 @@ export async function checkUpdates(force: boolean): Promise<void> {
   try {
     const view = await invoke<UpdatesView>("updates_check", { force });
     updates.set(view);
-    if (!force) noticeOpen.set(view.notice.length > 0);
+    if (opensCard(force, view.notice)) noticeOpen.set(true);
     checkFailed.set(view.report.rows.some((row) => row.state === "unchecked" && row.reason));
   } catch {
     checkFailed.set(true);
@@ -125,7 +127,8 @@ export async function checkUpdates(force: boolean): Promise<void> {
   }
 }
 
-/** "Not now": these versions are not named again. */
+/** "Later": the card does not open on its own for these versions again. They
+    stay one click away in the status bar. */
 export async function dismissNotice(): Promise<void> {
   noticeOpen.set(false);
   try {
