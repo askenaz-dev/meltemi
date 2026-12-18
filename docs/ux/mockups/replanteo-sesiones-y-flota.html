@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Referencia visual del replanteo de sesiones y flota (2026-12-18).
+     Seis pantallas sobre un mismo cromo: la conversación que continúa, la
+     flota en árbol, añadir una cuenta, la sesión que falló, el aviso de
+     versión y el permiso sin ruido. Dirección, no spec: la spec manda. Tokens del tema oscuro de
+     docs/ux/design-system.md; nada se carga de la red. -->
+<html lang="es" data-frame="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meltemi: replanteo de sesiones y flota</title>
+<style>
+  :root {
+    --bg: #10141C; --panel: #141923; --surface: #171D28; --surface-2: #222B3A;
+    --border: #354155; --hair: #222B3A; --text: #E2E8F0; --muted: #ACB8CC;
+    --faint: #8695AC; --accent: #60A5FA; --focus: #22D3EE; --ok: #4ADE80;
+    --warn: #FBBF24; --danger: #F87171; --info: #67E8F9;
+    --tint-ok: #0F2E22; --tint-warn: #3A2A12; --tint-danger: #3B1618; --tint-info: #0C3A45;
+    --aegean: #2563EB;
+    --ui: Inter, "Segoe UI", "SF Pro Text", Roboto, system-ui, sans-serif;
+    --mono: "Cascadia Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { background: #090C12; }
+  body { color: var(--text); font: 13px/1.45 var(--ui); padding: 20px 20px 40px; min-height: 100vh; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  svg.i { width: 15px; height: 15px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  svg.g { width: 11px; height: 11px; flex: none; }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+  .muted { color: var(--muted); } .faint { color: var(--faint); }
+
+  /* selector de pantallas */
+  .switch { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 auto 14px; max-width: 1280px; }
+  .switch h1 { font-size: 14px; font-weight: 600; margin-right: 10px; }
+  .switch button { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 11px; color: var(--muted); }
+  .switch button[aria-selected="true"] { background: var(--surface-2); color: var(--text); border-color: var(--accent); }
+
+  /* ventana */
+  .window { max-width: 1280px; margin: 0 auto; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; position: relative; }
+  .chrome { display: flex; align-items: center; gap: 4px; height: 36px; padding: 0 8px 0 10px; background: var(--panel); border-bottom: 1px solid var(--hair); }
+  .mark { width: 16px; height: 16px; border-radius: 4px; background: linear-gradient(135deg, var(--aegean), #22D3EE); margin-right: 6px; }
+  .chrome .menu { background: none; border: 0; padding: 4px 8px; border-radius: 5px; color: var(--muted); }
+  .chrome .menu:hover { background: var(--surface-2); color: var(--text); }
+  .search { margin: 0 auto; display: flex; align-items: center; gap: 8px; width: min(380px, 38%); background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; color: var(--faint); }
+  .kbd { margin-left: auto; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-size: 11px; color: var(--muted); }
+  .winctl { display: flex; gap: 14px; color: var(--faint); padding: 0 6px 0 10px; }
+  .gone { border: 1px dashed var(--border); border-radius: 6px; padding: 2px 8px; color: var(--faint); font-size: 11.5px; display: none; }
+  [data-frame="5"] .gone { display: block; }
+
+  .body { display: flex; height: 640px; }
+
+  /* barra lateral: proyectos y conversaciones */
+  .side { position: relative; width: 244px; flex: none; background: var(--panel); border-right: 1px solid var(--hair); display: flex; flex-direction: column; }
+  .grip { position: absolute; top: 0; right: -3px; width: 6px; height: 100%; cursor: col-resize; display: grid; place-items: center; }
+  .grip::after { content: ""; width: 2px; height: 34px; border-radius: 2px; background: var(--border); }
+  .side .new { margin: 10px; display: flex; align-items: center; gap: 8px; justify-content: center; background: var(--aegean); border: 0; border-radius: 6px; padding: 7px 10px; color: #fff; font-weight: 500; }
+  .side h2 { font-size: 10.5px; letter-spacing: .5px; text-transform: uppercase; color: var(--faint); font-weight: 500; padding: 8px 12px 4px; display: flex; }
+  .side h2 button { margin-left: auto; background: none; border: 0; color: var(--faint); padding: 0; display: flex; }
+  .tree { flex: 1; overflow: auto; padding-bottom: 8px; }
+  .proj { display: flex; align-items: center; gap: 6px; padding: 5px 12px 5px 8px; color: var(--text); font-weight: 500; }
+  .proj .branch { color: var(--faint); font-weight: 400; font-size: 11.5px; }
+  .proj .n { margin-left: auto; color: var(--faint); font-weight: 400; font-size: 11.5px; }
+  .conv { display: grid; grid-template-columns: 11px 1fr; column-gap: 8px; row-gap: 1px; align-items: center; padding: 5px 10px 6px 26px; color: var(--muted); border-left: 2px solid transparent; }
+  .conv .t { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+  .conv .m { grid-column: 2; display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--faint); white-space: nowrap; }
+  .conv .m .av { width: 15px; height: 15px; font-size: 7.5px; border-radius: 4px; }
+  .conv .w { color: var(--faint); }
+  .conv.sel { background: var(--surface); border-left-color: var(--focus); }
+  .conv .w.warn { color: var(--warn); } .conv .w.ok { color: var(--ok); } .conv .w.danger { color: var(--danger); }
+  .missing { margin: 2px 10px 6px 26px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 11.5px; color: var(--muted); }
+  .missing button { background: none; border: 0; color: var(--accent); padding: 0; }
+  .rail { border-top: 1px solid var(--hair); padding: 6px; display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; }
+  .rail button { background: none; border: 0; border-radius: 6px; padding: 6px 2px 5px; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; position: relative; }
+  .rail button.cur { background: var(--surface-2); color: var(--text); }
+  .rail .badge { position: absolute; top: 2px; right: 12px; background: var(--tint-warn); color: var(--warn); border-radius: 8px; font-size: 10px; padding: 0 5px; }
+  .av { width: 20px; height: 20px; flex: none; border-radius: 5px; display: grid; place-items: center; font-size: 9.5px; font-weight: 600; }
+  .av.cc { background: #3c3489; color: #cecbf6; } .av.cx { background: #0c447c; color: #b5d4f4; } .av.big { width: 26px; height: 26px; font-size: 11px; }
+
+  /* zona central */
+  .main { flex: 1; min-width: 0; display: none; }
+  [data-frame="1"] .p-continua, [data-frame="5"] .p-continua, [data-frame="4"] .p-fallo,
+  [data-frame="2"] .p-flota, [data-frame="3"] .p-flota, [data-frame="6"] .p-permiso { display: flex; }
+  .col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  .tabs { display: flex; background: var(--panel); border-bottom: 1px solid var(--hair); overflow: hidden; }
+  .tab { display: flex; flex: none; align-items: center; gap: 7px; padding: 7px 12px; color: var(--muted); border-right: 1px solid var(--hair); max-width: 220px; }
+  .tab.cur { background: var(--bg); color: var(--text); box-shadow: inset 0 2px 0 var(--focus); }
+  .tab span.t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 10px 16px; border-bottom: 1px solid var(--hair); }
+  .head h3 { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .head .ttl { min-width: 0; flex: 1; }
+  .head .ttl span { display: block; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pill { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; border-radius: 9px; padding: 1px 8px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+  .pill.ok { background: var(--tint-ok); color: var(--ok); } .pill.warn { background: var(--tint-warn); color: var(--warn); }
+  .pill.danger { background: var(--tint-danger); color: var(--danger); } .pill.info { background: var(--tint-info); color: var(--info); }
+  .talk { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .sep { display: flex; align-items: center; gap: 10px; color: var(--faint); font-size: 11.5px; }
+  .sep::before, .sep::after { content: ""; flex: 1; height: 1px; background: var(--hair); }
+  .sep.pause { color: var(--muted); }
+  .me { align-self: flex-end; max-width: 70%; background: #12303A; border: 1px solid #1d4a57; border-radius: 12px; padding: 8px 12px; }
+  .me small { display: block; color: var(--warn); margin-top: 3px; font-size: 11px; }
+  .ag { max-width: 82%; }
+  .fold { display: inline-flex; gap: 8px; align-items: center; margin-top: 6px; border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; color: var(--muted); font-size: 12px; background: var(--surface); }
+  .note { border: 1px solid var(--border); border-left: 3px solid var(--danger); background: var(--surface); border-radius: 6px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .note .acts { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 11px; color: var(--text); display: inline-flex; align-items: center; gap: 6px; }
+  .btn.solid { background: var(--aegean); border-color: var(--aegean); color: #fff; font-weight: 500; }
+  .btn.ghost { background: none; border-color: transparent; color: var(--accent); padding: 5px 4px; }
+  .composer { margin: 0 16px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 9px 10px 8px; }
+  .composer .ta { color: var(--faint); min-height: 38px; padding: 2px 4px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; color: var(--muted); font-size: 12px; }
+  .chip b { color: var(--text); font-weight: 500; }
+  .send { margin-left: auto; }
+
+  /* permiso: una sola tarjeta, en la conversación */
+  .ask { border: 1px solid var(--warn); border-radius: 10px; background: var(--surface); padding: 12px 14px; display: flex; flex-direction: column; gap: 9px; max-width: 760px; }
+  .ask .q { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .ask .path { font-family: var(--mono); font-size: 12px; color: var(--text); overflow-wrap: anywhere; }
+  .ask pre { margin: 0; font: 11.5px/1.5 var(--mono); color: var(--muted); background: var(--bg); border: 1px solid var(--hair); border-radius: 6px; padding: 8px 10px; overflow: hidden; white-space: pre-wrap; }
+  .ask pre b { color: var(--ok); font-weight: 400; }
+  .ask .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .ask .n { border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; font-size: 11px; color: var(--muted); margin-right: 2px; }
+  .ask .btn.solid .n { border-color: #5b8def; color: #dbe7ff; }
+  .tool { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 6px; padding: 4px 9px; color: var(--muted); font-size: 12px; background: var(--surface); }
+  .tool.bad { border-color: var(--danger); color: var(--text); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 760px; }
+  .tool.bad small { color: var(--muted); font-size: 11.5px; }
+  .nudge { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; }
+
+  /* inspector y cajón */
+  .insp { width: 284px; flex: none; background: var(--panel); border-left: 1px solid var(--hair); display: flex; flex-direction: column; }
+  .itabs { display: flex; border-bottom: 1px solid var(--hair); }
+  .itabs button { flex: 1; background: none; border: 0; padding: 8px 4px; color: var(--muted); border-bottom: 2px solid transparent; }
+  .itabs button.cur { color: var(--text); border-bottom-color: var(--focus); }
+  .ibody { flex: 1; overflow: auto; padding: 4px 14px 14px; }
+  .ibody h4 { font-size: 10.5px; letter-spacing: .5px; text-transform: uppercase; color: var(--faint); font-weight: 500; margin: 14px 0 6px; }
+  .kv { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .kv > span:first-child { color: var(--muted); width: 76px; flex: none; }
+  .pick { margin-left: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; display: inline-flex; gap: 6px; align-items: center; }
+  .li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
+  .li .nm { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .tag { font-size: 10.5px; border: 1px solid var(--border); border-radius: 4px; padding: 0 5px; color: var(--faint); white-space: nowrap; }
+  .sw { width: 26px; height: 14px; border-radius: 7px; background: var(--surface-2); border: 1px solid var(--border); position: relative; flex: none; }
+  .sw::after { content: ""; position: absolute; top: 1px; left: 1px; width: 10px; height: 10px; border-radius: 50%; background: var(--faint); }
+  .sw.on { background: #1d4ed8; border-color: #1d4ed8; } .sw.on::after { left: 13px; background: #fff; }
+  .help { color: var(--faint); font-size: 11.5px; margin-top: 4px; }
+
+  /* flota */
+  .fhead { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--hair); }
+  .fhead h3 { font-size: 16px; font-weight: 600; }
+  .fhead > .faint { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fhead .btn { flex: none; }
+  .grid { flex: 1; overflow: auto; }
+  .ga { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 0 16px; min-height: 46px; border-top: 1px solid var(--hair); background: var(--panel); }
+  .ga .nm { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+  .ga .nm > span.w { min-width: 0; }
+  .ga .nm small { display: block; font-weight: 400; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kids { margin-left: 27px; border-left: 1px solid var(--border); }
+  .gc { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 7px 16px 7px 14px; border-top: 1px solid var(--hair); border-left: 2px solid transparent; margin-left: -1px; }
+  .gc.sel { background: var(--surface); border-left-color: var(--focus); }
+  .gc .l1 { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--text); font-weight: 500; }
+  .gc .l2 { color: var(--faint); font-size: 11.5px; margin: 2px 0 0 23px; }
+  .add { border-top: 1px solid var(--hair); padding: 7px 16px 7px 14px; }
+
+  /* diálogo y aviso */
+  .scrim { position: absolute; inset: 36px 0 0 0; background: rgb(5 8 14 / .62); display: none; place-items: center; }
+  [data-frame="3"] .scrim { display: grid; }
+  .dlg { width: 440px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+  .dlg h3 { font-size: 15px; font-weight: 600; }
+  .field label, .field legend { display: block; font-weight: 500; margin-bottom: 5px; padding: 0; }
+  .field .in { background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; }
+  fieldset.field { border: 0; padding: 0; }
+  .opt { display: flex; gap: 9px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; margin-bottom: 6px; }
+  .opt.on { border-color: var(--accent); background: var(--bg); }
+  .radio { width: 13px; height: 13px; border-radius: 50%; border: 1.5px solid var(--faint); flex: none; margin-top: 3px; }
+  .opt.on .radio { border-color: var(--accent); box-shadow: inset 0 0 0 3px var(--bg), inset 0 0 0 8px var(--accent); }
+  .check { display: flex; gap: 9px; align-items: flex-start; }
+  .box { width: 14px; height: 14px; border-radius: 3px; background: #1d4ed8; flex: none; margin-top: 2px; display: grid; place-items: center; color: #fff; }
+  .box svg { width: 10px; height: 10px; stroke-width: 2.4; }
+  .dlg .foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  .notice { position: absolute; right: 16px; bottom: 40px; width: 344px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 4px 16px rgb(0 0 0 / .18); padding: 14px; display: none; flex-direction: column; gap: 9px; }
+  [data-frame="5"] .notice { display: flex; }
+  .notice h3 { font-size: 13.5px; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .notice .rowv { display: flex; justify-content: space-between; color: var(--muted); }
+  .status { display: flex; gap: 16px; padding: 5px 12px; border-top: 1px solid var(--hair); background: var(--panel); font-size: 11.5px; color: var(--muted); }
+  .status .end { margin-left: auto; }
+
+  /* notas al pie de cada pantalla */
+  .why { max-width: 1280px; margin: 14px auto 0; display: none; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  [data-frame="1"] .w1, [data-frame="2"] .w2, [data-frame="3"] .w3, [data-frame="4"] .w4, [data-frame="5"] .w5, [data-frame="6"] .w6 { display: grid; }
+  .why div { background: var(--surface); border: 1px solid var(--hair); border-radius: 8px; padding: 10px 12px; color: var(--muted); }
+  .why b { color: var(--text); font-weight: 600; display: block; margin-bottom: 3px; }
+  [data-insp="off"] .insp { display: none; }
+  @media (max-width: 900px) { .insp { display: none; } }
+  @media (max-width: 760px) { .side { display: none; } .search { display: none; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></symbol>
+    <symbol id="chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="right" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="sail" viewBox="0 0 24 24"><path d="M12 3v14M12 4c4 3 6 7 6.5 12H12M12 7c-2.5 2.5-4 5.5-4.5 9H12M4 20h16"/></symbol>
+    <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3.5 5 6v5.5c0 4.2 2.8 7.4 7 9 4.2-1.6 7-4.8 7-9V6z"/><path d="m9.2 12 2 2 3.6-3.8"/></symbol>
+    <symbol id="chart" viewBox="0 0 24 24"><path d="M5 20V10M10 20V4M15 20v-7M20 20V8"/></symbol>
+    <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></symbol>
+    <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"/><path d="m11 12 8.5-8.5M16 7l3 3"/></symbol>
+    <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.5-5.5 7-5.5s6.2 1.9 7 5.5"/></symbol>
+    <symbol id="ext" viewBox="0 0 24 24"><path d="M14 5h5v5M19 5l-8 8M11 6H7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/></symbol>
+    <symbol id="send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="panel" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M14.5 5v14"/></symbol>
+    <symbol id="redo" viewBox="0 0 24 24"><path d="M19 5v5h-5"/><path d="M19 10a7.5 7.5 0 1 0 1 6"/></symbol>
+    <!-- estados: forma + palabra, nunca solo color -->
+    <symbol id="s-work" viewBox="0 0 12 12"><path d="M3 2l7 4-7 4z" fill="#4ADE80"/></symbol>
+    <symbol id="s-ask" viewBox="0 0 12 12"><circle cx="6" cy="6" r="4.2" fill="#FBBF24"/></symbol>
+    <symbol id="s-ready" viewBox="0 0 12 12"><path d="M3.5 2.5 7.5 6l-4 3.5" fill="none" stroke="#ACB8CC" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="s-pause" viewBox="0 0 12 12"><path d="M4 2.5v7M8 2.5v7" stroke="#8695AC" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="s-err" viewBox="0 0 12 12"><path d="M6 1.5 11 10H1z" fill="#F87171"/></symbol>
+  </defs>
+</svg>
+
+<div class="switch" role="tablist" aria-label="Pantallas de la maqueta">
+  <h1>Replanteo de sesiones y flota</h1>
+  <button role="tab" aria-selected="true" data-go="1">1 · Conversación que continúa</button>
+  <button role="tab" aria-selected="false" data-go="2">2 · Flota en árbol</button>
+  <button role="tab" aria-selected="false" data-go="3">3 · Añadir cuenta</button>
+  <button role="tab" aria-selected="false" data-go="4">4 · La sesión que falló</button>
+  <button role="tab" aria-selected="false" data-go="5">5 · Aviso de versión</button>
+  <button role="tab" aria-selected="false" data-go="6">6 · Permiso sin ruido</button>
+</div>
+
+<div class="window">
+  <!-- Una sola franja: menús, buscador y nada más. -->
+  <div class="chrome">
+    <span class="mark" aria-hidden="true"></span>
+    <button class="menu">Archivo</button><button class="menu">Edición</button><button class="menu">Ver</button><button class="menu">Sesión</button><button class="menu">Ayuda</button>
+    <div class="search"><svg class="i"><use href="#search"/></svg>Buscar o ejecutar<span class="kbd">Ctrl K</span></div>
+    <span class="gone">aquí estaba «Actualizaciones»</span>
+    <div class="winctl" aria-hidden="true"><span>—</span><span>▢</span><span>✕</span></div>
+  </div>
+
+  <div class="body">
+    <aside class="side" aria-label="Proyectos y conversaciones">
+      <span class="grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Ancho de la barra lateral" title="Arrastra, o usa las flechas, para ajustar el ancho"></span>
+      <button class="new"><svg class="i"><use href="#plus"/></svg>Nueva conversación</button>
+      <h2>Proyectos <button aria-label="Abrir carpeta"><svg class="i"><use href="#plus"/></svg></button></h2>
+      <div class="tree">
+        <div class="proj"><svg class="i"><use href="#chev"/></svg>meltemi-ide <span class="branch">main</span><span class="n">3</span></div>
+        <div class="conv"><svg class="g"><use href="#s-work"/></svg><span class="t">Migrar la cola de avisos</span><span class="m"><span class="av cx">CX</span><span class="w ok">trabaja · 2 min</span></span></div>
+        <div class="conv" data-sel="1 5"><svg class="g"><use href="#s-ready"/></svg><span class="t">Compositor con memoria</span><span class="m"><span class="av cc">CC</span><span class="w">lista</span></span></div>
+        <div class="conv"><svg class="g"><use href="#s-pause"/></svg><span class="t">Diff lado a lado</span><span class="m"><span class="av cc">CC</span><span class="w">en pausa · ayer</span></span></div>
+        <div class="proj"><svg class="i"><use href="#chev"/></svg>Scheduled <span class="n">2</span></div>
+        <div class="conv" data-sel="6"><svg class="g"><use href="#s-ask"/></svg><span class="t">Crear tres agentes</span><span class="m"><span class="av cc">CC</span><span class="w warn">te espera</span></span></div>
+        <div class="conv" data-sel="4"><svg class="g"><use href="#s-err"/></svg><span class="t">Hola, ¿cómo estás?</span><span class="m"><span class="av cc">CC</span><span class="w danger">no arrancó · 16 ago</span></span></div>
+        <div class="proj"><svg class="i"><use href="#right"/></svg>meltemi-web <span class="n">0</span></div>
+        <div class="proj"><svg class="i"><use href="#right"/></svg>ide <span class="pill danger" style="margin-left:6px">carpeta movida</span></div>
+        <div class="missing">Ya no está en <span class="mono">C:\forge\agentic-ide</span>. El historial se conserva. <button>Reubicar…</button></div>
+      </div>
+      <nav class="rail" aria-label="Destinos">
+        <button data-rail="2 3"><svg class="i"><use href="#sail"/></svg>Flota</button>
+        <button><svg class="i"><use href="#shield"/></svg>Permisos<span class="badge">1</span></button>
+        <button><svg class="i"><use href="#chart"/></svg>Consumo</button>
+        <button><svg class="i"><use href="#gear"/></svg>Ajustes</button>
+      </nav>
+    </aside>
+
+    <!-- 1 y 5 · la conversación que continúa -->
+    <div class="main p-continua">
+      <div class="col">
+        <div class="tabs">
+          <div class="tab cur"><svg class="g"><use href="#s-ready"/></svg><span class="t">Compositor con memoria</span><svg class="i"><use href="#x"/></svg></div>
+          <div class="tab"><svg class="g"><use href="#s-work"/></svg><span class="t">Migrar la cola de avisos</span></div>
+          <div class="tab"><svg class="g"><use href="#s-ask"/></svg><span class="t">Crear tres agentes</span></div>
+        </div>
+        <div class="head">
+          <div class="ttl"><h3>Compositor con memoria</h3><span class="faint">meltemi-ide · empezó el 16 dic · 2 tramos</span></div>
+          <span class="pill"><svg class="g"><use href="#s-ready"/></svg>lista</span>
+          <button class="btn" data-insp-toggle aria-pressed="true" title="Mostrar u ocultar el panel de la sesión"><svg class="i"><use href="#panel"/></svg>Panel</button>
+        </div>
+        <div class="talk">
+          <div class="sep">16 dic, 17:58 · Claude Code · cuenta Trabajo · opus · esfuerzo alto</div>
+          <div class="me">Revisa cómo guarda borradores el compositor y propón el cambio mínimo.</div>
+          <div class="ag">Hay dos caminos. A: guardar el borrador por pestaña en el estado del escritorio. B: guardarlo por conversación en el daemon, para que también lo vea la TUI.
+            <div><span class="fold"><svg class="i"><use href="#right"/></svg>Trabajó 1 min 12 s · 4 herramientas · leyó 6 archivos</span></div>
+          </div>
+          <div class="sep pause"><svg class="g"><use href="#s-pause"/></svg>En pausa desde el 16 dic, 18:42. El proceso se cerró tras 15 min sin actividad; la conversación quedó guardada.</div>
+          <div class="sep">Retomada hoy, 10:12 · mismo agente y cuenta · recuperó su contexto</div>
+          <div class="me">Sigue con la opción B y agrega la prueba del escenario.</div>
+          <div class="ag">Listo: el borrador vive en el daemon y la TUI lo lee. Agregué la prueba <span class="mono">draft_survives_restart</span>.
+            <div><span class="fold"><svg class="i"><use href="#right"/></svg>Trabajó 3 min 40 s · 9 herramientas · cambió 3 archivos</span></div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="ta">Escribe la siguiente instrucción… <span style="float:right;font-size:11.5px">Enter envía · Mayús+Enter salta de línea</span></div>
+          <div class="chips">
+            <span class="chip"><span class="av cc" style="width:16px;height:16px;font-size:8px">CC</span><b>Trabajo</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip">Modelo <b>opus</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip">Esfuerzo <b>alto</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip">Autonomía <b>semi</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip">MCP <b>2</b></span>
+            <span class="chip">Skills <b>4</b></span>
+            <button class="btn solid send" aria-label="Enviar"><svg class="i"><use href="#send"/></svg><span class="kbd" style="border-color:#5b8def;color:#dbe7ff;margin:0">↵</span></button>
+          </div>
+        </div>
+      </div>
+      <aside class="insp" aria-label="Configuración de esta conversación">
+        <div class="itabs"><button class="cur">Sesión</button><button>Cambios 3</button><button>Registro</button></div>
+        <div class="ibody">
+          <h4>Agente y cuenta</h4>
+          <div class="li"><span class="av cc big">CC</span><span class="nm">Claude Code<br><span class="faint">cuenta Trabajo · suscripción</span></span><button class="btn ghost">Traspasar…</button></div>
+          <h4>Palancas del siguiente turno</h4>
+          <div class="kv"><span>Modelo</span><span class="pick">opus <svg class="i"><use href="#chev"/></svg></span></div>
+          <div class="kv"><span>Esfuerzo</span><span class="pick">alto <svg class="i"><use href="#chev"/></svg></span></div>
+          <div class="kv"><span>Autonomía</span><span class="pick">semi <svg class="i"><use href="#chev"/></svg></span></div>
+          <h4>Harness · 5 reglas efectivas</h4>
+          <div class="li"><span class="nm">commits-atomicos</span><span class="tag">proyecto</span></div>
+          <div class="li"><span class="nm">pruebas-antes-de-cerrar</span><span class="tag">cuenta Trabajo</span></div>
+          <div class="li"><span class="nm">espanol-neutro</span><span class="tag">usuario</span></div>
+          <div class="li faint"><span class="nm">y 2 más</span></div>
+          <h4>Skills · 4</h4>
+          <div class="li"><span class="nm">revisar-pr</span><span class="tag">perfil equipo-ide 1.4</span><span class="sw on"></span></div>
+          <div class="li"><span class="nm">escribir-escenarios</span><span class="tag">perfil equipo-ide 1.4</span><span class="sw on"></span></div>
+          <div class="li"><span class="nm">ui-ux-pro-max</span><span class="tag">carpeta del agente</span><span class="sw on"></span></div>
+          <div class="li"><span class="nm">dataviz</span><span class="tag">carpeta del agente</span><span class="sw"></span></div>
+          <h4>Servidores MCP · 2 de 3</h4>
+          <div class="li"><span class="nm">meltemi-diagrams</span><span class="tag">perfil</span><span class="sw on"></span></div>
+          <div class="li"><span class="nm">github</span><span class="tag">usuario</span><span class="sw on"></span></div>
+          <div class="li"><span class="nm">postgres-local</span><span class="tag">proyecto</span><span class="sw"></span></div>
+          <p class="help">Skills y MCP se aplican al retomar: el agente arranca con lo que dejes marcado.</p>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 4 · la sesión de la captura, como debería verse -->
+    <div class="main p-fallo">
+      <div class="col">
+        <div class="tabs"><div class="tab cur"><svg class="g"><use href="#s-err"/></svg><span class="t">Hola, ¿cómo estás?</span><svg class="i"><use href="#x"/></svg></div></div>
+        <div class="head">
+          <div class="ttl"><h3>Hola, ¿cómo estás?</h3><span class="faint">Scheduled · 16 ago 2026, 08:36 · hace 4 meses</span></div>
+          <span class="pill danger"><svg class="g"><use href="#s-err"/></svg>no arrancó</span>
+        </div>
+        <div class="talk">
+          <div class="sep">16 ago 2026, 08:36 · Claude Code · cuenta predeterminada</div>
+          <div class="me">Hola c[omo estas?<small>No enviado: el agente no llegó a abrir la sesión</small></div>
+          <div class="note" role="alert">
+            <div><b>Claude Code no respondió al arrancar.</b> El CLI no anunció la sesión en 60 s, así que tu mensaje nunca salió. No hay nada que recuperar del agente, pero la conversación sigue abierta.</div>
+            <div class="acts">
+              <button class="btn solid"><svg class="i"><use href="#redo"/></svg>Reintentar y enviar el mensaje</button>
+              <button class="btn">Probar con otra cuenta…</button>
+              <button class="btn ghost">Ver el detalle técnico</button>
+            </div>
+          </div>
+        </div>
+        <div class="composer">
+          <div class="ta">Escribe para continuar esta conversación…</div>
+          <div class="chips">
+            <span class="chip"><span class="av cc" style="width:16px;height:16px;font-size:8px">CC</span><b>Predeterminada</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip">Modelo <b>el del CLI</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip">Autonomía <b>manual</b><svg class="i"><use href="#chev"/></svg></span>
+            <button class="btn solid send" aria-label="Enviar"><svg class="i"><use href="#send"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 6 · el permiso, una sola vez y en un solo lugar -->
+    <div class="main p-permiso">
+      <div class="col">
+        <div class="tabs"><div class="tab cur"><svg class="g"><use href="#s-ask"/></svg><span class="t">Crear tres agentes</span><svg class="i"><use href="#x"/></svg></div></div>
+        <div class="head">
+          <div class="ttl"><h3>Crear tres agentes</h3><span class="faint">Scheduled · hoy, 18:57 · Claude Code · cuenta predeterminada</span></div>
+          <span class="pill warn"><svg class="g"><use href="#s-ask"/></svg>te espera</span>
+        </div>
+        <div class="talk">
+          <div class="me">Crea 3 agentes: uno para review, otro para codear y otro para plan. Luego te doy el detalle de cada uno.</div>
+          <div class="ag">No hay agentes previos, así que creo los tres como definiciones en <span class="mono">.claude/agents/</span> de este proyecto.
+            <div><span class="tool"><svg class="i"><use href="#check"/></svg>Buscó <span class="mono">.claude/agents/*.md</span> · sin resultados</span></div>
+          </div>
+          <div class="tool bad"><span><svg class="g"><use href="#s-err"/></svg> No pudo escribir <span class="mono">.claude/agents/planner.md</span></span><small>Windows protege la carpeta Documentos y bloqueó a <span class="mono">claude.exe</span>. Permítelo en Seguridad de Windows o abre el proyecto en otra carpeta.</small></div>
+          <div class="ask" role="group" aria-labelledby="ask-t">
+            <div class="q" id="ask-t"><svg class="g"><use href="#s-ask"/></svg>Claude Code quiere escribir un archivo nuevo</div>
+            <div class="path">.claude/agents/planner.md · 24 líneas</div>
+            <pre><b>+ ---</b>
+<b>+ name: planner</b>
+<b>+ description: Divide una tarea en pasos verificables antes de tocar código.</b>
+<b>+ ---</b>   … 20 líneas más</pre>
+            <div class="acts">
+              <button class="btn solid"><span class="n">1</span>Permitir una vez</button>
+              <button class="btn"><span class="n">2</span>Permitir en <span class="mono">.claude/agents/</span> esta sesión</button>
+              <button class="btn"><span class="n">3</span>Rechazar</button>
+              <button class="btn ghost">Otra respuesta…</button>
+            </div>
+          </div>
+          <div class="nudge">Tercera pregunta de esta conversación. La autonomía está en <b style="color:var(--text)">manual</b>: todo pregunta. <button class="btn ghost">Pasar a semi</button><button class="btn ghost">Autónomo</button><button class="btn ghost">Sin preguntas…</button></div>
+        </div>
+        <div class="composer">
+          <div class="ta">Escribe la siguiente instrucción…</div>
+          <div class="chips">
+            <span class="chip"><span class="av cc" style="width:16px;height:16px;font-size:8px">CC</span><b>Predeterminada</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip">Modelo <b>el del CLI</b><svg class="i"><use href="#chev"/></svg></span>
+            <span class="chip" style="border-color:var(--warn)">Autonomía <b>manual</b><svg class="i"><use href="#chev"/></svg></span>
+            <button class="btn" style="margin-left:auto">Detener</button>
+            <button class="btn solid" aria-label="Enviar"><svg class="i"><use href="#send"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2 y 3 · la flota en árbol -->
+    <div class="main p-flota">
+      <div class="col">
+        <div class="fhead">
+          <h3>Flota</h3><span class="faint">3 configuraciones en 1 agente · 8 agentes sin instalar</span>
+          <button class="btn"><svg class="i"><use href="#redo"/></svg>Refrescar</button>
+        </div>
+        <div class="grid" role="treegrid" aria-label="Agentes y sus configuraciones">
+          <div class="ga"><span class="nm"><svg class="i"><use href="#chev"/></svg><span class="av cc big">CC</span><span class="w">Claude Code<small>CLI 2.1.336 · adaptador incluido · 3 configuraciones</small></span></span><span class="pill ok"><svg class="i" style="width:11px;height:11px"><use href="#check"/></svg>listo</span></div>
+          <div class="kids">
+            <div class="gc"><div><div class="l1"><svg class="i"><use href="#user"/></svg>Predeterminada<span class="pill ok">sesión iniciada</span></div><div class="l2">Suscripción · la sesión de tu CLI · 3 reglas · modelo del CLI</div></div><button class="btn ghost">Usar</button></div>
+            <div class="gc sel"><div><div class="l1"><svg class="i"><use href="#user"/></svg>Trabajo<span class="pill ok">sesión iniciada</span></div><div class="l2">Suscripción · 5 reglas · perfil equipo-ide · opus · esfuerzo alto · 2 MCP</div></div><button class="btn ghost">Usar</button></div>
+            <div class="gc"><div><div class="l1"><svg class="i"><use href="#key"/></svg>Consola<span class="pill warn">falta iniciar sesión</span></div><div class="l2">Clave de API · hereda el harness del agente · sonnet · esfuerzo medio</div></div><button class="btn">Iniciar sesión</button></div>
+            <div class="add"><button class="btn ghost"><svg class="i"><use href="#plus"/></svg>Añadir cuenta o clave</button></div>
+          </div>
+
+          <div class="ga"><span class="nm"><svg class="i"><use href="#chev"/></svg><span class="av cx big">CX</span><span class="w">Codex CLI<small>adaptador incluido · falta el CLI oficial</small></span></span><button class="btn">Cómo instalarlo</button></div>
+          <div class="kids"><div class="add"><span class="faint">Instala <span class="mono">codex</span> y aquí aparecerán sus cuentas.</span></div></div>
+
+          <div class="ga"><span class="nm"><svg class="i"><use href="#right"/></svg><span class="w">Sin instalar<small>Gemini CLI, GitHub Copilot CLI, Cursor CLI, Kiro CLI, Kilo Code, OpenCode, Aider, Antigravity</small></span></span><span class="pill">8</span></div>
+        </div>
+      </div>
+      <aside class="insp" aria-label="Configuración seleccionada">
+        <div class="ibody" style="padding-top:12px">
+          <div class="li"><span class="av cc big">CC</span><span class="nm"><b>Trabajo</b><br><span class="faint">Claude Code · <span class="mono">trabajo</span></span></span><button class="btn solid">Usar</button></div>
+          <h4>Acceso</h4>
+          <div class="kv"><span>Tipo</span><span class="pick">Suscripción</span></div>
+          <div class="kv"><span>Estado</span><span class="pill ok" style="margin-left:auto">sesión iniciada</span></div>
+          <div class="li"><button class="btn"><svg class="i"><use href="#ext"/></svg>Volver a iniciar sesión</button><button class="btn ghost">Cerrar sesión</button></div>
+          <p class="help">El estado lo dice el propio CLI. Meltemi no lee ni guarda la credencial.</p>
+          <h4>Por defecto en cada conversación</h4>
+          <div class="kv"><span>Modelo</span><span class="pick">opus <svg class="i"><use href="#chev"/></svg></span></div>
+          <div class="kv"><span>Esfuerzo</span><span class="pick">alto <svg class="i"><use href="#chev"/></svg></span></div>
+          <div class="kv"><span>Autonomía</span><span class="pick">semi <svg class="i"><use href="#chev"/></svg></span></div>
+          <h4>Harness de esta cuenta</h4>
+          <div class="li"><span class="nm">pruebas-antes-de-cerrar</span><span class="tag">propia</span></div>
+          <div class="li"><span class="nm">espanol-neutro</span><span class="tag">usuario</span></div>
+          <div class="li"><span class="nm">Perfil de Forge</span><span class="pick">equipo-ide 1.4 <svg class="i"><use href="#chev"/></svg></span></div>
+          <h4>Servidores MCP</h4>
+          <div class="li"><span class="nm">github</span><span class="sw on"></span></div>
+          <div class="li"><span class="nm">postgres-local</span><span class="sw"></span></div>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <div class="status">
+    <span style="color:var(--ok)">Conectado</span><span>meltemi-ide</span><span>4 conversaciones</span><span style="color:var(--warn)">1 permiso pendiente</span>
+    <span class="end mono">0.2.56</span>
+  </div>
+
+  <!-- 3 · añadir cuenta -->
+  <div class="scrim">
+    <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlg-t">
+      <h3 id="dlg-t">Añadir una cuenta de Claude Code</h3>
+      <div class="field">
+        <label for="nm">Nombre</label>
+        <div class="in" id="nm">Test</div>
+        <p class="help">Escribe el nombre que quieras. Se guardará como <span class="mono">test</span>.</p>
+      </div>
+      <fieldset class="field">
+        <legend>Cómo entra esta cuenta</legend>
+        <div class="opt on"><span class="radio"></span><span><b>Suscripción</b><br><span class="muted">Inicias sesión en el navegador con tu cuenta de Claude.</span></span></div>
+        <div class="opt"><span class="radio"></span><span><b>Clave de API de la consola</b><br><span class="muted">El CLI guarda la clave en su propia carpeta. El uso se cobra por API.</span></span></div>
+        <div class="opt"><span class="radio"></span><span><b>Variable de entorno</b><br><span class="muted">Nombras la variable que ya tienes, por ejemplo <span class="mono">${CLAVE_EQUIPO_A}</span>.</span></span></div>
+      </fieldset>
+      <div class="check"><span class="box"><svg class="i"><use href="#check"/></svg></span><span>Abrir el inicio de sesión en una ventana privada<br><span class="muted">Para entrar con una cuenta distinta de la que tu navegador ya tiene abierta.</span></span></div>
+      <p class="help">Meltemi abre <span class="mono">claude auth login</span> del CLI oficial en una carpeta propia de esta cuenta.</p>
+      <div class="foot"><button class="btn">Cancelar</button><button class="btn solid"><svg class="i"><use href="#ext"/></svg>Crear e iniciar sesión</button></div>
+    </div>
+  </div>
+
+  <!-- 5 · aviso de versión -->
+  <div class="notice" role="status">
+    <h3><svg class="i" style="color:var(--info)"><use href="#up"/></svg>Meltemi 0.2.57 está lista</h3>
+    <div class="rowv"><span>Escritorio</span><span class="mono">0.2.56 → 0.2.57</span></div>
+    <div class="rowv"><span>Núcleo</span><span class="mono">0.2.56 → 0.2.57</span></div>
+    <p class="help" style="margin:0">Se consultó en segundo plano. La descarga se verifica antes de abrirse.</p>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn solid">Actualizar y reiniciar</button><button class="btn">Novedades</button><button class="btn ghost">Más tarde</button></div>
+  </div>
+</div>
+
+<div class="why w1">
+  <div><b>La conversación es lo que dura</b>El proceso del agente va y viene. Los tramos se leen como un solo hilo, con el motivo de cada pausa.</div>
+  <div><b>El compositor nunca se bloquea</b>Escribir sobre una conversación en pausa la retoma. Si el agente no puede recargarla, se dice y se continúa con el registro.</div>
+  <div><b>Todo lo configurable, a la vista</b>Cuenta, modelo, esfuerzo, autonomía, harness, skills y MCP viven en un panel y en las fichas del compositor.</div>
+  <div><b>Enter envía, la barra se ensancha</b>Mayús+Enter salta de línea. El borde de la barra lateral se arrastra, o se mueve con las flechas.</div>
+</div>
+<div class="why w2">
+  <div><b>Un agente, varias configuraciones</b>Cada cuenta o clave es un nodo propio. «Cuenta», «perfil» y «suscripción» pasan a ser una sola cosa.</div>
+  <div><b>Cada configuración lleva lo suyo</b>Acceso, harness, perfil de Forge, MCP y valores por defecto se leen en la fila y se editan en el panel.</div>
+  <div><b>Lo no instalado no estorba</b>Ocho filas iguales pasan a un grupo plegado con sus nombres.</div>
+</div>
+<div class="why w3">
+  <div><b>Un botón, no dos líneas para copiar</b>Hoy se muestran dos comandos para pegar en una terminal. Aquí el botón lanza el inicio de sesión del CLI oficial.</div>
+  <div><b>Ventana privada</b>Permite enlazar una segunda cuenta sin cerrar la primera en el navegador.</div>
+  <div><b>El nombre es tuyo</b>«Test» se acepta. El identificador se deriva y se muestra antes de crear, junto al campo.</div>
+</div>
+<div class="why w4">
+  <div><b>Fecha, no solo hora</b>La sesión de la captura es del 16 de agosto. Hoy se muestra «08:36:06» y parece de esta mañana.</div>
+  <div><b>La causa real</b>El registro dice que el CLI no respondió en 60 s. La pantalla actual dice que «rechazó la conexión».</div>
+  <div><b>Siempre hay un siguiente paso</b>Reintentar envía el mensaje que quedó sin salir. El compositor sigue activo.</div>
+</div>
+<div class="why w6">
+  <div><b>Un solo lugar para decidir</b>En el video, cada permiso se anuncia en ocho sitios y deja un aviso fijo arriba de todas las vistas. Aquí vive en la conversación y en el contador de Permisos.</div>
+  <div><b>Decir «en esta sesión»</b>Doce preguntas en cuatro minutos para una instrucción. La regla de sesión es de Meltemi, precisa y visible; la autonomía está en una ficha y no bajo «Opciones».</div>
+  <div><b>Nada de protocolo en pantalla</b>Fuera las líneas <span class="mono">agent_update {…}</span>, el identificador de la sesión, «Allow once» y «search / edit / other». Se ve qué se va a escribir antes de permitirlo.</div>
+</div>
+<div class="why w6">
+  <div><b>Lo que pediste en el video</b>«Permitir siempre» es el botón 2. «Autónomo» ya existe y queda a un gesto. «Sin preguntas» es el modo de permiso total: abre una advertencia y espera tu enmienda a la constitución.</div>
+  <div><b>Dos fallos detrás del ruido</b>El parpadeo es la cola de permisos vaciándose cada dos segundos. Y cuatro llamadas te preguntaron dos veces cada una.</div>
+  <div><b>Windows, no Meltemi</b>Las tres escrituras fallaron porque Windows protege Documentos. Decirlo así depende de poder leer esa protección; está por verificar.</div>
+</div>
+<div class="why w5">
+  <div><b>Sin botón fijo</b>La franja superior queda para menús y buscador. La consulta manual sigue en Ayuda y en la paleta.</div>
+  <div><b>En segundo plano</b>Se consulta al abrir y también cada 24 h con la aplicación abierta, que hoy no ocurre.</div>
+  <div><b>Un aviso que no interrumpe</b>La tarjeta no roba el foco. «Más tarde» la reduce a una píldora en la barra de estado, que solo existe mientras haya versión nueva.</div>
+</div>
+
+<script>
+  const root = document.documentElement;
+  const tabs = [...document.querySelectorAll('[data-go]')];
+  function show(n) {
+    root.dataset.frame = n;
+    tabs.forEach(t => t.setAttribute('aria-selected', String(t.dataset.go === n)));
+    document.querySelectorAll('[data-sel]').forEach(el => el.classList.toggle('sel', el.dataset.sel.split(' ').includes(n)));
+    document.querySelectorAll('[data-rail]').forEach(el => el.classList.toggle('cur', el.dataset.rail.split(' ').includes(n)));
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(t.dataset.go));
+    t.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const next = tabs[(i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length];
+      next.focus(); show(next.dataset.go);
+    });
+  });
+  document.querySelectorAll('[data-insp-toggle]').forEach(b => b.addEventListener('click', () => {
+    const off = root.dataset.insp !== 'off';
+    root.dataset.insp = off ? 'off' : 'on';
+    b.setAttribute('aria-pressed', String(!off));
+  }));
+  show('1');
+</script>
+</body>
+</html>
