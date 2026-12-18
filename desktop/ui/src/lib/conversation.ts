@@ -282,6 +282,24 @@ export function classifyUpdate(payload: unknown): AgentPart | null {
   return null;
 }
 
+/**
+ * A fragment the agent sent with nothing written in it: an empty thought, or a
+ * line break on its own. Known, and with nothing to say — which is not the same
+ * as not being understood, the case that keeps its line (pulido-de-la-sesion D4).
+ */
+function blankChunk(payload: unknown): AgentText | AgentThought | null {
+  const fields = record(record(payload).update);
+  const kind =
+    fields.sessionUpdate === "agent_message_chunk"
+      ? "text"
+      : fields.sessionUpdate === "agent_thought_chunk"
+        ? "thought"
+        : null;
+  const content = record(fields.content);
+  if (!kind || content.type !== "text" || typeof content.text !== "string") return null;
+  return content.text.trim() === "" ? { kind, text: content.text } : null;
+}
+
 /** Folds the transcript into a conversation. Nothing handed in is dropped. */
 export function fold(events: FoldEvent[]): ConversationItem[] {
   const items: ConversationItem[] = [];
@@ -307,6 +325,21 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
   const system = (event: FoldEvent) => {
     open = null;
     items.push(line(event));
+  };
+
+  const begin = (event: FoldEvent): AgentTurn => {
+    const turn: AgentTurn = {
+      kind: "agent",
+      id: event.id,
+      ts: event.ts,
+      parts: [],
+      stopReason: null,
+      closed: false,
+      eventIds: [],
+    };
+    items.push(turn);
+    since.push(turn);
+    return turn;
   };
 
   for (const event of events) {
@@ -368,9 +401,26 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
     }
 
     if (event.type === "agent_update") {
+      const blank = blankChunk(event.payload);
+      if (blank) {
+        // It splits nothing and draws nothing. A break between two fragments of
+        // the same prose is part of the prose; anywhere else it is only counted,
+        // on the item it came after, so the wait for the first words goes on.
+        const last = open?.parts[open.parts.length - 1];
+        if (last && last.kind === blank.kind) last.text += blank.text;
+        if (!open && items.length === 0) open = begin(event);
+        (open ?? items[items.length - 1]).eventIds.push(event.id);
+        continue;
+      }
       const part = classifyUpdate(event.payload);
       if (!part) {
         system(event);
+        // A fragment that is not text — an image, say — is told by what it is.
+        // Its content is for the log.
+        if (said === "agent_message_chunk" || said === "agent_thought_chunk") {
+          const brought = record(record(payload.update).content);
+          (items[items.length - 1] as SystemLine).text = str(brought.type) ?? "";
+        }
         continue;
       }
       if (part.kind === "tool") {
@@ -385,19 +435,7 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
           continue;
         }
       }
-      if (!open) {
-        open = {
-          kind: "agent",
-          id: event.id,
-          ts: event.ts,
-          parts: [],
-          stopReason: null,
-          closed: false,
-          eventIds: [],
-        };
-        items.push(open);
-        since.push(open);
-      }
+      open ??= begin(event);
       open.eventIds.push(event.id);
       if (part.kind === "tool") tools.set(part.toolCallId, { part, turn: open });
       if (part.kind === "text" || part.kind === "thought") {

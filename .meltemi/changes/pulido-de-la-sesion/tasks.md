@@ -12,7 +12,7 @@ Vía rápida: gate único al final. Un commit atómico por tarea, con referencia
 
 ## 2. Lo que se lee
 
-- [ ] 2.1 Un fragmento vacío se cuenta y no se pinta (design D4), con pruebas
+- [x] 2.1 Un fragmento vacío se cuenta y no se pinta (design D4), con pruebas
 - [ ] 2.2 `permission-words.ts`: rótulos genéricos y clases de operación en el idioma
   de la superficie, en la conversación, la bandeja y el compañero (design D5), con
   pruebas
