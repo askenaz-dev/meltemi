@@ -46,6 +46,10 @@ muevan solo con las notificaciones.
 - Un fragmento del agente sin contenido se anota en su turno y no pinta nada.
 - Los rótulos genéricos de permiso y las clases de operación se dicen en el
   idioma de la interfaz. Un rótulo propio del agente se conserva tal cual.
+- El compañero Android deja de vaciar su pantalla cada dos segundos, cuenta los
+  permisos que esperan en su navegación, dice los finales y los errores con palabras y
+  marca como persistente solo lo que persiste.
+- El daemon avisa cuando un permiso vencido sale de la cola.
 - Enter envía; con un turno en curso, encola. Mayús+Enter salta de línea. Los dos
   acordes existentes se conservan. Enter durante una composición IME no envía.
 - El borde de la barra lateral ajusta su ancho, con puntero y con teclado, y lo
@@ -56,17 +60,20 @@ muevan solo con las notificaciones.
 ### Modified Capabilities
 
 - `gui-shell`: dos requisitos modificados y seis nuevos.
+- `mobile-companion`: cuatro requisitos nuevos.
+- `permission-rules`: un requisito nuevo.
 
 ## Impact
 
-- Solo el escritorio: `desktop/ui/src`, el campo del ancho en
+- El escritorio y el compañero Android: `desktop/ui/src`, el campo del ancho en
   `desktop/src/uistate.rs` y las pruebas. Cero RPC y cero dependencias nuevas.
+- El daemon, en un punto: `core/meltemid/src/pending.rs` notifica la salida de una
+  petición vencida.
 - `docs/ux/design-system.md` cambia su regla de envío.
 - Enmienda dos escenarios de la change abierta `escritorio-compacto` (E4), que
   citaban la regla anterior.
-- El compañero móvil comparte el almacén de conexión y las palabras de los
-  permisos, y gana las dos correcciones. Su compositor no cambia: en un teclado
-  táctil Enter sigue saltando de línea.
+- El compositor del compañero no cambia: en un teclado táctil Enter sigue saltando
+  de línea.
 
 ## Fuera de alcance
 

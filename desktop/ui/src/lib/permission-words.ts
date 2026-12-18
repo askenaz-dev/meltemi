@@ -42,6 +42,18 @@ export function optionWord(option: { name: string; kind?: string }): PermissionW
   return GENERIC[option.kind ?? ""]?.[option.name.trim().toLowerCase()] ?? null;
 }
 
+/**
+ * Whether the choice outlives the session. ACP has one kind for "remember it",
+ * and an option that says "for this session" is of that kind without lasting
+ * beyond it: marking it as persistent would claim more than it does.
+ */
+export function persists(option: { name: string; kind?: string }): boolean {
+  return (
+    (option.kind === "allow_always" || option.kind === "reject_always") &&
+    optionWord(option) !== "permissions.option.session"
+  );
+}
+
 /** The surface's word when it has one; the agent's or the protocol's when not. */
 export function inWords(
   translate: (key: PermissionWord) => string,

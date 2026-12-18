@@ -85,6 +85,28 @@ pura con prueba, un `separator` enfocable con valor y límites, y escritura al
 soltar y nunca durante el arrastre. Entre 200 y 480 px, y nunca más del 45 % de la
 ventana. Doble clic o Supr vuelven al ancho por defecto.
 
+### D8 — El daemon avisa cuando un vencido sale de la cola
+
+Una petición vencida sigue visible diez segundos y después desaparece de la cola. Esa
+salida solo la causa el reloj, y el daemon no la notificaba: el sondeo accidental de
+D1 la tapaba. Sin él, «1 esperando» se quedaría hasta que ocurriera otra cosa. El
+daemon programa el aviso al vencer. La spec viva ya pedía notificar los cambios de la
+cola.
+
+### D9 — El teléfono, con la misma vara
+
+El compañero comparte el almacén de conexión y tenía el mismo defecto, más visible:
+cada dos segundos vaciaba la lista de sesiones, reabría el registro de la sesión y
+retiraba los botones del permiso. D1 lo corrige. Lo que muestra depende de
+`session/state`, `session/event` y `permission/changed`, que llegan a toda conexión, y
+las calles ya se leían a petición.
+
+Además, lo suyo: un turno con solo pensamientos dibujaba una tarjeta vacía; los
+finales y los errores se leían en crudo; la marca de persistente seguía la clase de
+ACP, que es la misma para «durante esta sesión» y para «siempre», y comparaba el
+rechazo con un identificador que no existe; y nada decía que un permiso esperaba si se
+estaba en otro destino. Son los cuatro verbos de siempre: ninguno se añade.
+
 ## Risks / Trade-offs
 
 - Si el daemon dejara de enviar una notificación, la interfaz ya no lo taparía cada

@@ -2,8 +2,10 @@
 <script lang="ts">
   import { get } from "svelte/store";
   import { conn, request } from "../daemon";
-  import { fold, type FoldEvent } from "../conversation";
+  import { fold, type FoldEvent, type SystemLine } from "../conversation";
   import { t } from "../i18n";
+  import type { MessageKey } from "../messages";
+  import { sessionFailure } from "../session-failure";
   import { tailLog, type LogPage, type LogTail } from "../log-tail";
   import { isLive, onSessionEvent, type ReadStatus, type SessionInfo } from "../stores";
   import Markdown from "./Markdown.svelte";
@@ -14,10 +16,26 @@
   let events: FoldEvent[] = $state([]);
   let restart = $state(0);
   let nextOffset: number | undefined;
+  // A phone shows what was said and done. A turn that so far only thought has
+  // nothing of either, and a card with a name and no content is not news
+  // (pulido-de-la-sesion D9).
   const activity = $derived(fold(events).filter((item) =>
-    item.kind === "human" || item.kind === "agent" || item.kind === "empty" ||
+    item.kind === "human" || item.kind === "empty" ||
+    (item.kind === "agent" && item.parts.some((part) =>
+      part.kind === "tool" || (part.kind === "text" && part.text.trim() !== ""))) ||
     (item.kind === "system" && ["error", "session_ended"].includes(item.type)),
   ));
+
+  /** How it ended or failed, in words; an unknown reason keeps its own. */
+  function outcome({ type, text }: SystemLine): string {
+    if (type === "error") {
+      const failure = sessionFailure(text);
+      return failure ? $t(failure) : text || $t("common.error");
+    }
+    const key = `end.${text}`;
+    const said = $t(key as MessageKey);
+    return said === key ? text || $t("state.ended") : said;
+  }
 
   $effect(() => {
     const connection = $conn;
@@ -103,7 +121,7 @@
       {:else if item.kind === "empty"}
         <p>{$t("mobile.session.emptyTurn")}</p>
       {:else if item.kind === "system"}
-        <p>{item.text || (item.type === "error" ? $t("common.error") : $t("state.ended"))}</p>
+        <p>{outcome(item)}</p>
       {/if}
     </article>
   {/each}

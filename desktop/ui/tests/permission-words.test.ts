@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { kindWord, optionWord } from "../src/lib/permission-words.ts";
+import { kindWord, optionWord, persists } from "../src/lib/permission-words.ts";
 
 // Scenario: Un rótulo genérico se dice en el idioma de la superficie
 test("the generic labels of the adapters have a word of the surface", () => {
@@ -43,4 +43,13 @@ test("every kind of the protocol has a word, and an unknown one keeps its name",
   assert.equal(kindWord("search"), "permissions.kind.search");
   assert.equal(kindWord("other"), "permissions.kind.other");
   assert.equal(kindWord("teleport"), null);
+});
+
+// Scenario: Solo lo que persiste lleva la marca
+test("what lasts for the session is not marked as lasting for good", () => {
+  assert.equal(persists({ name: "Allow for this session", kind: "allow_always" }), false);
+  assert.equal(persists({ name: "Always allow", kind: "allow_always" }), true);
+  assert.equal(persists({ name: "Always reject", kind: "reject_always" }), true, "a refusal lasts too");
+  assert.equal(persists({ name: "Never again", kind: "reject_always" }), true, "in the agent's words as well");
+  assert.equal(persists({ name: "Allow once", kind: "allow_once" }), false);
 });

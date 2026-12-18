@@ -40,17 +40,37 @@ este binario, medido.
 - El campo decía «Enter envía» también con un turno en curso, donde encola, y con una
   pregunta abierta, donde contesta.
 
+## El compañero Android
+
+El propietario preguntó por el teléfono antes de fusionar, y la revisión encontró que
+tenía el mismo defecto, más visible. `npm run test:mobile-ui` monta el compañero real
+sobre un canal simulado:
+
+- con el almacén de conexión anterior falla: la sesión abierta se vacía con cada
+  estado del puente; con el nuevo, diez estados seguidos no cambian nada en pantalla ni
+  vuelven a leer la lista o el registro;
+- un cambio de estado, una sesión abierta desde otro cliente y un permiso resuelto en
+  otro sitio llegan sin sondeo;
+- la navegación dice «1 waiting» con un permiso pendiente;
+- un turno con solo pensamientos no dibuja una tarjeta, y los finales se leen con
+  palabras.
+
+Las tres pantallas se miraron a 390 × 844 en tema oscuro. Al retirar el sondeo
+accidental se vio que el daemon no avisaba cuando una petición vencida sale de la cola:
+corregido en el daemon, con prueba.
+
 ## Puertas
 
 `cargo fmt --check`, `clippy --workspace --all-targets -D warnings` y `cargo test
---workspace` (141 suites, 1689 pruebas, 1 ignorada) en Windows. En `desktop/ui`:
-`check`, `lint:i18n`, `check:forms`, 172 pruebas y los tres escenarios de navegador.
+--workspace` en Windows. En `desktop/ui`: `check`, `lint:i18n`, `check:forms`, 173
+pruebas y los cuatro escenarios de navegador.
 `test:polish-ui` falla al retirar la corrección del enlace o la del fragmento vacío.
 
 ## Declarado
 
 - No se ejercitó con Claude Code real: los permisos los pidió un guion.
-- No se probó un método de entrada IME real, ni macOS, Linux o un teléfono.
+- No se probó un método de entrada IME real, ni la app en macOS, Linux o un teléfono
+  físico.
 - La consulta de cada hora se probó por su módulo y su cableado, no esperando una hora.
 - Una misma llamada de Claude Code pregunta a veces dos veces. Sigue igual; es de
   `permisos-sin-ruido`.

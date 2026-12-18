@@ -31,9 +31,20 @@ Vía rápida: gate único al final. Un commit atómico por tarea, con referencia
   <!-- 2026-12-18: sin D1 falla con «The waiting permission blinked»; sin D4, con
   «A fragment with nothing in it drew a line». -->
 
-## 4. Cierre
+## 4. El teléfono
 
-- [x] 4.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
+<!-- 2026-12-18: el propietario preguntó por la app móvil antes de fusionar. La
+revisión encontró el mismo defecto y cuatro propios, más el aviso que faltaba en el
+daemon. -->
+
+- [x] 4.1 El daemon notifica la salida de una petición vencida (design D8), con prueba
+- [x] 4.2 El compañero no parpadea, cuenta lo que espera, dice finales y errores con
+  palabras y marca solo lo que persiste (design D9), con pruebas de módulo y de
+  navegador
+
+## 5. Cierre
+
+- [x] 5.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
-- [x] 4.2 Una sesión con permisos en la app compilada: nada parpadea ni se apila, y
+- [x] 5.2 Una sesión con permisos en la app compilada: nada parpadea ni se apila, y
   Enter envía. Nota en `docs/qa/`
