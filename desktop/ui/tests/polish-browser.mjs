@@ -150,6 +150,14 @@ try {
   assert(!said().includes("el agente envió"), "A fragment with nothing in it drew a line");
   assert(!root.querySelector(".notices"), "A permission left a notice");
 
+  // The card may arrive now, in the middle of a decision.
+  root.querySelector("footer .newer").click();
+  await until(() => root.querySelector(".updateNotice"), "The card did not open over the session");
+  const card = root.querySelector(".updateNotice").getBoundingClientRect();
+  const composer = [...root.querySelectorAll(".composer")].find((node) => node.offsetParent).getBoundingClientRect();
+  assert(card.bottom <= composer.top || card.left >= composer.right, "The update card covered the composer");
+  button("Más tarde").click();
+
   let vanished = 0;
   const watch = new MutationObserver(() => {
     if (!root.querySelector(".askOption") || !button("esperando")) vanished += 1;

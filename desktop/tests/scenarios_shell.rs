@@ -7216,6 +7216,7 @@ fn an_agents_message_is_drawn_from_data_and_never_from_html() {
 }
 
 // Scenario: El aviso no mueve la vista
+// Scenario: El aviso no tapa dónde se escribe ni se decide
 // Scenario: El aviso dice qué y cómo
 #[test]
 fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
@@ -7225,6 +7226,15 @@ fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
     assert!(
         card.contains("position: fixed"),
         "the notice is a card over the corner, outside the document's flow: {card}"
+    );
+    assert!(
+        card.contains("top:") && !card.contains("bottom:"),
+        "and not over the corner where one writes and decides: {card}"
+    );
+    assert!(
+        read("desktop/ui/tests/polish-browser.mjs")
+            .contains("The update card covered the composer"),
+        "which the browser scenario measures on the real shell"
     );
     for gesture in ["updates.apply", "updates.notes", "updates.later"] {
         assert!(notice.contains(gesture), "the notice offers `{gesture}`");

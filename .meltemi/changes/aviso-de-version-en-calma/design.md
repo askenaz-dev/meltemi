@@ -25,6 +25,13 @@ que se aplica desde la app. `notice` queda para decidir si la tarjeta se abre so
 Es texto y control, como los demás segmentos. Dice la versión con palabras, no con un
 punto de color. Cuando no hay nada que aplicar no existe.
 
+### D5 — La tarjeta cambia de esquina
+
+Abajo a la derecha están el botón de enviar, el de cancelar y las opciones de un
+permiso. Mientras la tarjeta solo salía al abrir, daba igual; ahora puede llegar a
+mitad de un turno. Pasa a la esquina superior derecha, bajo la barra: tapa un rato las
+acciones de la cabecera y nunca dónde se escribe o se decide.
+
 ## Risks / Trade-offs
 
 - Quien buscaba el botón no lo encontrará. Ayuda conserva la entrada con el mismo

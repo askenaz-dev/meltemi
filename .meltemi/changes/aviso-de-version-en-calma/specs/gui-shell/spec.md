@@ -5,9 +5,9 @@
 ### Requirement: El escritorio avisa de versiones nuevas y las aplica
 
 Cuando hay versiones nuevas de lo instalado que se aplican desde la app, el
-escritorio SHALL decirlo en un aviso flotante que no desplace la vista, con una
-línea por pieza con su versión instalada y la nueva, y con un acceso a sus
-novedades. Desde el aviso el usuario SHALL poder actualizar o dejarlo para más tarde;
+escritorio SHALL decirlo en un aviso flotante que no desplace la vista ni tape el
+compositor de una sesión, con una línea por pieza con su versión instalada y la
+nueva, y con un acceso a sus novedades. Desde el aviso el usuario SHALL poder actualizar o dejarlo para más tarde;
 un aviso dejado para más tarde NO SHALL volver a abrirse solo hasta que aparezca otra
 versión, y mientras siga pendiente SHALL quedar a mano en la barra de estado. La
 franja superior NO SHALL llevar un control permanente de actualización. Ajustes SHALL
@@ -26,6 +26,11 @@ nada de esto.
 
 - **WHEN** el aviso aparece o desaparece
 - **THEN** ningún otro elemento de la ventana SHALL cambiar de posición
+
+#### Scenario: El aviso no tapa dónde se escribe ni se decide
+
+- **WHEN** el aviso se muestra con una sesión al frente
+- **THEN** NO SHALL cubrir su compositor ni las opciones de un permiso que espera
 
 #### Scenario: Descartado no vuelve con la misma versión
 
