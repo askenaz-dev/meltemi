@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Referencia visual de `permisos-sin-ruido` (2026-12-18). Cinco pantallas:
+     la pregunta, «siempre», la autonomía, el ofrecimiento y el teléfono.
+     Dirección, no spec: la spec manda. Tokens del tema oscuro de
+     docs/ux/design-system.md; nada se carga de la red. `#2` abre la segunda. -->
+<html lang="es" data-frame="1">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meltemi: permisos sin ruido</title>
+<style>
+  :root {
+    --bg: #10141C; --panel: #141923; --surface: #171D28; --surface-2: #222B3A;
+    --border: #354155; --hair: #222B3A; --text: #E2E8F0; --muted: #ACB8CC;
+    --faint: #8695AC; --accent: #60A5FA; --focus: #22D3EE; --ok: #4ADE80;
+    --warn: #FBBF24; --danger: #F87171; --tint-ok: #0F2E22; --tint-warn: #3A2A12;
+    --aegean: #2563EB;
+    --ui: Inter, "Segoe UI", "SF Pro Text", Roboto, system-ui, sans-serif;
+    --mono: "Cascadia Mono", "SF Mono", "JetBrains Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; margin: 0; }
+  html { background: #090C12; }
+  body { color: var(--text); font: 14px/1.5 var(--ui); padding: 20px; min-height: 100vh; }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  svg { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+  svg.i { width: 15px; height: 15px; } svg.g { width: 12px; height: 12px; }
+  .mono { font-family: var(--mono); font-size: .9em; }
+  .faint { color: var(--faint); } .muted { color: var(--muted); }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+  .switch { display: flex; flex-wrap: wrap; gap: 6px; max-width: 1080px; margin: 0 auto 14px; }
+  .switch button { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 6px 11px; color: var(--muted); }
+  .switch button[aria-selected="true"] { background: var(--surface-2); color: var(--text); border-color: var(--accent); }
+
+  .window { max-width: 1080px; height: 720px; margin: 0 auto; background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; }
+  .head { display: flex; align-items: center; gap: 10px; padding: 11px 20px; border-bottom: 1px solid var(--hair); background: var(--panel); }
+  .head h1 { font-size: 15px; font-weight: 600; } .head small { color: var(--faint); font-size: 12.5px; display: block; }
+  .pill { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 12px; border-radius: 10px; padding: 2px 10px; background: var(--tint-warn); color: var(--warn); }
+  .talk { flex: 1; min-height: 0; overflow: hidden; padding: 18px 20px 12px; display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; }
+  .me { align-self: flex-end; max-width: 66%; background: #12303A; border: 1px solid #1d4a57; border-radius: 12px; padding: 8px 13px; }
+  .ag { max-width: 78ch; }
+  .rows { display: grid; gap: 2px; }
+  .row { display: flex; align-items: center; gap: 9px; padding: 4px 0; color: var(--muted); font-size: 13px; min-width: 0; }
+  .row > .what { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .by { margin-left: auto; white-space: nowrap; color: var(--faint); font-size: 12.5px; }
+  .row.wait { color: var(--warn); } .row.wait .by { color: var(--warn); }
+  .row svg.ok { color: var(--ok); }
+
+  /* el compositor, que ahora contiene la pregunta */
+  .composer { margin: 0 20px 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
+  .composer.asking { border-color: var(--warn); }
+  .ask { padding: 14px 16px 12px; display: grid; gap: 10px; border-bottom: 1px solid var(--hair); }
+  .q { display: flex; align-items: center; gap: 9px; font-weight: 600; font-size: 14.5px; }
+  .q svg { color: var(--warn); }
+  .target { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+  .target .faint { font-family: var(--ui); }
+  pre { font: 12.5px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--hair); border-radius: 6px; padding: 9px 12px; white-space: pre-wrap; color: var(--muted); }
+  pre .add { color: var(--ok); } pre .more { color: var(--faint); font-family: var(--ui); }
+  .note { display: flex; gap: 8px; align-items: center; color: var(--warn); font-size: 13px; }
+  .opts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .btn { background: var(--surface-2); border: 1px solid var(--border); border-radius: 7px; padding: 7px 13px; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; }
+  .btn:hover { border-color: var(--faint); }
+  .btn.solid { background: var(--aegean); border-color: var(--aegean); color: #fff; font-weight: 500; }
+  .btn.text { background: none; border-color: transparent; color: var(--accent); padding: 7px 6px; }
+  .n { font-size: 11.5px; min-width: 18px; text-align: center; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); line-height: 16px; }
+  .btn.solid .n { border-color: #7fa6f5; color: #e6eeff; }
+  .offer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 9px 16px; border-bottom: 1px solid var(--hair); color: var(--muted); font-size: 13px; }
+  .offer .btn { min-height: 30px; padding: 3px 6px; }
+  .draft { padding: 11px 16px 4px; color: var(--faint); min-height: 44px; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 6px 12px 10px; }
+  .chip { display: inline-flex; align-items: center; gap: 7px; background: none; border: 1px solid transparent; border-radius: 6px; padding: 4px 9px; color: var(--muted); font-size: 13px; }
+  .chip b { color: var(--text); font-weight: 500; } .chip:hover, .chip[aria-expanded="true"] { background: var(--surface-2); border-color: var(--border); }
+  .bar .stop { margin-left: auto; }
+
+  /* «siempre»: mismo hueco, dos decisiones y una frase */
+  .always { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 22px; }
+  fieldset { border: 0; padding: 0; display: grid; gap: 4px; align-content: start; }
+  legend { font-size: 13px; color: var(--muted); padding: 0 0 4px; }
+  .pick { display: grid; grid-template-columns: 16px 1fr; gap: 1px 9px; align-items: center; padding: 6px 8px; border-radius: 6px; }
+  .pick i { width: 14px; height: 14px; border: 1.5px solid var(--faint); border-radius: 50%; }
+  .pick.on { background: var(--surface-2); } .pick.on i { border: 4.5px solid var(--accent); }
+  .pick small { grid-column: 2; color: var(--faint); font-size: 12.5px; }
+
+  /* autonomía */
+  .pop { position: absolute; bottom: 44px; left: 12px; width: 560px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 16px 40px #0009; padding: 8px; z-index: 2; }
+  .mode { display: grid; grid-template-columns: 16px 130px 1fr; gap: 10px; padding: 9px 10px; border-radius: 7px; align-items: start; }
+  .mode b { font-weight: 500; } .mode span.d { color: var(--muted); font-size: 13px; }
+  .mode svg { margin-top: 3px; color: var(--accent); } .mode.on { background: var(--surface-2); }
+  .rules { border-top: 1px solid var(--hair); margin-top: 6px; padding: 10px 10px 4px; }
+  .rules h2 { font-size: 13px; font-weight: 500; color: var(--muted); margin-bottom: 4px; }
+  .rule { display: flex; align-items: center; gap: 9px; padding: 3px 0; font-size: 13px; }
+  .rule .where { color: var(--faint); margin-left: auto; }
+  .rule button { background: none; border: 0; color: var(--accent); padding: 4px 6px; border-radius: 4px; }
+
+  [data-f] { display: none; }
+  [data-frame="1"] [data-f~="1"], [data-frame="2"] [data-f~="2"], [data-frame="3"] [data-f~="3"], [data-frame="4"] [data-f~="4"], [data-frame="5"] [data-f~="5"] { display: revert; }
+  [data-frame="5"] .window { display: none; }
+
+  /* teléfono */
+  .phones { max-width: 1080px; margin: 0 auto; }
+  .phones .pair { display: flex; justify-content: center; gap: 40px; flex-wrap: wrap; }
+  .phone { width: 360px; height: 720px; background: var(--bg); border: 1px solid var(--border); border-radius: 30px; overflow: hidden; display: flex; flex-direction: column; font-size: 15px; }
+  .phone .top { padding: 18px 18px 12px; border-bottom: 1px solid var(--hair); background: var(--panel); }
+  .phone .top h1 { font-size: 17px; font-weight: 600; } .phone .top small { color: var(--faint); font-size: 13px; }
+  .phone .in { flex: 1; min-height: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+  .phone pre { font-size: 12.5px; }
+  .phone .opts { margin-top: auto; display: grid; gap: 8px; }
+  .phone .btn { min-height: 48px; justify-content: center; border-radius: 10px; width: 100%; text-align: center; }
+  .phone .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .phone .mode { grid-template-columns: 16px 1fr; gap: 2px 10px; padding: 11px 10px; min-height: 48px; } .phone .mode .d { grid-column: 2; }
+  .phone .sure { border: 1px solid var(--warn); border-radius: 10px; padding: 12px 14px; display: grid; gap: 10px; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <symbol id="chk" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.8"/></symbol>
+  <symbol id="hand" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 4.8v3.6M8 11v.1"/></symbol>
+  <symbol id="chev" viewBox="0 0 16 16"><path d="M4.5 6.5L8 10l3.5-3.5"/></symbol>
+  <symbol id="shield" viewBox="0 0 16 16"><path d="M8 2l5 2v4c0 3-2.2 5-5 6-2.8-1-5-3-5-6V4z"/></symbol>
+  <symbol id="gear" viewBox="0 0 16 16"><path d="M8 2.5L14 13.5H2z"/><path d="M8 6.8v3M8 11.6v.1"/></symbol>
+</defs></svg>
+
+<div class="switch" role="tablist" aria-label="Pantallas">
+  <button role="tab" data-go="1">1 · La pregunta</button>
+  <button role="tab" data-go="2">2 · Permitir siempre</button>
+  <button role="tab" data-go="3">3 · La autonomía</button>
+  <button role="tab" data-go="4">4 · Después, y el ofrecimiento</button>
+  <button role="tab" data-go="5">5 · El teléfono</button>
+</div>
+
+<main class="window">
+  <header class="head">
+    <div>
+      <h1 data-f="1">Crear tres agentes</h1><h1 data-f="2 3 4">Corregir el redondeo</h1>
+      <small>tienda · Claude Code</small>
+    </div>
+    <span class="pill"><svg class="g"><use href="#hand"/></svg>Espera tu decisión</span>
+  </header>
+
+  <section class="talk" data-f="1" style="display:flex" hidden>
+    <div class="me">Crea tres agentes: uno para revisar, otro para programar y otro para planificar.</div>
+    <div class="ag">No hay agentes en este proyecto. Creo los tres en <span class="mono">.claude/agents/</span>.</div>
+    <div class="rows">
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Buscó <span class="mono">.claude/agents/*.md</span></span><span class="by">sin preguntar: lectura del proyecto</span></div>
+      <div class="row wait"><svg class="i"><use href="#hand"/></svg><span class="what">Escribir <span class="mono">.claude/agents/planner.md</span></span><span class="by">espera tu decisión</span></div>
+    </div>
+  </section>
+
+  <section class="talk" data-f="2 3" style="display:flex" hidden>
+    <div class="me">El total del carrito redondea mal con tres artículos. Corrígelo y pasa las pruebas.</div>
+    <div class="ag">El redondeo ocurre por línea y no sobre el total. Lo cambio y lo compruebo.</div>
+    <div class="rows">
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Leyó <span class="mono">src/cart/total.ts</span></span><span class="by">sin preguntar: lectura del proyecto</span></div>
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Editó <span class="mono">src/cart/total.ts</span></span><span class="by">permitido por ti</span></div>
+      <div class="row wait"><svg class="i"><use href="#hand"/></svg><span class="what">Ejecutar <span class="mono">npm test -- cart</span></span><span class="by">espera tu decisión</span></div>
+    </div>
+  </section>
+
+  <section class="talk" data-f="4" style="display:flex" hidden>
+    <div class="me">El total del carrito redondea mal con tres artículos. Corrígelo y pasa las pruebas.</div>
+    <div class="ag">El redondeo ocurre por línea y no sobre el total. Lo cambio y lo compruebo.</div>
+    <div class="rows">
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Editó <span class="mono">src/cart/total.ts</span></span><span class="by">permitido por ti</span></div>
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Ejecutó <span class="mono">npm test -- cart</span></span><span class="by">permitido por ti · <span class="mono">npm test …</span> durante esta sesión</span></div>
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Editó <span class="mono">src/cart/line.ts</span></span><span class="by">permitido por ti</span></div>
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Ejecutó <span class="mono">npm test</span></span><span class="by">permitido por tu regla de la sesión</span></div>
+      <div class="row"><svg class="i ok"><use href="#chk"/></svg><span class="what">Editó <span class="mono">src/cart/line.test.ts</span></span><span class="by">permitido por ti</span></div>
+      <div class="row wait"><svg class="i"><use href="#hand"/></svg><span class="what">Editar <span class="mono">src/cart/format.ts</span></span><span class="by">espera tu decisión</span></div>
+    </div>
+  </section>
+
+  <div class="composer asking" style="position:relative">
+    <div data-f="1"><div class="ask" role="group" aria-labelledby="q1">
+      <p class="q" id="q1"><svg class="i"><use href="#hand"/></svg>Claude Code quiere crear un archivo</p>
+      <p class="target">.claude/agents/planner.md <span class="faint">· 24 líneas</span></p>
+<pre><span class="add">+ ---
++ name: planner
++ description: Divide una tarea en pasos verificables antes de tocar código.
++ ---</span>
+<span class="more">20 líneas más</span></pre>
+      <p class="note"><svg class="i"><use href="#gear"/></svg>Este archivo cambia lo que el agente puede hacer.</p>
+      <div class="opts">
+        <button class="btn solid"><span class="n">1</span>Permitir una vez</button>
+        <button class="btn"><span class="n">2</span><span>Permitir <span class="mono">.claude/agents/</span> en esta sesión</span></button>
+        <button class="btn"><span class="n">3</span>Siempre…</button>
+        <button class="btn"><span class="n">4</span>Rechazar</button>
+        <button class="btn text">Detener y decirle otra cosa</button>
+      </div>
+    </div></div>
+
+    <div data-f="2"><div class="ask" role="group" aria-labelledby="q2">
+      <p class="q" id="q2"><svg class="i"><use href="#hand"/></svg>Permitir siempre</p>
+      <div class="always">
+        <fieldset><legend>Qué</legend>
+          <div class="pick"><i></i><span>Solo <span class="mono">npm test -- cart</span></span></div>
+          <div class="pick on"><i></i><span>Todo lo que empiece por <span class="mono">npm test</span></span><small>No incluye otro comando encadenado detrás.</small></div>
+        </fieldset>
+        <fieldset><legend>Dónde</legend>
+          <div class="pick"><i></i><span>En esta sesión</span><small>Termina con ella.</small></div>
+          <div class="pick on"><i></i><span>En este proyecto</span><small>Se guarda en <span class="mono">.meltemi/permissions.toml</span>, que comparte tu equipo.</small></div>
+        </fieldset>
+      </div>
+      <div class="opts">
+        <button class="btn solid">Guardar la regla y permitir</button>
+        <button class="btn">Volver</button>
+      </div>
+    </div></div>
+
+    <div data-f="3"><div class="ask" role="group" aria-labelledby="q3">
+      <p class="q" id="q3"><svg class="i"><use href="#hand"/></svg>Claude Code quiere ejecutar un comando</p>
+      <p class="target">npm test -- cart</p>
+      <div class="opts">
+        <button class="btn solid"><span class="n">1</span>Permitir una vez</button>
+        <button class="btn"><span class="n">2</span>Permitirlo en esta sesión</button>
+        <button class="btn"><span class="n">3</span>Siempre…</button>
+        <button class="btn"><span class="n">4</span>Rechazar</button>
+      </div>
+    </div></div>
+
+    <div data-f="4"><div class="ask" role="group" aria-labelledby="q4">
+      <p class="q" id="q4"><svg class="i"><use href="#hand"/></svg>Claude Code quiere editar un archivo</p>
+      <p class="target">src/cart/format.ts <span class="faint">· 1 línea cambia</span></p>
+<pre>- return value.toFixed(2);
+<span class="add">+ return round(value, 2).toFixed(2);</span></pre>
+      <div class="opts">
+        <button class="btn solid"><span class="n">1</span>Permitir una vez</button>
+        <button class="btn"><span class="n">2</span><span>Permitir <span class="mono">src/cart/</span> en esta sesión</span></button>
+        <button class="btn"><span class="n">3</span>Siempre…</button>
+        <button class="btn"><span class="n">4</span>Rechazar</button>
+        <button class="btn text">Detener y decirle otra cosa</button>
+      </div>
+    </div>
+    <p class="offer">Ya permitiste tres ediciones de este proyecto. <button class="btn text">Dejar pasar las ediciones</button><button class="btn text" style="color:var(--muted)">No volver a ofrecerlo</button></p></div>
+
+    <div class="draft">Escribe la siguiente instrucción</div>
+    <div class="bar">
+      <button class="chip">Modelo <b>el del CLI</b></button>
+      <button class="chip" data-f="1 2 4" style="display:none"><svg class="i"><use href="#shield"/></svg><b>Según tus reglas</b><svg class="i"><use href="#chev"/></svg></button>
+      <button class="chip" data-f="3" aria-expanded="true"><svg class="i" style="vertical-align:-3px"><use href="#shield"/></svg> <b>Según tus reglas</b></button>
+      <button class="btn stop">Detener</button>
+      <button class="btn solid">Enviar</button>
+    </div>
+
+    <div data-f="3"><div class="pop" role="dialog" aria-label="Autonomía de la sesión">
+      <div class="mode"><span></span><b>Pregunta todo</b><span class="d">También lo que tus reglas permiten.</span></div>
+      <div class="mode on"><svg class="i"><use href="#chk"/></svg><b>Según tus reglas</b><span class="d">Leer el proyecto pasa. Lo demás, lo que digan tus reglas.</span></div>
+      <div class="mode"><span></span><b>Edita solo</b><span class="d">Además, editar archivos del proyecto.</span></div>
+      <div class="mode"><span></span><b>Autónomo</b><span class="d">Además, borrar y mover lo que se puede restaurar. Un comando sin regla sigue preguntando.</span></div>
+      <div class="rules">
+        <h2>Reglas que rigen aquí</h2>
+        <div class="rule"><span>Permitir <span class="mono">src/cart/</span></span><span class="where">esta sesión</span><button>Retirar</button></div>
+        <div class="rule"><span>Permitir <span class="mono">npm run lint</span></span><span class="where">proyecto</span><button>Ver archivo</button></div>
+        <div class="rule"><span>Denegar <span class="mono">git push</span></span><span class="where">todos tus proyectos</span><button>Ver archivo</button></div>
+      </div>
+    </div></div>
+  </div>
+</main>
+
+<section class="phones" data-f="5"><div class="pair">
+  <div class="phone">
+    <div class="top"><h1>Crear un archivo</h1><small>Crear tres agentes · tienda · Claude Code</small></div>
+    <div class="in">
+      <p class="target">.claude/agents/planner.md <span class="faint">· 24 líneas</span></p>
+<pre><span class="add">+ ---
++ name: planner
++ description: Divide una tarea en
+  pasos verificables antes de tocar
+  código.
++ ---</span>
+<span class="more">20 líneas más</span></pre>
+      <p class="note"><svg class="i"><use href="#gear"/></svg>Este archivo cambia lo que el agente puede hacer.</p>
+      <div class="opts">
+        <button class="btn solid">Permitir una vez</button>
+        <button class="btn"><span>Permitir <span class="mono">.claude/agents/</span> en esta sesión</span></button>
+        <div class="two"><button class="btn">Siempre…</button><button class="btn">Rechazar</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="phone">
+    <div class="top"><h1>Autonomía</h1><small>Corregir el redondeo · tienda</small></div>
+    <div class="in" style="padding:12px 10px">
+      <div class="mode"><span></span><b>Pregunta todo</b><span class="d">También lo que tus reglas permiten.</span></div>
+      <div class="mode"><svg class="i"><use href="#chk"/></svg><b>Según tus reglas</b><span class="d">Leer el proyecto pasa.</span></div>
+      <div class="mode on"><span></span><b>Edita solo</b><span class="d">Además, editar archivos del proyecto.</span></div>
+      <div class="sure">
+        <p>Claude Code editará archivos de <b>tienda</b> sin preguntarte. Los comandos seguirán preguntando.</p>
+        <button class="btn solid">Dejar pasar las ediciones</button>
+        <button class="btn">Cancelar</button>
+      </div>
+      <div class="mode"><span></span><b>Autónomo</b><span class="d">Además, borrar y mover lo que se puede restaurar. Un comando sin regla sigue preguntando.</span></div>
+    </div>
+  </div>
+</div></section>
+
+<script>
+  const root = document.documentElement;
+  function go(n) {
+    root.dataset.frame = n;
+    for (const b of document.querySelectorAll("[data-go]")) b.setAttribute("aria-selected", String(b.dataset.go === n));
+    for (const s of document.querySelectorAll(".talk, .chip[data-f]")) {
+      const on = s.dataset.f.split(" ").includes(n);
+      s.hidden = !on; s.style.display = on ? (s.classList.contains("chip") ? "inline-flex" : "flex") : "none";
+    }
+  }
+  for (const b of document.querySelectorAll("[data-go]")) b.onclick = () => { go(b.dataset.go); history.replaceState(null, "", "#" + b.dataset.go); };
+  go(/^#[1-5]$/.test(location.hash) ? location.hash.slice(1) : "1");
+</script>
+</body>
+</html>

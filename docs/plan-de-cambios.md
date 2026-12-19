@@ -2023,6 +2023,20 @@ una aplicación abierta se entere de una versión nueva. Análisis y orden de lo
 sigue: `docs/research/replanteo-sesiones-y-flota-2026-12-18.md`. Nota:
 `docs/qa/2026-12-18-pulido-de-la-sesion-smoke.md`.
 
+### `permisos-sin-ruido` — abierta el 2026-12-18, vía completa, diseño aprobado el 2026-12-19
+
+La segunda entrega del replanteo. «Cien veces» eran doce peticiones: cuatro repetidas,
+porque el adaptador de Claude pregunta desde el gancho y desde la herramienta de
+permisos cuando el CLI protege la ruta, y ocho que una regla de sesión habría
+reducido. Al leer el motor apareció algo que va antes que todo lo demás: el modo
+autónomo concede ediciones fuera del proyecto y herramientas MCP, los dos modos
+conceden `.git/hooks/` y `.claude/settings.json`, y una ruta con `..` pasa por
+contenida. La entrega 1 lo cierra. Absorbe `regla-precisa-en-la-bandeja` y dos puntos
+de `auditar-reglas-y-procedencia`. Maqueta: `docs/ux/mockups/permisos-sin-ruido.html`.
+
+Queda nombrada `reglas-de-un-repositorio-ajeno`: un proyecto clonado puede traer
+`.meltemi/permissions.toml` con reglas `allow`, y rigen sin que nadie las acepte.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |
