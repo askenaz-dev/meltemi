@@ -217,9 +217,12 @@ pub async fn handle_propose(
     // A proposal declares no mode: the user's rules, and a person for the rest.
     let governance = crate::governance::Governance::new(
         crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        &project_root,
         rules,
-        None,
-        false,
+        crate::governance::Posture {
+            reads_ask: config.project_reads_ask,
+            ..Default::default()
+        },
     );
     // MCP hygiene diagnostics (mcp-passthrough D1) surface as warnings; the
     // offending values are never carried into the diagnostic.

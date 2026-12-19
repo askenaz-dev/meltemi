@@ -28,20 +28,20 @@ va primero.
 
 ## 3. Reglas vivas
 
-- [ ] 3.1 Ámbito de sesión en el contrato y en la evaluación; la regla del usuario
+- [x] 3.1 Ámbito de sesión en el contrato y en la evaluación; la regla del usuario
   concede en semi y autónomo (D3), con pruebas de la tabla entera
-- [ ] 3.2 La propuesta de regla se calcula en el daemon y viaja en la cola, con
+- [x] 3.2 La propuesta de regla se calcula en el daemon y viaja en la cola, con
   comando, ruta y extracto (D5, D8); casos de conformidad
-- [ ] 3.3 La regla decidida rige en las sesiones vivas y resuelve lo que espera (D5),
+- [x] 3.3 La regla decidida rige en las sesiones vivas y resuelve lo que espera (D5),
   con e2e
-- [ ] 3.4 `permission/rules`, `permission/forget`, los eventos y el resultado honesto
+- [x] 3.4 `permission/rules`, `permission/forget`, los eventos y el resultado honesto
   de guardar (D6), con e2e
 
 ## 4. Autonomía y lecturas
 
-- [ ] 4.1 `session/set-autonomy` y `autonomy_changed` (D7), con e2e
-- [ ] 4.2 El ofrecimiento tras tres concesiones (D7), con pruebas
-- [ ] 4.3 La lectura contenida y sus excepciones; `project-reads` en la configuración
+- [x] 4.1 `session/set-autonomy` y `autonomy_changed` (D7), con e2e
+- [x] 4.2 El ofrecimiento tras tres concesiones (D7), con pruebas
+- [x] 4.3 La lectura contenida y sus excepciones; `project-reads` en la configuración
   (D4), con pruebas
 
 ## 5. Superficies

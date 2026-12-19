@@ -310,9 +310,13 @@ pub async fn handle_session_start(
     // a mode may delete depends on the restore point that was just taken.
     let governance = crate::governance::Governance::new(
         crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        &project_root,
         rules,
-        params.mode,
-        checkpoint_ref.is_some(),
+        crate::governance::Posture {
+            mode: params.mode,
+            restorable: checkpoint_ref.is_some(),
+            reads_ask: config.project_reads_ask,
+        },
     );
 
     // `@` references in the instruction are expanded against the repo and the

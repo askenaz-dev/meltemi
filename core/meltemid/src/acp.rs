@@ -47,9 +47,11 @@ use meltemi_proto::{
 use crate::config::WaitPolicy;
 use crate::governance::Governance;
 use crate::lever_options::{self, AnnouncedLevers, Asked};
-use crate::pending::{NewRequest, PendingQueue, Resolution};
+use crate::offers::can_be_refused;
+use crate::pending::{NewRequest, PendingQueue, Resolution, allow_outcome};
 use crate::permissions::{RequestFacts, RuleDecision};
 use crate::rpc::Peer;
+use crate::session::Governed;
 use crate::session_log::SessionLog;
 
 /// Everything one ACP-driven turn needs.
@@ -202,6 +204,15 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         lever_wait,
     } = params;
 
+    sessions
+        .govern(
+            &meltemi_session_id,
+            Governed {
+                governance: Arc::clone(&governance),
+                log: log.clone(),
+            },
+        )
+        .await;
     let forge = forge.map(Arc::new);
     if let Some(launch) = &forge {
         launch.add_server(&mut mcp_servers)?;
@@ -292,7 +303,6 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         session_id: meltemi_session_id.clone(),
         governance: Arc::clone(&governance),
         pending: pending.clone(),
-        project_root: project_root.clone(),
         denials: denials.clone(),
         carried: carried.clone(),
         wait,
@@ -307,7 +317,6 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         session_id: meltemi_session_id.clone(),
         governance: Arc::clone(&governance),
         pending: pending.clone(),
-        project_root: project_root.clone(),
         denials: denials.clone(),
         carried: carried.clone(),
         wait,
@@ -1013,8 +1022,6 @@ struct HandlerState {
     governance: Arc<Governance>,
     /// The daemon's pending-permission queue.
     pending: PendingQueue,
-    /// The session's project root (for project-scoped rule creation).
-    project_root: PathBuf,
     /// Count of denied permissions this turn.
     denials: Arc<AtomicU32>,
     /// What the turn in flight carried: every update that is the agent's work,
@@ -1195,13 +1202,7 @@ async fn passthrough_permission(
     // the same fact seen from the other side. Deny-by-default is meaningless
     // where there is no deny, so the answer has to come from a person
     // (preguntas-del-agente).
-    let answerable_by_rule = options.iter().any(|option| {
-        matches!(
-            option.kind,
-            PermissionOptionKind::RejectOnce | PermissionOptionKind::RejectAlways
-        )
-    });
-    let decision = if answerable_by_rule {
+    let decision = if can_be_refused(&options) {
         state.governance.decide(&facts)
     } else {
         RuleDecision::Ask
@@ -1274,11 +1275,17 @@ async fn escalate(
             session_id: state.session_id.clone(),
             tool,
             summary,
-            command: facts.command.clone(),
             options: options.to_vec(),
-            project_root: Some(state.project_root.clone()),
+            facts: facts.clone(),
+            described: state.governance.describe(facts, tool_call, options),
             deadline,
         })
+        .await;
+    // A rule or a mode decided while this was on its way to the queue found
+    // nothing here to resolve.
+    state
+        .pending
+        .settle(&state.session_id, &state.governance)
         .await;
 
     // From here the session is blocked on a human: say so, so `session/list`
@@ -1462,22 +1469,6 @@ async fn default_deny_queue(pending: &PendingQueue, request_id: &str) {
             },
         )
         .await;
-}
-
-/// The allow outcome: select the agent's allow option, or cancel if it offered
-/// none. A rule never invents an option the agent did not offer.
-fn allow_outcome(options: &[PermissionOption]) -> PermissionOutcome {
-    match options.iter().find(|o| {
-        matches!(
-            o.kind,
-            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
-        )
-    }) {
-        Some(option) => PermissionOutcome::Selected {
-            option_id: option.option_id.clone(),
-        },
-        None => PermissionOutcome::Cancelled,
-    }
 }
 
 /// The deny outcome: select a reject option, or cancel the turn if the agent

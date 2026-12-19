@@ -130,7 +130,8 @@ Excepciones que preguntan: modo manual, fuera del árbol, y archivos que suelen
 guardar secretos (`.env` y `.env.*`, `.npmrc`, `.netrc`, `.pypirc`, `*.pem`, `*.key`,
 `id_rsa*`, `id_ed25519*`, `id_ecdsa*`). Una búsqueda por el árbol puede pasar por
 ellos: la excepción es para quien los nombra.
-`[permissions] project-reads = "ask"` restaura lo anterior.
+`[permissions] project-reads = "ask"` restaura lo anterior. Basta con que lo pida uno
+de los dos archivos, el del usuario o el del proyecto.
 
 `Glob` y `Grep` sin ruta buscan en el directorio de trabajo, y el adaptador lo
 dirá así. `PowerShell` pasará a ser un comando y no «otra operación».
@@ -156,7 +157,14 @@ La carpeta del proyecto entera nunca se ofrece: para eso está «Edita solo».
 Ampliar a dos palabras no se ofrece si el comando encadena, redirige o sustituye,
 ni si empieza por algo que ejecuta lo que se le pase: `sh`, `bash`, `pwsh`,
 `cmd`, `python`, `node`, `npx`, `uvx`, `sudo`, `env`, `xargs`, `ssh`, `docker`,
-`curl`, `wget`, `rm`. Un comando que invoca a `meltemi` no recibe oferta.
+`curl`, `wget`, `rm`, `find`, `gh`, `aws`, `kubectl` y otros de la misma clase; la
+lista vive en `offers.rs`. Un comando que invoca a `meltemi`, o que tiene varias
+líneas o más de 300 caracteres, no recibe oferta. Tampoco una sesión en manual:
+ahí ninguna regla concede, y ofrecerla sería mentir.
+
+La raíz de una carpeta que gobierna (`.claude/`) no se ofrece como carpeta, porque
+contiene la configuración que ejecuta comandos; `.claude/agents/` sí. De `.git/`
+solo se ofrece el archivo.
 
 **Sesión con un gesto, proyecto con dos.** La regla de sesión vive en la memoria
 del daemon y muere con la sesión; el botón ya dice qué permite. La del proyecto

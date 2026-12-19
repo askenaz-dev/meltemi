@@ -5,7 +5,8 @@
 //!
 //! - Rules persist as TOML — global in the user config dir
 //!   (`permissions.toml`) and per project in `.meltemi/permissions.toml`. The
-//!   scope is *derived from the file*, never written in it.
+//!   scope is *derived from the file*, never written in it. A rule of one
+//!   session is written nowhere (see [`crate::governance`]).
 //! - Loading is tolerant: a whole-file parse error, or a single malformed
 //!   entry, is reported as a diagnostic and the remaining valid rules still
 //!   apply (the engine never falls over).
@@ -269,7 +270,7 @@ fn bare_rule(effect: PermissionRuleEffect) -> PermissionRule {
 /// another command: `;`, `&`, `|`, a backtick, `$(`, `>`, `<` or a line break.
 /// Deliberately not a shell parser — a parser that misreads one shell allows;
 /// this only ever sends a request back to the human.
-fn chains_another(rest: &str) -> bool {
+pub(crate) fn chains_another(rest: &str) -> bool {
     rest.contains("$(")
         || rest
             .chars()
@@ -471,35 +472,56 @@ fn rule_to_toml(rule: &PermissionRule) -> String {
     out
 }
 
-/// A minimal TOML basic-string literal (quotes and backslashes escaped).
+/// A TOML basic-string literal: quotes, backslashes and control characters
+/// escaped, so that what is read back is what was decided.
 fn toml_string(value: &str) -> String {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut escaped = String::with_capacity(value.len() + 2);
+    for c in value.chars() {
+        match c {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            c if c.is_control() => escaped.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => escaped.push(c),
+        }
+    }
     format!("\"{escaped}\"")
 }
 
-/// Appends a rule to the file for its scope, creating it if needed. Returns
-/// the path written. The project scope requires a project root.
-pub fn persist_rule(
+/// The file a rule of this scope is written in. `None` for a rule of one
+/// session, which is written nowhere.
+#[must_use]
+pub fn file_of(
+    scope: PermissionRuleScope,
     config_dir: &Path,
-    project_root: Option<&Path>,
-    rule: &PermissionRule,
-) -> std::io::Result<std::path::PathBuf> {
-    let path = match rule.scope {
-        PermissionRuleScope::Global => config_dir.join("permissions.toml"),
+    project_root: &Path,
+) -> Option<std::path::PathBuf> {
+    match scope {
+        PermissionRuleScope::Global => Some(config_dir.join("permissions.toml")),
         PermissionRuleScope::Project => {
-            let root = project_root.ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "a project-scoped rule needs a project root",
-                )
-            })?;
-            root.join(".meltemi").join("permissions.toml")
+            Some(project_root.join(".meltemi").join("permissions.toml"))
         }
-    };
+        PermissionRuleScope::Session => None,
+    }
+}
+
+/// Appends a rule to a rules file, creating it if needed.
+///
+/// # Errors
+///
+/// Returns the I/O error when the file cannot be created or written, and an
+/// error of its own when what is there is not a rules file: a rule appended to
+/// one nobody can read would be said to be kept and never apply.
+pub fn write_rule(path: &Path, rule: &PermissionRule) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = match std::fs::read_to_string(path) {
+        Ok(existing) => existing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    toml::from_str::<RawRules>(&existing)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
     let mut body = String::new();
     if !existing.is_empty() && !existing.ends_with('\n') {
         body.push('\n');
@@ -509,12 +531,11 @@ pub fn persist_rule(
     }
     body.push_str(&rule_to_toml(rule));
     use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&path)?;
-    file.write_all(body.as_bytes())?;
-    Ok(path)
+        .open(path)?
+        .write_all(body.as_bytes())
 }
 
 #[cfg(test)]
@@ -1012,15 +1033,15 @@ mod tests {
             Some(r"C:\repo\src"),
             PermissionRuleScope::Global,
         );
-        persist_rule(&dir, None, &saved).unwrap();
+        let file = dir.join("permissions.toml");
+        write_rule(&file, &saved).unwrap();
         // Appending a second rule keeps the first.
-        persist_rule(
-            &dir,
-            None,
+        write_rule(
+            &file,
             &rule(
                 PermissionRuleEffect::Deny,
                 None,
-                Some("rm"),
+                Some("echo \"a\tb\""),
                 None,
                 PermissionRuleScope::Global,
             ),
@@ -1028,9 +1049,22 @@ mod tests {
         .unwrap();
 
         let set = load_rules(&dir, None);
+        assert_eq!(
+            set.rules[1].command_prefix.as_deref(),
+            Some("echo \"a\tb\"")
+        );
         assert_eq!(set.diagnostics, Vec::<String>::new());
         assert_eq!(set.rules.len(), 2);
         assert_eq!(set.rules[0], saved, "the round-tripped rule is identical");
+
+        // Scenario: Una regla que no se pudo guardar se dice
+        std::fs::write(&file, "not a rules file = = =").unwrap();
+        assert!(write_rule(&file, &saved).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "not a rules file = = =",
+            "and what was there is left as it was"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

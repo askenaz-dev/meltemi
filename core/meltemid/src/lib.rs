@@ -33,6 +33,7 @@ pub mod lever_options;
 pub mod logging;
 pub mod mcp;
 pub mod navigate;
+pub mod offers;
 pub mod pending;
 pub mod permissions;
 pub mod projects;

@@ -16,6 +16,7 @@ use tokio::sync::{Mutex, Notify};
 use agent_client_protocol::{Agent, ConnectionTo};
 use meltemi_proto::{SessionConfigOption, SessionEventKind, SessionState, SessionSummary};
 
+use crate::governance::Governance;
 use crate::session_log::SessionLog;
 
 /// What a live session needs to change an announced configuration option
@@ -301,6 +302,15 @@ struct Direction {
     log: Arc<Mutex<SessionLog>>,
 }
 
+/// The posture of a live session and the log that records its changes.
+#[derive(Clone)]
+pub struct Governed {
+    /// The rules, the mode and the tree.
+    pub governance: Arc<Governance>,
+    /// The session's log.
+    pub log: Arc<Mutex<SessionLog>>,
+}
+
 /// Handle the registry keeps for one live session.
 struct Entry {
     agent_command: Vec<String>,
@@ -344,6 +354,9 @@ struct Entry {
     /// decision. Counted, not toggled: with two requests in flight, resolving
     /// one must not declare the session unblocked (sesion-esperando D1).
     waiting: u32,
+    /// What this session decides on its own, and where a change of it is
+    /// recorded. Present while its agent runs.
+    governed: Option<Governed>,
     /// Present from the moment the handshake completes until the session ends.
     /// `None` — a session still starting, or one already over — is a refusal,
     /// not a wait: there is no live connection to carry the change.
@@ -444,6 +457,7 @@ impl SessionRegistry {
                 in_flight: Arc::clone(&in_flight),
                 direction: None,
                 waiting: 0,
+                governed: None,
                 config: None,
             },
         );
@@ -453,6 +467,37 @@ impl SessionRegistry {
             cancelled,
             in_flight,
         }
+    }
+
+    /// Records what governs a session whose agent is about to run, so that a
+    /// rule or a mode decided later reaches it.
+    pub async fn govern(&self, session_id: &str, governed: Governed) {
+        if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
+            entry.governed = Some(governed);
+        }
+    }
+
+    /// What governs a live session. `None` for one that is over, or whose agent
+    /// is not running yet.
+    pub async fn governed(&self, session_id: &str) -> Option<Governed> {
+        let guard = self.inner.lock().await;
+        let entry = guard.get(session_id)?;
+        (entry.state != SessionState::Ended)
+            .then(|| entry.governed.clone())
+            .flatten()
+    }
+
+    /// Every live session a person's rules reach, with what governs it. A flow
+    /// with a posture of its own is not one of them.
+    pub async fn all_governed(&self) -> Vec<(String, Governed)> {
+        self.inner
+            .lock()
+            .await
+            .iter()
+            .filter(|(_, entry)| entry.state != SessionState::Ended)
+            .filter_map(|(id, entry)| Some((id.clone(), entry.governed.clone()?)))
+            .filter(|(_, governed)| !governed.governance.is_fixed())
+            .collect()
     }
 
     /// Opt a session into remote direction: create its instruction queue and

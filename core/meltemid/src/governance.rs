@@ -13,16 +13,33 @@
 //!    modes cannot be expressed as rules.
 //! 4. **A person's `allow` grants**, in every other mode. Constitution §3 wants
 //!    explicit approval for what cannot be undone, and a rule somebody confirmed
-//!    with the command in front of them is that.
+//!    with the command in front of them is that. A rule of the session comes
+//!    after the written ones, so it never opens what a file refuses.
 //! 5. **The mode grants by list**, and only over files it can prove are in the
 //!    tree. What it does not know it does not grant.
-//! 6. **Otherwise a person decides.**
+//! 6. **Reading the project passes.** Knowing what is in it has no effect to
+//!    approve, and asking about it spends the attention the next command needs.
+//!    Files that usually hold secrets ask, and so does everything where the user
+//!    said so.
+//! 7. **Otherwise a person decides.**
+//!
+//! It is live: a rule made while deciding a request, and a change of mode,
+//! govern from that moment in every session they reach. What does *not* reach a
+//! live session is an edit of the rules file nobody decided — an agent can write
+//! files.
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 
-use meltemi_proto::{AutonomyMode, PermissionRule, PermissionRuleEffect, PermissionRuleScope};
+use serde_json::Value;
 
-use crate::permissions::{Asked, RequestFacts, RuleDecision, RuleSet};
+use meltemi_proto::{
+    AutonomyMode, NoRuleReason, PermissionOption, PermissionPreview, PermissionRule,
+    PermissionRuleEffect, PermissionRuleScope,
+};
+
+use crate::offers::{self, Offers};
+use crate::permissions::{Asked, RequestFacts, RuleDecision, RuleSet, rule_matches};
 use crate::tree::SessionTree;
 
 /// The posture of one session: the rules that reach it, its autonomy, and the
@@ -30,40 +47,119 @@ use crate::tree::SessionTree;
 #[derive(Debug)]
 pub struct Governance {
     tree: SessionTree,
+    /// The project whose rules reach this session.
+    project: PathBuf,
+    /// Whether a rule written in the tree outlives the session.
+    keeps_rules: bool,
+    /// Whether the flow carries a posture of its own, which no person's rule and
+    /// no mode changes.
+    fixed: bool,
+    /// Whether what happens to the tree can be undone.
+    restorable: bool,
+    /// Whether reading the project asks too.
+    reads_ask: bool,
+    live: RwLock<Live>,
+}
+
+/// How a session starts out deciding on its own.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Posture {
+    /// The declared mode, or none.
+    pub mode: Option<AutonomyMode>,
     /// Whether what happens to the tree can be undone: deleting and moving are
     /// only granted by a mode where it can.
-    restorable: bool,
-    live: RwLock<Live>,
+    pub restorable: bool,
+    /// Whether reading the project asks too, because the user wants it to.
+    pub reads_ask: bool,
 }
 
 #[derive(Debug)]
 struct Live {
+    /// The rules written in a file: as it was when the session opened, and those
+    /// a person decided since.
     rules: RuleSet,
+    /// The rules of this session alone.
+    session: Vec<PermissionRule>,
     mode: Option<AutonomyMode>,
 }
 
+impl Live {
+    /// Where the rules of a scope are kept.
+    fn of(&mut self, scope: PermissionRuleScope) -> &mut Vec<PermissionRule> {
+        match scope {
+            PermissionRuleScope::Session => &mut self.session,
+            PermissionRuleScope::Project | PermissionRuleScope::Global => &mut self.rules.rules,
+        }
+    }
+}
+
+/// What a person is shown about a request, and what they can make of it.
+#[derive(Debug, Clone, Default)]
+pub struct Described {
+    /// The command, whole.
+    pub command: Option<String>,
+    /// The path, relative to the project when inside it.
+    pub path: Option<String>,
+    /// The change.
+    pub preview: Option<PermissionPreview>,
+    /// Whether it changes what an agent may do.
+    pub governs: bool,
+    /// The rules that can be made from it.
+    pub offers: Offers,
+    /// The narrowest mode, other than the one in force, that would have granted
+    /// it.
+    pub granted_by: Option<AutonomyMode>,
+}
+
 impl Governance {
-    /// A session governed by the user's rules and, when one was declared, by a
-    /// mode.
+    /// A session governed by the rules of `project` and of the user, from a
+    /// posture. The tree is the project's or one of its lanes.
     #[must_use]
-    pub fn new(
-        tree: SessionTree,
-        rules: RuleSet,
-        mode: Option<AutonomyMode>,
-        restorable: bool,
-    ) -> Arc<Self> {
+    pub fn new(tree: SessionTree, project: &Path, rules: RuleSet, posture: Posture) -> Arc<Self> {
+        let keeps_rules = crate::worktrees::owning_project(tree.root()).is_none();
         Arc::new(Self {
-            tree,
-            restorable,
-            live: RwLock::new(Live { rules, mode }),
+            keeps_rules,
+            ..Self::build(tree, project, rules, posture)
         })
     }
 
     /// A flow with a posture of its own — deliberating, or writing the method's
-    /// artifacts. No mode composes with it.
+    /// artifacts. No mode composes with it and no live rule reaches it.
     #[must_use]
     pub fn fixed(tree: SessionTree, rules: RuleSet) -> Arc<Self> {
-        Self::new(tree, rules, None, false)
+        let project = tree.root().to_path_buf();
+        Arc::new(Self {
+            fixed: true,
+            ..Self::build(tree, &project, rules, Posture::default())
+        })
+    }
+
+    fn build(tree: SessionTree, project: &Path, rules: RuleSet, posture: Posture) -> Self {
+        Self {
+            tree,
+            project: project.to_path_buf(),
+            keeps_rules: true,
+            fixed: false,
+            restorable: posture.restorable,
+            reads_ask: posture.reads_ask,
+            live: RwLock::new(Live {
+                rules,
+                session: Vec::new(),
+                mode: posture.mode,
+            }),
+        }
+    }
+
+    /// The project whose rules reach this session.
+    #[must_use]
+    pub fn project(&self) -> &Path {
+        &self.project
+    }
+
+    /// Whether the flow carries a posture of its own.
+    #[must_use]
+    pub const fn is_fixed(&self) -> bool {
+        self.fixed
     }
 
     /// The mode in force.
@@ -90,10 +186,103 @@ impl Governance {
         if matches!(written, RuleDecision::Allow(_)) {
             return written;
         }
+        if let Some(rule) = live.session.iter().find(|rule| rule_matches(rule, &asked)) {
+            return RuleDecision::Allow(rule.clone());
+        }
         match live.mode {
-            Some(mode) if self.mode_grants(mode, &asked) => RuleDecision::Allow(mode_rule(mode)),
+            Some(mode) if self.mode_grants(mode, &asked) => {
+                RuleDecision::Allow(granted_by(&format!("mode:{}", mode.as_str())))
+            }
+            _ if !self.reads_ask && reads_the_project(&asked) => {
+                RuleDecision::Allow(granted_by(PROJECT_READ))
+            }
             _ => RuleDecision::Ask,
         }
+    }
+
+    /// What a person is shown about a request that came to them, and the rules
+    /// they can make from it.
+    #[must_use]
+    pub fn describe(
+        &self,
+        facts: &RequestFacts,
+        tool_call: &Value,
+        options: &[PermissionOption],
+    ) -> Described {
+        let asked = Asked::new(facts, &self.tree);
+        let mode = self.mode();
+        let path = facts.path.as_ref().map(|named| {
+            asked
+                .places
+                .first()
+                .and_then(Option::as_ref)
+                .and_then(|place| self.tree.relative(place))
+                .filter(|relative| !relative.is_empty())
+                .unwrap_or_else(|| named.clone())
+        });
+        let offers = if self.fixed {
+            Offers::none(NoRuleReason::FixedPosture)
+        } else if mode == Some(AutonomyMode::Manual) && offers::can_be_refused(options) {
+            Offers::none(NoRuleReason::Manual)
+        } else {
+            offers::for_request(&asked, options, &self.tree, self.keeps_rules)
+        };
+        let granted_by = [AutonomyMode::Semi, AutonomyMode::Autonomous]
+            .into_iter()
+            .filter(|_| !self.fixed && mode != Some(AutonomyMode::Manual))
+            .find(|other| Some(*other) != mode && self.mode_grants(*other, &asked));
+        Described {
+            command: facts.command.clone(),
+            path,
+            preview: offers::preview_of(tool_call),
+            governs: !asked.only_reads() && asked.any(|place| place.governs),
+            offers,
+            granted_by,
+        }
+    }
+
+    /// Puts a rule in force. Whether it was not already.
+    pub fn add(&self, rule: &PermissionRule) -> bool {
+        let mut live = self.write();
+        let rules = live.of(rule.scope);
+        let new = !rules.contains(rule);
+        if new {
+            rules.push(rule.clone());
+        }
+        new
+    }
+
+    /// Takes a rule out of force in this session. Whether it was there.
+    pub fn forget(&self, rule: &PermissionRule) -> bool {
+        let mut live = self.write();
+        let rules = live.of(rule.scope);
+        let before = rules.len();
+        rules.retain(|known| known != rule);
+        rules.len() != before
+    }
+
+    /// Puts a mode in force, or none, and says which one was.
+    pub fn set_mode(&self, mode: Option<AutonomyMode>) -> Option<AutonomyMode> {
+        std::mem::replace(&mut self.write().mode, mode)
+    }
+
+    /// Every rule that reaches this session: its own first, then the project's,
+    /// then the user's.
+    #[must_use]
+    pub fn rules(&self) -> Vec<PermissionRule> {
+        let live = self.read();
+        let written = |scope: PermissionRuleScope| {
+            live.rules
+                .rules
+                .iter()
+                .filter(move |rule| rule.scope == scope)
+        };
+        live.session
+            .iter()
+            .chain(written(PermissionRuleScope::Project))
+            .chain(written(PermissionRuleScope::Global))
+            .cloned()
+            .collect()
     }
 
     /// What a mode grants over files of the tree. The list is the whole of it:
@@ -107,7 +296,7 @@ impl Governance {
         let autonomous = mode == AutonomyMode::Autonomous;
         match asked.facts.tool.as_deref() {
             _ if mode == AutonomyMode::Manual => false,
-            Some("read" | "search") => !asked.any(|place| place.secret),
+            Some("read" | "search") => !self.reads_ask && reads_the_project(asked),
             Some("edit") => ordinary,
             Some("delete") => autonomous && self.restorable && ordinary,
             // A move is contained when both of its ends are, and a call that
@@ -117,6 +306,12 @@ impl Governance {
         }
     }
 
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, Live> {
+        self.live
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn read(&self) -> std::sync::RwLockReadGuard<'_, Live> {
         self.live
             .read()
@@ -124,15 +319,24 @@ impl Governance {
     }
 }
 
-/// The provenance a mode-granted decision carries.
+/// What decided a read of the project, as the ledger names it.
+pub const PROJECT_READ: &str = "read:project";
+
+/// Whether a request only reads, inside the tree, nothing that usually holds a
+/// secret.
+fn reads_the_project(asked: &Asked<'_>) -> bool {
+    asked.only_reads() && asked.contained() && !asked.any(|place| place.secret)
+}
+
+/// The provenance of a decision no rule made: the mode, or the project's reads.
 ///
 /// A decision has to say what decided it, and "the mode" is a different answer
 /// from "a rule you wrote". Without this the ledger would attribute to the user
 /// a grant they never configured.
-fn mode_rule(mode: AutonomyMode) -> PermissionRule {
+fn granted_by(what: &str) -> PermissionRule {
     PermissionRule {
         effect: PermissionRuleEffect::Allow,
-        tool: Some(format!("mode:{}", mode.as_str())),
+        tool: Some(what.to_string()),
         command_prefix: None,
         path_prefix: None,
         scope: PermissionRuleScope::Project,
@@ -180,6 +384,7 @@ mod tests {
         scratch: Scratch,
         rules: Vec<PermissionRule>,
         restorable: bool,
+        reads_ask: bool,
     }
 
     impl Bench {
@@ -188,6 +393,7 @@ mod tests {
                 scratch: Scratch::new(&format!("governance-{tag}")),
                 rules: Vec::new(),
                 restorable: true,
+                reads_ask: false,
             }
         }
 
@@ -204,17 +410,24 @@ mod tests {
             request("edit", None, &self.at(path))
         }
 
-        fn decide(&self, mode: Option<AutonomyMode>, facts: &RequestFacts) -> RuleDecision {
+        fn governance(&self, mode: Option<AutonomyMode>) -> Arc<Governance> {
             Governance::new(
                 SessionTree::new(&self.scratch.repo(), None),
+                &self.scratch.repo(),
                 RuleSet {
                     rules: self.rules.clone(),
                     diagnostics: vec![],
                 },
-                mode,
-                self.restorable,
+                Posture {
+                    mode,
+                    restorable: self.restorable,
+                    reads_ask: self.reads_ask,
+                },
             )
-            .decide(facts)
+        }
+
+        fn decide(&self, mode: Option<AutonomyMode>, facts: &RequestFacts) -> RuleDecision {
+            self.governance(mode).decide(facts)
         }
 
         fn grants(&self, mode: Option<AutonomyMode>, facts: &RequestFacts) -> bool {
@@ -409,12 +622,151 @@ mod tests {
         assert_eq!(AutonomyMode::parse("yolo"), None);
     }
 
+    fn of_the_session(rule: PermissionRule) -> PermissionRule {
+        PermissionRule {
+            scope: PermissionRuleScope::Session,
+            ..rule
+        }
+    }
+
+    #[test]
+    fn a_rule_of_the_session_governs_at_once_and_can_be_taken_back() {
+        // Scenario: La segunda llamada ya no pregunta
+        // Scenario: Retirar una regla devuelve la pregunta
+        let governance = Bench::new("live").governance(None);
+        let test = command("npm test");
+        let rule = of_the_session(rule(ALLOW, Some("execute"), Some("npm test"), None));
+        assert_eq!(governance.decide(&test), RuleDecision::Ask);
+        assert!(governance.add(&rule));
+        assert!(!governance.add(&rule));
+        assert_eq!(governance.decide(&test), RuleDecision::Allow(rule.clone()));
+        assert_eq!(
+            governance.rules(),
+            std::slice::from_ref(&rule),
+            "and it is there once"
+        );
+        assert!(governance.forget(&rule));
+        assert!(!governance.forget(&rule));
+        assert_eq!(governance.decide(&test), RuleDecision::Ask);
+    }
+
+    #[test]
+    fn a_rule_of_the_session_does_not_open_what_a_file_refuses() {
+        // Scenario: Una regla de sesión no pisa un deny escrito
+        let bench = Bench::new("session-deny").with(rule(DENY, None, Some("git push"), None));
+        let governance = bench.governance(None);
+        governance.add(&of_the_session(rule(ALLOW, None, Some("git"), None)));
+        assert!(matches!(
+            governance.decide(&command("git status")),
+            RuleDecision::Allow(_)
+        ));
+        assert!(matches!(
+            governance.decide(&command("git push origin main")),
+            RuleDecision::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn a_change_of_mode_governs_from_the_next_request() {
+        // Scenario: Bajar la autonomía rige desde la siguiente
+        let bench = Bench::new("mode").with(rule(ALLOW, Some("edit"), None, None));
+        let governance = bench.governance(SEMI);
+        let edit = bench.edit("src/a.rs");
+        assert!(matches!(governance.decide(&edit), RuleDecision::Allow(_)));
+        assert_eq!(governance.set_mode(MANUAL), SEMI);
+        assert_eq!(governance.decide(&edit), RuleDecision::Ask);
+        assert_eq!(governance.set_mode(None), MANUAL);
+        assert!(matches!(governance.decide(&edit), RuleDecision::Allow(_)));
+    }
+
+    #[test]
+    fn the_mode_that_would_have_granted_it_is_known() {
+        // Scenario: No se ofrece lo que no ayudaría
+        let bench = Bench::new("would");
+        let would = |mode, facts: &RequestFacts| {
+            bench
+                .governance(mode)
+                .describe(facts, &Value::Null, &[])
+                .granted_by
+        };
+        let delete = request("delete", None, &bench.at("src/a.rs"));
+        assert_eq!(would(None, &bench.edit("src/a.rs")), SEMI);
+        assert_eq!(would(None, &delete), AUTONOMOUS);
+        assert_eq!(would(SEMI, &delete), AUTONOMOUS);
+        assert_eq!(would(None, &command("cargo test")), None);
+        assert_eq!(would(None, &bench.edit("../outside")), None);
+        assert_eq!(
+            would(MANUAL, &bench.edit("src/a.rs")),
+            None,
+            "who asked to be asked is not asked to stop"
+        );
+    }
+
+    #[test]
+    fn reading_the_project_does_not_ask() {
+        // Scenario: Buscar en el proyecto no pregunta
+        // Scenario: Leer un archivo de secretos pregunta
+        // Scenario: Leer fuera del proyecto pregunta
+        // Scenario: Sin modo, la resolución es la de siempre
+        let mut bench = Bench::new("reads");
+        let search = request(
+            "search",
+            None,
+            &[bench.scratch.repo().display().to_string()],
+        );
+        let read = |path: &str| request("read", None, &bench.at(path));
+        let settings = read(".claude/settings.json");
+        let secret = read(".env");
+        let outside = read("../elsewhere");
+        for mode in [None, SEMI, AUTONOMOUS] {
+            for inside in [&search, &read("src/main.rs"), &settings] {
+                assert!(
+                    bench.grants(mode, inside),
+                    "{mode:?} asked about {inside:?}"
+                );
+            }
+            for asks in [&secret, &outside, &request("read", None, &[])] {
+                assert_eq!(bench.decide(mode, asks), RuleDecision::Ask, "{asks:?}");
+            }
+            assert_eq!(
+                bench.decide(mode, &request("read", Some("cat x"), &bench.at("src/a"))),
+                RuleDecision::Ask,
+                "a command is a command, whatever it calls itself"
+            );
+        }
+        let RuleDecision::Allow(by) = bench.decide(None, &search) else {
+            panic!("a search of the project passes")
+        };
+        assert_eq!(by.tool.as_deref(), Some(PROJECT_READ), "and it says why");
+        assert_eq!(bench.decide(MANUAL, &search), RuleDecision::Ask);
+        assert!(
+            !bench.grants(None, &bench.edit("src/main.rs")),
+            "with no mode an edit is still a person's"
+        );
+        bench.reads_ask = true;
+        for mode in [None, SEMI, AUTONOMOUS] {
+            assert_eq!(bench.decide(mode, &search), RuleDecision::Ask);
+        }
+        let refusing = bench.with(rule(DENY, Some("search"), None, None));
+        assert!(matches!(
+            refusing.decide(None, &search),
+            RuleDecision::Deny(_)
+        ));
+    }
+
     #[test]
     fn a_fixed_posture_composes_with_no_mode() {
         let scratch = Scratch::new("governance-fixed");
         let tree = SessionTree::new(&scratch.repo(), None);
         let deliberating = Governance::fixed(tree, RuleSet::deny_all());
         assert_eq!(deliberating.mode(), None);
+        assert_eq!(
+            deliberating
+                .describe(&command("ls"), &Value::Null, &[])
+                .offers
+                .none,
+            Some(NoRuleReason::FixedPosture)
+        );
         assert!(matches!(
             deliberating.decide(&request("edit", None, &[scratch.at("src/a.rs")])),
             RuleDecision::Deny(_)

@@ -197,7 +197,9 @@ con un identificador estable.
 
 El daemon NO SHALL proponer regla para una petición sin herramienta, sin comando
 ni ruta, sin opción de rechazo o sin permitir una vez; para una ruta dentro de
-`.meltemi/`; ni para un comando que invoque a Meltemi. NO SHALL proponer regla de
+`.meltemi/`; para un comando que invoque a Meltemi, que tenga varias líneas o que
+pase de 300 caracteres; ni en una sesión en modo manual, donde ninguna regla
+concede. Al decidir SHALL crear solo una regla propuesta. NO SHALL proponer regla de
 proyecto en un worktree de tarea. NO SHALL proponer una forma más amplia para un
 comando que encadena, redirige o sustituye, ni para uno que empieza por un
 intérprete, un lanzador o un borrado. NO SHALL proponer la raíz del proyecto como
@@ -215,6 +217,10 @@ ruta.
 #### Scenario: Un intérprete no se ofrece ampliado
 - **WHEN** un agente pide ejecutar `python -c "print(1)"`
 - **THEN** la propuesta SHALL ser el comando exacto, sin forma más amplia
+
+#### Scenario: Una regla que nadie propuso no se crea
+- **WHEN** una decisión trae una regla que la petición no propone
+- **THEN** el daemon SHALL rehusar y la petición SHALL seguir esperando
 
 #### Scenario: Una edición repetida no propone permitir toda edición
 - **WHEN** la persona concede varias ediciones seguidas
