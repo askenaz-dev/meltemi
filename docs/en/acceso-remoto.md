@@ -33,7 +33,8 @@ ssh <tu-pc> meltemi watch <sesión>
 
 `permissions` lists waiting requests and the options their agents offered. `approve <id>` selects
 a one-time approval when exactly one was offered; `deny <id>` selects rejection, or cancels when
-none was offered. `--option <id>` chooses a particular option. Each decision concerns one request,
+none was offered. `--option <id>` chooses a particular option. `--remember session` allows it until
+the session ends, and `--remember project` writes the rule in the project. Each decision concerns one request,
 never a batch. The first decision wins; deciding an already resolved request exits with `12`.
 
 The full call is in `ssh <tu-pc> meltemi log <sesión>`. `watch` follows the log until the session
@@ -273,6 +274,7 @@ These settings go in user `config.toml` or the project's `.meltemi/config.toml`;
 | `[permissions] wait` | `"while-connected"` | Interactive wait while a client is connected, or a number of seconds. Expiry denies the request. |
 | `[permissions] implement-wait` | `30` | Seconds to wait in `implement` turns. |
 | `[permissions] no-client-grace` | `30` | Seconds tolerated without a client before pending requests are denied. |
+| `[permissions] project-reads` | `"allow"` | Reading and searching the project goes through without asking. With `"ask"` in either file it asks: the project cannot undo it. |
 | `[sessions] idle-timeout` | `900` | Seconds to keep an agent waiting for another instruction; `0` does not wait. |
 | `[sessions] max-idle` | `3` | Maximum waiting sessions; reaching it closes the oldest wait. |
 | `[sessions] lever-wait` | `30` | Seconds for an agent to confirm a requested model or effort. |

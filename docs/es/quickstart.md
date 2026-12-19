@@ -82,9 +82,10 @@ cd your-project
 meltemi session "summarise what this project does" --agent <id>
 ```
 
-La sesión utiliza el proxy de permisos: cada herramienta que el agente solicita usar se consulta
-aquí, en tu terminal, con las opciones del propio agente. Un dígito elige una, `d` deniega, `r`
-aprueba y recuerda la regla, y Ctrl+C detiene la sesión. Todo queda en un registro al que sólo se
+La sesión utiliza el proxy de permisos: leer el proyecto pasa, y lo demás que el agente solicita se
+consulta aquí, en tu terminal, con las opciones del propio agente. Un dígito elige una, `d` deniega,
+`s` lo permite hasta que termine la sesión, `r` escribe la regla en el proyecto y Ctrl+C detiene la
+sesión. Todo queda en un registro al que sólo se
 añaden entradas y se toma un punto de restauración antes del primer turno. La
 [guía de sesiones libres](sesion-libre.md) explica qué gobierna una sesión y qué permite una
 regla.

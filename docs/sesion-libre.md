@@ -85,9 +85,36 @@ Model and effort names belong to the provider. Meltemi passes them through the a
 launch control or the session option it announces. Unsupported values are refused before the
 first prompt rather than silently replaced. See [agent controls](agentes.md#model-and-effort-per-session).
 
-The CLI's `--mode manual|semi|autonomous` selects the session's autonomy policy. It is separate
-from choosing Free, Propose or Explore. Explicit deny rules continue to win, and irreversible
-actions require approval; choosing a mode is not a blanket grant of tool access.
+## How much a session decides on its own
+
+The autonomy of a session is separate from choosing Free, Propose or Explore. Choose it when you
+start (`--mode manual|semi|autonomous` in the CLI) and change it while the session is live: in the
+desktop composer, in the Android session view, with `m` in the interactive shell, or with
+`meltemi autonomy <session> manual|semi|autonomous|rules`.
+
+| What the agent asks | Asks everything (`manual`) | Your rules (no mode) | Edits on its own (`semi`) | Autonomous (`autonomous`) |
+|---|---|---|---|---|
+| Read or search in the project | asks | goes through | goes through | goes through |
+| Edit in the project | asks | asks | goes through | goes through |
+| Delete or move in the project, with a restore point | asks | asks | asks | goes through |
+| A command, the network or an MCP tool **with** a rule of yours | asks | goes through | goes through | goes through |
+| The same **without** a rule | asks | asks | asks | asks |
+| Anything outside the project, without a rule | asks | asks | asks | asks |
+| Files that govern the agent, without a rule that names them | asks | asks | asks | asks |
+
+- A written `deny` wins in every mode.
+- Inside the project means where the path really leads, after `..` and links. A path that cannot be
+  resolved is not inside.
+- **Files that govern the agent** are the ones that run later or change what it may do: `.git`,
+  `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
+  `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` and similar, and Meltemi's own constitution and
+  harness. No rule and no mode grants a change to Meltemi's `permissions.toml` and `config.toml`.
+- Reading asks for files that usually hold secrets, such as `.env`, `.npmrc`, `*.pem` or SSH keys,
+  when the agent names them. A search over the tree can still pass through them. To be asked about
+  every read, put `project-reads = "ask"` under `[permissions]` in your configuration or the
+  project's; either one is enough.
+- A command can write anywhere, and Meltemi does not interpret the shell. That is why a command
+  always asks or needs a rule of its own.
 
 ## Answer a permission request
 
@@ -107,13 +134,35 @@ permission requested by session 3f2c9a
 - A digit chooses that option. Enter chooses nothing. An option that stops the agent asking for
   similar requests requires another `y` confirmation.
 - `d` or Esc denies using the agent's rejection, or cancels when no rejection is offered.
-- `r`, when offered, approves once and remembers a rule for the exact tool and command or path.
-  `y` confirms writing it. It applies from the next session started without `--mode`.
+- `s`, when offered, approves and remembers a rule until the session ends.
+- `r`, when offered, approves and writes a rule in the project's `.meltemi/permissions.toml`,
+  which your team shares. `y` confirms it.
 - Ctrl+C cancels the session; the command exits `13`.
 
-Remembering is not offered for a tool without a usable command or path, for `.meltemi/` changes,
-or from task worktree flows such as `implement` and `dispatch`. A command allow rule does not
-allow another command chained, piped, redirected or substituted after it; those still ask.
+The desktop and Android ask with the same four answers, in the same order: **Allow once**, **Allow
+in this session**, **Always…**, which shows the file before writing, and **Reject**. They show the
+command, or the lines that would change. In the desktop, the digits answer only while the question
+has the focus; ↑ from an empty composer takes you to it.
+
+## What a rule allows
+
+The rule the daemon offers is the same on every surface. A command is remembered as it is. Editing
+a file remembers its folder for the session, and that one file for the project; **Always…** can
+widen either.
+
+- A rule governs at once: in the live sessions it reaches, and for the requests already waiting that
+  it matches. A rule of yours also counts in `semi` and `autonomous`.
+- A command rule does not allow another command chained, piped, redirected or substituted after
+  it. `npm run test` does not allow `npm run test-deploy`.
+- None is offered for a request without a command or a path, for `.meltemi/`, or while the
+  session asks about everything. From a task worktree, only the rule of the session is offered.
+- `meltemi rules <session>` lists what governs a live session, and `meltemi forget <session>
+  <number>` takes back one of its own. The desktop does both from the autonomy control. A rule in a
+  file is edited in its file.
+- The session's log records who made each rule, when, and whether it could be written.
+
+With the agent's own "allow for this session", the agent stops asking, and those calls never reach
+Meltemi's permissions.
 
 Keys typed before a readable question, or pasted together, do not answer it. Expired or already
 decided requests are withdrawn. In a script or pipe, unresolved requests are denied rather than

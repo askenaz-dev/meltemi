@@ -141,6 +141,10 @@ agente pida permiso a Meltemi. Lee las restricciones de la entrada y revisa la s
   que nombra, por lo que una regla por comando o por ruta la resuelve sin preguntarte.
   Una regla que permite un comando no permite otro comando encadenado, conectado por
   una tubería o redirigido después de él; ese otro sigue preguntando.
+- Claude Code protege por su cuenta algunas rutas, como `.claude/`, y pregunta una segunda
+  vez por una llamada que ya permitiste. El adaptador contesta esa segunda pregunta con tu
+  decisión cuando la llamada, la herramienta y sus argumentos son los mismos; si algo
+  difiere, se te pregunta.
 - Controles por sesión mediante argumento de inicio: `model` y `effort`. Puedes elegir uno o ambos al abrir Claude Code.
 
 ### codex-cli — Codex CLI

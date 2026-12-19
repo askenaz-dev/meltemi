@@ -125,12 +125,12 @@ meltemi session "resume qué hace este proyecto" --agent claude-code
 meltemi session "crea NOTAS.md con una línea que diga hola" --agent claude-code
 ```
 
-En la segunda, cuando el agente pida escribir, pulsa `r`: aprueba y recuerda la
-regla más precisa, que es esa herramienta con esa ruta exacta. Confírmala con
+En la segunda, cuando el agente pida escribir, pulsa `r`: aprueba y escribe en el
+proyecto la regla más precisa, que es esa herramienta con esa ruta exacta. Confírmala con
 `y`. Luego borra `NOTAS.md` y repite la segunda sesión: es la misma ruta.
 
-**Qué esperas ver.** Cada permiso se pregunta en la terminal con lo que el
-agente mandó —herramienta, título, comando o ruta— y sus propias opciones. La
+**Qué esperas ver.** Leer el proyecto no pregunta: el `log` lo anota como lectura
+del proyecto. Lo demás se pregunta en la terminal con lo que el agente mandó —herramienta, título, comando o ruta— y sus propias opciones. La
 regla que guardas dice a qué se aplica. En la repetición, la regla decide y no
 se pregunta. Una regla por comando nunca cubre otro comando encadenado detrás
 (`;`, `&&`, `|`): ese vuelve a preguntar, y es lo diseñado.

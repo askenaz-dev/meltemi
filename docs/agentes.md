@@ -144,6 +144,10 @@ uses asks Meltemi for permission. Read the entry's restrictions and inspect the 
   names, so a rule by command or by path decides it without asking you. A rule
   that allows a command does not allow another command chained, piped or
   redirected after it; that one still asks.
+- Claude Code protects some paths of its own, such as `.claude/`, and asks a
+  second time about a call you already allowed. The adapter answers that second
+  question with your decision when the call, the tool and its arguments are the
+  same; if anything differs, you are asked.
 - Per-session levers by launch flag: `model`, `effort`. Choose either or both when starting Claude Code.
 
 ### codex-cli — Codex CLI

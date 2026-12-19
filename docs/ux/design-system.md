@@ -121,6 +121,30 @@ reserved for the shell's primary action.
 never animate their layout — nothing moves under the cursor while a permission
 is being decided.
 
+### A permission request
+
+One component asks, in the composer, in the tray and on the phone
+(`PermissionAsk.svelte`), so what a person learns on one works on the others:
+
+- **What it would do, in words**, then the thing itself: the command, or the
+  lines that change, in a box that scrolls inside itself and never grows the
+  composer.
+- **A fixed order**: allow once, allow in this session, always…, reject. The
+  agent's own extra options live inside *always…*. A question of the agent keeps
+  its own list.
+- **The button says what it grants.** "Allow `src/cart/` in this session", never
+  "don't ask again".
+- **One gesture for what ends with the session, two for what writes a file.** The
+  second step names the file.
+- **No key decides by accident.** The question never takes the focus from who is
+  writing, digits count only with the focus on it, and nothing counts in its first
+  half second.
+- `--warn` marks a file that governs the agent, always with its sentence.
+
+The autonomy of a session is always visible in its composer, says in words what
+each mode lets through, and is changed there. Raising it on the phone asks for a
+second tap; lowering it never does.
+
 ## Entity identity
 
 Each agent shows an **initials avatar** whose tone is stable for its id: the

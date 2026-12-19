@@ -32,8 +32,13 @@ sí está probado sin intervención:
 
 ## Lo declarado por adelantado
 
-El campo bajo el que la respuesta se escribe (`answer`, dentro de la pregunta que
-el agente envió) **no lo especificamos nosotros**. Si el proveedor lo cambia, el
+> **Actualizado el 2026-12-19** (`permisos-sin-ruido` 2.3): el proveedor documenta
+> ya la forma. Es `answers`, un mapa de cada pregunta a su respuesta, junto a las
+> preguntas. El adaptador escribe esa, y el gancho la entrega: antes perdía la
+> respuesta y la pregunta se repetía.
+
+El campo bajo el que la respuesta se escribe (entonces `answer`, dentro de la pregunta
+que el agente envió) **no lo especificamos nosotros**. Si el proveedor lo cambia, el
 requisito de **conformidad por versión** de `own-adapters` es lo que rehúsa antes
 que adivinar, y el síntoma será una denegación visible con su motivo — nunca una
 respuesta silenciosa a otra pregunta.

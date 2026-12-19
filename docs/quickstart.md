@@ -81,10 +81,10 @@ cd your-project
 meltemi session "summarise what this project does" --agent <id>
 ```
 
-The session runs under the permission proxy: every tool the agent wants to use
-is asked for, here in your terminal, with the agent's own options — a digit
-picks one, `d` denies, `r` approves and remembers the rule, Ctrl+C stops the
-session. Everything is written to an append-only log, and a restore point is
+The session runs under the permission proxy: reading the project goes through,
+and what else the agent asks for is asked here in your terminal, with the
+agent's own options — a digit picks one, `d` denies, `s` allows it until the
+session ends, `r` writes the rule in the project, Ctrl+C stops the session. Everything is written to an append-only log, and a restore point is
 taken before the first turn. The [free-session guide](sesion-libre.md) says what
 governs a session and what a rule allows.
 

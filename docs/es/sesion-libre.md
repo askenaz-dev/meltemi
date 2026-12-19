@@ -91,10 +91,37 @@ control de ejecución declarado del agente o la opción que éste anuncia al ini
 Un valor no admitido se rechaza antes del primer prompt en lugar de sustituirse en silencio.
 Consulta [los controles del agente](agentes.md).
 
-La opción de CLI `--mode manual|semi|autonomous` elige la política de autonomía de la sesión.
-Es independiente de elegir Libre, Proponer o Explorar. Las reglas explícitas de denegación siguen
-prevaleciendo y las acciones irreversibles necesitan aprobación: un modo no concede acceso
-indiscriminado a las herramientas.
+## Cuánto decide una sesión por su cuenta
+
+La autonomía de una sesión es independiente de elegir Libre, Proponer o Explorar. Se elige al
+empezar (`--mode manual|semi|autonomous` en la CLI) y se cambia con la sesión abierta: en el
+compositor del escritorio, en la vista de la sesión en Android, con `m` en la interfaz interactiva
+de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|rules`.
+
+| Lo que pide el agente | Pregunta todo (`manual`) | Según tus reglas (sin modo) | Edita solo (`semi`) | Autónomo (`autonomous`) |
+|---|---|---|---|---|
+| Leer o buscar en el proyecto | pregunta | pasa | pasa | pasa |
+| Editar en el proyecto | pregunta | pregunta | pasa | pasa |
+| Borrar o mover en el proyecto, con punto de restauración | pregunta | pregunta | pregunta | pasa |
+| Un comando, la red o una herramienta MCP **con** una regla tuya | pregunta | pasa | pasa | pasa |
+| Lo mismo **sin** regla | pregunta | pregunta | pregunta | pregunta |
+| Cualquier cosa fuera del proyecto, sin regla | pregunta | pregunta | pregunta | pregunta |
+| Archivos que gobiernan al agente, sin una regla que los nombre | pregunta | pregunta | pregunta | pregunta |
+
+- Un `deny` escrito prevalece en todos los modos.
+- Dentro del proyecto significa a donde la ruta lleva de verdad, después de `..` y de los enlaces.
+  Una ruta que no se puede resolver no está dentro.
+- **Los archivos que gobiernan al agente** son los que se ejecutan después o cambian lo que puede
+  hacer: `.git`, `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
+  `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` y similares, y la constitución y el harness de
+  Meltemi. Ninguna regla ni ningún modo concede cambiar `permissions.toml` y `config.toml` de
+  Meltemi.
+- Leer pregunta por los archivos que suelen guardar secretos, como `.env`, `.npmrc`, `*.pem` o las
+  claves SSH, cuando el agente los nombra. Una búsqueda por el árbol puede pasar por ellos. Para que
+  toda lectura pregunte, escribe `project-reads = "ask"` bajo `[permissions]` en tu configuración o
+  en la del proyecto; basta con una.
+- Un comando puede escribir en cualquier sitio y Meltemi no interpreta el shell. Por eso un comando
+  siempre pregunta o necesita su propia regla.
 
 ## Responder una petición de permiso
 
@@ -115,13 +142,35 @@ permission requested by session 3f2c9a
 - Un dígito elige esa opción. Enter no elige nada. Una opción que evita nuevas preguntas del
   agente para peticiones parecidas exige confirmar otra vez con `y`.
 - `d` o Esc deniega mediante el rechazo del agente, o cancela si no ofreció un rechazo.
-- `r`, cuando se ofrece, aprueba una vez y recuerda una regla para la herramienta y el comando
-  o ruta concretos. `y` confirma escribirla. Rige desde la siguiente sesión iniciada sin `--mode`.
+- `s`, cuando se ofrece, aprueba y recuerda una regla hasta que termine la sesión.
+- `r`, cuando se ofrece, aprueba y escribe una regla en `.meltemi/permissions.toml` del proyecto,
+  que comparte tu equipo. `y` la confirma.
 - Ctrl+C cancela la sesión; el comando termina con `13`.
 
-No se ofrece recordar cuando faltan un comando o ruta utilizables, para cambios de `.meltemi/`,
-ni desde flujos de tareas como `implement` y `dispatch`. Una regla que permite un comando no
-permite otro encadenado, canalizado, redirigido o sustituido después: esos casos siguen preguntando.
+El escritorio y Android preguntan con las mismas cuatro respuestas, en el mismo orden: **Permitir
+una vez**, **Permitir en esta sesión**, **Siempre…**, que muestra el archivo antes de escribir, y
+**Rechazar**. Enseñan el comando, o las líneas que cambiarían. En el escritorio, los números
+contestan solo mientras la pregunta tiene el foco; ↑ desde un compositor vacío te lleva a ella.
+
+## Qué permite una regla
+
+La regla que ofrece el daemon es la misma en todas las superficies. Un comando se recuerda tal como
+es. Editar un archivo recuerda su carpeta para la sesión, y solo ese archivo para el proyecto;
+**Siempre…** puede ampliar cualquiera de los dos.
+
+- Una regla rige de inmediato: en las sesiones abiertas a las que alcanza y en las peticiones que
+  ya esperan y casan con ella. Una regla tuya vale también en `semi` y `autonomous`.
+- Una regla que permite un comando no permite otro encadenado, canalizado, redirigido o sustituido
+  después. `npm run test` no permite `npm run test-deploy`.
+- No se ofrece ninguna para una petición sin comando ni ruta, para `.meltemi/` ni mientras la
+  sesión pregunta todo. Desde el worktree de una tarea solo se ofrece la regla de la sesión.
+- `meltemi rules <sesión>` lista lo que rige una sesión abierta y `meltemi forget <sesión>
+  <número>` retira una de las suyas. El escritorio hace las dos cosas desde el control de autonomía.
+  Una regla escrita en un archivo se edita en su archivo.
+- El registro de la sesión guarda quién creó cada regla, cuándo y si se pudo escribir.
+
+Con el «permitir en esta sesión» del propio agente, el agente deja de preguntar y esas llamadas no
+llegan a los permisos de Meltemi.
 
 Las teclas escritas antes de poder leer la pregunta, o pegadas juntas, no la responden. Una
 petición vencida o resuelta desde otra superficie se retira. En un script o tubería se deniegan

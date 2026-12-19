@@ -378,7 +378,7 @@ v0.2.0 sin tocar `proto/` ni la gramática del CLI.
 | 7º | `primer-arranque-del-home` 3.2 | tarea abierta | el smoke con flota vacía, que espera un fixture sin candidatos alcanzables | — |
 | 8º | `release-para-un-desarrollador` | completa | el guion `docs/prueba-de-uno.md`, el informe en `docs/qa/`, la regla de `docs/release.md` y la recomendación de versión (0.3.0); el mantenedor escribe la versión y corre el guion | 0º–7º |
 | deseable | `herramientas-a-la-vista` | completa | el transcript del escritorio deja de pintar píldoras: lo que el sitio llama «pulir la carcasa». Entra si cabe; no bloquea | 10º, 14º del orden anterior |
-| si caben | `regla-precisa-en-la-bandeja`, `auditar-reglas-y-procedencia` | completas | la bandeja propone la misma regla precisa que el aprobador, y crear una regla queda en el log | 1º |
+| si caben | ~~`regla-precisa-en-la-bandeja`~~ (absorbida por `permisos-sin-ruido`), `auditar-reglas-y-procedencia` | completas | la denegación de un cliente sin terminal deja de parecer la tecla de una persona | 1º |
 
 **Avance del 2026-10-28.** 0º y 1º implementados; 2º implementado y, con su
 motor arreglado, **archivadas 27 changes** en orden de aterrizaje, cada una con
@@ -2033,6 +2033,9 @@ autónomo concede ediciones fuera del proyecto y herramientas MCP, los dos modos
 conceden `.git/hooks/` y `.claude/settings.json`, y una ruta con `..` pasa por
 contenida. La entrega 1 lo cierra. Absorbe `regla-precisa-en-la-bandeja` y dos puntos
 de `auditar-reglas-y-procedencia`. Maqueta: `docs/ux/mockups/permisos-sin-ruido.html`.
+
+Implementada el 2026-12-19 en las cuatro superficies. La medida y la sesión real:
+`docs/qa/2026-12-19-permisos-sin-ruido-smoke.md`.
 
 Queda nombrada `reglas-de-un-repositorio-ajeno`: un proyecto clonado puede traer
 `.meltemi/permissions.toml` con reglas `allow`, y rigen sin que nadie las acepte.
