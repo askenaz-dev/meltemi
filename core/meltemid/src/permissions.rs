@@ -763,7 +763,8 @@ mod tests {
 
     #[test]
     fn project_deny_beats_global_allow() {
-        // Scenario: Deny gana el empate (project deny vs global allow).
+        // A project deny against a global allow.
+        // Scenario: Deny gana el empate
         let set = RuleSet {
             rules: vec![
                 rule(

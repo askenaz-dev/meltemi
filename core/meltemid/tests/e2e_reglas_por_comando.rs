@@ -228,7 +228,9 @@ async fn a_rule_by_command_decides_claudes_request_and_not_what_is_chained_after
         "one request decided by the rule: {decided:#?}"
     );
     assert_eq!(by_rule[0]["denied"], false);
+    // Scenario: Decisión por regla auditada
     assert_eq!(by_rule[0]["rule"]["commandPrefix"], "echo");
+    assert_eq!(by_rule[0]["rule"]["scope"], "project");
     assert!(
         decided
             .iter()
