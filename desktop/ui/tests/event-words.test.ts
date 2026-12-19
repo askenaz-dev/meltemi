@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { eventDetail, fromProject, ruleCovers, toolLabel } from "../src/lib/event-words.ts";
+import {
+  decidedWithoutAsking,
+  eventDetail,
+  fromProject,
+  ruleCovers,
+  ruleReach,
+  toolLabel,
+} from "../src/lib/event-words.ts";
 
 const ROOT = "C:\\work\\harbour (v2)";
 
@@ -56,4 +63,15 @@ test("a known event says its data in words, and an unknown one is not guessed at
     "2.1.336",
   );
   assert.equal(eventDetail("moon_phase_reported", { detail: "waxing" }), null);
+});
+
+test("what nobody was asked about is told apart from a rule somebody wrote", () => {
+  const by = (tool: string | null) => ({ scope: "project", tool, commandPrefix: null, pathPrefix: null });
+  assert.deepEqual(decidedWithoutAsking(by("read:project")), { by: "read" });
+  assert.deepEqual(decidedWithoutAsking(by("mode:semi")), { by: "mode", mode: "semi" });
+  assert.equal(decidedWithoutAsking(by("edit")), null);
+  assert.equal(decidedWithoutAsking(null), null);
+  assert.equal(ruleReach({ ...by("edit"), pathPrefix: "notes/" }, ROOT), "notes/");
+  assert.equal(ruleReach({ ...by("execute"), commandPrefix: "npm test" }, ROOT), "npm test");
+  assert.equal(eventDetail("permission_rule_removed", { rule: { pathPrefix: "notes/" } }), "notes/");
 });

@@ -447,27 +447,31 @@ fn a_permission_is_decided_one_at_a_time_in_the_agents_own_words() {
     let mobile = read("desktop/ui/src/Mobile.svelte");
     let stores = read("desktop/ui/src/lib/stores.ts");
     assert!(
-        mobile.contains("await decidePending(requestId, optionId)")
-            && stores
-                .contains(r#"request("permission/decide", { requestId, optionId, persistRule })"#),
+        mobile.contains("await decidePending(requestId, optionId, rule)")
+            && stores.contains(r#"("permission/decide", {"#)
+            && stores.contains("requestId, optionId, persistRule,"),
         "use the shared decision code and the same method every other surface calls"
     );
     assert!(
         matches!(
             (
                 stores.find("get(decidingPermissions).has(requestId)"),
-                stores.find(r#"request("permission/decide""#)
+                stores.find(r#"("permission/decide""#)
             ),
             (Some(lock), Some(send)) if lock < send
-        ) && mobile.contains("disabled={busy}"),
+        ) && mobile.contains("<PermissionAsk")
+            && mobile.contains("{busy}")
+            && read("desktop/ui/src/lib/components/PermissionAsk.svelte")
+                .contains("if (busy || !readable()) return;"),
         "lock a request before sending and disable the repeated tap"
     );
     assert!(
-        mobile.contains("waiting.requestId") && mobile.contains("option.optionId"),
+        mobile.contains("void decide(waiting.requestId, optionId, rule)"),
         "one decision per request, by option"
     );
     assert!(
-        mobile.contains("{inWords($t, optionWord(option), option.name)}"),
+        read("desktop/ui/src/lib/components/PermissionAsk.svelte")
+            .contains("inWords($t, optionWord(choice.option), choice.option.name)"),
         "with the agent's own word for each option, not a Yes/No invented here: only a \
          generic label is said in the reader's language (pulido-de-la-sesion D5)"
     );
@@ -546,6 +550,37 @@ fn the_generated_android_project_is_not_committed_and_neither_is_a_key() {
     assert!(!exists("mobile/gen/android/app/release.keystore"));
 }
 
+// Scenario: Se ve el cambio antes de aprobar
+// Scenario: Permitir en la sesión desde el teléfono
+// Scenario: Bajar es inmediato y subir se confirma
+#[test]
+fn the_phone_decides_seeing_the_same_and_changes_the_autonomy() {
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "The phone asked without showing the change",
+        "A target under 48 px: ",
+        "Two targets closer than 8 px",
+        "The project rule had no second step",
+        "The phone did not make the session's rule",
+        "Raising it did not wait for a yes",
+        "Lowering it was not immediate",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The same component as the desktop: what a person learns on one is what the
+    // other does.
+    for view in [
+        "desktop/ui/src/Mobile.svelte",
+        "desktop/ui/src/lib/views/Permissions.svelte",
+        "desktop/ui/src/lib/views/SessionDetail.svelte",
+    ] {
+        assert!(read(view).contains("<PermissionAsk"), "{view}");
+    }
+}
+
 // Scenario: La sesión abierta no parpadea en el teléfono
 // Scenario: Lo que cambia llega sin sondeo
 // Scenario: Se ve sin entrar en Permisos
@@ -577,7 +612,8 @@ fn the_companion_keeps_still_and_says_what_waits() {
         "a lost request is not counted as waiting"
     );
     assert!(
-        mobile.contains("{#if persists(option)}"),
+        read("desktop/ui/src/lib/components/PermissionAsk.svelte")
+            .contains("{#if persists(choice.option)}"),
         "the mark follows what lasts, which is executed in permission-words.test.ts"
     );
     // The same four verbs: the counter is on a destination, not a fifth one.

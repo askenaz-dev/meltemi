@@ -1481,7 +1481,10 @@ fn a_permission_claims_attention_and_the_tray_can_be_attended() {
     );
     let permissions = read("desktop/ui/src/lib/views/Permissions.svelte");
     assert!(
-        permissions.contains("data-autofocus") && permissions.contains("heading?.focus()"),
+        permissions.contains("autofocus={index === 0}")
+            && read("desktop/ui/src/lib/components/PermissionAsk.svelte")
+                .contains("data-autofocus={autofocus && at === 0")
+            && permissions.contains("heading?.focus()"),
         "the tray focuses the general anchor or the targeted review heading"
     );
     // The expiry notice names the operation it knew about, never "?".
@@ -2853,14 +2856,14 @@ fn a_question_is_answered_in_the_composer_without_moving_anything() {
         .nth(1)
         .expect("the composer");
     assert!(
-        composer.contains(r#"class="ask""#) && composer.contains("waitingOn.options"),
+        composer.contains("<PermissionAsk") && composer.contains("item={waitingOn}"),
         "the question and its options are in the composer: {composer}"
     );
     assert!(
-        code.contains("await decidePending(waitingOn.requestId, optionId)")
+        code.contains("await decidePending(waitingOn.requestId, optionId, rule)")
             && read("desktop/ui/src/lib/views/Permissions.svelte")
                 .contains("await decidePending(requestId, optionId, persistRule)")
-            && read("desktop/ui/src/lib/stores.ts").contains(r#"request("permission/decide""#),
+            && read("desktop/ui/src/lib/stores.ts").contains(r#"("permission/decide""#),
         "the composer and tray use the shared permission RPC"
     );
     assert_eq!(
@@ -2869,43 +2872,36 @@ fn a_question_is_answered_in_the_composer_without_moving_anything() {
         "one call site, so there is one queue"
     );
 
-    // Keyboard: arrows, Enter, and digits for the list a person learns.
+    // Keyboard: arrows, Enter on the button it is on, and digits for the list a
+    // person learns — with the focus on the question, because everywhere else the
+    // digits change the view.
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
     assert!(
-        code.contains("function onAskKeydown")
-            && code.contains("ArrowDown")
-            && code.contains("event.key === \"Enter\""),
+        ask.contains("ArrowDown") && ask.contains("/^[1-9]$/") && ask.contains("{onkeydown}"),
         "the options are walked and chosen from the keyboard"
+    );
+    assert!(
+        !ask.contains("svelte:window"),
+        "a key pressed anywhere else decides nothing"
     );
 
     // No animation of layout. The rule is standing, not new: nothing moves
     // under the cursor while a permission is being decided.
-    let styles = detail.split("<style>").nth(1).expect("the styles");
-    let ask_styles = styles
-        .split(".ask {")
-        .nth(1)
-        .expect("the question has styles")
-        .split(".askHint")
-        .next()
-        .expect("its block");
+    let styles = ask.split("<style>").nth(1).expect("the styles");
     assert!(
-        !ask_styles.contains("transition") && !ask_styles.contains("animation"),
-        "the question appears at once: {ask_styles}"
+        styles.contains("transition: none !important") && !styles.contains("animation"),
+        "the question appears at once: {styles}"
     );
 
     // Bounded, with a scroll of its own — never the panel's.
     assert!(
-        ask_styles.contains("max-height") && ask_styles.contains("overflow-y: auto"),
-        "many options scroll inside the list rather than growing the composer: {ask_styles}"
+        styles.contains("max-height: 11rem") && styles.contains("overflow: auto"),
+        "a long change scrolls inside itself rather than growing the composer: {styles}"
     );
 
     // The escape says what it really does, and does not claim to answer.
     let messages = read("desktop/ui/src/lib/messages.ts");
-    for key in [
-        "conv.ask",
-        "conv.ask.other",
-        "conv.ask.relayHint",
-        "conv.ask.relayPlaceholder",
-    ] {
+    for key in ["ask.free", "conv.ask.up", "conv.ask.relayPlaceholder"] {
         assert_eq!(
             messages.matches(&format!("\"{key}\":")).count(),
             2,
@@ -3142,10 +3138,10 @@ fn the_sending_keys_say_what_they_do() {
         "the labels are drawn from the same condition the keys read"
     );
     // And the empty field says which of the two it will be, in the state the
-    // session is in; with a question open, the list above says it.
+    // session is in; with a question open, how to reach it.
     assert!(
         detail.contains(
-            "waitingOn ? \"\" : \"\\n\" + $t(working ? \"composer.newline.queue\" : \"composer.newline\")"
+            "$t(waitingOn ? \"conv.ask.up\" : working ? \"composer.newline.queue\" : \"composer.newline\")"
         ),
         "the field never says it sends when it queues"
     );
@@ -5946,9 +5942,8 @@ fn an_inline_permission_card_decides_the_same_queue_or_decides_nothing() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     // The same method the tray calls: another view of one queue, not a second.
     assert!(
-        detail.contains("await decidePending(waitingOn.requestId, optionId)")
-            && detail.contains("decisionList?.querySelector<HTMLButtonElement>"),
-        "the card focuses the single composer control, which resolves the proxy's request by id"
+        detail.contains("await decidePending(waitingOn.requestId, optionId, rule)"),
+        "the composer resolves the proxy's request by id"
     );
     // The request id lives in the queue, not in the log event, so a card is
     // actionable only WHILE the queue still holds a request for this session.
@@ -5960,11 +5955,7 @@ fn an_inline_permission_card_decides_the_same_queue_or_decides_nothing() {
         detail.contains("{:else}") && detail.contains("conv.permissionStale"),
         "a card that no longer decides says so instead of keeping its buttons"
     );
-    // And the tray keeps listing it: the card never removes anything from it.
-    assert!(
-        detail.contains("conv.alsoInTray"),
-        "the live card names the tray as the complete view"
-    );
+    // And the tray keeps listing it: the conversation removes nothing from it.
     let tray = read("desktop/ui/src/lib/views/Permissions.svelte");
     assert!(
         tray.contains("refreshPending") && tray.contains("$pending"),
@@ -6543,7 +6534,9 @@ fn the_mode_is_chosen_at_launch_and_visible_in_the_session() {
     // real answer, not the absence of one — and it is what every session did
     // before modes existed.
     assert!(
-        home.contains(r#"$t("mode.none")"#) && home.contains("autonomy = null"),
+        home.contains(r#"$t("mode.none")"#)
+            && home.contains("[AUTONOMY_MODES[0], null, ...AUTONOMY_MODES.slice(1)]")
+            && home.contains("autonomy = option"),
         "declaring no mode is an option with a name of its own"
     );
     assert!(
@@ -6552,18 +6545,27 @@ fn the_mode_is_chosen_at_launch_and_visible_in_the_session() {
     );
 
     let detail = strip_comments(&read("desktop/ui/src/lib/views/SessionDetail.svelte"));
+    // Always there while the session lives, and changed from there
+    // (permisos-sin-ruido D7).
     assert!(
-        detail.contains(r#"class="modeChip""#) && detail.contains("session.mode"),
+        detail.contains("<AutonomyMenu {sessionId} mode={session.mode} />"),
         "the session shows what it is allowed to decide, where deciding happens"
     );
-    // Semi means "contained in the session's tree". A session started here is a
-    // free session, which runs on the user's project and creates no worktree —
-    // so the containment is the whole project, and that is said rather than
-    // implied.
+    let menu = read("desktop/ui/src/lib/components/AutonomyMenu.svelte");
     assert!(
-        detail.contains(r#"session.mode === "semi""#) && detail.contains("mode.semi.wholeTree"),
-        "and semi says what its real scope is here, instead of implying a worktree"
+        menu.contains("hint(one)") && menu.contains("setAutonomy("),
+        "and each choice says what it lets through"
     );
+
+    // A session started here runs on the user's project and creates no worktree:
+    // what `semi` lets through is the project, and its line says so.
+    let catalog = read("desktop/ui/src/lib/messages.ts");
+    for says in [
+        "\"mode.semi.hint\": \"Además, editar archivos del proyecto.\"",
+        "\"mode.semi.hint\": \"Also editing files of the project.\"",
+    ] {
+        assert!(catalog.contains(says), "{says}");
+    }
 
     let messages = read("desktop/ui/src/lib/messages.ts");
     for key in [
@@ -6572,7 +6574,8 @@ fn the_mode_is_chosen_at_launch_and_visible_in_the_session() {
         "mode.semi",
         "mode.autonomous",
         "mode.none",
-        "mode.semi.wholeTree",
+        "mode.semi.hint",
+        "mode.autonomous.hint",
     ] {
         assert_eq!(
             messages.matches(&format!("\"{key}\":")).count(),
@@ -7042,20 +7045,16 @@ fn a_tool_and_its_permission_read_as_one_row() {
         row.contains("{@render resolved(part.permission, part.title)}"),
         "a decided permission is read with the call that asked for it"
     );
-    // The pending one is drawn after the turn: turns fade in, and where a decision
-    // is made nothing moves.
-    let after = detail
-        .split("{#each openPermissions([item]) as permission")
-        .next()
-        .expect("text before");
-    let turn = after
-        .rfind("<div class=\"turn agent arrive\">")
-        .expect("the turn");
-    let inside = &after[turn..];
+    // The pending one says that it waits, in its own row; the answers are in the
+    // composer and nowhere else in the conversation (permisos-sin-ruido D9).
+    assert!(
+        row.contains("part.permission.id === liveCard") && row.contains("conv.waitsForYou"),
+        "a call that waits says so where it is"
+    );
     assert_eq!(
-        inside.matches("<div").count(),
-        inside.matches("</div>").count(),
-        "the turn is closed before its pending permission is drawn"
+        detail.matches("<PermissionAsk").count(),
+        1,
+        "and it is asked once"
     );
 }
 
@@ -7388,7 +7387,9 @@ fn a_permission_leaves_no_notice_unless_it_is_lost() {
             .and_then(|rest| rest.split("\n  }").next())
             .expect("the decision");
         assert!(
-            decide.contains("await decidePending(") && decide.matches("pushNotice(").count() == 1,
+            decide.contains("await decidePending(")
+                && decide.contains("failed")
+                && !decide.contains("pushNotice("),
             "{view}: deciding says nothing but its failure: {decide}"
         );
     }
@@ -7398,25 +7399,29 @@ fn a_permission_leaves_no_notice_unless_it_is_lost() {
 // Scenario: La espera se explica en el idioma de la superficie
 #[test]
 fn every_surface_says_a_permission_in_its_own_words() {
-    for (path, item) in [
-        ("desktop/ui/src/lib/views/SessionDetail.svelte", "waitingOn"),
-        ("desktop/ui/src/lib/views/Permissions.svelte", "item"),
-        ("desktop/ui/src/Mobile.svelte", "waiting"),
+    // One component says it, so it is said once.
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(
+        ask.contains("inWords($t, optionWord(choice.option), choice.option.name)"),
+        "a generic label is the surface's to say"
+    );
+    assert!(
+        ask.contains("$t(askTitle(item), { who })"),
+        "what it would do is said in words"
+    );
+    for path in [
+        "desktop/ui/src/lib/views/SessionDetail.svelte",
+        "desktop/ui/src/lib/views/Permissions.svelte",
+        "desktop/ui/src/Mobile.svelte",
     ] {
-        let view = read(path);
-        assert!(
-            view.contains("inWords($t, optionWord(option), option.name)"),
-            "{path}: a generic label is the surface's to say"
-        );
-        assert!(
-            view.contains(&format!("inWords($t, kindWord({item}.tool), {item}.tool)")),
-            "{path}: the kind of operation is said in words"
-        );
-        assert!(
-            !view.contains(&format!("<code>{{{item}.tool}}</code>")),
-            "{path}: and never by the protocol's identifier"
-        );
+        assert!(read(path).contains("<PermissionAsk"), "{path}");
     }
+    // And the wait is explained with the kind in words, never the protocol's.
+    assert!(
+        read("desktop/ui/src/lib/views/SessionDetail.svelte")
+            .contains("inWords($t, kindWord(waitingOn.tool), waitingOn.tool)"),
+        "the kind of operation is said in words"
+    );
 }
 
 // Scenario: El arrastre ajusta y se recuerda
@@ -7531,6 +7536,52 @@ fn a_new_version_put_off_waits_in_the_status_bar() {
         "the strip says nothing about updates"
     );
     assert!(menu.contains("[\"updates\",\"settings.updates\""));
+}
+
+// Scenario: La regla del proyecto se confirma con su archivo
+// Scenario: Volver no decide
+// Scenario: Escribir no decide
+// Scenario: Se cambia sin salir de la conversación
+// Scenario: Autónomo dice que los comandos siguen preguntando
+// Scenario: Una regla de sesión se retira desde el compositor
+// Scenario: Permitir en la sesión es un gesto
+#[test]
+fn deciding_is_driven_on_the_real_shell() {
+    // `npm run test:decisions-ui` drives the real desktop and the real companion
+    // over a fake daemon; here it is checked that each witness is still there.
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "The change was not shown",
+        "The request was asked more than once",
+        "The request took the focus of who was writing",
+        "Typing decided a request",
+        "A key pressed before the request could be read decided it",
+        "The session rule was not the one offered",
+        "Always did not say where the rule is kept",
+        "Going back decided the request",
+        "A rule that was lost was said to be kept",
+        "The autonomy of a session with none was hidden",
+        "Un comando sin regla sigue preguntando",
+        "The rule was not taken back",
+        "What the mode grants kept waiting",
+        "The offer came back in the same session",
+        "The agent's options were reworded",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The answers' order and each rule's words are executed by `npm test`.
+    let order = read("desktop/ui/tests/permission-ask.test.ts");
+    for case in [
+        "the order is once, this session, always, no",
+        "what the agent remembers on its own is kept inside always",
+        "a question keeps the agent's own list",
+        "what can be remembered is listed once, narrowest first, with each place",
+    ] {
+        assert!(order.contains(case), "{case}");
+    }
 }
 
 // Scenario: Mayús+Enter salta de línea
