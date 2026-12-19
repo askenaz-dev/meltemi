@@ -110,14 +110,15 @@ de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|rules`.
 
 - Un `deny` escrito prevalece en todos los modos.
 - Dentro del proyecto significa a donde la ruta lleva de verdad, después de `..` y de los enlaces.
-  Una ruta que no se puede resolver no está dentro.
+  Una ruta que no se puede resolver no está dentro, y una de otro equipo ni siquiera se abre para
+  saberlo.
 - **Los archivos que gobiernan al agente** son los que se ejecutan después o cambian lo que puede
   hacer: `.git`, `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
   `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` y similares, y la constitución y el harness de
   Meltemi. Ninguna regla ni ningún modo concede cambiar `permissions.toml` y `config.toml` de
   Meltemi.
 - Leer pregunta por los archivos que suelen guardar secretos, como `.env`, `.npmrc`, `*.pem` o las
-  claves SSH, cuando el agente los nombra. Una búsqueda por el árbol puede pasar por ellos. Para que
+  claves SSH, cuando el agente los nombra, también con un patrón. Una búsqueda por el árbol puede pasar por ellos. Para que
   toda lectura pregunte, escribe `project-reads = "ask"` bajo `[permissions]` en tu configuración o
   en la del proyecto; basta con una.
 - Un comando puede escribir en cualquier sitio y Meltemi no interpreta el shell. Por eso un comando
@@ -155,15 +156,18 @@ contestan solo mientras la pregunta tiene el foco; ↑ desde un compositor vací
 ## Qué permite una regla
 
 La regla que ofrece el daemon es la misma en todas las superficies. Un comando se recuerda tal como
-es. Editar un archivo recuerda su carpeta para la sesión, y solo ese archivo para el proyecto;
-**Siempre…** puede ampliar cualquiera de los dos.
+es, y con una palabra más es otro comando. Editar un archivo recuerda su carpeta para la sesión, y
+solo ese archivo para el proyecto. **Siempre…** puede ampliar cualquiera de los dos, y ofrece «todo
+lo que empiece por» solo para programas y verbos que dicen lo que hacen, como `cargo test` o
+`npm run lint`.
 
 - Una regla rige de inmediato: en las sesiones abiertas a las que alcanza y en las peticiones que
   ya esperan y casan con ella. Una regla tuya vale también en `semi` y `autonomous`.
-- Una regla que permite un comando no permite otro encadenado, canalizado, redirigido o sustituido
-  después. `npm run test` no permite `npm run test-deploy`.
-- No se ofrece ninguna para una petición sin comando ni ruta, para `.meltemi/` ni mientras la
-  sesión pregunta todo. Desde el worktree de una tarea solo se ofrece la regla de la sesión.
+- En el archivo de reglas, `exact = true` junto a `command-prefix` toma ese comando y ninguna palabra
+  más. Sin él, la regla admite también sus argumentos, pero nunca otro comando encadenado,
+  canalizado, redirigido o sustituido después. `npm run test` no permite `npm run test-deploy`.
+- No se ofrece ninguna para una petición sin comando ni ruta, para una herramienta de clase
+  desconocida, como cualquiera de MCP, para `.meltemi/` ni mientras la sesión pregunta todo. Desde el worktree de una tarea solo se ofrece la regla de la sesión.
 - `meltemi rules <sesión>` lista lo que rige una sesión abierta y `meltemi forget <sesión>
   <número>` retira una de las suyas. El escritorio hace las dos cosas desde el control de autonomía.
   Una regla escrita en un archivo se edita en su archivo.

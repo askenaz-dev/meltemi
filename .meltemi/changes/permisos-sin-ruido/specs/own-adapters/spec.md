@@ -1,5 +1,36 @@
 # own-adapters — delta
 
+## MODIFIED Requirements
+
+### Requirement: Hechos de la herramienta en la petición de permiso
+La petición de permiso que un adaptador propio releva SHALL llevar los hechos
+de la herramienta que las reglas y el aprobador leen: la entrada que la
+herramienta recibió como `rawInput`, sin editar, y la ruta que nombra en
+`locations`. Cuando el proveedor no repite esos hechos en su pregunta, el
+adaptador SHALL tomarlos de la llamada que la sesión ya transmitió con el mismo
+id. Una aprobación que concede algo distinto de la llamada —un acceso de red,
+la entrada a un terminal que ya corre, una raíz de escritura para el resto de
+la sesión— MUST NOT llevar el comando de la llamada. Un cambio que toca más de un
+archivo SHALL llevar todas sus rutas, y se concede para todas o para ninguna.
+
+#### Scenario: La petición lleva la entrada y la ruta
+- **WHEN** el CLI pilotado pide permiso para escribir un archivo o ejecutar un comando
+- **THEN** la petición SHALL llevar su entrada como `rawInput` y la ruta en `locations`
+- **AND** una regla por prefijo de comando o de ruta SHALL poder decidirla sin escalar al humano
+
+#### Scenario: La aprobación de un comando lleva el comando del ítem
+- **WHEN** el servidor pilotado pide aprobar un comando que anunció antes como ítem
+- **THEN** la petición SHALL llevar el título y el comando de ese ítem
+
+#### Scenario: Lo que concede otra cosa no hereda el comando
+- **WHEN** la aprobación de un comando es en realidad un acceso de red o la entrada a un terminal que ya corre
+- **THEN** la petición SHALL NOT llevar el comando del ítem
+
+#### Scenario: Un cambio de varios archivos lleva todas sus rutas
+- **WHEN** el servidor pilotado pide aprobar un cambio que toca más de un archivo
+- **THEN** la petición SHALL llevar la ruta de cada uno
+- **AND** una regla por prefijo de ruta SHALL concederla solo si los alcanza a todos
+
 ## ADDED Requirements
 
 ### Requirement: Una llamada se pregunta una sola vez
@@ -38,13 +69,27 @@ pregunta NO SHALL presentarse otra vez.
 ### Requirement: La petición muestra el cambio en el formato estándar
 
 La petición de una escritura o de una edición SHALL llevar el cambio como `diff`
-del protocolo ACP, con el contenido anterior cuando el archivo existe. Una
-búsqueda sin ruta SHALL nombrar el directorio de trabajo donde busca, y un
-comando de cualquier shell del CLI SHALL declararse como ejecución.
+del protocolo ACP, con el contenido anterior cuando el archivo existe, aunque solo
+se pueda leer en parte. Una búsqueda SHALL nombrar el directorio donde empieza y
+lo que su patrón quiere, y un comando de cualquier shell del CLI SHALL declararse
+como ejecución. Un cambio que borra o mueve un archivo SHALL declararse como tal,
+con su destino.
 
 #### Scenario: Escribir un archivo nuevo muestra sus líneas
 - **WHEN** el CLI pide permiso para escribir un archivo que no existe
 - **THEN** la petición SHALL llevar un `diff` con el contenido nuevo y sin anterior
+
+#### Scenario: Una sobrescritura no se anuncia como archivo nuevo
+- **WHEN** el CLI pide escribir un archivo que existe y no se puede leer entero
+- **THEN** la petición SHALL NOT presentarlo como un archivo nuevo
+
+#### Scenario: Un patrón que sale del proyecto pregunta
+- **WHEN** el CLI pide buscar con un patrón que empieza en otra raíz o sube de carpeta
+- **THEN** la petición SHALL nombrar el lugar al que lleva, o ninguno si no se puede saber
+
+#### Scenario: Un cambio que mueve o borra dice lo que hace
+- **WHEN** el servidor pilotado pide aprobar un cambio que mueve un archivo a otra ruta
+- **THEN** la petición SHALL declararse como traslado y llevar las dos rutas
 
 #### Scenario: Un comando de PowerShell es una ejecución
 - **WHEN** el CLI pide permiso para su herramienta `PowerShell`

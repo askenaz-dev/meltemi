@@ -371,7 +371,7 @@ async fn what_a_session_remembers_and_decides_alone(endpoint: &str) {
     let (code, _, stderr) = run(endpoint, &["approve", &unnamed, "--remember", "project"]).await;
     assert_eq!(code, 12, "{stderr}");
     assert!(
-        stderr.contains("did not name the tool") && stderr.contains("nothing was decided"),
+        stderr.contains("what kind of tool it is") && stderr.contains("nothing was decided"),
         "{stderr}"
     );
     assert!(still_waiting(endpoint, &unnamed).await);

@@ -895,6 +895,7 @@ mod tests {
         PermissionRule {
             effect: PermissionRuleEffect::Allow,
             tool: Some("edit".into()),
+            exact: false,
             command_prefix: None,
             path_prefix: Some("notes/a.md".into()),
             scope,

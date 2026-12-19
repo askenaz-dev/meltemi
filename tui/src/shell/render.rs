@@ -1620,6 +1620,9 @@ fn permission_detail(row: &meltemi_proto::PendingPermission, ctx: &ShellCtx) -> 
     if let Some(what) = row.command.as_ref().or(row.path.as_ref()) {
         lines.push(Line::from(format!("    {}", clean(what))));
     }
+    for path in &row.more_paths {
+        lines.push(Line::from(format!("    {}", clean(path))));
+    }
     if let Some(preview) = &row.preview {
         for line in preview.lines.iter().take(TRAY_CHANGE) {
             lines.push(Line::from(format!("    {}", clean(line))));
@@ -1684,6 +1687,8 @@ fn rule_words(rule: &meltemi_proto::PermissionRule, lang: Lang) -> String {
         (PermissionRuleEffect::Deny, false) => "deny",
     };
     let reach = match (&rule.command_prefix, &rule.path_prefix) {
+        (Some(command), _) if rule.exact && es => format!("solo `{}`", clean(command)),
+        (Some(command), _) if rule.exact => format!("only `{}`", clean(command)),
         (Some(command), _) if es => format!("lo que empiece por `{}`", clean(command)),
         (Some(command), _) => format!("what starts with `{}`", clean(command)),
         (None, Some(path)) => clean(path),
@@ -1707,8 +1712,8 @@ fn no_rule_words(reason: Option<meltemi_proto::NoRuleReason>, lang: Lang) -> &'s
     match (reason, lang) {
         (Some(Why::Question), Lang::Es) => "sin regla: es una pregunta del agente",
         (Some(Why::Question), Lang::En) => "no rule: it is the agent's question",
-        (Some(Why::NoTool), Lang::Es) => "sin regla: el agente no nombró la herramienta",
-        (Some(Why::NoTool), Lang::En) => "no rule: the agent did not name the tool",
+        (Some(Why::NoTool), Lang::Es) => "sin regla: no se sabe qué clase de herramienta es",
+        (Some(Why::NoTool), Lang::En) => "no rule: nobody knows what kind of tool it is",
         (Some(Why::NoTarget), Lang::Es) => "sin regla: no nombra ni comando ni archivo",
         (Some(Why::NoTarget), Lang::En) => "no rule: it names neither a command nor a file",
         (Some(Why::NoSingleApproval), Lang::Es) => "sin regla: no se puede permitir una sola vez",
@@ -3573,6 +3578,7 @@ mod tests {
         let rule = |scope, command: &str| PermissionRule {
             effect: PermissionRuleEffect::Allow,
             tool: Some(tool.into()),
+            exact: false,
             command_prefix: Some(command.into()),
             path_prefix: None,
             scope,

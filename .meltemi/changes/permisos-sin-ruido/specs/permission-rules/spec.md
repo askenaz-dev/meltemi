@@ -201,9 +201,13 @@ ni ruta, sin opción de rechazo o sin permitir una vez; para una ruta dentro de
 pase de 300 caracteres; ni en una sesión en modo manual, donde ninguna regla
 concede. Al decidir SHALL crear solo una regla propuesta. NO SHALL proponer regla de
 proyecto en un worktree de tarea. NO SHALL proponer una forma más amplia para un
-comando que encadena, redirige o sustituye, ni para uno que empieza por un
-intérprete, un lanzador o un borrado. NO SHALL proponer la raíz del proyecto como
-ruta.
+comando que encadena, redirige o sustituye, ni para uno cuyo programa y verbo no
+estén en la lista de los que dicen lo que hacen. NO SHALL proponer la raíz del
+proyecto como ruta, ni regla alguna para una herramienta sin clase conocida: la
+regla alcanzaría a todas las demás sin clase.
+
+La regla de un comando SHALL permitir ese comando y ninguna palabra más. La forma
+más amplia SHALL ser otra regla, que la persona elige.
 
 #### Scenario: Un comando trae su regla desde la primera petición
 - **WHEN** un agente pide ejecutar `npm test` por primera vez
@@ -217,6 +221,15 @@ ruta.
 #### Scenario: Un intérprete no se ofrece ampliado
 - **WHEN** un agente pide ejecutar `python -c "print(1)"`
 - **THEN** la propuesta SHALL ser el comando exacto, sin forma más amplia
+
+#### Scenario: Permitir un comando no permite el mismo con más palabras
+- **WHERE** la persona permitió `rm build` en la sesión
+- **WHEN** el agente pide ejecutar `rm build /home`
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Una herramienta sin clase no se recuerda
+- **WHEN** un agente pide usar una herramienta que el protocolo declara como `other`
+- **THEN** la petición SHALL NOT proponer regla y SHALL decir por qué
 
 #### Scenario: Una regla que nadie propuso no se crea
 - **WHEN** una decisión trae una regla que la petición no propone
@@ -308,8 +321,9 @@ persona SHALL poder descartarlo para el resto de la sesión.
 
 Una lectura o una búsqueda contenida en el árbol de la sesión SHALL concederse sin
 escalar, salvo en modo manual, salvo que una regla la deniegue y salvo que el
-archivo sea de los que suelen guardar secretos. La configuración SHALL permitir
-que vuelva a preguntar.
+archivo sea de los que suelen guardar secretos. Una búsqueda actúa donde lleva su
+patrón: uno que sale del árbol, o que nombra esos archivos, SHALL escalar. La
+configuración SHALL permitir que toda lectura vuelva a preguntar.
 
 #### Scenario: Buscar en el proyecto no pregunta
 - **WHEN** un agente busca archivos dentro del árbol de la sesión
@@ -317,6 +331,10 @@ que vuelva a preguntar.
 
 #### Scenario: Leer un archivo de secretos pregunta
 - **WHEN** un agente pide leer `.env` o una clave privada del proyecto
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Un patrón que nombra secretos pregunta
+- **WHEN** un agente busca contenido en los archivos `.env`
 - **THEN** SHALL escalar a una persona
 
 #### Scenario: Leer fuera del proyecto pregunta
@@ -329,7 +347,20 @@ Los archivos del árbol que se ejecutan después o que cambian lo que un agente
 puede hacer SHALL escalar en todos los modos, y una regla `allow` SHALL
 concederlos solo si su prefijo de ruta llega hasta dentro de ellos. El archivo de
 reglas y el de configuración de Meltemi NO SHALL concederse por regla ni por modo.
-La comprobación SHALL hacerse sobre la ruta relativa al árbol de la sesión.
+La comprobación SHALL hacerse sobre la ruta relativa al árbol de la sesión, con el
+nombre que se pidió y con el que resulta de seguir los enlaces.
+
+Quien escribe, borra o mueve una carpeta actúa sobre todo lo que contiene: una
+carpeta que contiene algo de eso, o que pasaría a ser `.meltemi`, SHALL tratarse
+igual.
+
+Una petición sobre archivos que además trae un comando SHALL decidirse como un
+comando. Todas las rutas que la petición nombra SHALL contar, también las de su
+contenido.
+
+Ubicar una ruta ocurre antes de que nadie decida: el daemon NO SHALL contactar
+otro equipo para hacerlo, y una ruta en un recurso de red ajeno al proyecto SHALL
+escalar.
 
 #### Scenario: Ningún modo escribe un gancho de git
 - **WHEN** un agente pide escribir `.git/hooks/pre-commit` en modo autónomo
@@ -348,6 +379,24 @@ La comprobación SHALL hacerse sobre la ruta relativa al árbol de la sesión.
 #### Scenario: Nadie se concede permisos
 - **WHEN** un agente pide escribir `.meltemi/permissions.toml`
 - **THEN** SHALL escalar a una persona, con cualquier regla y en cualquier modo
+
+#### Scenario: Un enlace gobierna con sus dos nombres
+- **WHERE** `.meltemi` es un enlace a `shared/mel`
+- **WHEN** un agente pide escribir `.meltemi/permissions.toml` o `shared/mel/permissions.toml`
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Mover una carpeta al sitio de lo que gobierna pregunta
+- **WHEN** un agente en modo autónomo pide mover `tmp` a `.meltemi`, o borrar una carpeta que contiene `.claude`
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Una petición de archivos que trae un comando es un comando
+- **WHERE** una regla permite editar en `src/`
+- **WHEN** un agente pide una edición en `src/` que trae un comando
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Ubicar una ruta no contacta otro equipo
+- **WHEN** un agente de Windows pide leer `\\equipo\recurso\archivo`
+- **THEN** SHALL escalar sin abrir ese recurso
 
 #### Scenario: Un worktree bajo una carpeta del agente trabaja normal
 - **WHERE** el árbol de la sesión vive bajo `.claude/worktrees/`
@@ -374,10 +423,14 @@ alcance.
 
 ### Requirement: La cola dice qué se va a hacer
 
-Cada petición pendiente SHALL llevar el comando o la ruta que nombra y un extracto
+Cada petición pendiente SHALL llevar el comando o las rutas que nombra y un extracto
 acotado de su contenido: el comando entero si cabe, o el cambio del archivo. Un
 extracto recortado SHALL decir cuánto falta. Una petición sobre un archivo que
 gobierna al agente SHALL decirlo.
+
+#### Scenario: Se ven todas las rutas que se permiten
+- **WHEN** un agente pide mover un archivo
+- **THEN** la petición SHALL llevar el origen y el destino
 
 #### Scenario: Una escritura muestra su cambio
 - **WHEN** un agente pide escribir un archivo

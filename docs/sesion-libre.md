@@ -104,13 +104,13 @@ desktop composer, in the Android session view, with `m` in the interactive shell
 
 - A written `deny` wins in every mode.
 - Inside the project means where the path really leads, after `..` and links. A path that cannot be
-  resolved is not inside.
+  resolved is not inside, and one on another machine is not even opened to find out.
 - **Files that govern the agent** are the ones that run later or change what it may do: `.git`,
   `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
   `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` and similar, and Meltemi's own constitution and
   harness. No rule and no mode grants a change to Meltemi's `permissions.toml` and `config.toml`.
 - Reading asks for files that usually hold secrets, such as `.env`, `.npmrc`, `*.pem` or SSH keys,
-  when the agent names them. A search over the tree can still pass through them. To be asked about
+  when the agent names them, also with a pattern. A search over the tree can still pass through them. To be asked about
   every read, put `project-reads = "ask"` under `[permissions]` in your configuration or the
   project's; either one is enough.
 - A command can write anywhere, and Meltemi does not interpret the shell. That is why a command
@@ -146,16 +146,18 @@ has the focus; ↑ from an empty composer takes you to it.
 
 ## What a rule allows
 
-The rule the daemon offers is the same on every surface. A command is remembered as it is. Editing
-a file remembers its folder for the session, and that one file for the project; **Always…** can
-widen either.
+The rule the daemon offers is the same on every surface. A command is remembered as it is, and one
+more word makes it another command. Editing a file remembers its folder for the session, and that
+one file for the project. **Always…** can widen either, and offers "everything that starts with"
+only for programs and verbs that say what they do, such as `cargo test` or `npm run lint`.
 
 - A rule governs at once: in the live sessions it reaches, and for the requests already waiting that
   it matches. A rule of yours also counts in `semi` and `autonomous`.
-- A command rule does not allow another command chained, piped, redirected or substituted after
-  it. `npm run test` does not allow `npm run test-deploy`.
-- None is offered for a request without a command or a path, for `.meltemi/`, or while the
-  session asks about everything. From a task worktree, only the rule of the session is offered.
+- In the rules file, `exact = true` beside `command-prefix` takes that command and no more words.
+  Without it the rule takes its arguments too, but never another command chained, piped, redirected
+  or substituted after it. `npm run test` does not allow `npm run test-deploy`.
+- None is offered for a request without a command or a path, for a tool of unknown kind, such as any
+  MCP tool, for `.meltemi/`, or while the session asks about everything. From a task worktree, only the rule of the session is offered.
 - `meltemi rules <session>` lists what governs a live session, and `meltemi forget <session>
   <number>` takes back one of its own. The desktop does both from the autonomy control. A rule in a
   file is edited in its file.

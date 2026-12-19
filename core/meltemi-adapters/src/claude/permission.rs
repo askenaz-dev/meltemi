@@ -103,7 +103,7 @@ pub fn shim_server(exe: &std::path::Path, channel: &std::path::Path) -> (String,
 /// approver read the command. The path goes in `locations`, because the provider
 /// names it `file_path` and the proxy reads a path from there rather than from a
 /// key this adapter would have to rename; a search that names none searches
-/// where the CLI is working, and says so there.
+/// where the CLI is working, and says so there, with the files its pattern wants.
 #[must_use]
 pub fn request_for(session_id: &SessionId, ask: &Ask) -> RequestPermissionRequest {
     let (tool, input) = (ask.tool.as_str(), &ask.input);
@@ -113,14 +113,22 @@ pub fn request_for(session_id: &SessionId, ask: &Ask) -> RequestPermissionReques
         .title(mapping::title_for(tool, input));
     if !input.is_null() {
         fields = fields
-            .content(vec![match mapping::change_in(tool, input) {
-                Some(change) => change.into(),
-                None => ContentBlock::Text(TextContent::new(input.to_string())).into(),
-            }])
+            .content(vec![
+                match mapping::change_in(tool, input, ask.cwd.as_deref()) {
+                    Some(change) => change.into(),
+                    None => ContentBlock::Text(TextContent::new(input.to_string())).into(),
+                },
+            ])
             .raw_input(input.clone());
     }
-    if let Some(path) = mapping::place_of(tool, input, ask.cwd.as_deref()) {
-        fields = fields.locations(vec![ToolCallLocation::new(path)]);
+    let places = mapping::places_of(tool, input, ask.cwd.as_deref());
+    if !places.is_empty() {
+        fields = fields.locations(
+            places
+                .into_iter()
+                .map(ToolCallLocation::new)
+                .collect::<Vec<_>>(),
+        );
     }
     RequestPermissionRequest::new(
         session_id.clone(),

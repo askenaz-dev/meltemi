@@ -420,6 +420,9 @@ pub fn render_pending(pending: &[PendingPermission]) -> String {
         if let Some(what) = entry.command.as_ref().or(entry.path.as_ref()) {
             let _ = write!(out, "\n      would touch: {}", clean(what));
         }
+        for path in &entry.more_paths {
+            let _ = write!(out, "\n                   {}", clean(path));
+        }
         let _ = write!(out, "\n      options: {}", option_list(&entry.options));
         if let Remember::Offered { session, project } = offered_by(Some(entry)) {
             for (name, rule) in [("session", session), ("project", project)] {
@@ -624,6 +627,7 @@ mod tests {
         PermissionRule {
             effect: meltemi_proto::PermissionRuleEffect::Allow,
             tool: Some("execute".into()),
+            exact: false,
             command_prefix: Some("cargo test".into()),
             path_prefix: None,
             scope,

@@ -100,6 +100,8 @@ pub struct Described {
     pub command: Option<String>,
     /// The path, relative to the project when inside it.
     pub path: Option<String>,
+    /// The other paths, in the same form.
+    pub more_paths: Vec<String>,
     /// The change.
     pub preview: Option<PermissionPreview>,
     /// Whether it changes what an agent may do.
@@ -211,15 +213,16 @@ impl Governance {
     ) -> Described {
         let asked = Asked::new(facts, &self.tree);
         let mode = self.mode();
-        let path = facts.path.as_ref().map(|named| {
-            asked
-                .places
-                .first()
-                .and_then(Option::as_ref)
+        // All of them: what is allowed is the call, not the file it names first.
+        let mut paths = facts.paths().zip(&asked.places).map(|(named, place)| {
+            place
+                .as_ref()
                 .and_then(|place| self.tree.relative(place))
                 .filter(|relative| !relative.is_empty())
-                .unwrap_or_else(|| named.clone())
+                .unwrap_or_else(|| named.to_string())
         });
+        let path = paths.next();
+        let more_paths = paths.filter(|more| Some(more) != path.as_ref()).collect();
         let offers = if self.fixed {
             Offers::none(NoRuleReason::FixedPosture)
         } else if mode == Some(AutonomyMode::Manual) && offers::can_be_refused(options) {
@@ -234,6 +237,7 @@ impl Governance {
         Described {
             command: facts.command.clone(),
             path,
+            more_paths,
             preview: offers::preview_of(tool_call),
             governs: !asked.only_reads() && asked.any(|place| place.governs),
             offers,
@@ -297,7 +301,8 @@ impl Governance {
         match asked.facts.tool.as_deref() {
             _ if mode == AutonomyMode::Manual => false,
             Some("read" | "search") => !self.reads_ask && reads_the_project(asked),
-            Some("edit") => ordinary,
+            // An edit of a folder is leave to write anywhere in it.
+            Some("edit") => ordinary && !asked.any(|place| place.real.is_dir()),
             Some("delete") => autonomous && self.restorable && ordinary,
             // A move is contained when both of its ends are, and a call that
             // names one end has said nothing about the other.
@@ -337,6 +342,7 @@ fn granted_by(what: &str) -> PermissionRule {
     PermissionRule {
         effect: PermissionRuleEffect::Allow,
         tool: Some(what.to_string()),
+        exact: false,
         command_prefix: None,
         path_prefix: None,
         scope: PermissionRuleScope::Project,
@@ -371,6 +377,7 @@ mod tests {
             effect,
             tool: tool.map(Into::into),
             command_prefix: command.map(Into::into),
+            exact: false,
             path_prefix: path.map(Into::into),
             scope: PermissionRuleScope::Project,
         }
@@ -771,5 +778,95 @@ mod tests {
             deliberating.decide(&request("edit", None, &[scratch.at("src/a.rs")])),
             RuleDecision::Deny(_)
         ));
+    }
+
+    #[test]
+    fn a_folder_that_governs_is_not_moved_nor_written_whole() {
+        // Scenario: Mover una carpeta al sitio de lo que gobierna pregunta
+        let bench = Bench::new("folders");
+        let repo = bench.scratch.repo();
+        for folder in ["tmp", ".meltemi", "packages/web/.claude", "packages/api"] {
+            std::fs::create_dir_all(repo.join(folder)).expect("a folder");
+        }
+        let moves = |from: &str, to: &str| {
+            request(
+                "move",
+                None,
+                &[bench.scratch.at(from), bench.scratch.at(to)],
+            )
+        };
+        for asks in [
+            moves("tmp", ".meltemi"),
+            moves(".meltemi", "tmp2"),
+            moves("packages/web", "web"),
+            request("delete", None, &bench.at(".meltemi")),
+            request("delete", None, &bench.at("packages")),
+            request("delete", None, &[repo.display().to_string()]),
+        ] {
+            assert_eq!(
+                bench.decide(AUTONOMOUS, &asks),
+                RuleDecision::Ask,
+                "{asks:?}"
+            );
+        }
+        assert!(bench.grants(AUTONOMOUS, &moves("tmp", "tmp2")));
+        assert!(bench.grants(
+            AUTONOMOUS,
+            &request("delete", None, &bench.at("packages/api"))
+        ));
+        // Leave to write anywhere in a folder is more than an edit.
+        assert_eq!(
+            bench.decide(SEMI, &bench.edit("packages/api")),
+            RuleDecision::Ask
+        );
+        assert!(bench.grants(SEMI, &bench.edit("packages/api/a.rs")));
+    }
+
+    #[test]
+    fn a_person_sees_every_path_they_allow() {
+        // Scenario: Se ven todas las rutas que se permiten
+        let bench = Bench::new("every-path");
+        let both = [
+            bench.scratch.at("src/a.rs"),
+            bench.scratch.at(".git/hooks/pre-commit"),
+        ];
+        let described =
+            bench
+                .governance(None)
+                .describe(&request("move", None, &both), &Value::Null, &[]);
+        assert_eq!(described.path.as_deref(), Some("src/a.rs"));
+        assert_eq!(described.more_paths, [".git/hooks/pre-commit"]);
+        assert!(described.governs);
+    }
+
+    #[test]
+    fn a_search_for_secrets_asks_like_reading_them() {
+        // Scenario: Un patrón que nombra secretos pregunta
+        let bench = Bench::new("patterns");
+        let search = |pattern: &str| {
+            request(
+                "search",
+                None,
+                &[bench.scratch.at(""), bench.scratch.at(pattern)],
+            )
+        };
+        for ordinary in ["**/*.ts", "src/*.{ts,tsx}", "*", "environment.ts"] {
+            assert!(bench.grants(None, &search(ordinary)), "{ordinary}");
+        }
+        for secret in [
+            ".env",
+            "**/.env",
+            ".env*",
+            "*.pem",
+            "**/*.{crt,key}",
+            "id_rsa*",
+        ] {
+            assert_eq!(
+                bench.decide(None, &search(secret)),
+                RuleDecision::Ask,
+                "{secret}"
+            );
+        }
+        assert_eq!(bench.decide(None, &search("../../**")), RuleDecision::Ask);
     }
 }

@@ -66,12 +66,12 @@ export interface Reach {
   wider: boolean;
 }
 
-export function reachOf(rule: PermissionRule, item?: PendingPermission): Reach {
+export function reachOf(rule: PermissionRule): Reach {
   if (rule.commandPrefix !== undefined) {
     return {
       kind: "command",
       text: rule.commandPrefix,
-      wider: item?.command !== undefined && item.command !== rule.commandPrefix,
+      wider: !rule.exact,
     };
   }
   const path = rule.pathPrefix ?? "";
@@ -89,8 +89,11 @@ export interface Remembered {
 export function remembered(item: PendingPermission): Remembered[] {
   const all: Remembered[] = [];
   for (const rule of item.offers ?? []) {
-    const reach = reachOf(rule, item);
-    let same = all.find((one) => one.reach.kind === reach.kind && one.reach.text === reach.text);
+    const reach = reachOf(rule);
+    let same = all.find(
+      ({ reach: one }) =>
+        one.kind === reach.kind && one.text === reach.text && one.wider === reach.wider,
+    );
     if (!same) all.push((same = { reach }));
     if (rule.scope === "session") same.session = rule;
     else if (rule.scope === "project") same.project = rule;

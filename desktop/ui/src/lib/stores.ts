@@ -87,6 +87,8 @@ export interface PermissionRule {
   effect: string;
   tool?: string;
   commandPrefix?: string;
+  /** The command as it is, and no word after it. */
+  exact?: boolean;
   pathPrefix?: string;
   scope: string;
 }
@@ -107,6 +109,8 @@ export interface PendingPermission {
   command?: string;
   /** The path it acts on, from the project's root when inside it. */
   path?: string;
+  /** The other paths it acts on: allowing it allows all. */
+  morePaths?: string[];
   /** What it would change. */
   preview?: { created: boolean; lines: string[]; omittedLines: number };
   /** Whether the file runs later or changes what an agent may do. */

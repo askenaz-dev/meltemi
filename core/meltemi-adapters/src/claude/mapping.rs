@@ -29,7 +29,7 @@
 //!   a stop reason of its own in ACP; every other error ends the turn as an
 //!   error, with the provider's own words.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use agent_client_protocol::schema::v1::PromptRequest;
 use agent_client_protocol::schema::v1::{
@@ -362,32 +362,81 @@ pub(crate) fn path_in(input: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Where a call acts, as an absolute path when it can be one: the file it names,
+/// Where a call acts, as absolute paths when they can be: the file it names,
 /// resolved against where the CLI is working, or that very directory for a
 /// search that names none.
-pub(crate) fn place_of(name: &str, input: &Value, cwd: Option<&Path>) -> Option<String> {
-    match (path_in(input), cwd) {
-        (Some(path), Some(cwd)) => Some(cwd.join(path).display().to_string()),
-        (Some(path), None) => Some(path),
-        (None, Some(cwd)) if kind_of(name) == ToolKind::Search => Some(cwd.display().to_string()),
-        (None, _) => None,
+///
+/// A search also says which files it wants with a pattern, and that is where it
+/// acts: `C:/Users/**` leaves the directory it starts in, and `.env` is a file
+/// by its name. The pattern travels as the path it is below that directory.
+pub(crate) fn places_of(name: &str, input: &Value, cwd: Option<&Path>) -> Vec<String> {
+    let absolute = |path: &str| match cwd {
+        // `~` is the CLI's to expand: below here it would be another place.
+        Some(cwd) if !path.starts_with('~') => cwd.join(path),
+        _ => PathBuf::from(path),
+    };
+    let base = match (path_in(input), cwd) {
+        (Some(path), _) => absolute(&path),
+        (None, Some(cwd)) if kind_of(name) == ToolKind::Search => cwd.to_path_buf(),
+        (None, _) => return Vec::new(),
+    };
+    let wanted = match name {
+        "Glob" => input.get("pattern"),
+        "Grep" => input.get("glob"),
+        _ => None,
     }
+    .and_then(Value::as_str)
+    // One that starts with `!` says what it does not want.
+    .filter(|pattern| !pattern.is_empty() && !pattern.starts_with('!'));
+    let mut places = vec![base.display().to_string()];
+    if let Some(pattern) = wanted {
+        places.push(if leaves_by_a_choice(pattern) || pattern.starts_with('~') {
+            // Nobody can say where it goes, and a path that is not absolute is
+            // located nowhere.
+            pattern.to_string()
+        } else {
+            base.join(pattern).display().to_string()
+        });
+    }
+    places
+}
+
+/// Whether one of the choices of a pattern, `{a,b}`, climbs or starts again from
+/// a root: as a path it reads like any folder's name.
+fn leaves_by_a_choice(pattern: &str) -> bool {
+    pattern.contains(['{', '('])
+        && (pattern.contains("..")
+            || pattern.contains(':')
+            || ["{", ",", "(", "|"].iter().any(|start| {
+                ["/", "\\", "~"]
+                    .iter()
+                    .any(|root| pattern.contains(&format!("{start}{root}")))
+            }))
 }
 
 /// The change a writing call would make, as the protocol says a change.
 ///
 /// `None` for a call that writes nothing, or one whose arguments are not the
 /// shape this adapter knows: those travel as they came.
-pub(crate) fn change_in(name: &str, input: &Value) -> Option<Diff> {
+pub(crate) fn change_in(name: &str, input: &Value, cwd: Option<&Path>) -> Option<Diff> {
     let text =
         |value: &Value, field: &str| value.get(field).and_then(Value::as_str).map(str::to_string);
     let path = path_in(input)?;
     match name {
         // What is there now is read from the disk: the call does not say, and a
         // person deciding on an overwrite has to see that it is one.
-        "Write" => Some(Diff::new(&path, text(input, "content")?).old_text(current(&path))),
+        "Write" => Some(Diff::new(&path, text(input, "content")?).old_text(current(&path, cwd))),
         "Edit" => {
-            Some(Diff::new(&path, text(input, "new_string")?).old_text(text(input, "old_string")?))
+            let (old, new) = (text(input, "old_string")?, text(input, "new_string")?);
+            // Every occurrence is more than the one it spells, so the file is
+            // shown before and after when it can be read whole.
+            if input.get("replace_all").and_then(Value::as_bool) == Some(true)
+                && !old.is_empty()
+                && let Some(whole) = current(&path, cwd).filter(|whole| whole.contains(&old))
+            {
+                return Some(Diff::new(&path, whole.replace(&old, &new)).old_text(whole));
+            }
+            Some(Diff::new(&path, new).old_text(old))
         }
         "MultiEdit" => {
             let edits = input.get("edits").and_then(Value::as_array)?;
@@ -402,15 +451,51 @@ pub(crate) fn change_in(name: &str, input: &Value) -> Option<Diff> {
     }
 }
 
-/// The largest file that is read to show what a write replaces.
+/// How much of a file is read to show what a write replaces.
 const READABLE: u64 = 256 * 1024;
 
-/// What a file holds now, when it is a text of a size somebody would read.
-fn current(path: &str) -> Option<String> {
-    let size = std::fs::metadata(path).ok()?.len();
-    (size <= READABLE)
-        .then(|| std::fs::read_to_string(path).ok())
-        .flatten()
+/// What a file holds now: its first part when it is long, and nothing rather
+/// than `None` when it is there and cannot be read. `None` says that it does not
+/// exist, and a write over something nobody could show must not say that.
+fn current(path: &str, cwd: Option<&Path>) -> Option<String> {
+    use std::io::Read;
+    let path = cwd.map_or_else(|| PathBuf::from(path), |cwd| cwd.join(path));
+    if is_on_another_machine(&path, cwd) {
+        // Opening it would sign in there before anybody allowed it.
+        return Some(String::new());
+    }
+    let mut start = Vec::new();
+    match std::fs::File::open(&path) {
+        Ok(file) => {
+            let _ = file.take(READABLE).read_to_end(&mut start);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(_) => {}
+    }
+    Some(String::from_utf8_lossy(&start).into_owned())
+}
+
+/// Whether a path is on a share the CLI is not working in.
+#[cfg(windows)]
+fn is_on_another_machine(path: &Path, cwd: Option<&Path>) -> bool {
+    use std::path::{Component, Prefix};
+    let prefix = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
+        _ => None,
+    };
+    let local = matches!(
+        path.components().next(),
+        Some(Component::Prefix(found))
+            if matches!(found.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    );
+    !local && prefix(path).is_some() && prefix(path) != cwd.and_then(prefix)
+}
+
+/// Whether a path is on a share the CLI is not working in. Elsewhere a share is
+/// mounted by a person before it has a path.
+#[cfg(not(windows))]
+fn is_on_another_machine(_path: &Path, _cwd: Option<&Path>) -> bool {
+    false
 }
 
 /// How a tool's name reads in ACP's vocabulary.
@@ -741,5 +826,90 @@ mod tests {
                 .is_some(),
             "but the CLI talking about itself stays on the record"
         );
+    }
+
+    #[test]
+    fn a_search_acts_where_its_pattern_leads() {
+        // Scenario: Un patrón que sale del proyecto pregunta
+        let cwd = std::env::temp_dir().join("repo");
+        let places = |name: &str, input: Value| places_of(name, &input, Some(&cwd));
+        let at = |path: &str| cwd.join(path).display().to_string();
+        let here = cwd.display().to_string();
+
+        assert_eq!(places("Grep", json!({"pattern": "x"})), [here.as_str()]);
+        assert_eq!(
+            places("Grep", json!({"pattern": "x", "glob": ".env"})),
+            [here.clone(), at(".env")]
+        );
+        assert_eq!(
+            places("Grep", json!({"pattern": "x", "glob": "!.env"})),
+            [here.as_str()],
+            "what it leaves out is not what it wants"
+        );
+        assert_eq!(
+            places("Glob", json!({"pattern": "**/*.ts", "path": "src"})),
+            [
+                at("src"),
+                cwd.join("src").join("**/*.ts").display().to_string()
+            ]
+        );
+        // One that starts from a root starts there.
+        let root = if cfg!(windows) {
+            "C:/Users/**/*.pem"
+        } else {
+            "/etc/**/*.pem"
+        };
+        assert_eq!(places("Glob", json!({"pattern": root}))[1], root);
+        // Where nobody can say, the path says nothing: it is not absolute, and
+        // the proxy locates it nowhere.
+        for loose in ["~/.ssh/*", "{../..,src}/**", "{/etc,src}/*", "src/{a,~/b}"] {
+            let named = places("Glob", json!({"pattern": loose}));
+            assert_eq!(named[1], loose);
+            assert!(!Path::new(&named[1]).is_absolute(), "{loose}");
+        }
+        assert_eq!(
+            places("Read", json!({"file_path": "~/.ssh/config"})),
+            ["~/.ssh/config"]
+        );
+        assert_eq!(places("Write", json!({"file_path": "a.md"})), [at("a.md")]);
+        assert!(places("Bash", json!({"command": "ls"})).is_empty());
+    }
+
+    #[test]
+    fn an_overwrite_is_never_announced_as_a_new_file() {
+        // Scenario: Una sobrescritura no se anuncia como archivo nuevo
+        let dir = std::env::temp_dir().join(format!("meltemi-overwrite-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let write = |name: &str| {
+            change_in(
+                "Write",
+                &json!({"file_path": name, "content": "x"}),
+                Some(&dir),
+            )
+            .expect("a change")
+            .old_text
+        };
+        std::fs::write(dir.join("long.txt"), "line\n".repeat(80_000)).expect("a long file");
+        std::fs::write(dir.join("bytes.bin"), [0xff, 0xfe, 0x00, 0x41]).expect("a binary");
+        assert_eq!(write("new.txt"), None, "one that is not there");
+        let long = write("long.txt").expect("one that is");
+        assert!(long.starts_with("line\n") && long.len() as u64 <= READABLE);
+        assert!(write("bytes.bin").is_some(), "nor one that is not text");
+        assert!(write(".").is_some(), "nor one that cannot be read");
+
+        // Every occurrence is shown, and not only the one it spells.
+        std::fs::write(dir.join("many.txt"), "a\nb\na\n").expect("a file");
+        let edit = |all: bool| {
+            change_in(
+                "Edit",
+                &json!({"file_path": "many.txt", "old_string": "a", "new_string": "c", "replace_all": all}),
+                Some(&dir),
+            )
+            .expect("a change")
+        };
+        assert_eq!(edit(true).new_text, "c\nb\nc\n");
+        assert_eq!(edit(true).old_text.as_deref(), Some("a\nb\na\n"));
+        assert_eq!(edit(false).new_text, "c");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

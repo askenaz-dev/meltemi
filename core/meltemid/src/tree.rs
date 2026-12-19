@@ -10,6 +10,10 @@
 //!
 //! One rule governs the module: what cannot be resolved is not located, and
 //! what is not located is nobody's to grant. The caller reads `None` as "ask".
+//!
+//! Locating touches the disk before anybody decided anything, so it never
+//! reaches another machine: a path on a share the session does not work in is
+//! not located, and not looked at either.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -47,6 +51,10 @@ const SEALED: &[&str] = &["permissions.toml", "config.toml"];
 
 /// Meltemi's directory inside a project.
 const MELTEMI_DIR: &str = ".meltemi";
+
+/// How many entries of a folder are read to know whether something in it
+/// governs. Past this nobody can say that nothing does, so a person is asked.
+const MOST_ENTRIES: usize = 5_000;
 
 /// A path, resolved and read against the session's tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,22 +99,62 @@ impl SessionTree {
         &self.root
     }
 
-    /// Locates a path an agent named. `None` when it is not absolute or cannot
+    /// Locates a path an agent named. `None` when it is relative or cannot
     /// be resolved, and then nothing may be asserted about it.
     #[must_use]
     pub fn locate(&self, path: &str) -> Option<Located> {
+        // One that starts at a root with no disk, as Windows allows, starts at
+        // the root of the disk the agent works in.
         let path = Path::new(path);
-        if !path.is_absolute() {
-            return None;
-        }
-        Some(self.read(resolve(path)?))
+        path.has_root()
+            .then(|| self.look_at(&self.root.join(path)))
+            .flatten()
     }
 
     /// Locates the path prefix of a rule. A relative one is relative to the
     /// tree, which is what lets a project's rules file be shared between people.
     #[must_use]
     pub fn locate_prefix(&self, prefix: &str) -> Option<Located> {
-        Some(self.read(resolve(&self.root.join(prefix))?))
+        self.look_at(&self.root.join(prefix))
+    }
+
+    /// What a call that acts on a whole folder reaches: whether something inside
+    /// it governs, and whether it is or holds the files that say what is granted.
+    /// Moving `.meltemi` away, or another folder into its place, writes them as
+    /// surely as opening them does.
+    #[must_use]
+    pub fn carries(&self, located: &Located) -> (bool, bool) {
+        if is_named(&located.real, &[MELTEMI_DIR]) {
+            return (true, true);
+        }
+        let mut governs = false;
+        let mut left = MOST_ENTRIES;
+        let mut folders = vec![located.real.clone()];
+        while let Some(folder) = folders.pop() {
+            let Ok(entries) = std::fs::read_dir(&folder) else {
+                // Not a folder, or one nobody may read: the first has nothing
+                // inside, and of the second nothing can be said.
+                governs |= folder.is_dir();
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_lowercase();
+                if name == MELTEMI_DIR {
+                    return (true, true);
+                }
+                governs |= GOVERNING_DIRS.contains(&name.as_str())
+                    || GOVERNING_FILES.contains(&name.as_str());
+                left = left.saturating_sub(1);
+                if left == 0 {
+                    return (true, true);
+                }
+                // A link moves or goes as a link; what it points at stays.
+                if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                    folders.push(entry.path());
+                }
+            }
+        }
+        (governs, false)
     }
 
     /// A path inside the tree as the tree names it, with `/` on every platform.
@@ -119,6 +167,26 @@ impl SessionTree {
             .map(|part| part.as_os_str().to_string_lossy().into_owned())
             .collect();
         Some(parts.join("/"))
+    }
+
+    /// Resolves a path and reads it under every name it goes by. The one it was
+    /// asked for counts as much as the one it leads to: a `.meltemi` that links
+    /// to `shared/` holds the same files under both.
+    fn look_at(&self, path: &Path) -> Option<Located> {
+        if reaches_another_machine(path, &self.root) {
+            return None;
+        }
+        let mut located = self.read(resolve(path)?);
+        let root = self.real_root.as_deref();
+        for seen in names_on_the_way(path) {
+            if let Some(relative) = root.and_then(|root| seen.strip_prefix(root).ok()) {
+                located.governs |= names_govern(relative);
+                located.sealed |= names_sealed(relative);
+                located.secret |= holds_secrets(relative);
+            }
+        }
+        located.governs |= located.sealed;
+        Some(located)
     }
 
     fn read(&self, real: PathBuf) -> Located {
@@ -134,10 +202,13 @@ impl SessionTree {
         // live under `.claude/worktrees/`, and there the whole project would
         // read as governing. Outside it, only Meltemi's own files are named.
         let (governs, sealed) = match relative {
-            Some(relative) => (
-                names_govern(relative) || self.reaches_a_linked_governor(&real),
-                names_sealed(relative),
-            ),
+            Some(relative) => {
+                let (governor, seal) = self.reaches_a_linked_governor(&real);
+                (
+                    names_govern(relative) || governor,
+                    names_sealed(relative) || seal,
+                )
+            }
             None => (false, names_sealed(&real)),
         };
         let sealed = sealed || (in_config && is_named(&real, SEALED));
@@ -151,26 +222,105 @@ impl SessionTree {
     }
 
     /// Whether `real` is inside what a governing name at the root links to: a
-    /// `.claude` that points at `shared/claude` governs under both names.
-    fn reaches_a_linked_governor(&self, real: &Path) -> bool {
+    /// `.claude` that points at `shared/claude` governs under both names. And
+    /// whether it is one of the sealed files of a linked `.meltemi`.
+    fn reaches_a_linked_governor(&self, real: &Path) -> (bool, bool) {
         let Some(root) = &self.real_root else {
-            return false;
+            return (false, false);
         };
-        GOVERNING_DIRS
+        let governs = GOVERNING_DIRS
             .iter()
             .chain(GOVERNING_FILES)
             .filter_map(|name| std::fs::canonicalize(root.join(name)).ok())
-            .any(|governor| real.starts_with(governor))
+            .any(|governor| real.starts_with(governor));
+        let inside_meltemi = std::fs::canonicalize(root.join(MELTEMI_DIR))
+            .ok()
+            .and_then(|dir| {
+                real.strip_prefix(dir)
+                    .ok()
+                    .map(|rest| Path::new(MELTEMI_DIR).join(rest))
+            });
+        inside_meltemi.map_or((governs, false), |as_meltemi| {
+            (
+                governs || names_govern(&as_meltemi),
+                names_sealed(&as_meltemi),
+            )
+        })
     }
 }
 
-/// Whether the text of a path nobody could resolve names something that
-/// governs, or climbs. It is the reading for a rule that says nothing about
-/// paths and meets a path that cannot be located: refusing is the safe side.
+/// The path as each folder on its way names it: the folder resolved, and the
+/// rest as it was written. Where nothing on the way is a link, all of them are
+/// the same path.
+fn names_on_the_way(path: &Path) -> Vec<PathBuf> {
+    path.ancestors()
+        .skip(1)
+        .filter_map(|head| {
+            let rest = path.strip_prefix(head).ok()?;
+            Some(climbed(&std::fs::canonicalize(head).ok()?, rest))
+        })
+        .collect()
+}
+
+/// `rest` below `head`, with its `..` followed over the text.
+fn climbed(head: &Path, rest: &Path) -> PathBuf {
+    let mut path = head.to_path_buf();
+    for part in rest.components() {
+        match part {
+            Component::ParentDir => {
+                path.pop();
+            }
+            Component::Normal(name) => path.push(name),
+            _ => {}
+        }
+    }
+    path
+}
+
+/// Whether looking at `path` would contact another machine, or a device, that
+/// the session's own tree does not live on. Opening a share signs in to it, and
+/// nobody has decided on this request yet.
+#[cfg(windows)]
+fn reaches_another_machine(path: &Path, root: &Path) -> bool {
+    use std::path::Prefix;
+    let share = |path: &Path| match path.components().next() {
+        Some(Component::Prefix(prefix)) => match prefix.kind() {
+            Prefix::Disk(_) | Prefix::VerbatimDisk(_) => Ok(None),
+            Prefix::UNC(host, name) | Prefix::VerbatimUNC(host, name) => Ok(Some((
+                host.to_string_lossy().to_lowercase(),
+                name.to_string_lossy().to_lowercase(),
+            ))),
+            Prefix::Verbatim(_) | Prefix::DeviceNS(_) => Err(()),
+        },
+        _ => Ok(None),
+    };
+    match share(path) {
+        Ok(None) => false,
+        Ok(there) => share(root) != Ok(there),
+        Err(()) => true,
+    }
+}
+
+/// Whether looking at `path` would contact another machine. Elsewhere a share is
+/// mounted by a person before it has a path.
+#[cfg(not(windows))]
+fn reaches_another_machine(_path: &Path, _root: &Path) -> bool {
+    false
+}
+
+/// Whether the text of a path nobody could locate is more than a plain name
+/// below the project: it is absolute, climbs, names something that governs, or
+/// carries what a file system reads as another name (`a:b`, `GIT~1`). It is the
+/// reading for a rule that says nothing about paths: refusing is the safe side.
 #[must_use]
 pub fn text_is_suspect(path: &str) -> bool {
     let path = Path::new(path);
-    path.components().any(|part| part == Component::ParentDir)
+    path.is_absolute()
+        || path.components().any(|part| match part {
+            Component::Normal(name) => name.to_string_lossy().contains([':', '~']),
+            Component::CurDir => false,
+            _ => true,
+        })
         || names_govern(path)
         || names_sealed(path)
 }
@@ -248,6 +398,16 @@ fn holds_secrets(path: &Path) -> bool {
     let Some(name) = names(path).pop() else {
         return false;
     };
+    // A search says which files it wants with a pattern, and one that spells a
+    // secret's name has named it.
+    if name.contains(['*', '?', '[', '{']) {
+        return name
+            .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .any(|word| {
+                matches!(word, "env" | "npmrc" | "netrc" | "pypirc" | "pem" | "key")
+                    || word.starts_with("id_")
+            });
+    }
     matches!(name.as_str(), ".env" | ".npmrc" | ".netrc" | ".pypirc")
         || name.starts_with(".env.")
         || name.ends_with(".pem")
@@ -336,23 +496,115 @@ pub(crate) mod tests {
         assert_eq!(tree.locate(&scratch.at("later")), None);
     }
 
-    #[cfg(unix)]
+    /// Links a folder, as each platform lets anybody do it.
+    pub(crate) fn link(to: &Path, from: &Path) {
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(to, from).expect("a link");
+        #[cfg(windows)]
+        {
+            let plain = |path: &Path| path.display().to_string().replace('/', "\\");
+            let made = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J", &plain(from), &plain(to)])
+                .output()
+                .expect("a junction");
+            assert!(made.status.success(), "{made:?}");
+        }
+    }
+
     #[test]
     fn a_linked_governor_governs_under_both_names() {
+        // Scenario: Un enlace gobierna con sus dos nombres
         let scratch = Scratch::new("governor");
-        std::fs::create_dir_all(scratch.repo().join("shared/claude")).expect("shared");
-        std::os::unix::fs::symlink(
-            scratch.repo().join("shared/claude"),
-            scratch.repo().join(".claude"),
-        )
-        .expect("link");
-        let tree = SessionTree::new(&scratch.repo(), None);
-        for path in [".claude/settings.json", "shared/claude/settings.json"] {
-            assert!(
-                tree.locate(&scratch.at(path)).expect("resolved").governs,
-                "{path}"
-            );
+        let repo = scratch.repo();
+        for folder in ["shared/claude", "shared/mel", "shared/web", "packages/web"] {
+            std::fs::create_dir_all(repo.join(folder)).expect("a folder");
         }
+        link(&repo.join("shared/claude"), &repo.join(".claude"));
+        link(&repo.join("shared/mel"), &repo.join(".meltemi"));
+        link(&repo.join("shared/web"), &repo.join("packages/web/.claude"));
+        let tree = SessionTree::new(&repo, None);
+        let at = |path: &str| tree.locate(&scratch.at(path)).expect("resolved");
+        for path in [
+            ".claude/settings.json",
+            "shared/claude/settings.json",
+            "packages/web/.claude/settings.json",
+            ".meltemi/constitution.md",
+            "shared/mel/constitution.md",
+        ] {
+            assert!(at(path).governs, "{path}");
+            assert!(!at(path).sealed, "{path}");
+        }
+        for path in [".meltemi/permissions.toml", "shared/mel/permissions.toml"] {
+            assert!(at(path).sealed && at(path).governs, "{path}");
+        }
+        assert!(
+            !at("shared/mel/changes/x/design.md").governs,
+            "ordinary work"
+        );
+    }
+
+    #[test]
+    fn a_folder_is_everything_in_it() {
+        let scratch = Scratch::new("folder");
+        let repo = scratch.repo();
+        for folder in [
+            "packages/web/.claude",
+            "packages/api/src",
+            ".meltemi",
+            "deep/a/.meltemi",
+        ] {
+            std::fs::create_dir_all(repo.join(folder)).expect("a folder");
+        }
+        let tree = SessionTree::new(&repo, None);
+        let carries = |path: &str| tree.carries(&tree.locate(&scratch.at(path)).expect("resolved"));
+        assert_eq!(carries("packages/api"), (false, false));
+        assert_eq!(carries("packages"), (true, false), "a nested one governs");
+        assert_eq!(
+            carries("deep"),
+            (true, true),
+            "and one that says what is granted"
+        );
+        assert_eq!(carries(".meltemi"), (true, true));
+        assert_eq!(
+            carries("later/.meltemi"),
+            (true, true),
+            "before it exists too"
+        );
+        assert_eq!(carries(""), (true, true), "the whole project");
+        assert_eq!(carries("src/a.rs"), (false, false), "a file holds nothing");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locating_a_path_contacts_nobody() {
+        // Scenario: Ubicar una ruta no contacta otro equipo
+        let scratch = Scratch::new("share");
+        let tree = SessionTree::new(&scratch.repo(), None);
+        let started = std::time::Instant::now();
+        for there in [
+            r"\\192.0.2.1\share\x.txt",
+            "//192.0.2.1/share/x.txt",
+            r"\\?\UNC\192.0.2.1\share\x.txt",
+            r"\\.\pipe\x",
+            r"\\?\GLOBALROOT\Device\x",
+        ] {
+            assert_eq!(tree.locate(there), None, "{there}");
+            assert_eq!(tree.locate_prefix(there), None, "nor for a rule: {there}");
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        // A disk under its other spelling is still this machine's.
+        let verbatim = format!(r"\\?\{}", scratch.at("src").replace('/', "\\"));
+        assert!(tree.locate(&verbatim).expect("a local path").inside);
+        // And a project that lives on a share works there.
+        let on_share = Path::new(r"\\host\work\repo");
+        assert!(!reaches_another_machine(
+            Path::new(r"\\HOST\Work\repo\a"),
+            on_share
+        ));
+        assert!(reaches_another_machine(
+            Path::new(r"\\host\other\a"),
+            on_share
+        ));
     }
 
     #[test]

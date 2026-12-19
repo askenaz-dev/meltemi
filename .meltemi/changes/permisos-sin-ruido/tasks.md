@@ -62,8 +62,20 @@ va primero.
 - [x] 6.1 `docs/sesion-libre.md`, `docs/agentes.md` y la referencia, en sus dos
   idiomas; design system; `docs/plan-de-cambios.md`; se retira
   `regla-precisa-en-la-bandeja` y se recorta `auditar-reglas-y-procedencia`
-- [ ] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
+- [x] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
 - [x] 6.3 Con el CLI real de Claude: crear tres agentes en `.claude/agents/` pide una
   decisión y ninguna repetida; una pregunta del agente se contesta una vez. Nota en
   `docs/qa/`
+
+## 7. Lo que encontró la revisión
+
+- [x] 7.1 Dónde está una ruta: otro equipo, enlaces con dos nombres, carpetas
+  enteras (D2), con pruebas
+- [x] 7.2 Qué trae una petición: comandos en cualquier forma, todas sus rutas, un
+  paréntesis que encadena, escrituras sin ruta (D2), con pruebas
+- [x] 7.3 Un comando es ese comando; la forma amplia va por lista; sin regla para
+  una herramienta sin clase; se ven todas las rutas (D5, D8), en el contrato y las
+  cuatro superficies
+- [x] 7.4 Adaptadores: el patrón de una búsqueda, la sobrescritura que no se puede
+  leer entera, y los traslados y borrados de Codex, con pruebas

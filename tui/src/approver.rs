@@ -73,11 +73,13 @@ pub enum Confirmation {
 /// The facts of a tool call as the daemon's rules read them: the tool is the
 /// kind or else the title, the command is `rawInput.command`, the path is
 /// `rawInput.path` or else the first location (`RequestFacts` in the daemon).
+/// The other places it names are shown too: allowing it allows them all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Facts {
     pub tool: Option<String>,
     pub command: Option<String>,
     pub path: Option<String>,
+    pub more_paths: Vec<String>,
 }
 
 impl Facts {
@@ -86,17 +88,20 @@ impl Facts {
     #[must_use]
     pub fn of(call: &Value) -> Self {
         let raw_input = call.get("rawInput");
+        let mut places: Vec<String> = call
+            .get("locations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|location| text(location.get("path")))
+            .collect();
+        places.dedup();
+        let first = (!places.is_empty()).then(|| places.remove(0));
         Self {
             tool: text(call.get("kind")).or_else(|| text(call.get("title"))),
             command: text(raw_input.and_then(|input| input.get("command"))),
-            path: text(raw_input.and_then(|input| input.get("path"))).or_else(|| {
-                text(
-                    call.get("locations")
-                        .and_then(Value::as_array)
-                        .and_then(|locations| locations.first())
-                        .and_then(|location| location.get("path")),
-                )
-            }),
+            path: text(raw_input.and_then(|input| input.get("path"))).or(first),
+            more_paths: places,
         }
     }
 }
@@ -185,6 +190,9 @@ impl Question {
         }
         if let Some(path) = &self.shown.path {
             text.push_str(&format!("  path     {}\n", clean(path)));
+        }
+        for path in &self.shown.more_paths {
+            text.push_str(&format!("  and      {}\n", clean(path)));
         }
         for (index, line) in self.content.iter().enumerate() {
             let label = if index == 0 { "content" } else { "" };
@@ -405,7 +413,9 @@ pub fn offered_by(entry: Option<&PendingPermission>) -> Remember {
 pub fn no_rule_words(reason: NoRuleReason) -> &'static str {
     match reason {
         NoRuleReason::Question => "this is the agent's question, not an approval",
-        NoRuleReason::NoTool => "the agent did not name the tool",
+        NoRuleReason::NoTool => {
+            "nobody knows what kind of tool it is, and the rule would reach every other one"
+        }
         NoRuleReason::NoTarget => {
             "the request names no command or path, and a rule on the tool alone would allow every such request"
         }
@@ -506,6 +516,9 @@ pub fn describe_rule(rule: &PermissionRule) -> String {
         // sentence says so, because "starting with" alone would promise more
         // than the daemon grants (adaptadores-con-rawinput design D4).
         matchers.push(match rule.effect {
+            PermissionRuleEffect::Allow if rule.exact => {
+                format!("the command `{}` and no other", clean(prefix))
+            }
             PermissionRuleEffect::Allow => format!(
                 "commands starting with `{}` that chain no other after it",
                 clean(prefix)
@@ -718,6 +731,7 @@ mod tests {
         PermissionRule {
             effect: PermissionRuleEffect::Allow,
             tool: Some(if command.is_some() { "execute" } else { "edit" }.into()),
+            exact: false,
             command_prefix: command.map(Into::into),
             path_prefix: path.map(Into::into),
             scope,
@@ -1013,7 +1027,7 @@ mod tests {
         for (reason, words) in [
             (NoRuleReason::Meltemi, "acts on Meltemi itself"),
             (NoRuleReason::NoTarget, "names no command or path"),
-            (NoRuleReason::NoTool, "did not name the tool"),
+            (NoRuleReason::NoTool, "what kind of tool it is"),
             (NoRuleReason::Question, "not an approval"),
             (NoRuleReason::NoSingleApproval, "no one-time approval"),
             (NoRuleReason::Manual, "asks about everything"),
@@ -1048,11 +1062,38 @@ mod tests {
     }
 
     #[test]
+    fn every_place_a_call_touches_is_shown() {
+        let moves = question(json!({
+            "kind": "move",
+            "locations": [{ "path": "/repo/a.rs" }, { "path": "/repo/.git/hooks/pre-commit" }],
+        }));
+        let text = moves.render(&Remember::NotOffered("x"));
+        assert!(
+            text.contains("  path     /repo/a.rs\n  and      /repo/.git/hooks/pre-commit\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn an_exact_rule_says_that_it_is_that_command() {
+        let exact = PermissionRule {
+            exact: true,
+            ..rule(SESSION, Some("rm build"), None)
+        };
+        assert!(
+            describe_rule(&exact).contains("the command `rm build` and no other"),
+            "{}",
+            describe_rule(&exact)
+        );
+    }
+
+    #[test]
     fn an_allow_by_command_says_it_does_not_reach_what_is_chained() {
         // Scenario: Lo encadenado tras el prefijo escala al humano
         let allow = PermissionRule {
             effect: PermissionRuleEffect::Allow,
             tool: Some("execute".into()),
+            exact: false,
             command_prefix: Some("git status".into()),
             path_prefix: None,
             scope: PermissionRuleScope::Project,

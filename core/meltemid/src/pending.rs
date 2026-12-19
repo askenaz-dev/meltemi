@@ -252,7 +252,7 @@ impl PendingQueue {
     /// looking at these, and nothing but their own answer refuses one. Returns
     /// how many it resolved.
     pub async fn settle(&self, session_id: &str, governance: &Governance) -> u32 {
-        let granted: Vec<(String, Resolution)> = {
+        let waiting: Vec<(String, RequestFacts, PermissionOutcome)> = {
             let inner = self.inner.lock().await;
             inner
                 .entries
@@ -260,22 +260,28 @@ impl PendingQueue {
                 .filter(|e| e.session_id == session_id && e.resolver.is_some())
                 // A question has no answer a rule can give (preguntas-del-agente).
                 .filter(|e| can_be_refused(&e.options))
-                .filter_map(|e| match governance.decide(&e.facts) {
-                    RuleDecision::Allow(rule) => Some((
+                .map(|e| {
+                    (
                         e.request_id.clone(),
-                        Resolution {
-                            outcome: allow_outcome(&e.options),
-                            decided_by: PermissionDecidedBy::Rule,
-                            rule: Some(rule),
-                            denied: false,
-                        },
-                    )),
-                    _ => None,
+                        e.facts.clone(),
+                        allow_outcome(&e.options),
+                    )
                 })
                 .collect()
         };
+        // Deciding reads the disk, and the queue is every session's: it is not
+        // held meanwhile. One that somebody answers first stays answered.
         let mut resolved = 0;
-        for (request_id, resolution) in granted {
+        for (request_id, facts, outcome) in waiting {
+            let RuleDecision::Allow(rule) = governance.decide(&facts) else {
+                continue;
+            };
+            let resolution = Resolution {
+                outcome,
+                decided_by: PermissionDecidedBy::Rule,
+                rule: Some(rule),
+                denied: false,
+            };
             if self.resolve(&request_id, resolution).await == PermissionDecideStatus::Applied {
                 resolved += 1;
             }
@@ -360,6 +366,7 @@ impl PendingQueue {
                     suggested_rule: e.described.offers.rules.first().cloned(),
                     command: e.described.command.clone(),
                     path: e.described.path.clone(),
+                    more_paths: e.described.more_paths.clone(),
                     preview: e.described.preview.clone(),
                     governs: e.described.governs,
                     offers: e.described.offers.rules.clone(),
@@ -623,6 +630,7 @@ mod tests {
         governance.add(&PermissionRule {
             effect: meltemi_proto::PermissionRuleEffect::Allow,
             tool: None,
+            exact: false,
             command_prefix: Some("npm test".into()),
             path_prefix: None,
             scope: meltemi_proto::PermissionRuleScope::Session,

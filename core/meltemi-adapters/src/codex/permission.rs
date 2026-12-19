@@ -110,7 +110,8 @@ fn grant(method: &str, params: &wire::ApprovalParams) -> Option<Grant> {
                 "Allowing it also lets Codex write anywhere under `{root}` for the rest of this \
                  session, not only this change."
             ),
-            kind: ToolKind::Edit,
+            // More than an edit: no mode grants it, whatever the folder.
+            kind: ToolKind::Other,
             location: Some(root.clone()),
         });
     }
@@ -156,7 +157,7 @@ pub fn announcement(method: &str, params: &wire::ApprovalParams) -> ToolCall {
 /// rules decide on that.
 ///
 /// The approval names its item and repeats nothing of it, so what the item was
-/// — its title, its command, its single file — comes from `item`, as the
+/// — its title, its command, its files — comes from `item`, as the
 /// session was shown it, and travels as `rawInput` and `locations` where the
 /// proxy's rules read them (adaptadores-con-rawinput design D2). Only when the
 /// approval grants what the item is: a network access, input to a running
@@ -196,12 +197,19 @@ pub fn request_for(
         {
             fields = fields.raw_input(json!({ "command": command }));
         }
-        if method == wire::FILE_CHANGE_APPROVAL
-            && let Some(path) = &item.path
-        {
+        if method == wire::FILE_CHANGE_APPROVAL && !item.paths.is_empty() {
             fields = fields
-                .raw_input(json!({ "path": path }))
-                .locations(vec![ToolCallLocation::new(path.clone())]);
+                .kind(item.kind.unwrap_or(ToolKind::Other))
+                .raw_input(json!({ "paths": item.paths }))
+                .locations(
+                    item.paths
+                        .iter()
+                        .map(ToolCallLocation::new)
+                        .collect::<Vec<_>>(),
+                );
+            if let [path] = item.paths.as_slice() {
+                fields = fields.raw_input(json!({ "path": path }));
+            }
         }
     }
     if !content.is_empty() {
@@ -496,7 +504,7 @@ mod tests {
         mapping::ItemFacts {
             title: "cargo test".to_string(),
             command: Some("cargo test".to_string()),
-            path: None,
+            ..mapping::ItemFacts::default()
         }
     }
 
@@ -522,43 +530,36 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_one_file_carries_its_path_and_one_of_several_none() {
-        // Scenario: Un cambio de varios archivos no presenta una sola ruta
-        let one = mapping::ItemFacts {
-            title: "/repo/src/a.rs".to_string(),
-            command: None,
-            path: Some("/repo/src/a.rs".to_string()),
+    fn a_change_carries_every_file_it_touches() {
+        // Scenario: Un cambio de varios archivos lleva todas sus rutas
+        let request = |paths: &[&str]| {
+            let item = mapping::ItemFacts {
+                title: "/repo/src/a.rs and 1 more".to_string(),
+                paths: paths.iter().map(ToString::to_string).collect(),
+                kind: Some(ToolKind::Edit),
+                ..mapping::ItemFacts::default()
+            };
+            let request = request_for(
+                &SessionId::new("s-1"),
+                wire::FILE_CHANGE_APPROVAL,
+                &params(),
+                Some(&item),
+            );
+            serde_json::to_value(&request.tool_call).expect("serialise")
         };
-        let request = request_for(
-            &SessionId::new("s-1"),
-            wire::FILE_CHANGE_APPROVAL,
-            &params(),
-            Some(&one),
-        );
-        let wire = serde_json::to_value(&request.tool_call).expect("serialise");
-        assert_eq!(wire["rawInput"]["path"], "/repo/src/a.rs");
-        assert_eq!(wire["locations"][0]["path"], "/repo/src/a.rs");
+        let one = request(&["/repo/src/a.rs"]);
+        assert_eq!(one["rawInput"], json!({ "path": "/repo/src/a.rs" }));
+        assert_eq!(one["locations"], json!([{ "path": "/repo/src/a.rs" }]));
 
-        let several = mapping::ItemFacts {
-            title: "/repo/src/a.rs and 1 more".to_string(),
-            command: None,
-            path: None,
-        };
-        let request = request_for(
-            &SessionId::new("s-1"),
-            wire::FILE_CHANGE_APPROVAL,
-            &params(),
-            Some(&several),
-        );
-        assert!(request.tool_call.fields.raw_input.is_none());
-        assert!(
-            request.tool_call.fields.locations.is_none(),
-            "no single path for a change of several, so no rule by path decides it"
+        let several = request(&["/repo/src/a.rs", "/etc/hosts"]);
+        assert_eq!(
+            several["locations"],
+            json!([{ "path": "/repo/src/a.rs" }, { "path": "/etc/hosts" }]),
+            "the proxy grants all of them or none"
         );
         assert_eq!(
-            request.tool_call.fields.title.as_deref(),
-            Some("/repo/src/a.rs and 1 more"),
-            "the title still says it touches more than one"
+            several["rawInput"],
+            json!({ "paths": ["/repo/src/a.rs", "/etc/hosts"] })
         );
     }
 
@@ -574,5 +575,82 @@ mod tests {
             Some(&cargo_item()),
         );
         assert!(change.tool_call.fields.raw_input.is_none());
+    }
+
+    #[test]
+    fn what_a_change_does_to_its_file_reaches_the_proxy() {
+        // Scenario: Un cambio que mueve o borra dice lo que hace
+        let asked = |changes: serde_json::Value| {
+            let mut mapper = mapping::Mapper::new();
+            mapper.map(
+                wire::ITEM_STARTED,
+                &json!({"threadId": "t", "turnId": "u", "item": {
+                    "type": "fileChange", "id": "i", "status": "inProgress",
+                    "changes": changes
+                }}),
+            );
+            let request = request_for(
+                &SessionId::new("s-1"),
+                wire::FILE_CHANGE_APPROVAL,
+                &params(),
+                mapper.facts_of("i"),
+            );
+            let wire = serde_json::to_value(&request.tool_call).expect("serialise");
+            let places: Vec<String> = wire["locations"]
+                .as_array()
+                .expect("places")
+                .iter()
+                .map(|place| place["path"].as_str().expect("a path").to_string())
+                .collect();
+            (wire["kind"].as_str().map(str::to_string), places)
+        };
+        let both = ["/repo/a.rs", "/repo/.git/hooks/pre-commit"];
+        for (kind, says, places) in [
+            (json!({"type": "add"}), Some("edit"), &both[..1]),
+            (json!({"type": "update"}), Some("edit"), &both[..1]),
+            (
+                json!({"type": "update", "move_path": null}),
+                Some("edit"),
+                &both[..1],
+            ),
+            (
+                json!({"type": "update", "move_path": both[1]}),
+                Some("move"),
+                &both[..],
+            ),
+            (json!({"type": "delete"}), Some("delete"), &both[..1]),
+            // One nobody knows is not shown as the edit it may not be. `other`
+            // is the protocol's own silence.
+            (json!({"type": "chmod"}), None, &both[..1]),
+        ] {
+            let change = json!({"path": both[0], "kind": kind, "diff": "@@\n-x\n+y\n"});
+            let (said, named) = asked(json!([change]));
+            assert_eq!(
+                said.as_deref().filter(|said| *said != "other"),
+                says,
+                "{kind}"
+            );
+            assert_eq!(named, places, "{kind}");
+        }
+        // Several are one thing when they all are, and nobody's word when not.
+        let change =
+            |path: &str, kind: &str| json!({"path": path, "kind": {"type": kind}, "diff": ""});
+        let (said, named) = asked(json!([change("/a", "add"), change("/b", "update")]));
+        assert_eq!((said.as_deref(), named.len()), (Some("edit"), 2));
+        let (said, _) = asked(json!([change("/a", "update"), change("/b", "delete")]));
+        assert!(said.is_none_or(|said| said == "other"));
+    }
+
+    #[test]
+    fn a_root_for_the_rest_of_the_session_is_not_an_edit() {
+        let mut params = params();
+        params.grant_root = Some("/repo/src".to_string());
+        let request = request_for(
+            &SessionId::new("s-1"),
+            wire::FILE_CHANGE_APPROVAL,
+            &params,
+            None,
+        );
+        assert_eq!(request.tool_call.fields.kind, Some(ToolKind::Other));
     }
 }

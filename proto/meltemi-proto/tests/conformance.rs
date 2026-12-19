@@ -354,6 +354,7 @@ fn permission_rules_and_queue_conform() {
     let rule = PermissionRule {
         effect: PermissionRuleEffect::Allow,
         tool: Some("edit".into()),
+        exact: false,
         command_prefix: None,
         path_prefix: Some("/repo/src".into()),
         scope: PermissionRuleScope::Project,
@@ -366,6 +367,7 @@ fn permission_rules_and_queue_conform() {
         &PermissionRule {
             effect: PermissionRuleEffect::Deny,
             tool: None,
+            exact: false,
             command_prefix: None,
             path_prefix: None,
             scope: PermissionRuleScope::Global,
@@ -389,6 +391,7 @@ fn permission_rules_and_queue_conform() {
         suggested_rule: Some(rule.clone()),
         command: None,
         path: Some("src/main.rs".into()),
+        more_paths: vec!["src/b.rs".into()],
         preview: Some(PermissionPreview {
             created: false,
             lines: vec![" a".into(), "-b".into(), "+c".into()],
@@ -1705,6 +1708,7 @@ fn session_events_conform() {
             rule: Some(PermissionRule {
                 effect: PermissionRuleEffect::Allow,
                 tool: Some("edit".into()),
+                exact: false,
                 command_prefix: None,
                 path_prefix: Some("/repo".into()),
                 scope: PermissionRuleScope::Project,
@@ -1714,6 +1718,7 @@ fn session_events_conform() {
             rule: PermissionRule {
                 effect: PermissionRuleEffect::Allow,
                 tool: Some("execute".into()),
+                exact: false,
                 command_prefix: Some("npm test".into()),
                 path_prefix: None,
                 scope: PermissionRuleScope::Session,
@@ -1726,6 +1731,7 @@ fn session_events_conform() {
             rule: PermissionRule {
                 effect: PermissionRuleEffect::Allow,
                 tool: Some("execute".into()),
+                exact: false,
                 command_prefix: Some("npm test".into()),
                 path_prefix: None,
                 scope: PermissionRuleScope::Session,

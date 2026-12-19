@@ -77,6 +77,23 @@ comando, un separador en una ruta. Un `deny` conserva su alcance. Alguna regla
 `allow` escrita a mano dejará de casar y volverá a preguntar, que es el lado
 seguro.
 
+**Una carpeta es todo lo que contiene.** Editar `tmp/permissions.toml` y mover
+`tmp` a `.meltemi` es escribir las reglas en dos pasos. Para lo que no es lectura
+se mira qué hay dentro de una carpeta, hasta 5.000 entradas; más allá, pregunta.
+
+**Dos nombres.** Una ruta se juzga por el nombre que se pidió y por el que resulta
+de seguir los enlaces. Queda un límite: un enlace anidado cuyo destino se nombra
+directamente, sin pasar por él, no se reconoce. En la raíz sí.
+
+**Ubicar no contacta a nadie.** Resolver `\\equipo\recurso` en Windows inicia
+sesión en ese equipo antes de que la persona decida. Una ruta de red ajena al
+proyecto no se ubica y pregunta. Vale también para el prefijo de una regla, que
+puede venir en un repositorio clonado.
+
+**Cuenta lo que la petición trae.** Una edición con un comando es un comando. Un
+`diff` sobre otro archivo cuenta como ese archivo. Un paréntesis encadena:
+PowerShell ejecuta `(…)` dentro de un argumento.
+
 **Límite declarado.** Un comando puede escribir en esas rutas. Meltemi no
 interpreta el shell: por eso el comando pregunta o necesita su propia regla.
 
@@ -146,7 +163,7 @@ entrada de la cola y cuatro superficies la muestran. La del CLI se retira.
 | Petición | Oferta para la sesión | Oferta para el proyecto |
 |---|---|---|
 | Comando | ese comando | ese comando |
-| Comando simple, ampliable | sus dos primeras palabras, si la persona lo elige | igual |
+| Comando de la lista, ampliable | sus dos primeras palabras, si la persona lo elige | igual |
 | Editar un archivo | su carpeta | ese archivo; su carpeta si la persona lo elige |
 | Sin comando ni ruta, o pregunta del agente | ninguna, con su razón | ninguna |
 | Cualquier ruta dentro de `.meltemi/` | ninguna | ninguna |
@@ -154,13 +171,21 @@ entrada de la cola y cuatro superficies la muestran. La del CLI se retira.
 
 La carpeta del proyecto entera nunca se ofrece: para eso está «Edita solo».
 
-Ampliar a dos palabras no se ofrece si el comando encadena, redirige o sustituye,
-ni si empieza por algo que ejecuta lo que se le pase: `sh`, `bash`, `pwsh`,
-`cmd`, `python`, `node`, `npx`, `uvx`, `sudo`, `env`, `xargs`, `ssh`, `docker`,
-`curl`, `wget`, `rm`, `find`, `gh`, `aws`, `kubectl` y otros de la misma clase; la
-lista vive en `offers.rs`. Un comando que invoca a `meltemi`, o que tiene varias
-líneas o más de 300 caracteres, no recibe oferta. Tampoco una sesión en manual:
-ahí ninguna regla concede, y ofrecerla sería mentir.
+**Un comando es ese comando.** La regla que se ofrece primero lleva `exact`: no
+admite una palabra más. Sin eso, permitir `rm build` permitiría `rm build /home`.
+El campo estrecha `command-prefix` en vez de sustituirlo, para que una versión
+anterior que comparta el archivo lea una regla sobre ese comando, y no una sin
+condiciones.
+
+Ampliar a dos palabras se ofrece por lista: `cargo`, `git`, `npm`, `pnpm`, `yarn`,
+`go`, `dotnet` y `ruff`, cada uno con los verbos que dicen lo que hacen, y
+`npm run <guion>`. La lista vive en `offers.rs`. De cualquier otro programa no se
+sabe si su segunda palabra ejecuta lo que se le pase, borra o alcanza otro equipo.
+Tampoco se ofrece si el comando encadena, redirige o sustituye. Un comando que
+invoca a `meltemi`, o que tiene varias líneas o más de 300 caracteres, no recibe
+oferta. Tampoco una sesión en manual: ahí ninguna regla concede, y ofrecerla sería
+mentir. Ni una herramienta sin clase (`other`, que es toda herramienta MCP): la
+regla no distingue una de otra.
 
 La raíz de una carpeta que gobierna (`.claude/`) no se ofrece como carpeta, porque
 contiene la configuración que ejecuta comandos; `.claude/agents/` sí. De `.git/`
@@ -241,6 +266,15 @@ decide, como ya hace el CLI.
 
 «Siempre…» cambia las opciones en el mismo hueco, por un gesto de la persona.
 Nada se mueve por la llegada de otra petición.
+
+## La revisión independiente
+
+Antes de cerrar, otra sesión atacó el motor sin ver este razonamiento. Encontró once
+fallos, diez comprobados ejecutándolos, y al corregirlos apareció el de `exact`. Seis
+ya estaban publicados. Todos tienen prueba, y las decisiones que cambiaron están en
+D2, D4 y D5. Lo que se miró y resultó correcto: `..`, mayúsculas, puntos finales,
+flujos alternos sobre archivos existentes, uniones que salen del árbol, la respuesta
+única del adaptador, la decisión doble y las reglas de otra sesión.
 
 ## Riesgos
 

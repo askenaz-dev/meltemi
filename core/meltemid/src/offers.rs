@@ -11,6 +11,8 @@
 //! What is offered is what can be named. A rule on a tool alone would allow
 //! every request of its kind, so a request that names neither a command nor a
 //! file gets none — and says why, instead of a wider rule than anybody read.
+//! And a command is offered as it was read: one that takes more words later is
+//! another command, unless the person chooses the wider reach.
 
 use serde_json::Value;
 
@@ -33,65 +35,31 @@ const PREVIEW_LINE_CHARS: usize = 300;
 /// Unchanged lines shown on each side of a change.
 const CONTEXT: usize = 2;
 
-/// Programs whose second word says nothing about what they will do: they run
-/// what they are given, reach another machine, or delete.
-const NOT_WIDENED: &[&str] = &[
-    "sh",
-    "bash",
-    "zsh",
-    "fish",
-    "pwsh",
-    "powershell",
-    "cmd",
-    "python",
-    "python3",
-    "py",
-    "node",
-    "deno",
-    "bun",
-    "ruby",
-    "perl",
-    "php",
-    "npx",
-    "pnpx",
-    "bunx",
-    "uvx",
-    "pipx",
-    "sudo",
-    "doas",
-    "env",
-    "xargs",
-    "eval",
-    "exec",
-    "time",
-    "nohup",
-    "timeout",
-    "ssh",
-    "scp",
-    "rsync",
-    "docker",
-    "podman",
-    "kubectl",
-    "terraform",
-    "aws",
-    "gcloud",
-    "az",
-    "gh",
-    "curl",
-    "wget",
-    "rm",
-    "del",
-    "rmdir",
-    "find",
-    "awk",
-    "start",
-    "open",
+/// The programs whose verb says what they will do, with those verbs. Only these
+/// are offered with whatever follows: of any other, a first word that runs what
+/// it is given, deletes, or reaches another machine looks the same as one that
+/// does not.
+const WIDENED: &[(&str, &[&str])] = &[
+    (
+        "cargo",
+        &["build", "check", "clippy", "doc", "fmt", "test", "tree"],
+    ),
+    ("dotnet", &["build", "format", "restore", "test"]),
+    (
+        "git",
+        &[
+            "add", "blame", "commit", "diff", "fetch", "log", "show", "status",
+        ],
+    ),
+    ("go", &["build", "fmt", "list", "test", "vet"]),
+    ("npm", &["audit", "list", "ls", "outdated", "test"]),
+    ("pnpm", &["audit", "list", "ls", "outdated", "test"]),
+    ("ruff", &["check", "format"]),
+    ("yarn", &["audit", "list", "outdated", "test"]),
 ];
 
-/// Second words that only hand over to a third.
-const HANDS_OVER: &[&str] = &["run", "run-script"];
-/// Second words that run whatever comes next.
-const RUNS_ANYTHING: &[&str] = &["exec", "x", "dlx", "eval"];
+/// Where `run` hands over to a script the project names itself.
+const RUNS_SCRIPTS: &[&str] = &["npm", "pnpm"];
 
 /// The rules one request can become, or why there are none.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -126,7 +94,9 @@ pub fn for_request(
     if !can_be_refused(options) {
         return Offers::none(NoRuleReason::Question);
     }
-    let Some(tool) = asked.facts.tool.as_deref() else {
+    // `other` is every tool nobody classified: a rule made from one of them
+    // would reach all the rest.
+    let Some(tool) = asked.facts.tool.as_deref().filter(|tool| *tool != "other") else {
         return Offers::none(NoRuleReason::NoTool);
     };
     if !options
@@ -144,14 +114,16 @@ pub fn for_request(
         Err(reason) => return Offers::none(reason),
     };
     let rule = |(scope, reach): (PermissionRuleScope, &Reach)| {
-        let (command_prefix, path_prefix) = match reach {
-            Reach::Command(prefix) => (Some(prefix.clone()), None),
-            Reach::Path(prefix) => (None, Some(prefix.clone())),
+        let (command_prefix, exact, path_prefix) = match reach {
+            Reach::Command(whole) => (Some(whole.clone()), true, None),
+            Reach::Starting(prefix) => (Some(prefix.clone()), false, None),
+            Reach::Path(prefix) => (None, false, Some(prefix.clone())),
         };
         PermissionRule {
             effect: PermissionRuleEffect::Allow,
             tool: Some(tool.to_string()),
             command_prefix,
+            exact,
             path_prefix,
             scope,
         }
@@ -186,7 +158,10 @@ pub fn can_be_refused(options: &[PermissionOption]) -> bool {
 /// What a rule would match on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Reach {
+    /// This command and no other.
     Command(String),
+    /// Every command that starts with these words.
+    Starting(String),
     Path(String),
 }
 
@@ -203,9 +178,8 @@ fn of_command(command: &str) -> Result<Reaches, NoRuleReason> {
     if command.chars().count() > LONGEST_COMMAND || command.chars().any(char::is_control) {
         return Err(NoRuleReason::OneOff);
     }
-    let reaches: Vec<Reach> = std::iter::once(command)
-        .chain(widened(command))
-        .map(|prefix| Reach::Command(prefix.to_string()))
+    let reaches: Vec<Reach> = std::iter::once(Reach::Command(command.to_string()))
+        .chain(widened(command).map(|prefix| Reach::Starting(prefix.to_string())))
         .collect();
     Ok(Reaches {
         session: reaches.clone(),
@@ -226,36 +200,26 @@ fn calls_meltemi(command: &str) -> bool {
 }
 
 /// The words of a simple command that say what it does: the program and its
-/// verb. `None` when a wider rule would allow more than those words tell.
+/// verb, when it is one of [`WIDENED`]. `None` when a wider rule would allow
+/// more than those words tell.
 fn widened(command: &str) -> Option<&str> {
     if chains_another(command) {
         return None;
     }
-    let plain = |word: &&str| {
-        !word.starts_with('-')
-            && word
-                .chars()
-                .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.' | '/' | '@'))
-    };
     let mut words = command.split_whitespace();
-    let program = words.next().filter(plain)?;
-    let name = program.rsplit('/').next().unwrap_or(program).to_lowercase();
-    let name = [".exe", ".cmd", ".bat", ".ps1"]
-        .iter()
-        .find_map(|ending| name.strip_suffix(ending))
-        .unwrap_or(&name);
-    if NOT_WIDENED.contains(&name) {
-        return None;
+    let program = words.next()?;
+    let mut last = words.next()?;
+    if RUNS_SCRIPTS.contains(&program) && matches!(last, "run" | "run-script") {
+        last = words.next().filter(|script| {
+            !script.starts_with('-')
+                && script
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.'))
+        })?;
+    } else {
+        let (_, verbs) = WIDENED.iter().find(|(name, _)| *name == program)?;
+        verbs.contains(&last).then_some(())?;
     }
-    let mut last = words.next().filter(plain)?;
-    if RUNS_ANYTHING.contains(&last) {
-        return None;
-    }
-    if HANDS_OVER.contains(&last) {
-        last = words.next().filter(plain)?;
-    }
-    // Something has to follow, or it is the command itself.
-    words.next()?;
     let end = last.as_ptr() as usize - command.as_ptr() as usize + last.len();
     command.get(..end)
 }
@@ -493,8 +457,11 @@ mod tests {
         // Scenario: Un comando trae su regla desde la primera petición
         let scratch = Scratch::new("offers-command");
         let offers = offers_in(&scratch, &runs("npm test"), true);
-        assert_eq!(reaches(&offers, SESSION), ["npm test"]);
-        assert_eq!(reaches(&offers, PROJECT), ["npm test"]);
+        // That command first, and then whatever starts with it.
+        assert_eq!(reaches(&offers, SESSION), ["npm test", "npm test"]);
+        assert_eq!(reaches(&offers, PROJECT), ["npm test", "npm test"]);
+        let exact: Vec<bool> = offers.rules.iter().map(|rule| rule.exact).collect();
+        assert_eq!(exact, [true, false, true, false]);
         assert_eq!(offers.none, None);
 
         let with_more = offers_in(&scratch, &runs("npm test -- cart"), true);
@@ -512,9 +479,23 @@ mod tests {
             ("cargo test --workspace", Some("cargo test")),
             ("git status --short", Some("git status")),
             ("npm run test -- cart", Some("npm run test")),
-            ("./scripts/check.sh all now", Some("./scripts/check.sh all")),
+            ("npm test", Some("npm test")),
+            ("./scripts/check.sh all now", None),
+            ("uv run python manage.py test", None),
+            ("poetry run python a.py", None),
+            ("yarn node a.js b", None),
+            ("yarn run node x", None),
+            ("wsl rm -rf build", None),
+            ("busybox rm x", None),
+            ("nice rm x", None),
+            ("Remove-Item build -Recurse", None),
+            ("Start-Process foo bar", None),
+            ("iex foo bar", None),
+            ("git push origin main", None),
+            ("npm install left-pad now", None),
+            ("npm run -- x y", None),
             ("python -c \"print(1)\"", None),
-            ("npm run test", None),
+            ("npm run test", Some("npm run test")),
             ("npm exec something else", None),
             ("npx prettier --write .", None),
             ("bash -c ls", None),
@@ -581,7 +562,7 @@ mod tests {
         // Scenario: En un worktree de tarea no se ofrece regla
         let scratch = Scratch::new("offers-lane");
         let offers = offers_in(&scratch, &runs("cargo test"), false);
-        assert_eq!(reaches(&offers, SESSION), ["cargo test"]);
+        assert_eq!(reaches(&offers, SESSION), ["cargo test", "cargo test"]);
         assert!(reaches(&offers, PROJECT).is_empty());
     }
 
@@ -639,6 +620,27 @@ mod tests {
             for_request(&asked, &always, &tree, true).none,
             Some(NoRuleReason::NoSingleApproval)
         );
+    }
+
+    #[test]
+    fn a_tool_nobody_classified_is_not_remembered() {
+        // Scenario: Una herramienta sin clase no se recuerda
+        let scratch = Scratch::new("offers-other");
+        for facts in [
+            RequestFacts {
+                tool: Some("other".into()),
+                path: Some(scratch.at("src/a.rs")),
+                ..RequestFacts::default()
+            },
+            RequestFacts {
+                tool: Some("other".into()),
+                command: Some("migrate up".into()),
+                ..RequestFacts::default()
+            },
+        ] {
+            let offers = offers_in(&scratch, &facts, true);
+            assert_eq!(offers, Offers::none(NoRuleReason::NoTool));
+        }
     }
 
     #[test]

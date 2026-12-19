@@ -33,9 +33,9 @@ const running = (requestId, command) => ({
   requestId, sessionId: SESSION, tool: "execute", summary: command, options,
   expired: false, waitingSeconds: 1, command,
   offers: [
-    rule("session", { tool: "execute", commandPrefix: command }),
+    rule("session", { tool: "execute", commandPrefix: command, exact: true }),
     rule("session", { tool: "execute", commandPrefix: "npm test" }),
-    rule("project", { tool: "execute", commandPrefix: command }),
+    rule("project", { tool: "execute", commandPrefix: command, exact: true }),
     rule("project", { tool: "execute", commandPrefix: "npm test" }),
   ],
 });

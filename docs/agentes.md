@@ -178,11 +178,11 @@ uses asks Meltemi for permission. Read the entry's restrictions and inspect the 
   provider's own web search; and calls to MCP servers from Codex's own
   configuration that Codex does not submit for approval. Each of those servers
   is named in the session when Codex starts it.
-- Permission rules: an approval carries the command, or the file of a change
-  that touches only one, as the session showed it, so a rule by command or by
-  path decides it. A change of several files carries no single path, and a
-  network access or input to a running terminal does not carry the command:
-  those ask you.
+- Permission rules: an approval carries the command, or the files of a change,
+  as the session showed them, so a rule by command or by path decides it. A
+  change of several files is decided for all of them or for none. A network
+  access or input to a running terminal does not carry the command: those ask
+  you.
 - The name Meltemi uses: the adapter introduces itself to the CLI as
   `meltemi-codex-acp`, and the CLI reports that name to the provider's backend
   as the `originator` of its requests. Meltemi never presents itself as one of

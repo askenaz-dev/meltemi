@@ -67,13 +67,12 @@ test("an option nobody knows is shown and not lost", () => {
 });
 
 test("a rule says what it covers, and whether that is more than this", () => {
-  const item = request({ command: "npm test -- cart" });
-  assert.deepEqual(reachOf(rule("session", { commandPrefix: "npm test -- cart" }), item), {
+  assert.deepEqual(reachOf(rule("session", { commandPrefix: "npm test -- cart", exact: true })), {
     kind: "command",
     text: "npm test -- cart",
     wider: false,
   });
-  assert.equal(reachOf(rule("session", { commandPrefix: "npm test" }), item).wider, true);
+  assert.equal(reachOf(rule("session", { commandPrefix: "npm test" })).wider, true);
   assert.deepEqual(reachOf(rule("session", { pathPrefix: ".claude/agents/" })), {
     kind: "folder",
     text: ".claude/agents/",
@@ -99,6 +98,22 @@ test("what can be remembered is listed once, narrowest first, with each place", 
   // In a lane there is no project to keep it in.
   const lane = remembered(request({ offers: [rule("session", { commandPrefix: "ls" })] }));
   assert.equal(lane[0].project, undefined);
+});
+
+test("the same words can be that command alone or whatever starts with them", () => {
+  const all = remembered(
+    request({
+      command: "npm test",
+      offers: [
+        rule("session", { commandPrefix: "npm test", exact: true }),
+        rule("session", { commandPrefix: "npm test" }),
+        rule("project", { commandPrefix: "npm test", exact: true }),
+      ],
+    }),
+  );
+  assert.deepEqual(all.map((one) => one.reach.wider), [false, true]);
+  assert.equal(all[0].project?.exact, true);
+  assert.equal(all[1].project, undefined);
 });
 
 test("a request is announced by what it would do", () => {

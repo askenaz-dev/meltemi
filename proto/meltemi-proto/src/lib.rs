@@ -2266,6 +2266,11 @@ pub struct PermissionRule {
     /// Match when the request's command starts with this prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_prefix: Option<String>,
+    /// Whether an `allow` takes the command as it is and no word after it. It
+    /// narrows the prefix instead of replacing it, so whoever does not know it
+    /// still reads a rule about this command and not one about every command.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub exact: bool,
     /// Match when the affected path is this one or is under it. A relative
     /// prefix is relative to the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2347,6 +2352,9 @@ pub struct PendingPermission {
     /// The path it acts on: relative to the project, with `/`, when inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The other paths it acts on, in the same form: allowing it allows all.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more_paths: Vec<String>,
     /// What it would change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<PermissionPreview>,

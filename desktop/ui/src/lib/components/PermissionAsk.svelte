@@ -154,6 +154,9 @@
     {:else}
       <p class="target"><code>{item.path ?? item.summary}</code></p>
     {/if}
+    {#each item.morePaths ?? [] as path, at (at)}
+      <p class="target"><code>{path}</code></p>
+    {/each}
     {#if item.preview}
       <div class="change" role="figure" aria-label={$t("ask.change")}>
         {#each item.preview.lines as line, at (at)}
@@ -175,7 +178,7 @@
         <div class="picks">
           <fieldset disabled={busy}>
             <legend>{$t("ask.always.what")}</legend>
-            {#each reaches as one, at (one.reach.text)}
+            {#each reaches as one, at (`${one.reach.text}\n${one.reach.wider}`)}
               <label>
                 <input type="radio" name={`reach-${item.requestId}`} value={at} bind:group={reachAt} />
                 <span>{$t(reachWords(one.reach))} <code>{one.reach.text}</code>
@@ -237,7 +240,7 @@
           {:else if choice.act === "always"}
             <span>{$t("ask.always")}</span>
           {:else}
-            {@const reach = reachOf(choice.rule, item)}
+            {@const reach = reachOf(choice.rule)}
             <span>
               {#if reach.kind === "command" && !reach.wider}
                 {$t("ask.session.command")}
