@@ -24,6 +24,7 @@ pub mod fleet;
 pub mod forge;
 pub mod free_session;
 pub mod git;
+pub mod governance;
 pub mod harness;
 pub mod identity;
 pub mod implement;

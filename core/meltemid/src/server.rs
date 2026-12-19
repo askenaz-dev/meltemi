@@ -1073,10 +1073,7 @@ pub(crate) async fn dispatch_worktree(
         level,
     });
     let log = std::sync::Arc::new(tokio::sync::Mutex::new(log));
-    let rules = std::sync::Arc::new(crate::permissions::load_rules(
-        &state.config_dir,
-        Some(&root),
-    ));
+    let rules = crate::permissions::load_rules(&state.config_dir, Some(&root));
 
     // The start record, so a dispatch is a first-class session in the index
     // rather than something only reconstructable from its log — reconstruction
@@ -1207,12 +1204,19 @@ pub(crate) async fn dispatch_worktree(
             .await;
         return Err(RpcError::invalid_params(error));
     }
-    let _ = crate::checkpoints::create(
+    let restorable = crate::checkpoints::create(
         &root,
         &worktree,
         &params.change,
         &params.task,
         &params.agent,
+    )
+    .is_ok();
+    let governance = crate::governance::Governance::new(
+        crate::tree::SessionTree::new(&worktree, Some(&state.config_dir)),
+        rules,
+        mode,
+        restorable,
     );
 
     let mut mcp_servers = config.mcp_servers.clone();
@@ -1249,8 +1253,7 @@ pub(crate) async fn dispatch_worktree(
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
-        rules,
-        mode,
+        governance,
         pending: state.pending.clone(),
         forge: None,
         load_session_id: None,
@@ -2191,8 +2194,9 @@ async fn handle_sdd_implement(
                 )
             })?;
         let worktree = PathBuf::from(&wt.path);
-        let _ =
-            crate::checkpoints::create(&root, &worktree, &params.change, &task.id, &params.agent);
+        let restorable =
+            crate::checkpoints::create(&root, &worktree, &params.change, &task.id, &params.agent)
+                .is_ok();
 
         append(
             &log,
@@ -2231,9 +2235,13 @@ async fn handle_sdd_implement(
             no_client_grace: config.no_client_grace(),
             clients: state.clients.clone(),
             sessions: state.sessions.clone(),
-            rules: rules.clone(),
-            // Declared per session at start; these flows declare none.
-            mode: None,
+            // Declared per session at start; this flow declares no mode.
+            governance: crate::governance::Governance::new(
+                crate::tree::SessionTree::new(&worktree, Some(&state.config_dir)),
+                rules.as_ref().clone(),
+                None,
+                restorable,
+            ),
             pending: state.pending.clone(),
             forge: None,
             load_session_id: None,
@@ -2805,7 +2813,10 @@ async fn resume_with_instruction(
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
         resumed_from: Some(record.session_id.clone()),
-        mode: None,
+        // The conversation continues under the posture it had: a session told to
+        // ask about everything does not stop asking by being continued
+        // (permisos-sin-ruido D7).
+        mode: record.mode,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
         project_root: record.project_root.clone(),
@@ -2842,7 +2853,7 @@ async fn resume_with_instruction(
             // A resume runs the same agent and subscription it resumed.
             agent_id: record.agent_id.clone(),
             profile: record.profile.clone(),
-            mode: None,
+            mode: record.mode,
             model: launch_model.clone(),
             effort: launch_effort.clone(),
             source: record.source,
@@ -2852,10 +2863,13 @@ async fn resume_with_instruction(
         },
     );
 
-    let rules = Arc::new(crate::permissions::load_rules(
-        &state.config_dir,
-        Some(&project_root),
-    ));
+    let governance = crate::governance::Governance::new(
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        crate::permissions::load_rules(&state.config_dir, Some(&project_root)),
+        record.mode,
+        // No restore point is taken for the continuation.
+        false,
+    );
 
     let edit_scope = state.edits.enter(&project_root, &session_id, log.clone());
     let outcome = crate::acp::run_session(crate::acp::SessionParams {
@@ -2882,9 +2896,7 @@ async fn resume_with_instruction(
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
-        rules,
-        // Declared per session at start; these flows declare none.
-        mode: None,
+        governance,
         pending: state.pending.clone(),
         // The heart of resume: load the agent's prior session instead of a new
         // one (only honored if the agent re-announces load support).
@@ -2903,7 +2915,7 @@ async fn resume_with_instruction(
     .await;
 
     let ctx = crate::session_finalize::SessionContext {
-        mode: None,
+        mode: record.mode,
         data_dir: &state.data_dir,
         sessions: &state.sessions,
         log: &log,

@@ -605,9 +605,11 @@ async fn run_turn(
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
-        rules: Arc::new(rules),
         // Authoring turns carry their own rule posture and declare no mode.
-        mode: None,
+        governance: crate::governance::Governance::fixed(
+            crate::tree::SessionTree::new(project_root, Some(&state.config_dir)),
+            rules,
+        ),
         pending: state.pending.clone(),
         forge: None,
         load_session_id: None,

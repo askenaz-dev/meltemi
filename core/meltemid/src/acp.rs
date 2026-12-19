@@ -45,9 +45,10 @@ use meltemi_proto::{
 };
 
 use crate::config::WaitPolicy;
+use crate::governance::Governance;
 use crate::lever_options::{self, AnnouncedLevers, Asked};
 use crate::pending::{NewRequest, PendingQueue, Resolution};
-use crate::permissions::{RequestFacts, RuleDecision, RuleSet};
+use crate::permissions::{RequestFacts, RuleDecision};
 use crate::rpc::Peer;
 use crate::session_log::SessionLog;
 
@@ -85,11 +86,9 @@ pub struct SessionParams {
     /// The session registry, so an escalated request declares the session
     /// blocked on a human decision (sesion-esperando).
     pub sessions: crate::session::SessionRegistry,
-    /// The permission rules evaluated before escalation (proxy-permisos D1).
-    pub rules: Arc<RuleSet>,
-    /// How much this session decides on its own. `None` composes nothing: the
-    /// user's rules decide, exactly as before modes existed (design D3).
-    pub mode: Option<meltemi_proto::AutonomyMode>,
+    /// What is decided before a person is asked: the rules, the autonomy mode
+    /// and the tree they are read against (permisos-sin-ruido D3).
+    pub governance: Arc<Governance>,
     /// The daemon's shared pending-permission queue (D2).
     pub pending: PendingQueue,
     /// When resuming, the agent session id to load instead of opening a new
@@ -189,8 +188,7 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         no_client_grace,
         clients,
         sessions,
-        rules,
-        mode,
+        governance,
         pending,
         load_session_id,
         forge,
@@ -292,7 +290,7 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         peer: peer.clone(),
         log: log.clone(),
         session_id: meltemi_session_id.clone(),
-        rules: rules.clone(),
+        governance: Arc::clone(&governance),
         pending: pending.clone(),
         project_root: project_root.clone(),
         denials: denials.clone(),
@@ -301,15 +299,13 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         no_client_grace,
         clients: clients.clone(),
         sessions: sessions.clone(),
-        mode,
-        tree: project_root.clone(),
         cancel: Arc::clone(&cancel),
     };
     let perm = HandlerState {
         peer: peer.clone(),
         log: log.clone(),
         session_id: meltemi_session_id.clone(),
-        rules: rules.clone(),
+        governance: Arc::clone(&governance),
         pending: pending.clone(),
         project_root: project_root.clone(),
         denials: denials.clone(),
@@ -318,8 +314,6 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         no_client_grace,
         clients: clients.clone(),
         sessions: sessions.clone(),
-        mode,
-        tree: project_root.clone(),
         cancel: Arc::clone(&cancel),
     };
 
@@ -1015,8 +1009,8 @@ struct HandlerState {
     peer: Peer,
     log: Arc<Mutex<SessionLog>>,
     session_id: String,
-    /// Rules evaluated before a request is escalated.
-    rules: Arc<RuleSet>,
+    /// What is decided before a request is escalated.
+    governance: Arc<Governance>,
     /// The daemon's pending-permission queue.
     pending: PendingQueue,
     /// The session's project root (for project-scoped rule creation).
@@ -1034,12 +1028,6 @@ struct HandlerState {
     clients: crate::clients::ClientRegistry,
     /// The session registry, to declare the session blocked while it waits.
     sessions: crate::session::SessionRegistry,
-    /// The session's autonomy mode, composed with the rules at the single
-    /// evaluation point (modos-de-autonomia).
-    mode: Option<meltemi_proto::AutonomyMode>,
-    /// The tree this session's edits are contained in, for the mode that grants
-    /// only contained ones.
-    tree: PathBuf,
     /// The same signal the prompt races. A permission waiting on a human is the
     /// one place where a turn can be stopped and nobody would notice: the agent
     /// is blocked on our answer, so it cannot honour a cancel it never gets to
@@ -1214,20 +1202,7 @@ async fn passthrough_permission(
         )
     });
     let decision = if answerable_by_rule {
-        let decided = state.rules.evaluate(&facts);
-        // The mode is a posture over what the rules decided, and composing
-        // nothing is what an absent mode means — not a mode that resembles the
-        // old behaviour (modos-de-autonomia design D2, D3).
-        match state.mode {
-            Some(mode) => {
-                let contained = facts
-                    .path
-                    .as_deref()
-                    .is_some_and(|path| std::path::Path::new(path).starts_with(&state.tree));
-                crate::permissions::compose_with_mode(decided, mode, &facts, contained)
-            }
-            None => decided,
-        }
+        state.governance.decide(&facts)
     } else {
         RuleDecision::Ask
     };
@@ -1255,7 +1230,7 @@ async fn passthrough_permission(
         let _ = log.append(SessionEventKind::PermissionDecided {
             // Recorded whether or not the mode intervened: a history that names
             // it only where it changed something cannot be read backwards.
-            mode: state.mode,
+            mode: state.governance.mode(),
             outcome: serde_json::to_value(&resolution.outcome).unwrap_or(Value::Null),
             decided_by: resolution.decided_by,
             denied: Some(resolution.denied),

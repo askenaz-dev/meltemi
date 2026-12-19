@@ -261,8 +261,14 @@ petición siguiente.
 El daemon SHALL aceptar el cambio de autonomía de una sesión viva, incluida la
 ausencia de modo. El cambio SHALL regir desde la petición siguiente, y las
 peticiones en espera que el nuevo modo concede SHALL resolverse con esa
-procedencia. El modo SHALL ser de la sesión y NO SHALL recordarse para otra. El
-daemon NO SHALL cambiarlo por su cuenta.
+procedencia. El modo SHALL ser de la sesión y NO SHALL recordarse para otra;
+continuar una conversación terminada SHALL conservar el que tenía. El daemon NO
+SHALL cambiarlo por su cuenta.
+
+#### Scenario: Continuar una conversación conserva su autonomía
+- **WHERE** una sesión terminó en modo manual
+- **WHEN** la persona la continúa
+- **THEN** la sesión reanudada SHALL estar en modo manual
 
 #### Scenario: Subir la autonomía resuelve lo que esperaba
 - **WHILE** espera una edición contenida en el árbol

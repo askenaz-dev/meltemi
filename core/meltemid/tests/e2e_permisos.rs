@@ -1264,6 +1264,7 @@ async fn the_log_says_which_mode_governed_the_session_and_each_decision() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Scenario: Continuar una conversación conserva su autonomía
 #[tokio::test]
 async fn resume_keeps_launch_choices_without_a_forge_binding() {
     let root = levers_fixture("resume-levers", r#"["model", "effort"]"#);
@@ -1281,7 +1282,8 @@ async fn resume_keeps_launch_choices_without_a_forge_binding() {
     let (endpoint, daemon) = spawn_daemon("resume-levers").await;
     let (peer, _incoming) = init_client(&endpoint).await;
     let first = peer.request(methods::SESSION_START, &json!({
-        "projectRoot":root, "agent":"review", "instruction":"start", "model":"chosen", "effort":"high"
+        "projectRoot":root, "agent":"review", "instruction":"start", "model":"chosen", "effort":"high",
+        "mode":"semi"
     })).await.unwrap();
     let next = peer
         .request(
@@ -1337,6 +1339,8 @@ async fn resume_keeps_launch_choices_without_a_forge_binding() {
     let started: serde_json::Value =
         serde_json::from_str(history["lines"][0].as_str().unwrap()).unwrap();
     assert_eq!(started["payload"]["resumedFrom"], next["sessionId"]);
+    // Twice continued, and still the posture it was started with.
+    assert_eq!(started["payload"]["mode"], "semi", "{started:#}");
     let changed_argv = std::fs::read_to_string(&registry)
         .unwrap()
         .replace("--echo-levers", "--other-command");

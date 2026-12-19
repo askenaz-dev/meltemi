@@ -6,14 +6,15 @@ va primero.
 
 ## 1. Los huecos
 
-- [ ] 1.1 Contención sobre la ruta resuelta: `..`, enlaces, uniones y archivos que
+- [x] 1.1 Contención sobre la ruta resuelta: `..`, enlaces, uniones y archivos que
   aún no existen (design D2), con pruebas en las tres plataformas
-- [ ] 1.2 Rutas que gobiernan, relativas al árbol, y los dos archivos que ninguna
+- [x] 1.2 Rutas que gobiernan, relativas al árbol, y los dos archivos que ninguna
   regla concede (D2), con pruebas, incluido un árbol bajo `.claude/worktrees/`
-- [ ] 1.3 Los modos conceden por lista; lo desconocido y lo de fuera pregunta (D2, D3).
+- [x] 1.3 Los modos conceden por lista; lo desconocido y lo de fuera pregunta (D2, D3).
   Corrige la prueba que hoy da por bueno lo contrario
-- [ ] 1.4 Límite de palabra en los prefijos `allow` (D2), con pruebas
-- [ ] 1.5 Punto de restauración disponible para quien decide borrar y mover (D2)
+- [x] 1.4 Límite de palabra en los prefijos `allow` (D2), con pruebas
+- [x] 1.5 Punto de restauración disponible para quien decide borrar y mover (D2)
+- [x] 1.6 Continuar una sesión terminada conserva su autonomía (D7), con e2e
 
 ## 2. Una pregunta por llamada
 

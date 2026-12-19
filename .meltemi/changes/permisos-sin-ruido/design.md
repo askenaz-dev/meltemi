@@ -127,7 +127,9 @@ directorio de trabajo. Cada lectura preguntada gasta la atención que hace falta
 para el comando que sí importa.
 
 Excepciones que preguntan: modo manual, fuera del árbol, y archivos que suelen
-guardar secretos (`.env` y `.env.*`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`).
+guardar secretos (`.env` y `.env.*`, `.npmrc`, `.netrc`, `.pypirc`, `*.pem`, `*.key`,
+`id_rsa*`, `id_ed25519*`, `id_ecdsa*`). Una búsqueda por el árbol puede pasar por
+ellos: la excepción es para quien los nombra.
 `[permissions] project-reads = "ask"` restaura lo anterior.
 
 `Glob` y `Grep` sin ruta buscan en el directorio de trabajo, y el adaptador lo
@@ -193,7 +195,8 @@ las peticiones en espera que el modo concede se resuelven con su procedencia: la
 persona acaba de decirlo. Al bajar, lo concedido no se deshace.
 
 El modo sigue siendo de la sesión y no se recuerda entre sesiones. Continuar una
-conversación sí lo conserva, como hoy.
+conversación sí lo conservará: hoy se pierde, y una sesión en manual se reanuda
+menos estricta de lo que era.
 
 Los nombres en pantalla dicen lo que hacen: «Pregunta todo», «Según tus reglas»,
 «Edita solo» y «Autónomo». El contrato conserva `manual`, `semi` y `autonomous`.
