@@ -487,12 +487,15 @@ fn allow_reaches_paths(prefix: Option<&str>, asked: &Asked<'_>) -> bool {
         })
 }
 
-/// Whether a `deny` reaches any path of the request, as it was written or as it
-/// resolves.
+/// Whether a `deny` reaches any path of the request: as it was written, with its
+/// `..` followed over the text — which is what a tool does before it opens the
+/// file, and all there is of a path nobody could locate — or as it resolves.
 fn deny_reaches_a_path(prefix: &str, asked: &Asked<'_>) -> bool {
     let resolved = asked.tree.locate_prefix(prefix);
+    let written = spelled(&asked.tree.as_written(prefix));
     asked.facts.paths().zip(&asked.places).any(|(text, place)| {
         text.starts_with(prefix)
+            || spelled(&asked.tree.as_written(text)).starts_with(&written)
             || matches!((place, &resolved), (Some(place), Some(prefix))
                     if spelled(&place.real).starts_with(&spelled(&prefix.real)))
     })
@@ -1199,7 +1202,13 @@ mod tests {
             )],
             ..RuleSet::default()
         };
-        for path in ["/repo/secrets/a", "/repo/../repo/secrets/a"] {
+        for path in [
+            "/repo/secrets/a",
+            "/repo/../repo/secrets/a",
+            "/repo/ghost/../secrets/a",
+            // Nobody can locate it, and it is still in there.
+            "/repo/secrets/new.txt::$DATA",
+        ] {
             assert!(
                 matches!(decide(&set, &edit(&at(path))), RuleDecision::Deny(_)),
                 "{path}"

@@ -157,6 +157,23 @@ impl SessionTree {
         (governs, false)
     }
 
+    /// A path as its text says it, from the tree when it is relative, with its
+    /// `..` followed over the text. It asserts nothing about the disk.
+    #[must_use]
+    pub fn as_written(&self, path: &str) -> PathBuf {
+        let mut written = PathBuf::new();
+        for part in self.root.join(path).components() {
+            match part {
+                Component::ParentDir => {
+                    written.pop();
+                }
+                Component::CurDir => {}
+                part => written.push(part),
+            }
+        }
+        written
+    }
+
     /// A path inside the tree as the tree names it, with `/` on every platform.
     /// `None` outside it.
     #[must_use]
