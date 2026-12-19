@@ -127,6 +127,12 @@ try {
   assert(contains(mobileRoot, "Persistent decision"), "Persistent scope was missing");
   const allow = button(mobileRoot, "Allow once");
   assert(allow.getBoundingClientRect().height >= 48, "Permission target fell below 48 CSS pixels");
+  // Half a second has to pass before a request can be decided: one that just
+  // appeared has not been read.
+  allow.click();
+  await tick();
+  assert(decisions.length === 0, "A request was decided the instant it appeared");
+  await new Promise((resolve) => setTimeout(resolve, 560));
   allow.click();
   allow.click();
   await until(() => finishDecision && allow.disabled, "Sending did not immediately lock the request");

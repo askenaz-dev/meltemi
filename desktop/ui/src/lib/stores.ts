@@ -9,6 +9,7 @@ import { conn, onIncoming, request } from "./daemon";
 // Imported, not only re-exported below: `export … from` creates no local
 // binding, so the push handlers in this module need the name in scope.
 import { pushNotice } from "./notices";
+import { t } from "./i18n";
 import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
 import { decide, type Announced, type Moment } from "./attention";
@@ -102,6 +103,26 @@ export interface PendingPermission {
   expiresInSeconds?: number;
   expired: boolean;
   suggestedRule?: PermissionRule;
+  /** The command it would run, whole. */
+  command?: string;
+  /** The path it acts on, from the project's root when inside it. */
+  path?: string;
+  /** What it would change. */
+  preview?: { created: boolean; lines: string[]; omittedLines: number };
+  /** Whether the file runs later or changes what an agent may do. */
+  governs?: boolean;
+  /** The rules that can be made from it, and no others. */
+  offers?: PermissionRule[];
+  /** Why there is none. */
+  noRule?: string;
+  /** The mode that would have granted this one and several before it. */
+  offeredMode?: AutonomyMode;
+}
+
+/** A rule that reaches a live session, and the file it is written in. */
+export interface ReachingRule {
+  rule: PermissionRule;
+  file?: string;
 }
 
 export interface FleetLayer {
@@ -443,7 +464,14 @@ export async function decidePending(
   }
   decidingPermissions.update((ids) => new Set([...ids, requestId]));
   try {
-    await request("permission/decide", { requestId, optionId, persistRule });
+    const said = await request<{ ruleSaved?: boolean; ruleFile?: string }>("permission/decide", {
+      requestId, optionId, persistRule,
+    });
+    // The decision stands and the rule did not: said where it was made, because
+    // nobody looks for a rule they were told was kept.
+    if (said?.ruleSaved === false) {
+      pushNotice(get(t)("ask.notSaved", { file: said.ruleFile ?? "" }), "warn");
+    }
     pending.update((items) => items.filter((candidate) => candidate.requestId !== requestId));
     return true;
   } finally {
@@ -451,6 +479,29 @@ export async function decidePending(
     if (get(conn).state === "connected") await refreshPending().catch(() => {});
     decidingPermissions.update((ids) => new Set([...ids].filter((id) => id !== requestId)));
   }
+}
+
+/** Changes how much a live session decides on its own; `null` is its rules alone. */
+export async function setAutonomy(sessionId: string, mode: AutonomyMode | null): Promise<void> {
+  await request("session/set-autonomy", mode ? { sessionId, mode } : { sessionId });
+  await refreshSessions().catch(() => {});
+}
+
+/** The rules that reach a live session. */
+export async function sessionRules(sessionId: string): Promise<ReachingRule[]> {
+  return (await request<{ rules: ReachingRule[] }>("permission/rules", { sessionId })).rules;
+}
+
+/** Takes back a rule made in a session. */
+export async function forgetRule(sessionId: string, rule: PermissionRule): Promise<void> {
+  await request("permission/forget", { sessionId, rule });
+}
+
+/** The sessions whose person does not want to be offered a mode again. */
+export const dismissedModes = writable<ReadonlySet<string>>(new Set());
+
+export function dismissMode(sessionId: string): void {
+  dismissedModes.update((all) => new Set([...all, sessionId]));
 }
 
 /**
@@ -707,6 +758,9 @@ export function startIncomingRouter(
         for (const handler of sessionEventHandlers) handler(event);
         // A session ending is the moment the day's total can have moved; it is
         // also the only moment worth asking, which is why there is no timer.
+        // The list is what says how autonomous a session is, and another client
+        // may have changed it.
+        if (event.event?.type === "autonomy_changed") void refreshSessions().catch(() => {});
         if (event.event?.type === "session_ended") {
           void refreshUsage().catch(() => {});
           void announce({ reason: "session", count: 1 });

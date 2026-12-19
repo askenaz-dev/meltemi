@@ -75,6 +75,8 @@ export interface Permission {
   options: { optionId: string; name: string; kind?: string }[];
   /** Filled by a later `permission_decided`; until then the card is live. */
   decided: { by: string; denied: boolean | null; rule: DecidingRule | null } | null;
+  /** The rule the person made while deciding it. */
+  made?: DecidingRule;
 }
 
 /** A permission with no tool call in view to be read with. */
@@ -309,6 +311,9 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
   // its announcement and its end.
   const tools = new Map<string, { part: AgentTool; turn: AgentTurn }>();
   const undecided: { permission: Permission; owner: Accounted }[] = [];
+  // The last one decided: the rule made with a decision is recorded just before
+  // or just after it.
+  let settled: { permission: Permission; owner: Accounted } | null = null;
   /** The agent's turns since the last instruction: what a close closes. */
   let since: AgentTurn[] = [];
 
@@ -492,6 +497,20 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
         rule: ruleOf(payload.rule),
       };
       last.owner.eventIds.push(event.id);
+      settled = last;
+      continue;
+    }
+
+    if (event.type === "permission_rule_added") {
+      const about = undecided[undecided.length - 1] ?? settled;
+      const rule = ruleOf(payload.rule);
+      if (about && rule && payload.saved !== false) {
+        about.permission.made = rule;
+        about.owner.eventIds.push(event.id);
+        continue;
+      }
+      // One that was not kept is worth its own line.
+      system(event);
       continue;
     }
 

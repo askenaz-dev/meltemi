@@ -142,9 +142,9 @@ try {
   assert(started()[0].params.instruction === "una línea", "The session started with another text");
 
   // --- the permission that waits ----------------------------------------------
-  await until(() => root.querySelector(".askOption"), "The session did not ask where one writes");
+  await until(() => root.querySelector(".ask .answers button"), "The session did not ask where one writes");
   assert(button("Permitir una vez") && button("Rechazar"), "A generic label was left in English");
-  assert(said().includes("búsqueda") && !said().includes("sobre search"), "The kind was said in protocol");
+  assert(said().includes("quiere buscar en archivos") && !said().includes("sobre search"), "The kind was said in protocol");
   assert(!said().includes("agent_thought_chunk") && !said().includes("sessionUpdate"),
     "The conversation showed the protocol");
   assert(!said().includes("el agente envió"), "A fragment with nothing in it drew a line");
@@ -160,7 +160,7 @@ try {
 
   let vanished = 0;
   const watch = new MutationObserver(() => {
-    if (!root.querySelector(".askOption") || !button("esperando")) vanished += 1;
+    if (!root.querySelector(".ask .answers button") || !button("esperando")) vanished += 1;
   });
   watch.observe(root, { childList: true, subtree: true });
   const before = reads;
@@ -184,7 +184,7 @@ try {
   await until(() => calls.some(({ method }) => method === "permission/decide"), "The option did not decide");
   await emit("daemon:incoming", { method: "permission/changed", params: { pending: [] } });
   await emit("daemon:incoming", { method: "session/state", params: { sessionId: SESSION, state: "active" } });
-  await until(() => !root.querySelector(".askOption"), "The decided question stayed");
+  await until(() => !root.querySelector(".ask .answers button"), "The decided question stayed");
   assert(!root.querySelector(".notices"), "A decision left a notice");
 
   // --- Enter behind a turn in flight queues ------------------------------------

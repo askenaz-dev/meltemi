@@ -18,6 +18,8 @@
     pendingStatus,
     pushNotice,
     refreshSessions,
+    setAutonomy,
+    type PermissionRule,
     type SessionState,
   } from "../stores";
   import { agentLabelOf, projectName } from "../tree";
@@ -34,16 +36,18 @@
     type Permission,
     type SystemLine,
   } from "../conversation";
-  import { eventDetail, ruleCovers, toolLabel } from "../event-words";
-  import { inWords, kindWord, optionWord } from "../permission-words";
+  import { decidedWithoutAsking, eventDetail, ruleCovers, ruleReach, toolLabel } from "../event-words";
+  import { inWords, kindWord } from "../permission-words";
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import ForgeSession from "../components/ForgeSession.svelte";
   import LeadPanel from "../components/LeadPanel.svelte";
+  import AutonomyMenu from "../components/AutonomyMenu.svelte";
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
   import Markdown from "../components/Markdown.svelte";
+  import PermissionAsk from "../components/PermissionAsk.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
 
   let {
@@ -108,6 +112,9 @@
     refs_expanded: { glyph: "·", tone: "faint" },
     permission_requested: { glyph: "●", tone: "warn" },
     permission_decided: { glyph: "●", tone: "warn" },
+    permission_rule_added: { glyph: "●", tone: "info" },
+    permission_rule_removed: { glyph: "●", tone: "info" },
+    autonomy_changed: { glyph: "◎", tone: "info" },
     mcp_injected: { glyph: "·", tone: "faint" },
     mcp_not_delivered: { glyph: "▲", tone: "warn" },
     config_options_announced: { glyph: "◎", tone: "faint" },
@@ -255,6 +262,10 @@
       ]
         .filter((part) => part !== null)
         .join(" · ");
+    }
+    if (type === "autonomy_changed") {
+      const to = (payload as { to?: string } | undefined)?.to ?? "none";
+      return word(`mode.${to}`) ?? to;
     }
     if (type === "error") {
       const key = sessionFailure(String((payload as { detail?: string })?.detail ?? text));
@@ -691,14 +702,14 @@
     return open.length > 0 ? open[open.length - 1].id : null;
   });
 
-  async function decide(optionId: string) {
+  function failed(raw: unknown) {
+    const e = raw as { message?: string; detail?: string | null };
+    pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");
+  }
+
+  async function decide(optionId: string, rule?: PermissionRule) {
     if (!waitingOn || permissionUnavailable) return;
-    try {
-      await decidePending(waitingOn.requestId, optionId);
-    } catch (raw) {
-      const e = raw as { message?: string; detail?: string | null };
-      pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");
-    }
+    await decidePending(waitingOn.requestId, optionId, rule).catch(failed);
   }
 
   /**
@@ -768,11 +779,12 @@
   );
 
   /**
-   * What `Enter` will do here and now, said where it is pressed. Nothing while a
-   * question is open: there the list above answers with the same key and says so.
+   * What `Enter` will do here and now, said where it is pressed. While a question
+   * is open, how to reach it: it took no focus when it arrived.
    */
   const keyHint = $derived(
-    waitingOn ? "" : "\n" + $t(working ? "composer.newline.queue" : "composer.newline"),
+    "\n" +
+      $t(waitingOn ? "conv.ask.up" : working ? "composer.newline.queue" : "composer.newline"),
   );
 
   async function direct(interrupt = false) {
@@ -831,55 +843,20 @@
     }
   }
 
-  /**
-   * Which option the keyboard is on. Reset whenever the question changes, so a
-   * new request never arrives with the cursor already somewhere.
-   */
-  let askCursor = $state(0);
-  let decisionList = $state<HTMLDivElement>();
+  let question: PermissionAsk | undefined = $state();
   /** Whether the free-text escape is open for the question on screen. */
   let freeText = $state(false);
   $effect(() => {
-    // Keyed on the request id: a repaint of the same question must not move the
-    // cursor out from under the user.
+    // Keyed on the request id: a repaint of the same question keeps the text
+    // the person is writing.
     void waitingOn?.requestId;
-    askCursor = 0;
     freeText = false;
   });
 
-
-  function onAskKeydown(event: KeyboardEvent) {
-    if (!waitingOn) return;
-    // The escape counts as the last row: the list the user sees is what the
-    // keyboard walks.
-    const last = waitingOn.options.length;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const step = event.key === "ArrowDown" ? 1 : -1;
-      askCursor = (askCursor + step + last + 1) % (last + 1);
-      decisionList?.querySelectorAll<HTMLButtonElement>(".askOption")[askCursor]?.focus();
-      return;
-    }
-    if (event.key === "Enter") {
-      event.preventDefault();
-      if (askCursor === last) {
-        freeText = true;
-        return;
-      }
-      void decide(waitingOn.options[askCursor].optionId);
-      return;
-    }
-    // Digits pick directly, which is how a list of a few options is actually
-    // used once it is familiar.
-    const digit = Number(event.key);
-    if (Number.isInteger(digit) && digit >= 1 && digit <= last + 1) {
-      event.preventDefault();
-      if (digit === last + 1) {
-        freeText = true;
-      } else {
-        void decide(waitingOn.options[digit - 1].optionId);
-      }
-    }
+  async function speakFreely() {
+    freeText = true;
+    await tick();
+    field?.focus();
   }
 
   /**
@@ -897,6 +874,12 @@
    */
   function onDraftKeydown(event: KeyboardEvent) {
     event.stopPropagation();
+    // From an empty box, up is where the question is.
+    if (event.key === "ArrowUp" && waitingOn && !freeText && draft === "") {
+      event.preventDefault();
+      question?.focusFirst();
+      return;
+    }
     const act = sendAct(event);
     if (!act) return;
     event.preventDefault();
@@ -955,11 +938,7 @@
     {#if permission.decided}
       {@render resolved(permission, permission.title)}
     {:else if live && waitingOn}
-      <button class="ghost reviewDecision" onclick={async () => {
-        freeText = false;
-        await tick();
-        (decisionList?.querySelector<HTMLButtonElement>(".askOption:not(:disabled)") ?? decisionList)?.focus();
-      }}>{$t("conv.alsoInTray")}</button>
+      <p class="cardMeta">{$t("conv.waitsForYou")}</p>
     {:else}
       <!-- Decided elsewhere, expired, or denied for want of a client: the card says
            so and offers nothing that no longer decides. -->
@@ -974,20 +953,29 @@
   {@const decided = permission.decided}
   {#if decided}
     {@const covers = decided.rule ? ruleCovers(decided.rule, projectRoot) : ""}
+    {@const unasked = decidedWithoutAsking(decided.rule)}
     <span class="outcome" class:denied={decided.denied === true}>
       {#if permission.title && permission.title !== beside}
         {toolText(permission.title)} ·
       {/if}
-      {#if decided.denied !== null}
-        {decided.denied ? $t("conv.denied") : $t("conv.allowed")} ·
+      {#if decided.denied !== null && !unasked}
+        {decided.denied ? $t("conv.denied") : $t("conv.allowed")}
       {/if}
-      {#if decided.rule}
+      {#if unasked}
+        {unasked.by === "read"
+          ? $t("conv.by.read")
+          : $t("conv.by.mode", { mode: word(`conv.by.mode.${unasked.mode}`) ?? unasked.mode })}
+      {:else if decided.rule}
         <details>
           <summary>{decider(decided.by)}</summary>
           {word(`conv.rule.${decided.rule.scope}`) ?? decided.rule.scope}{covers ? `: ${covers}` : ""}
         </details>
       {:else}
-        {decider(decided.by)}
+        {decider(decided.by)}{#if permission.made}
+          · {$t(permission.made.scope === "session" ? "conv.made.session" : "conv.made.project", {
+            reach: ruleReach(permission.made, projectRoot),
+          })}
+        {/if}
       {/if}
     </span>
   {/if}
@@ -1221,6 +1209,8 @@
                     </span>
                     {#if part.permission?.decided}
                       {@render resolved(part.permission, part.title)}
+                    {:else if part.permission && part.permission.id === liveCard}
+                      <span class="outcome waits"><span aria-hidden="true">●</span> {$t("conv.waitsForYou")}</span>
                     {/if}
                   </div>
                 {:else}
@@ -1255,11 +1245,6 @@
               </span>
             {/if}
           </div>
-          <!-- After the turn and not inside it: turns fade in, and where a decision
-               is made nothing moves (conversacion-en-calma D2). -->
-          {#each openPermissions([item]) as permission (permission.id)}
-            {@render asked(permission)}
-          {/each}
         {:else if item.kind === "empty"}
           <!-- The agent closed its turn having said and done nothing: a state
                of the turn, told with a glyph and a word, never colour alone,
@@ -1385,36 +1370,15 @@
          animation: nothing moves under the cursor while a permission is being
          decided, which is the standing rule, not a new one. -->
     {#if waitingOn && !freeText}
-      <div class="ask" role="group" aria-label={$t("conv.ask")}>
-        <p class="askText">{waitingOn.summary}</p>
-        <!-- Its own scroll, bounded. A composer that grew with the number of
-             options would push the whole transcript, which is the same
-             prohibition said another way. -->
-        <div class="askOptions" bind:this={decisionList} role="listbox" tabindex="-1" onkeydown={onAskKeydown}>
-          {#each waitingOn.options as option, at (option.optionId)}
-            <button
-              class="askOption"
-              class:sel={at === askCursor}
-              onfocus={() => (askCursor = at)}
-              role="option"
-              aria-selected={at === askCursor}
-              disabled={permissionUnavailable}
-              onclick={() => void decide(option.optionId)}
-            >
-              <span class="askIndex" aria-hidden="true">{at + 1}</span>
-              {inWords($t, optionWord(option), option.name)}
-            </button>
-          {/each}
-          <!-- The escape, last and always. Its label says what it will really
-               do on THIS session's channel, because the two are not the same
-               action (design D5). -->
-          <button class="askOption other" onfocus={() => (askCursor = waitingOn?.options.length ?? 0)} onclick={() => (freeText = true)}>
-            <span class="askIndex" aria-hidden="true">{waitingOn.options.length + 1}</span>
-            {$t("conv.ask.other")}
-          </button>
-        </div>
-        <p class="askHint">{$t("conv.ask.relayHint")}</p>
-      </div>
+      <PermissionAsk
+        bind:this={question}
+        item={waitingOn}
+        who={session ? nameOf(session) : $t("conv.agent")}
+        busy={permissionUnavailable}
+        onDecide={(optionId, rule) => void decide(optionId, rule)}
+        onMode={(mode) => void setAutonomy(sessionId, mode).catch(failed)}
+        onFree={canSend ? () => void speakFreely() : undefined}
+      />
     {/if}
 
     {#if canSend}
@@ -1440,21 +1404,12 @@
       <!-- What this session is allowed to decide on its own, where the person
            deciding can see it. A mode that governs invisibly is a mode nobody
            can hold responsible (modos-de-autonomia design D7). -->
-      {#if session?.mode}
-        <span
-          class="modeChip"
-          title={$t(`mode.${session.mode}.hint` as MessageKey)}
-        >
+      {#if session && LIVE.includes(session.state)}
+        <AutonomyMenu {sessionId} mode={session.mode} />
+      {:else if session?.mode}
+        <span class="modeChip" title={$t(`mode.${session.mode}.hint` as MessageKey)}>
           {$t("mode.label")}: {$t(`mode.${session.mode}` as MessageKey)}
         </span>
-        <!-- Semi means "edits contained in the session's tree". A session
-             started from this surface is a FREE session, which runs on the
-             user's project and creates no worktree — so that containment is the
-             whole project, which is not a containment worth implying. Said out
-             loud rather than quietly meaning something else (design D4). -->
-        {#if session.mode === "semi"}
-          <span class="modeWarn">{$t("mode.semi.wholeTree")}</span>
-        {/if}
       {/if}
 
       {#if session && (LIVE.includes(session.state) || staticModel || staticEffort)}
@@ -1913,6 +1868,9 @@
     list-style: none;
     text-decoration: underline dotted;
   }
+  .outcome.waits {
+    color: var(--warn);
+  }
   .outcome summary::-webkit-details-marker {
     display: none;
   }
@@ -1985,7 +1943,6 @@
     font-size: var(--fs-caption);
     color: var(--text-muted);
   }
-  .reviewDecision { color: var(--accent); font-size: var(--fs-dense); }
   .sysLine {
     display: flex;
     gap: var(--sp-2);
@@ -2076,56 +2033,6 @@
     border-color: var(--accent);
   }
 
-  /* The question, in the composer. No transition of any kind: a permission
-     MUST NOT animate its layout, so nothing moves under the cursor while it is
-     being decided (gui-shell "Densidad y profundidad del design system"). It
-     appears at once. */
-  .ask {
-    display: grid;
-    gap: var(--sp-1);
-  }
-  .askText {
-    margin: 0;
-    color: var(--text);
-  }
-  /* Bounded, with a scroll of its OWN. A composer that grew with the number of
-     options would push the transcript above it, which is the same prohibition
-     said another way (design D4). */
-  .askOptions {
-    display: grid;
-    gap: 2px;
-    max-height: 11rem;
-    overflow-y: auto;
-    overflow-x: hidden;
-  }
-  .askOption {
-    display: flex;
-    align-items: baseline;
-    gap: var(--sp-2);
-    width: 100%;
-    text-align: left;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    padding: var(--sp-1) var(--sp-2);
-    font: inherit;
-    color: var(--text);
-    cursor: pointer;
-  }
-  .askOption:hover,
-  .askOption.sel {
-    background: var(--panel);
-    /* Surface AND marker, never colour alone. */
-    border-color: var(--accent);
-  }
-  .askIndex {
-    min-width: 1.25em;
-    color: var(--text-faint);
-    font-variant-numeric: tabular-nums;
-  }
-  .askOption.other {
-    color: var(--text-muted);
-  }
   .modeChip {
     font-size: var(--fs-caption);
     color: var(--text-muted);
@@ -2161,11 +2068,6 @@
   .liveOption select:disabled,
   .liveOption input:disabled {
     opacity: 0.6;
-  }
-  .askHint {
-    margin: 0;
-    font-size: var(--fs-caption);
-    color: var(--text-faint);
   }
   /* The ambient working indicator (design-system.md, "Ambient working
      indicator"): a clipped layer behind an opaque composer, so only the pixels

@@ -233,9 +233,11 @@ al compositor; se conserva cuando la llamada no está a la vista. La bandeja sig
 para quien lleva varias sesiones, y ofrece lo mismo.
 
 El orden es fijo: **1** una vez, **2** esta sesión, **3** siempre…, **4**
-rechazar, y al final la salida de texto. Los números responden. Una petición que
-llega mientras se escribe no roba el foco, y las teclas pulsadas en el primer
-medio segundo no deciden, como ya hace el CLI.
+rechazar, y al final la salida de texto. Una petición que llega no toma el foco; la
+flecha arriba, desde el campo vacío, lleva a ella, y allí los números responden.
+Solo allí: fuera de la pregunta los números cambian de vista, y una tecla pensada
+para navegar no puede permitir un comando. Lo pulsado en el primer medio segundo no
+decide, como ya hace el CLI.
 
 «Siempre…» cambia las opciones en el mismo hueco, por un gesto de la persona.
 Nada se mueve por la llegada de otra petición.
