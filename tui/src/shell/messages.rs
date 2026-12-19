@@ -72,7 +72,11 @@ pub enum Msg {
     RaceLaneHint,
     FleetByoHint,
     TrayHint,
-    TrayFatigueHint,
+    AutonomyTitle,
+    AutonomyHint,
+    AutonomyChanged,
+    RuleNotSaved,
+    NoRuleToMake,
     HintKeys,
     HintExitField,
     QuitConfirm,
@@ -232,14 +236,26 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
             "bring your own agent: install its official CLI (with its own auth) \
              or declare one in config with [[fleet.custom]]"
         }
-        (Msg::TrayHint, Lang::Es) => "Enter aprueba | d deniega | r crear regla | j/k mover",
-        (Msg::TrayHint, Lang::En) => "Enter approves | d denies | r make rule | j/k move",
-        (Msg::TrayFatigueHint, Lang::Es) => {
-            "· sugerencia: r crea una regla para no volver a preguntar esto"
+        (Msg::TrayHint, Lang::Es) => {
+            "Enter aprueba | s en esta sesión | r en el proyecto | d deniega | j/k mover"
         }
-        (Msg::TrayFatigueHint, Lang::En) => {
-            "· suggestion: r makes a rule so this is never asked again"
+        (Msg::TrayHint, Lang::En) => {
+            "Enter approves | s in this session | r in the project | d denies | j/k move"
         }
+        (Msg::AutonomyTitle, Lang::Es) => "Autonomía de la sesión",
+        (Msg::AutonomyTitle, Lang::En) => "Autonomy of the session",
+        (Msg::AutonomyHint, Lang::Es) => "j/k mover | Enter cambia | Esc vuelve",
+        (Msg::AutonomyHint, Lang::En) => "j/k move | Enter changes | Esc back",
+        (Msg::AutonomyChanged, Lang::Es) => "autonomía de la sesión cambiada",
+        (Msg::AutonomyChanged, Lang::En) => "the session's autonomy changed",
+        (Msg::RuleNotSaved, Lang::Es) => {
+            "la decisión se aplicó, pero la regla no se pudo guardar en"
+        }
+        (Msg::RuleNotSaved, Lang::En) => {
+            "the decision was applied, but the rule could not be written to"
+        }
+        (Msg::NoRuleToMake, Lang::Es) => "no hay regla que crear para esta petición",
+        (Msg::NoRuleToMake, Lang::En) => "there is no rule to make from this request",
         (Msg::HintKeys, Lang::Es) => "1-4 vistas | : paleta | ? ayuda | a permisos | q salir",
         (Msg::HintKeys, Lang::En) => "1-4 views | : palette | ? help | a permissions | q quit",
         (Msg::HintExitField, Lang::Es) => "Esc para salir",
@@ -431,7 +447,11 @@ pub const ALL: &[Msg] = &[
     Msg::RaceLaneHint,
     Msg::FleetByoHint,
     Msg::TrayHint,
-    Msg::TrayFatigueHint,
+    Msg::AutonomyTitle,
+    Msg::AutonomyHint,
+    Msg::AutonomyChanged,
+    Msg::RuleNotSaved,
+    Msg::NoRuleToMake,
     Msg::HintKeys,
     Msg::HintExitField,
     Msg::QuitConfirm,

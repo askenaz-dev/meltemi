@@ -18,6 +18,10 @@ use tokio::task::JoinHandle;
 use meltemi_client::bootstrap;
 use meltemi_client::rpc::Peer;
 use meltemi_proto::{
+    AutonomyMode, PermissionForgetParams, PermissionRuleScope, PermissionRulesParams,
+    PermissionRulesResult, SessionSetAutonomyParams, SessionSetAutonomyResult,
+};
+use meltemi_proto::{
     ChangeLandParams, ChangeLandResult, ChangeListParams, ChangeListResult, ChangeShowParams,
     ChangeShowResult, ChangeWorkspaceParams, ChangeWorkspaceResult, SddValidateParams,
     SddValidateResult, SpecListParams, SpecListResult, SpecShowParams, SpecShowResult,
@@ -38,7 +42,7 @@ use meltemi_proto::{
     WorktreeDispatchParams, WorktreeDispatchResult,
 };
 
-use crate::approver::Approver;
+use crate::approver::{Approver, clean};
 use crate::cli::Command;
 use crate::decide::{NotWaiting, Verdict};
 use crate::format::{Paint, paint};
@@ -200,6 +204,9 @@ pub async fn execute(
             instruction,
             project_root,
         } => direct(session, instruction, project_root, endpoint).await,
+        Command::Autonomy { session, mode } => autonomy(session, mode, endpoint).await,
+        Command::Rules { session } => rules(session, endpoint).await,
+        Command::Forget { session, rule } => forget(session, rule, endpoint).await,
         Command::SetOption {
             session,
             option,
@@ -231,10 +238,14 @@ pub async fn execute(
             "`watch` and `log` are dispatched with the process writer, not through `execute`",
         )),
         Command::Permissions => permissions(endpoint).await,
-        Command::Approve { request, option } => {
-            decide(Verdict::Approve, request, option, endpoint).await
+        Command::Approve {
+            request,
+            option,
+            remember,
+        } => decide(Verdict::Approve, request, option, remember, endpoint).await,
+        Command::Deny { request, option } => {
+            decide(Verdict::Deny, request, option, None, endpoint).await
         }
-        Command::Deny { request, option } => decide(Verdict::Deny, request, option, endpoint).await,
         Command::Cancel { session } => cancel(session, endpoint).await,
         // Reserved subcommands are handled by the dispatcher before reaching
         // here; this arm keeps `execute` total.
@@ -245,10 +256,9 @@ pub async fn execute(
 }
 
 tokio::task_local! {
-    /// The approver of the command running, and the project its sessions work
-    /// in when a remembered rule may be written for it (aprobador-en-el-cli
-    /// design D5). Set by [`execute_with`]; absent, requests are refused.
-    static APPROVAL: (Approver, Option<String>);
+    /// The approver of the command running. Set by [`execute_with`]; absent,
+    /// requests are refused.
+    static APPROVAL: Approver;
 }
 
 /// Runs one command, answering the permission requests its sessions raise
@@ -260,23 +270,9 @@ pub async fn execute_with(
     painting: bool,
     approver: Approver,
 ) -> Result<Outcome, CliError> {
-    let root = remembering_root(&command);
     APPROVAL
-        .scope((approver, root), execute(command, endpoint, painting))
+        .scope(approver, execute(command, endpoint, painting))
         .await
-}
-
-/// The project a remembered rule is written for: only the verbs whose sessions
-/// work at the project root offer to remember, because in a task worktree the
-/// rule would land in the worktree, govern no next session and ride along in
-/// the task's commit (aprobador-en-el-cli design D5).
-fn remembering_root(command: &Command) -> Option<String> {
-    match command {
-        Command::Session { project_root, .. } | Command::Propose { project_root, .. } => {
-            cwd_or(project_root.clone()).ok()
-        }
-        _ => None,
-    }
 }
 
 /// The handler of what the daemon sends a command unasked — its permission
@@ -313,14 +309,14 @@ async fn connect_and_init(endpoint: &str) -> Result<(Peer, Background), CliError
         .await
         .map_err(CliError::unreachable)?;
     let (peer, incoming) = Peer::start(stream);
-    let (approver, root) = APPROVAL
-        .try_with(|(approver, root)| (approver.clone(), root.clone()))
-        .unwrap_or_else(|_| (Approver::deny(), None));
+    let approver = APPROVAL
+        .try_with(Approver::clone)
+        .unwrap_or_else(|_| Approver::deny());
     let closing = Arc::new(Notify::new());
     let task = tokio::spawn({
         let peer = peer.clone();
         let closing = Arc::clone(&closing);
-        async move { approver.serve(peer, incoming, closing, root).await }
+        async move { approver.serve(peer, incoming, closing).await }
     });
     let background = Background { task, closing };
     initialize(&peer).await?;
@@ -1696,10 +1692,11 @@ async fn decide(
     verdict: Verdict,
     request: String,
     option: Option<String>,
+    remember: Option<PermissionRuleScope>,
     endpoint: &str,
 ) -> Result<Outcome, CliError> {
     let (peer, background) = connect_and_init(endpoint).await?;
-    let outcome = decide_on(&peer, verdict, &request, option.as_deref()).await;
+    let outcome = decide_on(&peer, verdict, &request, option.as_deref(), remember).await;
     background.finish(&peer).await;
     outcome
 }
@@ -1713,6 +1710,7 @@ async fn decide_on(
     verdict: Verdict,
     request: &str,
     option: Option<&str>,
+    remember: Option<PermissionRuleScope>,
 ) -> Result<Outcome, CliError> {
     use crate::decide::{choose, decided_line, decided_value, not_waiting_message};
     use meltemi_proto::{
@@ -1750,6 +1748,12 @@ async fn decide_on(
             &refusal,
         ))
     })?;
+    // Only a rule the daemon offers, and the first of its scope: the one every
+    // surface proposes first. With none, nothing is decided.
+    let rule = remember
+        .map(|scope| crate::decide::rule_to_make(&entry, scope))
+        .transpose()
+        .map_err(|why| CliError::denied("no_rule", why))?;
 
     let answer = peer
         .request(
@@ -1757,7 +1761,7 @@ async fn decide_on(
             &PermissionDecideParams {
                 request_id: entry.request_id.clone(),
                 option_id: choice.option_id().map(str::to_string),
-                persist_rule: None,
+                persist_rule: rule.clone(),
             },
         )
         .await
@@ -1765,10 +1769,18 @@ async fn decide_on(
     let answer: PermissionDecideResult =
         serde_json::from_value(answer).map_err(CliError::internal)?;
     match answer.status {
-        PermissionDecideStatus::Applied => Ok(Outcome {
-            human: decided_line(verdict, &entry, &choice),
-            json: decided_value(verdict, &entry, &choice),
-        }),
+        PermissionDecideStatus::Applied => {
+            let mut human = decided_line(verdict, &entry, &choice);
+            let mut json = decided_value(verdict, &entry, &choice);
+            if let Some(rule) = &rule {
+                human.push('\n');
+                human.push_str(&crate::decide::made_line(rule, &answer));
+                json["rule"] = json!(rule);
+                json["ruleSaved"] = json!(answer.rule_saved);
+                json["ruleFile"] = json!(answer.rule_file);
+            }
+            Ok(Outcome { human, json })
+        }
         // Waiting when read, resolved by another decision before this one
         // arrived: the first decision wins, and this one says it lost.
         PermissionDecideStatus::AlreadyResolved => Err(CliError::denied(
@@ -2102,6 +2114,121 @@ fn render_harness(value: &serde_json::Value) -> String {
         "
 ",
     )
+}
+
+/// `autonomy`: change how much a live session decides on its own.
+async fn autonomy(
+    session: String,
+    mode: Option<AutonomyMode>,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let response = peer
+        .request(
+            methods::SESSION_SET_AUTONOMY,
+            &SessionSetAutonomyParams {
+                session_id: session.clone(),
+                mode,
+            },
+        )
+        .await;
+    background.finish(&peer).await;
+    let value = response.map_err(CliError::contract)?;
+    let done: SessionSetAutonomyResult =
+        serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    let now = done.mode.map_or(
+        "rules (your rules decide; reading the project passes)",
+        |mode| match mode {
+            AutonomyMode::Manual => "manual (it asks about everything)",
+            AutonomyMode::Semi => {
+                "semi (it edits files of the project; a command with no rule asks)"
+            }
+            AutonomyMode::Autonomous => {
+                "autonomous (it edits, deletes and moves what can be restored; a command with no \
+                 rule asks)"
+            }
+        },
+    );
+    let mut human = format!("session {} is now {now}", clean(&session));
+    if done.resolved > 0 {
+        human.push_str(&format!(" · {} waiting resolved by it", done.resolved));
+    }
+    Ok(Outcome { human, json: value })
+}
+
+/// Reads the rules that reach a live session, numbered from one the way they
+/// are listed and forgotten.
+async fn reaching(
+    peer: &Peer,
+    session: &str,
+) -> Result<(serde_json::Value, PermissionRulesResult), CliError> {
+    let value = peer
+        .request(
+            methods::PERMISSION_RULES,
+            &PermissionRulesParams {
+                session_id: session.to_string(),
+            },
+        )
+        .await
+        .map_err(CliError::contract)?;
+    let read = serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    Ok((value, read))
+}
+
+/// `rules`: what governs a live session, with the file each rule is written in.
+async fn rules(session: String, endpoint: &str) -> Result<Outcome, CliError> {
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let read = reaching(&peer, &session).await;
+    background.finish(&peer).await;
+    let (value, read) = read?;
+    Ok(Outcome {
+        human: crate::decide::render_rules(&read),
+        json: value,
+    })
+}
+
+/// `forget`: take back a rule of a live session, by the number `rules` gave it.
+async fn forget(session: String, rule: usize, endpoint: &str) -> Result<Outcome, CliError> {
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let outcome = forget_on(&peer, &session, rule).await;
+    background.finish(&peer).await;
+    outcome
+}
+
+async fn forget_on(peer: &Peer, session: &str, number: usize) -> Result<Outcome, CliError> {
+    let (_, read) = reaching(peer, session).await?;
+    let Some(one) = number.checked_sub(1).and_then(|at| read.rules.get(at)) else {
+        return Err(CliError::usage(format!(
+            "there is no rule {number}; `meltemi rules {}` numbers them",
+            clean(session)
+        )));
+    };
+    if let Some(file) = &one.file {
+        return Err(CliError::denied(
+            "written_rule",
+            format!(
+                "rule {number} is written in {}: edit it there — nothing was taken back",
+                clean(file)
+            ),
+        ));
+    }
+    let value = peer
+        .request(
+            methods::PERMISSION_FORGET,
+            &PermissionForgetParams {
+                session_id: session.to_string(),
+                rule: one.rule.clone(),
+            },
+        )
+        .await
+        .map_err(CliError::contract)?;
+    Ok(Outcome {
+        human: format!(
+            "taken back: {} — the next request like it asks",
+            crate::approver::describe_rule(&one.rule)
+        ),
+        json: value,
+    })
 }
 
 /// `set-option`: change an announced option on a live session.

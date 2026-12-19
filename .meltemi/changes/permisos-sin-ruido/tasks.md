@@ -46,16 +46,16 @@ va primero.
 
 ## 5. Superficies
 
-- [ ] 5.1 Escritorio: la pregunta en el compositor, con el extracto, los números y
+- [x] 5.1 Escritorio: la pregunta en el compositor, con el extracto, los números y
   «Siempre…»; la fila que espera (D5, D8, D9), con pruebas de módulo
-- [ ] 5.2 Escritorio: la autonomía y las reglas en el compositor, y el ofrecimiento
+- [x] 5.2 Escritorio: la autonomía y las reglas en el compositor, y el ofrecimiento
   (D7)
-- [ ] 5.3 Escritorio: la bandeja con lo mismo
-- [ ] 5.4 Android: extracto, reglas y autonomía, con los dos pasos (D5, D7)
-- [ ] 5.5 TUI: bandeja, razón y autonomía; se retira la regla por herramienta
-- [ ] 5.6 CLI: `autonomy`, `rules`, `forget` y `--remember`; el aprobador usa la
+- [x] 5.3 Escritorio: la bandeja con lo mismo
+- [x] 5.4 Android: extracto, reglas y autonomía, con los dos pasos (D5, D7)
+- [x] 5.5 TUI: bandeja, razón y autonomía; se retira la regla por herramienta
+- [x] 5.6 CLI: `autonomy`, `rules`, `forget` y `--remember`; el aprobador usa la
   propuesta del daemon; ayuda y referencia
-- [ ] 5.7 Pruebas de navegador de escritorio y Android sobre un daemon simulado
+- [x] 5.7 Pruebas de navegador de escritorio y Android sobre un daemon simulado
 
 ## 6. Cierre
 

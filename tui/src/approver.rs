@@ -15,8 +15,8 @@ pub mod keys;
 use std::collections::{HashMap, VecDeque};
 
 use meltemi_proto::{
-    PendingPermission, PermissionOption, PermissionOptionKind, PermissionRequestParams,
-    PermissionRule, PermissionRuleEffect, PermissionRuleScope,
+    NoRuleReason, PendingPermission, PermissionOption, PermissionOptionKind,
+    PermissionRequestParams, PermissionRule, PermissionRuleEffect, PermissionRuleScope,
 };
 use serde_json::{Map, Value};
 
@@ -50,9 +50,9 @@ pub enum Answer {
     ChooseConfirmed(String),
     /// Deny with the agent's reject option, or cancel when it offered none.
     Deny(Option<String>),
-    /// Approve once and remember the decision as a rule, once a second key
-    /// confirms it.
-    Remember,
+    /// Approve once and remember the decision as a rule of this scope: the
+    /// session's at once, the project's once a second key confirms it.
+    Remember(PermissionRuleScope),
     /// Stop: cancel the session, and end the command with `13`.
     Stop,
     /// No effect: the question stays open.
@@ -120,9 +120,6 @@ pub struct Question {
     pub request_id: Option<String>,
     /// The agent's id for the tool call, when it gave one.
     pub tool_call_id: Option<String>,
-    /// What the daemon's rules read from the push itself: the only facts a
-    /// remembered rule may be built from.
-    pub facts: Facts,
     /// What is shown: the push completed with what the session streamed for
     /// the same tool call.
     pub shown: Facts,
@@ -145,7 +142,6 @@ impl Question {
             session_id: push.session_id.clone(),
             request_id: push.request_id.clone(),
             tool_call_id: text(push.tool_call.get("toolCallId")),
-            facts: Facts::of(&push.tool_call),
             shown: Facts::of(&call),
             title: text(call.get("title")),
             content: content_lines(&call),
@@ -162,7 +158,7 @@ impl Question {
             || !self.content.is_empty()
     }
 
-    /// The question as the terminal shows it, with what `r` would do.
+    /// The question as the terminal shows it, with what `s` and `r` would make.
     #[must_use]
     pub fn render(&self, remember: &Remember) -> String {
         let mut text = format!(
@@ -211,12 +207,20 @@ impl Question {
                 kind_words(option.kind)
             ));
         }
-        let mut keys = vec!["d deny"];
-        if matches!(remember, Remember::Offered(_)) {
-            keys.push("r allow and remember");
+        // What each key would allow, whole, before it is pressed: `s` is one key,
+        // and the line is its confirmation.
+        for (key, scope) in [
+            ("s", PermissionRuleScope::Session),
+            ("r", PermissionRuleScope::Project),
+        ] {
+            if let Some(rule) = remember.rule(scope) {
+                text.push_str(&format!(
+                    "  {key} allow and remember: {}\n",
+                    describe_rule(rule)
+                ));
+            }
         }
-        keys.push("Ctrl+C stop the session");
-        text.push_str(&format!("  {}\n", keys.join("   ")));
+        text.push_str("  d deny   Ctrl+C stop the session\n");
         if let Remember::NotOffered(reason) = remember {
             text.push_str(&format!("  (no rule to remember: {reason})\n"));
         }
@@ -340,115 +344,83 @@ fn content_lines(call: &Value) -> Vec<String> {
     lines
 }
 
-/// What `r` would do for a question.
+/// What can be remembered of a question: the rules the daemon offers for it, and
+/// no others (permisos-sin-ruido D5).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Remember {
-    /// Remembering writes this rule.
-    Offered(PermissionRule),
+    /// `s` makes the first, `r` the second, when there is one.
+    Offered {
+        /// The rule that lasts until the session ends.
+        session: Option<PermissionRule>,
+        /// The rule written in the project.
+        project: Option<PermissionRule>,
+    },
     /// Remembering is not offered, and this says why.
     NotOffered(&'static str),
 }
 
-/// The rule `r` would write, or why it must not be offered (design D5).
-///
-/// The rule is the most specific one the facts the daemon reads from the push
-/// allow: the tool with the exact command, else with the exact path, or the
-/// daemon's suggestion when it is at least that specific. `entry` is the
-/// request as the queue shows it; `root` is the project the command's session
-/// works in, `None` when it may work in a task worktree, where a rule would
-/// be written into the worktree and govern no next session.
+impl Remember {
+    /// The rule a key makes.
+    #[must_use]
+    pub fn rule(&self, scope: PermissionRuleScope) -> Option<&PermissionRule> {
+        match (self, scope) {
+            (Self::Offered { session, .. }, PermissionRuleScope::Session) => session.as_ref(),
+            (Self::Offered { project, .. }, PermissionRuleScope::Project) => project.as_ref(),
+            _ => None,
+        }
+    }
+}
+
+/// What the daemon offers to remember of a request, as the queue shows it. The
+/// daemon knows the project's root, whether the session works in a lane that
+/// will be removed, and what its rules are matched on; this only reads.
 #[must_use]
-pub fn rule_to_remember(
-    question: &Question,
-    entry: Option<&PendingPermission>,
-    root: Option<&str>,
-) -> Remember {
-    let Some(root) = root else {
-        return Remember::NotOffered(
-            "this command's sessions may work in a task worktree, where a rule would not govern the next session",
-        );
-    };
-    if question.request_id.is_none() {
-        return Remember::NotOffered("this daemon does not name its requests");
-    }
-    let Some(tool) = &question.facts.tool else {
-        return Remember::NotOffered("the agent did not name the tool");
-    };
-    if reject_option(&question.options).is_none() {
-        return Remember::NotOffered("this is the agent's question, not an approval");
-    }
-    if allow_once_option(&question.options).is_none() {
-        return Remember::NotOffered("the agent offers no one-time approval");
-    }
+pub fn offered_by(entry: Option<&PendingPermission>) -> Remember {
     let Some(entry) = entry else {
         return Remember::NotOffered("the daemon's queue could not be read");
     };
-    let specific =
-        |rule: &PermissionRule| rule.command_prefix.is_some() || rule.path_prefix.is_some();
-    let rule = match &entry.suggested_rule {
-        Some(suggested) if specific(suggested) => suggested.clone(),
-        _ => {
-            let rule = PermissionRule {
-                effect: PermissionRuleEffect::Allow,
-                tool: Some(tool.clone()),
-                command_prefix: question.facts.command.clone(),
-                path_prefix: None,
-                scope: PermissionRuleScope::Project,
-            };
-            match (&question.facts.command, &question.facts.path) {
-                (Some(_), _) => rule,
-                (None, Some(path)) => PermissionRule {
-                    path_prefix: Some(path.clone()),
-                    ..rule
-                },
-                (None, None) => {
-                    return Remember::NotOffered(
-                        "the request names no command or path, and a rule on the tool alone would allow every such request",
-                    );
-                }
-            }
-        }
+    let first = |scope| {
+        entry
+            .offers
+            .iter()
+            .find(|rule| rule.scope == scope)
+            .cloned()
     };
-    if rule
-        .path_prefix
-        .as_deref()
-        .is_some_and(|prefix| reaches_meltemi(prefix, root))
-    {
-        return Remember::NotOffered("it would reach .meltemi/, where the rules live");
+    let (session, project) = (
+        first(PermissionRuleScope::Session),
+        first(PermissionRuleScope::Project),
+    );
+    if session.is_none() && project.is_none() {
+        return Remember::NotOffered(
+            entry
+                .no_rule
+                .map_or("this daemon offers no rule for it", no_rule_words),
+        );
     }
-    Remember::Offered(rule)
+    Remember::Offered { session, project }
 }
 
-/// Whether a path prefix covers anything inside the project's `.meltemi/`:
-/// a path through a `.meltemi` directory, or a prefix of the directory itself
-/// (the project root, or any ancestor of it). Compared the way the daemon
-/// matches — as text — after one spelling for separators and, where the file
-/// system ignores it, for case.
-fn reaches_meltemi(prefix: &str, root: &str) -> bool {
-    let spell = |path: &str| {
-        let mut path = path.replace('\\', "/");
-        if let Some(rest) = path.strip_prefix("//?/") {
-            path = rest.to_string();
-        }
-        if cfg!(windows) {
-            path = path.to_lowercase();
-        }
-        path.trim_end_matches('/').to_string()
-    };
-    let prefix = spell(prefix);
-    if prefix
-        .split('/')
-        .any(|part| part.eq_ignore_ascii_case(".meltemi"))
-    {
-        return true;
-    }
-    format!("{}/.meltemi", spell(root)).starts_with(&prefix)
-}
-
-/// What a key means for this question (design D3). `remembers` is whether `r`
-/// was offered.
+/// Why there is no rule to offer, in words.
 #[must_use]
-pub fn answer_for(key: Key, question: &Question, remembers: bool) -> Answer {
+pub fn no_rule_words(reason: NoRuleReason) -> &'static str {
+    match reason {
+        NoRuleReason::Question => "this is the agent's question, not an approval",
+        NoRuleReason::NoTool => "the agent did not name the tool",
+        NoRuleReason::NoTarget => {
+            "the request names no command or path, and a rule on the tool alone would allow every such request"
+        }
+        NoRuleReason::NoSingleApproval => "the agent offers no one-time approval",
+        NoRuleReason::Meltemi => "it acts on Meltemi itself, where the rules live",
+        NoRuleReason::OneOff => "a command this long does not come back the same",
+        NoRuleReason::FixedPosture => "this work carries rules of its own",
+        NoRuleReason::Manual => "this session asks about everything, so no rule would be read",
+    }
+}
+
+/// What a key means for this question (design D3). `remember` is what `s` and `r`
+/// would make.
+#[must_use]
+pub fn answer_for(key: Key, question: &Question, remember: &Remember) -> Answer {
     match key {
         Key::Char(digit @ '1'..='9') => {
             let index = digit as usize - '1' as usize;
@@ -463,7 +435,12 @@ pub fn answer_for(key: Key, question: &Question, remembers: bool) -> Answer {
         Key::Char('d' | 'D') | Key::Esc => {
             Answer::Deny(reject_option(&question.options).map(|option| option.option_id.clone()))
         }
-        Key::Char('r' | 'R') if remembers => Answer::Remember,
+        Key::Char('s' | 'S') if remember.rule(PermissionRuleScope::Session).is_some() => {
+            Answer::Remember(PermissionRuleScope::Session)
+        }
+        Key::Char('r' | 'R') if remember.rule(PermissionRuleScope::Project).is_some() => {
+            Answer::Remember(PermissionRuleScope::Project)
+        }
         Key::CtrlC => Answer::Stop,
         _ => Answer::Nothing,
     }
@@ -539,7 +516,11 @@ pub fn describe_rule(rule: &PermissionRule) -> String {
         });
     }
     if let Some(prefix) = &rule.path_prefix {
-        matchers.push(format!("paths starting with {}", clean(prefix)));
+        matchers.push(if prefix.ends_with('/') {
+            format!("everything in {}", clean(prefix))
+        } else {
+            format!("the path {}", clean(prefix))
+        });
     }
     let matched = if matchers.is_empty() {
         "every request".to_string()
@@ -547,6 +528,7 @@ pub fn describe_rule(rule: &PermissionRule) -> String {
         matchers.join(", ")
     };
     let scope = match rule.scope {
+        PermissionRuleScope::Session => "until this session ends",
         PermissionRuleScope::Project => "in this project (.meltemi/permissions.toml)",
         PermissionRuleScope::Global => "in every project (your global permissions.toml)",
     };
@@ -712,7 +694,7 @@ mod tests {
         Question::from_push(&push(tool_call, mock_options()), None)
     }
 
-    fn entry(tool: &str, suggested_rule: Option<PermissionRule>) -> PendingPermission {
+    fn entry(tool: &str, offers: Vec<PermissionRule>) -> PendingPermission {
         PendingPermission {
             coordinator_session_id: None,
             request_id: "perm-1".into(),
@@ -723,18 +705,27 @@ mod tests {
             waiting_seconds: 0,
             expires_in_seconds: None,
             expired: false,
-            suggested_rule,
+            offers,
+            ..PendingPermission::default()
         }
     }
 
-    const ROOT: &str = "/repo";
-
-    fn offered(remember: Remember) -> PermissionRule {
-        match remember {
-            Remember::Offered(rule) => rule,
-            Remember::NotOffered(reason) => panic!("expected a rule, not offered: {reason}"),
+    fn rule(
+        scope: PermissionRuleScope,
+        command: Option<&str>,
+        path: Option<&str>,
+    ) -> PermissionRule {
+        PermissionRule {
+            effect: PermissionRuleEffect::Allow,
+            tool: Some(if command.is_some() { "execute" } else { "edit" }.into()),
+            command_prefix: command.map(Into::into),
+            path_prefix: path.map(Into::into),
+            scope,
         }
     }
+
+    const SESSION: PermissionRuleScope = PermissionRuleScope::Session;
+    const PROJECT: PermissionRuleScope = PermissionRuleScope::Project;
 
     #[test]
     fn the_question_shows_what_the_agent_sent_and_nothing_more() {
@@ -745,7 +736,7 @@ mod tests {
             "rawInput": { "command": "cargo test", "path": "/repo/src/lib.rs" },
             "content": [{ "type": "content", "content": { "type": "text", "text": "why\nit runs" } }]
         }));
-        assert_eq!(full.facts.tool.as_deref(), Some("execute"));
+        assert_eq!(full.shown.tool.as_deref(), Some("execute"));
         assert_eq!(full.tool_call_id.as_deref(), Some("call-1"));
         let text = full.render(&Remember::NotOffered("x"));
         for line in [
@@ -775,11 +766,11 @@ mod tests {
 
         // The path also comes from the first location, as the rules read it.
         let located = question(json!({ "kind": "edit", "locations": [{ "path": "/repo/a.rs" }] }));
-        assert_eq!(located.facts.path.as_deref(), Some("/repo/a.rs"));
+        assert_eq!(located.shown.path.as_deref(), Some("/repo/a.rs"));
 
         // Nothing named: said so, never guessed.
         let anonymous = question(json!({}));
-        assert_eq!(anonymous.facts.tool, None);
+        assert_eq!(anonymous.shown.tool, None);
         let text = anonymous.render(&Remember::NotOffered("x"));
         assert!(text.contains("tool     (not named by the agent)"), "{text}");
         assert!(
@@ -812,7 +803,6 @@ mod tests {
         let text = asked.render(&Remember::NotOffered("x"));
         assert!(text.contains("  command  rm -rf target"), "{text}");
         assert!(text.contains("  title    rm -rf target"), "{text}");
-        assert_eq!(asked.facts.command, None, "a rule reads only the push");
 
         // What the push says wins over what was streamed.
         let merged = merge_call(
@@ -880,11 +870,11 @@ mod tests {
         // Scenario: Enter y las teclas sin asignar no deciden
         let asked = question(json!({ "kind": "edit" }));
         assert_eq!(
-            answer_for(Key::Char('1'), &asked, false),
+            answer_for(Key::Char('1'), &asked, &Remember::NotOffered("x")),
             Answer::Choose("allow".into())
         );
         assert_eq!(
-            answer_for(Key::Char('2'), &asked, false),
+            answer_for(Key::Char('2'), &asked, &Remember::NotOffered("x")),
             Answer::Choose("reject".into())
         );
         for key in [
@@ -896,7 +886,11 @@ mod tests {
             Key::Paste,
             Key::Other,
         ] {
-            assert_eq!(answer_for(key, &asked, true), Answer::Nothing, "{key:?}");
+            assert_eq!(
+                answer_for(key, &asked, &Remember::NotOffered("x")),
+                Answer::Nothing,
+                "{key:?}"
+            );
         }
     }
 
@@ -914,12 +908,12 @@ mod tests {
         ];
         let asked = Question::from_push(&push(json!({ "kind": "execute" }), options), None);
         assert_eq!(
-            answer_for(Key::Char('2'), &asked, false),
+            answer_for(Key::Char('2'), &asked, &Remember::NotOffered("x")),
             Answer::ChooseConfirmed("session".into())
         );
         // Refusing needs no confirmation, even when the agent remembers it.
         assert_eq!(
-            answer_for(Key::Char('3'), &asked, false),
+            answer_for(Key::Char('3'), &asked, &Remember::NotOffered("x")),
             Answer::Choose("never".into())
         );
         assert_eq!(confirmation_for(Key::Char('y')), Confirmation::Confirm);
@@ -941,7 +935,7 @@ mod tests {
         let asked = question(json!({ "kind": "edit" }));
         for key in [Key::Char('d'), Key::Char('D'), Key::Esc] {
             assert_eq!(
-                answer_for(key, &asked, false),
+                answer_for(key, &asked, &Remember::NotOffered("x")),
                 Answer::Deny(Some("reject".into())),
                 "{key:?}"
             );
@@ -954,139 +948,103 @@ mod tests {
             None,
         );
         assert_eq!(
-            answer_for(Key::Char('d'), &no_reject, false),
+            answer_for(Key::Char('d'), &no_reject, &Remember::NotOffered("x")),
             Answer::Deny(None)
         );
-        assert_eq!(answer_for(Key::CtrlC, &asked, false), Answer::Stop);
-        assert_eq!(answer_for(Key::Char('r'), &asked, true), Answer::Remember);
-        assert_eq!(answer_for(Key::Char('r'), &asked, false), Answer::Nothing);
+        assert_eq!(
+            answer_for(Key::CtrlC, &asked, &Remember::NotOffered("x")),
+            Answer::Stop
+        );
+        let both = Remember::Offered {
+            session: Some(rule(SESSION, Some("ls"), None)),
+            project: Some(rule(PROJECT, Some("ls"), None)),
+        };
+        assert_eq!(
+            answer_for(Key::Char('s'), &asked, &both),
+            Answer::Remember(SESSION)
+        );
+        assert_eq!(
+            answer_for(Key::Char('r'), &asked, &both),
+            Answer::Remember(PROJECT)
+        );
+        for key in ['s', 'r'] {
+            assert_eq!(
+                answer_for(Key::Char(key), &asked, &Remember::NotOffered("x")),
+                Answer::Nothing
+            );
+        }
     }
 
     #[test]
-    fn remembering_writes_the_most_specific_rule() {
-        // The exact path, when the push carries one.
-        let edit =
-            question(json!({ "kind": "edit", "rawInput": { "path": "/repo/notes/plan.md" } }));
-        let rule = offered(rule_to_remember(
-            &edit,
-            Some(&entry("edit", None)),
-            Some(ROOT),
-        ));
-        assert_eq!(
-            rule,
-            PermissionRule {
-                effect: PermissionRuleEffect::Allow,
-                tool: Some("edit".into()),
-                command_prefix: None,
-                path_prefix: Some("/repo/notes/plan.md".into()),
-                scope: PermissionRuleScope::Project,
-            }
-        );
-        assert_eq!(
-            describe_rule(&rule),
-            "allow tool edit, paths starting with /repo/notes/plan.md in this project \
-             (.meltemi/permissions.toml)"
-        );
-        let text = edit.render(&Remember::Offered(rule));
-        assert!(text.contains("r allow and remember"), "{text}");
-        assert!(!text.contains("no rule to remember"), "{text}");
-
-        // The exact command, preferred to the path.
-        let run = question(json!({
-            "kind": "execute",
-            "rawInput": { "command": "cargo test -p meltemi", "path": "/repo" }
-        }));
-        let rule = offered(rule_to_remember(
-            &run,
-            Some(&entry("execute", None)),
-            Some(ROOT),
-        ));
-        assert_eq!(
-            rule.command_prefix.as_deref(),
-            Some("cargo test -p meltemi")
-        );
-        assert_eq!(rule.path_prefix, None);
-
-        // The daemon's suggestion, when it is at least that specific.
-        let suggested = PermissionRule {
-            effect: PermissionRuleEffect::Allow,
-            tool: Some("execute".into()),
-            command_prefix: Some("cargo test".into()),
-            path_prefix: None,
-            scope: PermissionRuleScope::Project,
-        };
-        assert_eq!(
-            rule_to_remember(
-                &run,
-                Some(&entry("execute", Some(suggested.clone()))),
-                Some(ROOT)
-            ),
-            Remember::Offered(suggested)
-        );
-
-        // Not offered without the queue entry, without the queue id (an older
-        // daemon), for the agent's own question, or without a one-time approval.
-        assert!(matches!(
-            rule_to_remember(&edit, None, Some(ROOT)),
-            Remember::NotOffered(_)
-        ));
-        let unnamed = Question {
-            request_id: None,
-            ..edit.clone()
-        };
-        assert!(matches!(
-            rule_to_remember(&unnamed, Some(&entry("edit", None)), Some(ROOT)),
-            Remember::NotOffered(_)
-        ));
-        let asked_by_agent = Question::from_push(
-            &push(
-                json!({ "kind": "other", "rawInput": { "path": "/repo/a" } }),
-                vec![option("a", "Rewrite it", PermissionOptionKind::AllowOnce)],
-            ),
-            None,
-        );
-        assert_eq!(
-            rule_to_remember(&asked_by_agent, Some(&entry("other", None)), Some(ROOT)),
-            Remember::NotOffered("this is the agent's question, not an approval")
-        );
-        let only_always = Question::from_push(
-            &push(
-                json!({ "kind": "edit", "rawInput": { "path": "/repo/a" } }),
-                vec![
-                    option(
-                        "s",
-                        "Allow for this session",
-                        PermissionOptionKind::AllowAlways,
-                    ),
-                    option("r", "Reject", PermissionOptionKind::RejectOnce),
-                ],
-            ),
-            None,
-        );
-        assert_eq!(
-            rule_to_remember(&only_always, Some(&entry("edit", None)), Some(ROOT)),
-            Remember::NotOffered("the agent offers no one-time approval")
-        );
-    }
-
-    #[test]
-    fn without_a_tool_no_rule_is_offered() {
+    fn what_the_daemon_offers_is_what_the_keys_make() {
+        // Scenario: Ninguna regla del terminal alcanza la configuración de Meltemi
+        // Scenario: Sin comando ni ruta no se ofrece regla
         // Scenario: Sin herramienta no se ofrece regla
         //
-        // Neither kind nor title: the queue labels it with its placeholder,
-        // and a rule with that label would never govern the request.
-        let asked = question(json!({ "toolCallId": "c", "rawInput": { "path": "/repo/a" } }));
-        let remember = rule_to_remember(&asked, Some(&entry("permission", None)), Some(ROOT));
+        // The daemon builds the rules and says why there is none; this surface
+        // builds nothing, so it cannot offer more than the daemon does.
+        let session = rule(SESSION, None, Some("notes/"));
+        let project = rule(PROJECT, None, Some("notes/plan.md"));
+        let wider = rule(PROJECT, None, Some("notes/"));
+        let offered = offered_by(Some(&entry(
+            "edit",
+            vec![session.clone(), project.clone(), wider],
+        )));
         assert_eq!(
-            remember,
-            Remember::NotOffered("the agent did not name the tool")
+            offered,
+            Remember::Offered {
+                session: Some(session),
+                project: Some(project),
+            },
+            "the first of each scope"
         );
-        let text = asked.render(&remember);
-        assert!(!text.contains("r allow and remember"), "{text}");
-        assert!(
-            text.contains("no rule to remember: the agent did not name the tool"),
-            "{text}"
-        );
+        let asked =
+            question(json!({ "kind": "edit", "rawInput": { "path": "/repo/notes/plan.md" } }));
+        let text = asked.render(&offered);
+        for line in [
+            "s allow and remember: allow tool edit, everything in notes/ until this session ends",
+            "r allow and remember: allow tool edit, the path notes/plan.md in this project \
+             (.meltemi/permissions.toml)",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
+        assert!(!text.contains("no rule to remember"), "{text}");
+
+        for (reason, words) in [
+            (NoRuleReason::Meltemi, "acts on Meltemi itself"),
+            (NoRuleReason::NoTarget, "names no command or path"),
+            (NoRuleReason::NoTool, "did not name the tool"),
+            (NoRuleReason::Question, "not an approval"),
+            (NoRuleReason::NoSingleApproval, "no one-time approval"),
+            (NoRuleReason::Manual, "asks about everything"),
+        ] {
+            let none = PendingPermission {
+                no_rule: Some(reason),
+                ..entry("edit", vec![])
+            };
+            let remember = offered_by(Some(&none));
+            assert!(
+                matches!(remember, Remember::NotOffered(said) if said.contains(words)),
+                "{remember:?}"
+            );
+            let text = asked.render(&remember);
+            assert!(
+                !text.contains("and remember:") && text.contains("no rule to remember"),
+                "{text}"
+            );
+        }
+        assert!(matches!(offered_by(None), Remember::NotOffered(_)));
+    }
+
+    #[test]
+    fn in_a_task_worktree_no_rule_is_offered() {
+        // Scenario: En un worktree de tarea no se ofrece regla
+        let lane = offered_by(Some(&entry(
+            "execute",
+            vec![rule(SESSION, Some("cargo test"), None)],
+        )));
+        assert!(lane.rule(SESSION).is_some(), "for the session it is");
+        assert!(lane.rule(PROJECT).is_none(), "and not in the project");
     }
 
     #[test]
@@ -1116,89 +1074,11 @@ mod tests {
     }
 
     #[test]
-    fn without_a_command_or_a_path_no_rule_is_offered() {
-        // Scenario: Sin comando ni ruta no se ofrece regla
-        //
-        // What an agent sends when it names neither: a kind and a title, no
-        // rawInput (Claude and Codex did, until adaptadores-con-rawinput). A
-        // rule on `execute` alone would allow every command. A suggestion that
-        // is only the tool is no more specific, and is refused too.
-        let asked = question(json!({ "kind": "execute", "title": "Bash: ls" }));
-        let tool_only = PermissionRule {
-            effect: PermissionRuleEffect::Allow,
-            tool: Some("execute".into()),
-            command_prefix: None,
-            path_prefix: None,
-            scope: PermissionRuleScope::Project,
-        };
-        for suggestion in [None, Some(tool_only)] {
-            assert_eq!(
-                rule_to_remember(&asked, Some(&entry("execute", suggestion)), Some(ROOT)),
-                Remember::NotOffered(
-                    "the request names no command or path, and a rule on the tool alone would allow every such request"
-                )
-            );
-        }
-    }
-
-    #[test]
-    fn no_rule_from_the_terminal_reaches_meltemi() {
-        // Scenario: Ninguna regla del terminal alcanza la configuración de Meltemi
-        //
-        // A path inside `.meltemi/`, in either spelling, and a prefix that
-        // covers it — the project root itself — are refused: a rule there
-        // would let the agent write its own permissions.
-        for path in [
-            "/repo/.meltemi/permissions.toml",
-            "/repo/.MELTEMI/x",
-            "C:\\repo\\.meltemi\\permissions.toml",
-            "/repo",
-            "/repo/",
-            "/",
-        ] {
-            let asked = question(json!({ "kind": "edit", "rawInput": { "path": path } }));
-            assert_eq!(
-                rule_to_remember(&asked, Some(&entry("edit", None)), Some(ROOT)),
-                Remember::NotOffered("it would reach .meltemi/, where the rules live"),
-                "{path}"
-            );
-        }
-        // A suggestion is held to the same line.
-        let near = question(json!({ "kind": "edit", "rawInput": { "path": "/repo/src/a.rs" } }));
-        let broad = PermissionRule {
-            effect: PermissionRuleEffect::Allow,
-            tool: Some("edit".into()),
-            command_prefix: None,
-            path_prefix: Some("/repo".into()),
-            scope: PermissionRuleScope::Project,
-        };
-        assert!(matches!(
-            rule_to_remember(&near, Some(&entry("edit", Some(broad))), Some(ROOT)),
-            Remember::NotOffered(_)
-        ));
-        // A sibling that only shares the start of a name is not inside.
-        let sibling =
-            question(json!({ "kind": "edit", "rawInput": { "path": "/repo/.meltemix/a" } }));
-        assert!(matches!(
-            rule_to_remember(&sibling, Some(&entry("edit", None)), Some(ROOT)),
-            Remember::Offered(_)
-        ));
-    }
-
-    #[test]
-    fn in_a_task_worktree_no_rule_is_offered() {
-        // Scenario: En un worktree de tarea no se ofrece regla
-        let asked = question(json!({ "kind": "edit", "rawInput": { "path": "/repo/notes/a.md" } }));
-        let remember = rule_to_remember(&asked, Some(&entry("edit", None)), None);
-        assert!(matches!(remember, Remember::NotOffered(reason) if reason.contains("worktree")));
-    }
-
-    #[test]
     fn a_request_stands_only_while_the_queue_lists_it() {
-        let pending = entry("edit", None);
+        let pending = entry("edit", vec![]);
         let expired = PendingPermission {
             expired: true,
-            ..entry("edit", None)
+            ..entry("edit", vec![])
         };
         assert_eq!(standing(Some(&pending)), Standing::Pending);
         assert_eq!(standing(Some(&expired)), Standing::Expired);

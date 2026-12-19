@@ -412,6 +412,20 @@ pub const ENTRIES: &[Entry] = &[
         desc_en: "set an option the agent announced, without relaunching the session",
     },
     Entry {
+        name: "autonomy",
+        reserved: true,
+        methods: &[m::SESSION_SET_AUTONOMY],
+        desc_es: "cambiar cuánto decide sola la sesión abierta (m en la sesión)",
+        desc_en: "change how much the open session decides on its own (m in the session)",
+    },
+    Entry {
+        name: "rules",
+        reserved: true,
+        methods: &[m::PERMISSION_RULES, m::PERMISSION_FORGET],
+        desc_es: "las reglas que rigen una sesión, y retirar una (meltemi rules, forget)",
+        desc_en: "the rules that reach a session, and taking one back (meltemi rules, forget)",
+    },
+    Entry {
         name: "harness",
         reserved: false,
         methods: &[m::HARNESS_EFFECTIVE],

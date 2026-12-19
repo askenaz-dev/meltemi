@@ -191,6 +191,9 @@ export const REGISTRY: RegistryEntry[] = [
   R("session/set-config-option", "palette.m.session.set-config-option", {
     template: { sessionId: "", optionId: "", value: "" },
   }),
+  R("session/set-autonomy", "palette.m.session.set-autonomy", {
+    template: { sessionId: "", mode: "" },
+  }),
   R("session/start", "palette.m.session.start", {
     template: { projectRoot: "", instruction: "" },
     injectRoot: "projectRoot",
@@ -202,6 +205,12 @@ export const REGISTRY: RegistryEntry[] = [
   R("permission/decide", "palette.m.permission.decide", {
     template: { requestId: "", optionId: "" },
     view: "permissions",
+  }),
+  R("permission/rules", "palette.m.permission.rules", {
+    template: { sessionId: "" },
+  }),
+  R("permission/forget", "palette.m.permission.forget", {
+    template: { sessionId: "", rule: {} },
   }),
   R("worktree/assign", "palette.m.worktree.assign", {
     template: { projectRoot: "", change: "", tasks: [], agents: [] },

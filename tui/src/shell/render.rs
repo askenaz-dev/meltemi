@@ -1271,17 +1271,7 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
             let (glyph, word) = session_state_label(row.state, ctx.lang);
             // The mode rides with the state, because what a session is allowed
             // to decide is as much its condition as whether it is running.
-            let mut line = match mode_label(row.mode, ctx.lang) {
-                Some((mark, name)) => format!(
-                    "{} {} {} · {} {}",
-                    glyph.text(&ctx.present),
-                    word,
-                    row.id,
-                    mark.text(&ctx.present),
-                    name
-                ),
-                None => format!("{} {} {}", glyph.text(&ctx.present), word, row.id),
-            };
+            let mut line = format!("{} {} {}", glyph.text(&ctx.present), word, row.id);
             // The model that actually governed, when one did. A session that
             // declared none shows none: inventing a name here would be the
             // shell answering a question the daemon did not
@@ -1294,6 +1284,12 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
             // keeps current would lie (senales-de-vida D5).
             if let Some(time) = pulse::session_time(row, live.pulse) {
                 line.push_str(&format!(" · {time}"));
+            }
+            // Said also when no mode was declared, and only where it still
+            // governs: a session that is over decides nothing.
+            if row.mode.is_some() || !row.is_historical() {
+                let (mark, name) = mode_label(row.mode, ctx.lang);
+                line.push_str(&format!(" · {} {name}", mark.text(&ctx.present)));
             }
             line
         }
@@ -1329,7 +1325,11 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
             "historical — inspectable, not resumable | Esc back".to_string()
         }
     } else {
-        format!("[{follow}] x cancela | Esc atrás")
+        if ctx.lang == Lang::Es {
+            format!("[{follow}] m autonomía | x cancela | Esc atrás")
+        } else {
+            format!("[{follow}] m autonomy | x cancels | Esc back")
+        }
     };
 
     // What `: direct` would do to THIS session, before anything is typed: queue
@@ -1594,8 +1594,10 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
                 session_label(coordinator)
             )));
         }
-        if row.suggested_rule.is_some() {
-            lines.push(Line::from(format!("    {}", ctx.msg(Msg::TrayFatigueHint))));
+        // The one under the cursor is the one being decided: what it would do,
+        // and what each key would allow.
+        if i == live.permission_selected && !row.expired {
+            lines.extend(permission_detail(row, ctx));
         }
     }
 
@@ -1603,6 +1605,124 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
         lines.push(Line::from(notice.clone()));
     }
     render_lines(frame, area, lines);
+}
+
+/// How many lines of a change the tray shows.
+const TRAY_CHANGE: usize = 10;
+
+/// What the selected request would do, and what can be remembered of it: the
+/// daemon's offers or the reason there is none (permisos-sin-ruido D5, D8).
+fn permission_detail(row: &meltemi_proto::PendingPermission, ctx: &ShellCtx) -> Vec<Line<'static>> {
+    use crate::approver::{Remember, clean, offered_by};
+    use meltemi_proto::PermissionRuleScope;
+    let es = ctx.lang == Lang::Es;
+    let mut lines = Vec::new();
+    if let Some(what) = row.command.as_ref().or(row.path.as_ref()) {
+        lines.push(Line::from(format!("    {}", clean(what))));
+    }
+    if let Some(preview) = &row.preview {
+        for line in preview.lines.iter().take(TRAY_CHANGE) {
+            lines.push(Line::from(format!("    {}", clean(line))));
+        }
+        let hidden = preview.lines.len().saturating_sub(TRAY_CHANGE)
+            + usize::try_from(preview.omitted_lines).unwrap_or(usize::MAX);
+        if hidden > 0 {
+            lines.push(Line::from(if es {
+                format!("    {hidden} líneas más")
+            } else {
+                format!("    {hidden} more lines")
+            }));
+        }
+    }
+    if row.governs {
+        lines.push(Line::from(if es {
+            "    ! este archivo cambia lo que el agente puede hacer"
+        } else {
+            "    ! this file changes what the agent may do"
+        }));
+    }
+    let offered = offered_by(Some(row));
+    for (key, scope) in [
+        ('s', PermissionRuleScope::Session),
+        ('r', PermissionRuleScope::Project),
+    ] {
+        if let Some(rule) = offered.rule(scope) {
+            lines.push(Line::from(format!(
+                "    {key}: {}",
+                rule_words(rule, ctx.lang)
+            )));
+        }
+    }
+    if matches!(offered, Remember::NotOffered(_)) {
+        lines.push(Line::from(format!(
+            "    {}",
+            no_rule_words(row.no_rule, ctx.lang)
+        )));
+    }
+    if let Some(mode) = row.offered_mode {
+        let (_, name) = mode_label(Some(mode), ctx.lang);
+        lines.push(Line::from(if es {
+            format!("    ya permitiste varias como esta: «{name}» las deja pasar (m en la sesión)")
+        } else {
+            format!(
+                "    you already allowed several like this: \"{name}\" lets them through (m in the session)"
+            )
+        }));
+    }
+    lines
+}
+
+/// A rule in words: what it allows, and until when or where.
+fn rule_words(rule: &meltemi_proto::PermissionRule, lang: Lang) -> String {
+    use crate::approver::clean;
+    use meltemi_proto::{PermissionRuleEffect, PermissionRuleScope};
+    let es = lang == Lang::Es;
+    let effect = match (rule.effect, es) {
+        (PermissionRuleEffect::Allow, true) => "permitir",
+        (PermissionRuleEffect::Allow, false) => "allow",
+        (PermissionRuleEffect::Deny, true) => "denegar",
+        (PermissionRuleEffect::Deny, false) => "deny",
+    };
+    let reach = match (&rule.command_prefix, &rule.path_prefix) {
+        (Some(command), _) if es => format!("lo que empiece por `{}`", clean(command)),
+        (Some(command), _) => format!("what starts with `{}`", clean(command)),
+        (None, Some(path)) => clean(path),
+        (None, None) if es => "todo".to_string(),
+        (None, None) => "everything".to_string(),
+    };
+    let place = match (rule.scope, es) {
+        (PermissionRuleScope::Session, true) => "en esta sesión",
+        (PermissionRuleScope::Session, false) => "in this session",
+        (PermissionRuleScope::Project, true) => "en este proyecto (.meltemi/permissions.toml)",
+        (PermissionRuleScope::Project, false) => "in this project (.meltemi/permissions.toml)",
+        (PermissionRuleScope::Global, true) => "en todos tus proyectos",
+        (PermissionRuleScope::Global, false) => "in all your projects",
+    };
+    format!("{effect} {reach} {place}")
+}
+
+/// Why there is no rule to make, in the reader's language.
+fn no_rule_words(reason: Option<meltemi_proto::NoRuleReason>, lang: Lang) -> &'static str {
+    use meltemi_proto::NoRuleReason as Why;
+    match (reason, lang) {
+        (Some(Why::Question), Lang::Es) => "sin regla: es una pregunta del agente",
+        (Some(Why::Question), Lang::En) => "no rule: it is the agent's question",
+        (Some(Why::NoTool), Lang::Es) => "sin regla: el agente no nombró la herramienta",
+        (Some(Why::NoTool), Lang::En) => "no rule: the agent did not name the tool",
+        (Some(Why::NoTarget), Lang::Es) => "sin regla: no nombra ni comando ni archivo",
+        (Some(Why::NoTarget), Lang::En) => "no rule: it names neither a command nor a file",
+        (Some(Why::NoSingleApproval), Lang::Es) => "sin regla: no se puede permitir una sola vez",
+        (Some(Why::NoSingleApproval), Lang::En) => "no rule: it cannot be allowed just once",
+        (Some(Why::Meltemi), Lang::Es) => "sin regla: actúa sobre Meltemi",
+        (Some(Why::Meltemi), Lang::En) => "no rule: it acts on Meltemi itself",
+        (Some(Why::OneOff), Lang::Es) => "sin regla: un comando tan largo no se repite igual",
+        (Some(Why::OneOff), Lang::En) => "no rule: a command this long does not come back the same",
+        (Some(Why::FixedPosture), Lang::Es) => "sin regla: este trabajo lleva las suyas",
+        (Some(Why::FixedPosture), Lang::En) => "no rule: this work carries its own",
+        (Some(Why::Manual), Lang::Es) => "sin regla: la sesión lo pregunta todo",
+        (Some(Why::Manual), Lang::En) => "no rule: the session asks about everything",
+        (None, _) => text(Msg::NoRuleToMake, lang),
+    }
 }
 
 /// The age/deadline label of a tray row, with textual escalation as expiry
@@ -1648,31 +1768,62 @@ fn read_meltemi_entries() -> Vec<String> {
     names
 }
 
-/// (glyph, word) for a session's autonomy mode, or `None` when it declared
-/// none — which is not a fourth mode, and reads as "your rules decide".
+/// (glyph, words) for how much a session decides on its own. Declaring no mode is
+/// an answer too — the rules decide — and it is said, because an autonomy shown
+/// only when somebody changed it is one nobody finds.
 ///
 /// Symbol and word, like every other state this shell declares: a mode shown
 /// by colour alone would be a mode a reader cannot check.
 pub(crate) fn mode_label(
     mode: Option<meltemi_proto::AutonomyMode>,
     lang: Lang,
-) -> Option<(Glyph, &'static str)> {
+) -> (Glyph, &'static str) {
     use meltemi_proto::AutonomyMode;
-    let mode = mode?;
-    Some(match mode {
-        // `manual` and `semi` are the same word in both languages, which is a
-        // fact rather than a missing translation.
-        AutonomyMode::Manual => (glyphs::PERMISSION, "manual"),
-        AutonomyMode::Semi => (glyphs::PENDING, "semi"),
-        AutonomyMode::Autonomous => (
-            glyphs::ACTIVE,
-            if lang == Lang::Es {
-                "autonomo"
+    let es = lang == Lang::Es;
+    match mode {
+        Some(AutonomyMode::Manual) => (
+            glyphs::PERMISSION,
+            if es {
+                "pregunta todo"
             } else {
-                "autonomous"
+                "asks everything"
             },
         ),
-    })
+        None => (
+            glyphs::PENDING,
+            if es {
+                "según tus reglas"
+            } else {
+                "by your rules"
+            },
+        ),
+        Some(AutonomyMode::Semi) => (
+            glyphs::PENDING,
+            if es { "edita sola" } else { "edits alone" },
+        ),
+        Some(AutonomyMode::Autonomous) => {
+            (glyphs::ACTIVE, if es { "autónoma" } else { "autonomous" })
+        }
+    }
+}
+
+/// What each choice of autonomy lets through.
+fn mode_hint(mode: Option<meltemi_proto::AutonomyMode>, lang: Lang) -> &'static str {
+    use meltemi_proto::AutonomyMode;
+    match (mode, lang) {
+        (Some(AutonomyMode::Manual), Lang::Es) => "también lo que tus reglas permiten",
+        (Some(AutonomyMode::Manual), Lang::En) => "also what your rules allow",
+        (None, Lang::Es) => "leer el proyecto pasa; lo demás, lo que digan tus reglas",
+        (None, Lang::En) => "reading the project passes; the rest, as your rules say",
+        (Some(AutonomyMode::Semi), Lang::Es) => "además, editar archivos del proyecto",
+        (Some(AutonomyMode::Semi), Lang::En) => "also editing files of the project",
+        (Some(AutonomyMode::Autonomous), Lang::Es) => {
+            "además, borrar y mover lo que se puede restaurar; un comando sin regla pregunta"
+        }
+        (Some(AutonomyMode::Autonomous), Lang::En) => {
+            "also deleting and moving what can be restored; a command with no rule asks"
+        }
+    }
 }
 
 /// (glyph, word) for a session state — meaning never depends on color.
@@ -1848,6 +1999,35 @@ fn render_overlay(
                 what,
             )
         }
+        Overlay::Autonomy { selected } => {
+            let current = live.selected_session().and_then(|row| row.mode);
+            let choices: Vec<String> = ShellState::AUTONOMY
+                .iter()
+                .enumerate()
+                .map(|(at, mode)| {
+                    let (mark, name) = mode_label(*mode, ctx.lang);
+                    let cursor = if at == *selected {
+                        glyphs::FOCUS.text(&ctx.present)
+                    } else {
+                        " "
+                    };
+                    let now = match (*mode == current, ctx.lang) {
+                        (false, _) => "",
+                        (true, Lang::Es) => " (ahora)",
+                        (true, Lang::En) => " (now)",
+                    };
+                    format!(
+                        "{cursor} {} {name}{now} - {}",
+                        mark.text(&ctx.present),
+                        mode_hint(*mode, ctx.lang)
+                    )
+                })
+                .collect();
+            (
+                ctx.msg(Msg::AutonomyTitle).to_string(),
+                format!("{}\n\n{}", choices.join("\n"), ctx.msg(Msg::AutonomyHint)),
+            )
+        }
         Overlay::Onboarding => (
             ctx.msg(Msg::OnboardingTitle).to_string(),
             ctx.msg(Msg::OnboardingBody).to_string(),
@@ -1880,68 +2060,27 @@ fn render_overlay(
 /// the proposed (most specific) rule so the human confirms exactly what will
 /// persist.
 fn create_rule_prompt(live: &LiveData, ctx: &ShellCtx) -> String {
-    use meltemi_proto::{PermissionRuleEffect, PermissionRuleScope};
-    let Some(rule) = live.selected_rule_proposal() else {
-        return if ctx.lang == Lang::Es {
-            "No hay petición seleccionada.".into()
-        } else {
-            "No request selected.".into()
+    let es = ctx.lang == Lang::Es;
+    let Some(rule) = live.selected_rule(meltemi_proto::PermissionRuleScope::Project) else {
+        let why = match live.selected_permission() {
+            // There is a rule, for the session alone.
+            Some(row) if !row.offers.is_empty() && es => {
+                "sin regla de proyecto: esta sesión trabaja en una calle que se retira; s la deja en la sesión"
+            }
+            Some(row) if !row.offers.is_empty() => {
+                "no rule of the project: this session works in a lane that will be removed; s keeps it in the session"
+            }
+            Some(row) => no_rule_words(row.no_rule, ctx.lang),
+            None if es => "No hay petición seleccionada.",
+            None => "No request selected.",
         };
+        return why.to_string();
     };
-    let effect = match rule.effect {
-        PermissionRuleEffect::Allow => {
-            if ctx.lang == Lang::Es {
-                "permitir"
-            } else {
-                "allow"
-            }
-        }
-        PermissionRuleEffect::Deny => {
-            if ctx.lang == Lang::Es {
-                "denegar"
-            } else {
-                "deny"
-            }
-        }
-    };
-    let scope = match rule.scope {
-        PermissionRuleScope::Project => {
-            if ctx.lang == Lang::Es {
-                "este proyecto"
-            } else {
-                "this project"
-            }
-        }
-        // Same word in both languages.
-        PermissionRuleScope::Global => "global",
-    };
-    let mut matchers = Vec::new();
-    if let Some(tool) = &rule.tool {
-        matchers.push(format!("tool={tool}"));
-    }
-    if let Some(cmd) = &rule.command_prefix {
-        matchers.push(format!("cmd~={cmd}"));
-    }
-    if let Some(path) = &rule.path_prefix {
-        matchers.push(format!("path~={path}"));
-    }
-    let matcher_text = if matchers.is_empty() {
-        if ctx.lang == Lang::Es {
-            "(todo)".to_string()
-        } else {
-            "(anything)".to_string()
-        }
+    let rule = rule_words(&rule, ctx.lang);
+    if es {
+        format!("Crear regla: {rule}.\n\nEnter confirma y aprueba - Esc cancela")
     } else {
-        matchers.join(" ")
-    };
-    if ctx.lang == Lang::Es {
-        format!(
-            "Crear regla: {effect} {matcher_text} en {scope}.\n\nEnter confirma y aprueba - Esc cancela"
-        )
-    } else {
-        format!(
-            "Create rule: {effect} {matcher_text} in {scope}.\n\nEnter confirms and approves - Esc cancels"
-        )
+        format!("Create rule: {rule}.\n\nEnter confirms and approves - Esc cancels")
     }
 }
 
@@ -2026,25 +2165,23 @@ mod tests {
     // (requirement: El modo se elige y se lee desde el terminal)
     #[test]
     fn the_terminal_declares_the_mode_with_symbol_and_word() {
+        // Scenario: Cambiar la autonomía de la sesión abierta
         use meltemi_proto::AutonomyMode;
-        // Every mode gets a word in both languages and a symbol of its own —
-        // colour alone is what the accessibility rule forbids.
-        for mode in AutonomyMode::ALL {
+        // Every choice gets words in both languages and a symbol, colour alone
+        // being what the accessibility rule forbids; the rules alone included.
+        for mode in ShellState::AUTONOMY {
             for lang in [Lang::Es, Lang::En] {
-                let (glyph, word) =
-                    mode_label(Some(mode), lang).expect("a declared mode is declared");
+                let (glyph, word) = mode_label(mode, lang);
                 assert!(!word.is_empty(), "{mode:?} has a word in {lang:?}");
                 assert!(!glyph.unicode.is_empty() && !glyph.ascii.is_empty());
+                assert!(!mode_hint(mode, lang).is_empty());
             }
         }
-        // Declaring none is not a fourth mode, and it prints nothing rather
-        // than inventing a name for the absence.
-        assert!(mode_label(None, Lang::Es).is_none());
 
         // Autonomous and manual do not share a symbol: they are the two a
         // reader most needs to tell apart at a glance.
-        let (autonomous, _) = mode_label(Some(AutonomyMode::Autonomous), Lang::Es).expect("a mode");
-        let (manual, _) = mode_label(Some(AutonomyMode::Manual), Lang::Es).expect("a mode");
+        let (autonomous, _) = mode_label(Some(AutonomyMode::Autonomous), Lang::Es);
+        let (manual, _) = mode_label(Some(AutonomyMode::Manual), Lang::Es);
         assert_ne!(autonomous.unicode, manual.unicode);
     }
 
@@ -3433,7 +3570,23 @@ mod tests {
     }
 
     fn pending(request_id: &str, tool: &str, expired: bool, suggest: bool) -> PendingPermission {
+        let rule = |scope, command: &str| PermissionRule {
+            effect: PermissionRuleEffect::Allow,
+            tool: Some(tool.into()),
+            command_prefix: Some(command.into()),
+            path_prefix: None,
+            scope,
+        };
         PendingPermission {
+            offers: if suggest {
+                vec![
+                    rule(PermissionRuleScope::Session, "cargo test"),
+                    rule(PermissionRuleScope::Project, "cargo test"),
+                ]
+            } else {
+                vec![]
+            },
+            no_rule: (!suggest).then_some(meltemi_proto::NoRuleReason::NoTarget),
             coordinator_session_id: None,
             request_id: request_id.into(),
             session_id: "sess-1".into(),
@@ -3454,13 +3607,7 @@ mod tests {
             waiting_seconds: 5,
             expires_in_seconds: Some(if expired { -1 } else { 100 }),
             expired,
-            suggested_rule: suggest.then(|| PermissionRule {
-                effect: PermissionRuleEffect::Allow,
-                tool: Some(tool.into()),
-                command_prefix: None,
-                path_prefix: None,
-                scope: PermissionRuleScope::Project,
-            }),
+            ..PendingPermission::default()
         }
     }
 
@@ -3493,17 +3640,40 @@ mod tests {
     }
 
     #[test]
-    fn tray_shows_the_anti_fatigue_suggestion() {
-        // Scenario: Sugerencia anti-fatiga surfaced in the tray.
+    fn the_tray_shows_what_it_decides_and_what_each_key_allows() {
+        // Scenario: La bandeja no propone la herramienta sola
+        // Scenario: Sin regla posible se dice la razón
         let mut live = connected();
+        let mut row = pending("perm-1", "edit", false, true);
+        row.path = Some("notes/plan.md".into());
+        row.governs = true;
+        row.preview = Some(meltemi_proto::PermissionPreview {
+            created: true,
+            lines: vec!["+one".into()],
+            omitted_lines: 4,
+        });
+        live.apply(Update::PermissionQueue(vec![row]));
+        let out = draw(&permissions_view(), &live, &ctx(default_present()), 110, 24);
+        for said in [
+            "notes/plan.md",
+            "+one",
+            "4 líneas más",
+            "cambia lo que el agente puede hacer",
+            "s: permitir lo que empiece por `cargo test` en esta sesión",
+            "r: permitir lo que empiece por `cargo test` en este proyecto",
+        ] {
+            assert!(out.contains(said), "{said} is not in:\n{out}");
+        }
+
         live.apply(Update::PermissionQueue(vec![pending(
-            "perm-1", "execute", false, true,
+            "perm-1", "execute", false, false,
         )]));
-        let out = draw(&permissions_view(), &live, &ctx(default_present()), 80, 24);
+        let out = draw(&permissions_view(), &live, &ctx(default_present()), 110, 24);
         assert!(
-            out.contains("crea una regla"),
-            "the fatigue suggestion is surfaced"
+            out.contains("sin regla: no nombra ni comando ni archivo"),
+            "{out}"
         );
+        assert!(!out.contains("s: permitir"), "{out}");
     }
 
     #[test]
@@ -3512,15 +3682,15 @@ mod tests {
         // confirmar la regla propuesta.
         let mut live = connected();
         live.apply(Update::PermissionQueue(vec![pending(
-            "perm-1", "execute", false, false,
+            "perm-1", "execute", false, true,
         )]));
         let mut s = permissions_view();
         s.reduce(crate::shell::keymap::Action::Local('r')); // open the confirm
-        let out = draw(&s, &live, &ctx(default_present()), 80, 24);
+        let out = draw(&s, &live, &ctx(default_present()), 110, 24);
         assert!(out.contains("Crear regla"), "the confirm names the action");
         assert!(
-            out.contains("tool=execute"),
-            "the most specific rule is shown for confirmation"
+            out.contains("cargo test") && out.contains(".meltemi/permissions.toml"),
+            "the rule and its file are shown for confirmation:\n{out}"
         );
     }
 

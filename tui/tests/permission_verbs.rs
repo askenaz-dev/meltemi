@@ -222,6 +222,7 @@ async fn the_permission_verbs_end_to_end() {
     several_approvals_and_options_held_to_the_agents_list(&endpoint).await;
     denying_without_a_rejection_cancels(&endpoint).await;
     what_no_longer_waits_is_not_decided(&endpoint).await;
+    what_a_session_remembers_and_decides_alone(&endpoint).await;
     from_a_shell_with_no_terminal(&endpoint).await;
 
     daemon.abort();
@@ -286,6 +287,120 @@ async fn the_listing_and_the_simple_approval(endpoint: &str) {
     assert!(stderr.contains("is not waiting for a decision"), "{stderr}");
     assert_eq!(decisions(endpoint, &root, &session).await.len(), 1);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Starts a session that stays after its turn, so that its rules and its autonomy
+/// have something to govern.
+async fn staying(endpoint: &str, root: &Path, path: &str) -> (Peer, String) {
+    let (peer, mut incoming) = client(endpoint).await;
+    tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+    let started = peer
+        .request(
+            methods::SESSION_START,
+            &json!({
+                "projectRoot": root_str(root),
+                "instruction": writing(root, path),
+                "detach": true
+            }),
+        )
+        .await
+        .expect("session/start");
+    let session = started["sessionId"].as_str().expect("an id").to_string();
+    (peer, session)
+}
+
+fn writing(root: &Path, path: &str) -> String {
+    format!("write it\nPROPOSAL_PATH: {}", root.join(path).display())
+}
+
+// Scenario: approve recuerda durante la sesión
+// Scenario: Recordar sin propuesta no decide
+// Scenario: autonomy cambia una sesión viva
+async fn what_a_session_remembers_and_decides_alone(endpoint: &str) {
+    let root = fixture("remember", &["--titled-permission"], "");
+    std::fs::create_dir_all(root.join("notes")).unwrap();
+    let (peer, session) = staying(endpoint, &root, "notes/one.md").await;
+    let first = id_of(&next_request(endpoint, &[]).await);
+
+    let (_, listed, _) = run(endpoint, &["permissions"]).await;
+    assert!(
+        listed.contains("would touch: notes/one.md")
+            && listed.contains("--remember session: allow tool edit, everything in notes/"),
+        "{listed}"
+    );
+    let (code, stdout, stderr) = run(endpoint, &["approve", &first, "--remember", "session"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stdout.contains("remembered: allow tool edit, everything in notes/ until this session"),
+        "{stdout}"
+    );
+    let (code, stdout, stderr) = run(endpoint, &["rules", &session]).await;
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stdout.starts_with("autonomy: rules · 1 rule") && stdout.contains("  1  allow tool edit"),
+        "{stdout}"
+    );
+
+    // The rule decides the next call of the session; taken back, it asks again.
+    // A turn still closing queues the instruction, which is as good.
+    let direct = async |path: &str| {
+        let (code, _, stderr) = run(endpoint, &["direct", &session, &writing(&root, path)]).await;
+        assert_eq!(code, 0, "{stderr}");
+    };
+    direct("notes/two.md").await;
+    for _ in 0..400 {
+        if decisions(endpoint, &root, &session).await.len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let decided = decisions(endpoint, &root, &session).await;
+    assert_eq!(decided[1]["decidedBy"], "rule", "{decided:?}");
+    let (code, _, stderr) = run(endpoint, &["forget", &session, "2"]).await;
+    assert_eq!(code, 2, "there is no second rule: {stderr}");
+    let (code, stdout, stderr) = run(endpoint, &["forget", &session, "1"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.contains("taken back"), "{stdout}");
+    direct("notes/three.md").await;
+    let third = id_of(&next_request(endpoint, std::slice::from_ref(&first)).await);
+
+    // Where nothing can be remembered, nothing is decided either.
+    let bare = fixture("remember-bare", &[], "");
+    let surface = open_session(endpoint, &bare, "look around").await;
+    let unnamed = id_of(&next_request(endpoint, &[first.clone(), third.clone()]).await);
+    let (code, _, stderr) = run(endpoint, &["approve", &unnamed, "--remember", "project"]).await;
+    assert_eq!(code, 12, "{stderr}");
+    assert!(
+        stderr.contains("did not name the tool") && stderr.contains("nothing was decided"),
+        "{stderr}"
+    );
+    assert!(still_waiting(endpoint, &unnamed).await);
+    let (code, _, _) = run(endpoint, &["deny", &unnamed]).await;
+    assert_eq!(code, 0);
+    surface.finished().await;
+
+    // The autonomy resolves what was waiting, and says how many.
+    let (code, stdout, stderr) = run(endpoint, &["autonomy", &session, "semi"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    assert!(
+        stdout.contains("is now semi") && stdout.contains("1 waiting resolved by it"),
+        "{stdout}"
+    );
+    assert!(!still_waiting(endpoint, &third).await);
+    let (_, stdout, _) = run(endpoint, &["rules", &session]).await;
+    assert!(stdout.starts_with("autonomy: semi"), "{stdout}");
+    let (code, stdout, _) = run(endpoint, &["autonomy", &session, "rules"]).await;
+    assert_eq!(code, 0);
+    assert!(stdout.contains("is now rules"), "{stdout}");
+    let (code, _, stderr) = run(endpoint, &["autonomy", "not-a-session", "semi"]).await;
+    assert_ne!(code, 0, "{stderr}");
+
+    let (code, _, _) = run(endpoint, &["cancel", &session]).await;
+    assert_eq!(code, 0);
+    peer.close();
+    for root in [root, bare] {
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 // Scenario: deny elige el rechazo del agente o cancela

@@ -9,10 +9,13 @@
 //! other, because they only draw those — so this module is where a typed id is
 //! held to the agent's list (design D2).
 
-use meltemi_proto::{PendingPermission, PermissionOption, PermissionOptionKind};
+use meltemi_proto::{
+    PendingPermission, PermissionDecideResult, PermissionOption, PermissionOptionKind,
+    PermissionRule, PermissionRuleScope, PermissionRulesResult,
+};
 use serde_json::{Value, json};
 
-use crate::approver::{clean, kind_words, reject_option};
+use crate::approver::{Remember, clean, describe_rule, kind_words, offered_by, reject_option};
 
 /// Which way a decision goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +146,72 @@ pub fn choose(
                 .map_or(Choice::Cancel, |option| Choice::Option(option.clone())))
         }
     }
+}
+
+/// The rule `--remember` makes: the first the daemon offers of that scope.
+///
+/// # Errors
+///
+/// Why there is none, in words, when the daemon offers none.
+pub fn rule_to_make(
+    entry: &PendingPermission,
+    scope: PermissionRuleScope,
+) -> Result<PermissionRule, String> {
+    let offered = offered_by(Some(entry));
+    if let Some(rule) = offered.rule(scope) {
+        return Ok(rule.clone());
+    }
+    let why = match offered {
+        Remember::NotOffered(reason) => reason,
+        Remember::Offered { .. } => {
+            "this session works in a task lane, where a rule of the project would be removed \
+             with it; `--remember session` keeps it until the session ends"
+        }
+    };
+    Err(format!(
+        "no rule can be made from {}: {why} — nothing was decided",
+        clean(&entry.request_id)
+    ))
+}
+
+/// What became of the rule a decision made, in words.
+#[must_use]
+pub fn made_line(rule: &PermissionRule, answer: &PermissionDecideResult) -> String {
+    let rule = describe_rule(rule);
+    match (answer.rule_saved, &answer.rule_file) {
+        (Some(false), Some(file)) => format!(
+            "the rule governs the live sessions, but it could not be written to {}: {rule}",
+            clean(file)
+        ),
+        (_, Some(file)) => format!("remembered: {rule} · written to {}", clean(file)),
+        _ => format!("remembered: {rule}"),
+    }
+}
+
+/// What governs a live session: its autonomy, and each rule with the number
+/// `forget` takes and where it is written.
+#[must_use]
+pub fn render_rules(read: &PermissionRulesResult) -> String {
+    let mode = read.mode.map_or("rules", |mode| mode.as_str());
+    if read.rules.is_empty() {
+        return format!("autonomy: {mode} · no rule reaches this session");
+    }
+    let mut lines = vec![format!(
+        "autonomy: {mode} · {} rule{}",
+        read.rules.len(),
+        if read.rules.len() == 1 { "" } else { "s" }
+    )];
+    for (at, one) in read.rules.iter().enumerate() {
+        let place = one
+            .file
+            .as_deref()
+            .map_or_else(String::new, |file| format!(" · {}", clean(file)));
+        lines.push(format!("  {}  {}{place}", at + 1, describe_rule(&one.rule)));
+    }
+    if read.rules.iter().any(|one| one.file.is_none()) {
+        lines.push("take one of the session back: meltemi forget <session> <number>".into());
+    }
+    lines.join("\n")
 }
 
 /// The agent's options in words, each with the id `--option` takes.
@@ -348,13 +417,23 @@ pub fn render_pending(pending: &[PendingPermission]) -> String {
             let _ = write!(out, "{cell:<width$}  ");
         }
         let _ = write!(out, "{}", row[5]);
+        if let Some(what) = entry.command.as_ref().or(entry.path.as_ref()) {
+            let _ = write!(out, "\n      would touch: {}", clean(what));
+        }
         let _ = write!(out, "\n      options: {}", option_list(&entry.options));
+        if let Remember::Offered { session, project } = offered_by(Some(entry)) {
+            for (name, rule) in [("session", session), ("project", project)] {
+                if let Some(rule) = rule {
+                    let _ = write!(out, "\n      --remember {name}: {}", describe_rule(&rule));
+                }
+            }
+        }
     }
     if waiting > 0 {
         let _ = write!(
             out,
-            "\ndecide one: meltemi approve <request> | meltemi deny <request> [--option \
-             <option-id>]\nthe full request (command, paths) is in its session's record: meltemi \
+            "\ndecide one: meltemi approve <request> [--remember session|project] | meltemi deny \
+             <request> [--option <option-id>]\nthe full request (command, paths) is in its session's record: meltemi \
              log <session>"
         );
     }
@@ -391,7 +470,7 @@ mod tests {
             waiting_seconds: 123,
             expires_in_seconds: None,
             expired: false,
-            suggested_rule: None,
+            ..PendingPermission::default()
         }
     }
 
@@ -539,6 +618,88 @@ mod tests {
         );
         assert!(listing.contains("meltemi log <session>"), "{listing}");
         assert_eq!(render_pending(&[]), "nothing is waiting for a decision");
+    }
+
+    fn rule(scope: PermissionRuleScope) -> PermissionRule {
+        PermissionRule {
+            effect: meltemi_proto::PermissionRuleEffect::Allow,
+            tool: Some("execute".into()),
+            command_prefix: Some("cargo test".into()),
+            path_prefix: None,
+            scope,
+        }
+    }
+
+    #[test]
+    fn remembering_makes_the_offered_rule_or_says_why_there_is_none() {
+        // Scenario: Recordar sin propuesta no decide
+        let mut offering = entry("perm-1", "Run cargo test", usual());
+        offering.command = Some("cargo test".into());
+        offering.offers = vec![rule(PermissionRuleScope::Session)];
+        assert_eq!(
+            rule_to_make(&offering, PermissionRuleScope::Session),
+            Ok(rule(PermissionRuleScope::Session))
+        );
+        let lane = rule_to_make(&offering, PermissionRuleScope::Project).unwrap_err();
+        assert!(lane.contains("task lane") && lane.contains("nothing was decided"));
+        let mut none = entry("perm-2", "Ask", usual());
+        none.no_rule = Some(meltemi_proto::NoRuleReason::NoTarget);
+        let why = rule_to_make(&none, PermissionRuleScope::Session).unwrap_err();
+        assert!(why.contains("names no command or path"), "{why}");
+
+        let listing = render_pending(&[offering]);
+        assert!(listing.contains("would touch: cargo test"), "{listing}");
+        assert!(
+            listing.contains("--remember session: allow tool execute, commands starting with"),
+            "{listing}"
+        );
+    }
+
+    #[test]
+    fn the_rule_that_was_made_says_where_it_is_and_whether_it_was_kept() {
+        let answer = |saved, file: Option<&str>| PermissionDecideResult {
+            status: meltemi_proto::PermissionDecideStatus::Applied,
+            rule_saved: Some(saved),
+            rule_file: file.map(Into::into),
+        };
+        let project = rule(PermissionRuleScope::Project);
+        assert!(made_line(&project, &answer(true, Some("p.toml"))).contains("written to p.toml"));
+        assert!(
+            made_line(&project, &answer(false, Some("p.toml"))).contains("could not be written")
+        );
+        let session = made_line(&rule(PermissionRuleScope::Session), &answer(true, None));
+        assert!(session.ends_with("until this session ends"), "{session}");
+    }
+
+    #[test]
+    fn the_rules_are_numbered_and_say_where_they_are_written() {
+        let read = PermissionRulesResult {
+            mode: None,
+            rules: vec![
+                meltemi_proto::ReachingRule {
+                    rule: rule(PermissionRuleScope::Session),
+                    file: None,
+                },
+                meltemi_proto::ReachingRule {
+                    rule: rule(PermissionRuleScope::Global),
+                    file: Some("/home/u/permissions.toml".into()),
+                },
+            ],
+        };
+        let said = render_rules(&read);
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines[0], "autonomy: rules · 2 rules");
+        assert!(lines[1].starts_with("  1  allow") && lines[1].ends_with("session ends"));
+        assert!(lines[2].starts_with("  2  allow") && lines[2].ends_with("permissions.toml"));
+        assert!(lines[3].contains("meltemi forget"), "{said}");
+        let none = PermissionRulesResult {
+            mode: Some(meltemi_proto::AutonomyMode::Semi),
+            rules: vec![],
+        };
+        assert_eq!(
+            render_rules(&none),
+            "autonomy: semi · no rule reaches this session"
+        );
     }
 
     #[test]

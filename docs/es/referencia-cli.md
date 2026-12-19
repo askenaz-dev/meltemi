@@ -132,6 +132,15 @@ SUBCOMMANDS:
                         set one of the options the AGENT announced for a live
                         session, without relaunching it; the option ids and
                         their values are the agent's, never a list of ours
+    autonomy <session> manual|semi|autonomous|rules
+                        change how much a live session decides on its own, from
+                        its next request on; what was waiting and the new mode
+                        grants goes through. `rules` is your rules alone
+    rules <session>     what governs a live session: its autonomy and every
+                        rule that reaches it, with its file
+    forget <session> <number>
+                        take back a rule of the session, by the number `rules`
+                        gives it; one written in a file is edited in its file
     watch <session>     follow a live session: each record of it as it happens,
                         one JSON object per line, until the session ends —
                         records only `log` has if this reader falls behind.
@@ -144,12 +153,15 @@ SUBCOMMANDS:
     permissions         the permission requests waiting for a decision: id,
                         session, tool, title, how long each has waited, when it
                         expires, and the options its agent offered
-    approve <request> [--option <option-id>]
+    approve <request> [--option <option-id>] [--remember session|project]
                         decide ONE waiting request with an option its agent
                         offered: its one-time approval when it offered exactly
                         one; `--option` names another of its approvals, and
                         naming it is consent. A request no longer waiting is
-                        not decided (exit 12): the first decision wins
+                        not decided (exit 12): the first decision wins.
+                        `--remember` also makes the rule the daemon offers for
+                        it — until the session ends, or written in the project —
+                        and decides nothing when there is none
     deny <request> [--option <option-id>]
                         decide ONE waiting request with the agent's rejection,
                         or cancel it when the agent offered none; `--option`
