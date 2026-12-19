@@ -65,6 +65,16 @@ const SUPERSEDED: &[(&str, &str, &str, &str)] = &[
         // from free-content authoring, which remains excluded forever.
         "enmienda-agent-boss",
     ),
+    (
+        "permission-rules",
+        "Bandeja interactiva con creación de reglas in situ",
+        "Sugerencia anti-fatiga",
+        // Repeating a request no longer brings a rule on the tool alone, which
+        // allowed every edit: each request carries its own from the first time
+        // ("Una edición repetida no propone permitir toda edición"), and what a
+        // repetition offers is the mode that would have granted it.
+        "permisos-sin-ruido",
+    ),
 ];
 
 fn parse_at(path: &Path, capability: &str) -> Option<Spec> {
