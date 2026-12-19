@@ -2042,6 +2042,15 @@ Queda nombrada `reglas-de-un-repositorio-ajeno`: un proyecto clonado puede traer
 Y `herramientas-internas-del-agente`: las que no tocan nada fuera del propio CLI, como
 `ToolSearch`, preguntan cada vez porque no admiten regla.
 
+### `pruebas-sin-restos` — abierta e implementada el 2026-12-19, vía rápida, sin deltas
+
+Nace de entregar `permisos-sin-ruido`. `a_late_client_watches_a_session_it_did_not_start`
+fallaba a ratos en un equipo que repite la suite: el estado de cada prueba se guardaba
+en una carpeta con el número de proceso, nadie la vaciaba y Windows reutiliza los
+números, así que la prueba seguía una sesión terminada horas antes. Ahora cada proceso
+usa una carpeta nueva, y las de más de un día se borran solas. 150 corridas de
+`e2e_permisos` sin fallos en el equipo donde fallaban 3 de 35.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |
