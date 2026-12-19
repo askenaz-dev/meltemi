@@ -33,6 +33,30 @@ adaptador: el de v0.2.58, que es el que estaba instalado, y el de esta tanda.
 - La escritura llega como `diff`, y la cola trae sus líneas.
 - El registro tiene las dos reglas creadas y qué regla decidió cada llamada.
 
+## La revisión independiente
+
+Otra sesión, sin ver el razonamiento del diseño, atacó el motor con peticiones
+construidas a mano. Encontró once fallos y diez los comprobó ejecutándolos. Al
+corregirlos apareció otro: permitir `rm build` permitía `rm build /home`.
+
+| | Lo que pasaba | Estaba publicado |
+| --- | --- | --- |
+| Un paréntesis | permitir `npm test` dejaba pasar `npm test (Remove-Item …)` en PowerShell | sí |
+| Un traslado de Codex | mover a `.git/hooks/` se presentaba como editar el origen | sí |
+| Un patrón | `Grep` sobre `.env` y `Glob` sobre otra raíz pasaban sin preguntar | no |
+| Una ruta de red | leer `\\equipo\recurso` contactaba ese equipo antes de decidir | no |
+| Una carpeta | mover `tmp` a `.meltemi` reemplazaba el archivo de reglas | sí |
+| Un comando escondido | una edición con un comando pasaba por edición | en parte |
+| Una herramienta MCP | permitir una permitía todas las demás | en parte |
+| La forma amplia | se ofrecía `uv run python` o `Remove-Item build` | no |
+| Un enlace | un `.meltemi` enlazado perdía su protección | sí |
+| Un flujo alterno | `config.toml::$DATA` pasaba con una regla sin ruta | sí |
+| Una sobrescritura | un archivo largo se anunciaba como nuevo | no |
+| Una palabra más | la regla de un comando admitía argumentos nuevos | en parte |
+
+Los doce tienen prueba. La sesión real de arriba se repitió con las correcciones, con
+el mismo resultado.
+
 ## Las superficies
 
 El escritorio y el compañero reales, sobre un daemon simulado, mirados en capturas:

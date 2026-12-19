@@ -81,7 +81,9 @@
     if (rule.commandPrefix === undefined && rule.pathPrefix === undefined) {
       return rule.tool ?? $t("mode.rules.everything");
     }
-    return reachOf(rule).text;
+    const reach = reachOf(rule);
+    // The dots say that more words may follow: without them it is that command.
+    return reach.kind === "command" && reach.wider ? `${reach.text} …` : reach.text;
   }
 </script>
 
