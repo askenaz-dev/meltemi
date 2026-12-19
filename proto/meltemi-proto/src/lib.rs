@@ -93,6 +93,10 @@ pub mod methods {
     /// announced no option with that id: Meltemi never offers a selector in the
     /// agent's name (modelo-y-esfuerzo design D2).
     pub const SESSION_SET_CONFIG_OPTION: &str = "session/set-config-option";
+    /// Request (client -> daemon): change how much a LIVE session decides on its
+    /// own. Meltemi's own posture, not the agent's: no agent is told
+    /// (permisos-sin-ruido D7).
+    pub const SESSION_SET_AUTONOMY: &str = "session/set-autonomy";
     /// Notification (daemon -> client): streamed session event.
     pub const SESSION_EVENT: &str = "session/event";
     /// Request (client -> daemon): who the user is on their own mesh, and which
@@ -125,6 +129,12 @@ pub mod methods {
     pub const PERMISSION_DECIDE: &str = "permission/decide";
     /// Notification (daemon -> client): the pending permission queue changed.
     pub const PERMISSION_CHANGED: &str = "permission/changed";
+    /// Request (client -> daemon): the rules that reach a live session, with
+    /// where each one lives (permisos-sin-ruido D6).
+    pub const PERMISSION_RULES: &str = "permission/rules";
+    /// Request (client -> daemon): take back a rule of a live session. Rules
+    /// written in a file are edited in their file.
+    pub const PERMISSION_FORGET: &str = "permission/forget";
     /// Request: plan and create the N×M worktree assignment for a set of
     /// tasks and agents (parallel batches, serialized overlaps, races).
     pub const WORKTREE_ASSIGN: &str = "worktree/assign";
@@ -2186,6 +2196,9 @@ pub enum PermissionRuleScope {
     Global,
     /// The project's `.meltemi/permissions.toml`.
     Project,
+    /// One session, in the daemon's memory: it ends when the session does
+    /// (permisos-sin-ruido D5).
+    Session,
 }
 
 /// How much a session decides on its own, as a posture over what the user's
@@ -2199,7 +2212,7 @@ pub enum PermissionRuleScope {
 /// proxy is refused in normative language rather than in a comment, so a future
 /// design has to repeal that in writing instead of quietly adding one more
 /// (design D6).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutonomyMode {
     /// Ask about everything, INCLUDING what the user's own rules would grant.
@@ -2253,15 +2266,54 @@ pub struct PermissionRule {
     /// Match when the request's command starts with this prefix.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command_prefix: Option<String>,
-    /// Match when the affected path starts with this prefix.
+    /// Match when the affected path is this one or is under it. A relative
+    /// prefix is relative to the project.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_prefix: Option<String>,
     /// Where the rule lives.
     pub scope: PermissionRuleScope,
 }
 
-/// One pending permission request as seen in a queue snapshot.
+/// What a request would change, so that it can be read before it is allowed
+/// (permisos-sin-ruido D8).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionPreview {
+    /// Whether the file does not exist yet.
+    pub created: bool,
+    /// The change, one line each, starting with `+`, `-` or a space; and with
+    /// `@` the name of each file, when there is more than one.
+    pub lines: Vec<String>,
+    /// How many more lines the change has.
+    pub omitted_lines: u32,
+}
+
+/// Why no rule can be made from a request. A stable identifier the surfaces put
+/// in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoRuleReason {
+    /// The agent is asking a question, not for permission.
+    Question,
+    /// The request does not name its tool.
+    NoTool,
+    /// It names neither a command nor a path: a rule on the tool alone would
+    /// allow every such request.
+    NoTarget,
+    /// The agent offers no way to allow it once.
+    NoSingleApproval,
+    /// It acts on Meltemi itself: its `.meltemi/` or its command.
+    Meltemi,
+    /// A command too long, or of several lines, to ever come back the same.
+    OneOff,
+    /// The flow carries rules of its own.
+    FixedPosture,
+    /// The session asks about everything, so no rule would be read.
+    Manual,
+}
+
+/// One pending permission request as seen in a queue snapshot.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingPermission {
     /// The Lead Agent whose worker requested this permission, if delegated.
@@ -2286,10 +2338,33 @@ pub struct PendingPermission {
     /// Whether it has already expired but is still shown (never dropped
     /// silently).
     pub expired: bool,
-    /// A rule suggested to end repeated identical approvals (anti-fatigue);
-    /// present once the human has approved the same shape enough times.
+    /// The first of `offers`, for a client that reads only one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub suggested_rule: Option<PermissionRule>,
+    /// The command it would run, whole.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    /// The path it acts on: relative to the project, with `/`, when inside it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// What it would change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<PermissionPreview>,
+    /// Whether the file runs later or changes what an agent may do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub governs: bool,
+    /// The rules that can be made from this request, and no others: for each
+    /// scope the one to propose first, and then the other reach it may have
+    /// (permisos-sin-ruido D5).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub offers: Vec<PermissionRule>,
+    /// Why there is no rule to offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_rule: Option<NoRuleReason>,
+    /// The mode that would have granted this one and several the person already
+    /// granted in this session, offered and never applied on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offered_mode: Option<AutonomyMode>,
 }
 
 /// Result of `permission/pending`: the current queue snapshot.
@@ -2318,7 +2393,8 @@ pub struct PermissionDecideParams {
     /// The chosen option id; `None` cancels (denies) the request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub option_id: Option<String>,
-    /// A rule to persist alongside this decision ("allow/deny always").
+    /// A rule to make alongside this decision, one of the `offers` of the
+    /// request. It reaches live sessions at once.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persist_rule: Option<PermissionRule>,
 }
@@ -2334,11 +2410,88 @@ pub enum PermissionDecideStatus {
 }
 
 /// Result of `permission/decide`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionDecideResult {
-    /// The reconciliation outcome (first-wins).
+    /// Whether the decision applied or the request was already resolved.
     pub status: PermissionDecideStatus,
+    /// Whether the rule that came with the decision was kept. Absent when none
+    /// came, or when the decision did not apply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_saved: Option<bool>,
+    /// The file the rule was written to, or could not be written to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_file: Option<String>,
+}
+
+/// Params of `permission/rules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRulesParams {
+    /// The live session to read.
+    pub session_id: String,
+}
+
+/// One rule that reaches a session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReachingRule {
+    /// The rule.
+    pub rule: PermissionRule,
+    /// The file it is written in; absent for a rule of the session.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+/// Result of `permission/rules`: what governs the session now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionRulesResult {
+    /// The autonomy mode in force; absent when the rules decide alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AutonomyMode>,
+    /// The rules: the session's first, then the project's, then the user's.
+    pub rules: Vec<ReachingRule>,
+}
+
+/// Params of `permission/forget`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionForgetParams {
+    /// The live session that has the rule.
+    pub session_id: String,
+    /// The rule, as `permission/rules` gave it. Its scope is `session`.
+    pub rule: PermissionRule,
+}
+
+/// Result of `permission/forget`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionForgetResult {
+    /// Whether the session had that rule.
+    pub forgotten: bool,
+}
+
+/// Params of `session/set-autonomy`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSetAutonomyParams {
+    /// The live session to change.
+    pub session_id: String,
+    /// The mode to put in force; absent to let the rules decide alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AutonomyMode>,
+}
+
+/// Result of `session/set-autonomy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSetAutonomyResult {
+    /// The mode now in force; absent when the rules decide alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AutonomyMode>,
+    /// How many requests that were waiting the new mode resolved.
+    pub resolved: u32,
 }
 
 /// Versioned session event envelope (D12). Appended as one JSON line per
@@ -2444,6 +2597,33 @@ pub enum SessionEventKind {
         /// and content, so every grant is traceable to what took it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         rule: Option<PermissionRule>,
+    },
+    /// A person made a rule while deciding a request (permisos-sin-ruido D6).
+    PermissionRuleAdded {
+        /// The rule, with its scope.
+        rule: PermissionRule,
+        /// The request it was made from.
+        request_id: String,
+        /// The file it was written to; absent for a rule of the session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        file: Option<String>,
+        /// Whether it was kept. A file that could not be written leaves the rule
+        /// in force for the live sessions and nowhere else.
+        saved: bool,
+    },
+    /// A person took back a rule of this session.
+    PermissionRuleRemoved {
+        /// The rule.
+        rule: PermissionRule,
+    },
+    /// A person changed how much this session decides on its own.
+    AutonomyChanged {
+        /// The mode that was in force; absent when the rules decided alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<AutonomyMode>,
+        /// The mode now in force; absent when the rules decide alone.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<AutonomyMode>,
     },
     /// MCP servers were injected into the session at creation. Only the server
     /// names are recorded — never resolved env values or credentialed URLs

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meltemi.dev/proto/v1/session-autonomy.schema.json",
+  "title": "session/set-autonomy",
+  "description": "Request `session/set-autonomy` (client -> daemon): change how much a LIVE session decides on its own. It governs from the next request on, and the requests that are waiting and the new mode grants are resolved by it. What was granted before is not undone. It is Meltemi's own posture and no agent is told. Refused with SESSION_NOT_FOUND for a session that is not live.",
+  "$defs": {
+    "params": {
+      "type": "object",
+      "required": ["sessionId"],
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The live session to change."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["manual", "semi", "autonomous"],
+          "description": "The mode to put in force. Absent to let the rules decide alone."
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["resolved"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["manual", "semi", "autonomous"],
+          "description": "The mode now in force. Absent when the rules decide alone."
+        },
+        "resolved": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many requests that were waiting the new mode resolved."
+        }
+      }
+    }
+  }
+}

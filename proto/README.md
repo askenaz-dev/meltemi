@@ -52,6 +52,8 @@ jamás. La conexión es bidireccional: el daemon también envía peticiones
 | `permission/pending` | cliente → daemon | request | `permission.schema.json` |
 | `permission/decide` | cliente → daemon | request | `permission.schema.json` |
 | `permission/changed` | daemon → cliente | notification | `permission.schema.json` |
+| `permission/rules` · `permission/forget` | cliente → daemon | request | `permission.schema.json` |
+| `session/set-autonomy` | cliente → daemon | request | `session-autonomy.schema.json` |
 | `worktree/assign` · `worktree/list` · `worktree/remove` · `worktree/diff` · `worktree/merge-file` | cliente → daemon | request | `worktree.schema.json` |
 | `checkpoint/create` · `checkpoint/list` · `checkpoint/revert` · `checkpoint/record-op` | cliente → daemon | request | `checkpoint.schema.json` |
 | `commit/task` | cliente → daemon | request | `commit.schema.json` |
