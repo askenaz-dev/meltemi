@@ -113,12 +113,15 @@ pub fn request_for(session_id: &SessionId, ask: &Ask) -> RequestPermissionReques
         .title(mapping::title_for(tool, input));
     if !input.is_null() {
         fields = fields
-            .content(vec![
-                match mapping::change_in(tool, input, ask.cwd.as_deref()) {
-                    Some(change) => change.into(),
-                    None => ContentBlock::Text(TextContent::new(input.to_string())).into(),
-                },
-            ])
+            .content(vec![match mapping::change_in(
+                tool,
+                input,
+                ask.cwd.as_deref(),
+                ask.project.as_deref(),
+            ) {
+                Some(change) => change.into(),
+                None => ContentBlock::Text(TextContent::new(input.to_string())).into(),
+            }])
             .raw_input(input.clone());
     }
     let places = mapping::places_of(tool, input, ask.cwd.as_deref());
@@ -424,7 +427,9 @@ mod tests {
         let new = dir.join("new.md").display().to_string();
         std::fs::write(&there, "before").expect("a file to replace");
         let diff = |tool: &str, input: Value| {
-            let request = request_for(&SessionId::new("s"), &asked(tool, Some("t"), &input));
+            let mut ask = asked(tool, Some("t"), &input);
+            ask.project = Some(dir.clone());
+            let request = request_for(&SessionId::new("s"), &ask);
             serde_json::to_value(&request.tool_call).expect("serialise")["content"][0].clone()
         };
 

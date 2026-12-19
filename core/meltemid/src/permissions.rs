@@ -223,6 +223,9 @@ pub struct Asked<'a> {
     /// Where each of its paths is, in the order of [`RequestFacts::paths`].
     /// `None` for one that could not be located.
     pub places: Vec<Option<Located>>,
+    /// Whether one of its paths governs by its own name, and not only for what
+    /// the folder holds.
+    names_what_governs: bool,
     tree: &'a SessionTree,
 }
 
@@ -233,10 +236,13 @@ impl<'a> Asked<'a> {
         let mut asked = Self {
             facts,
             places: facts.paths().map(|path| tree.locate(path)).collect(),
+            names_what_governs: false,
             tree,
         };
-        // What writes to a folder writes to everything in it.
-        if !asked.only_reads() {
+        asked.names_what_governs = asked.any(|place| place.governs);
+        // What writes to a folder writes to everything in it. A command says
+        // what it does in its own text: the folder it names is where it runs.
+        if !asked.only_reads() && facts.command.is_none() {
             for place in asked.places.iter_mut().flatten() {
                 let (governs, sealed) = tree.carries(place);
                 place.governs |= governs;
@@ -251,6 +257,26 @@ impl<'a> Asked<'a> {
     pub fn only_reads(&self) -> bool {
         self.facts.command.is_none()
             && matches!(self.facts.tool.as_deref(), Some("read" | "search"))
+    }
+
+    /// Whether it writes files, by the kind it declares.
+    #[must_use]
+    pub fn writes_files(&self) -> bool {
+        self.facts.command.is_none()
+            && matches!(self.facts.tool.as_deref(), Some("edit" | "delete" | "move"))
+    }
+
+    /// Whether a person has to be told that it changes what the agent may do.
+    /// Of a tool nobody classified that is said for the file it names and not
+    /// for a folder: most only look.
+    #[must_use]
+    pub fn touches_what_governs(&self) -> bool {
+        !self.only_reads()
+            && if self.writes_files() {
+                self.any(|place| place.governs)
+            } else {
+                self.names_what_governs
+            }
     }
 
     /// Whether every path is located and inside the tree. A request that names
@@ -459,11 +485,7 @@ fn allow_reaches_paths(prefix: Option<&str>, asked: &Asked<'_>) -> bool {
         // The rule says nothing about paths, so it opens nothing that governs.
         // A path nobody could locate is read by its text, which only refuses,
         // and a write that does not say where is a write that may be there.
-        let writes = matches!(
-            asked.facts.tool.as_deref(),
-            Some("edit" | "delete" | "move")
-        );
-        if writes && asked.places.is_empty() {
+        if asked.writes_files() && asked.places.is_empty() {
             return false;
         }
         return reads
@@ -492,12 +514,23 @@ fn allow_reaches_paths(prefix: Option<&str>, asked: &Asked<'_>) -> bool {
 /// file, and all there is of a path nobody could locate — or as it resolves.
 fn deny_reaches_a_path(prefix: &str, asked: &Asked<'_>) -> bool {
     let resolved = asked.tree.locate_prefix(prefix);
-    let written = spelled(&asked.tree.as_written(prefix));
+    let written = asked.tree.as_written(prefix);
+    // One that ends in a separator names a folder, and `secrets/` is not
+    // `secrets-public`. Without it the prefix is what it says: a beginning.
+    let folder = prefix.ends_with(['/', '\\']);
+    let begins = |path: &Path, prefix: &Path| {
+        let (path, prefix) = (spelled(path), spelled(prefix));
+        if folder {
+            Path::new(&path).starts_with(&prefix)
+        } else {
+            path.starts_with(&prefix)
+        }
+    };
     asked.facts.paths().zip(&asked.places).any(|(text, place)| {
         text.starts_with(prefix)
-            || spelled(&asked.tree.as_written(text)).starts_with(&written)
+            || begins(&asked.tree.as_written(text), &written)
             || matches!((place, &resolved), (Some(place), Some(prefix))
-                    if spelled(&place.real).starts_with(&spelled(&prefix.real)))
+                    if begins(&place.real, &prefix.real))
     })
 }
 
@@ -1212,6 +1245,17 @@ mod tests {
             assert!(
                 matches!(decide(&set, &edit(&at(path))), RuleDecision::Deny(_)),
                 "{path}"
+            );
+        }
+        for other in [
+            "/repo/secrets-public/a",
+            "/repo/secrets2",
+            "/repo/src/secrets/a",
+        ] {
+            assert_eq!(
+                decide(&set, &edit(&at(other))),
+                RuleDecision::Ask,
+                "{other}"
             );
         }
         // One path of two is enough to refuse.

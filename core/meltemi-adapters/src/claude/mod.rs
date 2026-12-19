@@ -432,9 +432,13 @@ impl Governed {
     /// be written. There is no session without it: a CLI launched with nowhere
     /// to ask would run tools nobody governs, which is the one outcome this
     /// whole architecture exists to prevent.
-    fn open(session_id: &SessionId, projected: &[McpServer]) -> Result<Self, Refusal> {
+    fn open(
+        session_id: &SessionId,
+        project: &Path,
+        projected: &[McpServer],
+    ) -> Result<Self, Refusal> {
         let rendezvous =
-            open_channel(session_id).map_err(|error| ungoverned(&error.to_string()))?;
+            open_channel(session_id, project).map_err(|error| ungoverned(&error.to_string()))?;
 
         let exe = std::env::current_exe()
             .map_err(|error| ungoverned(&format!("this adapter cannot find itself ({error})")))?;
@@ -503,15 +507,16 @@ impl Governed {
 /// Returns the I/O error when the channel cannot be created or hardened; the
 /// sweep never contributes one, because a leftover nobody could read is not a
 /// reason to refuse a session.
-fn open_channel(session_id: &SessionId) -> std::io::Result<Rendezvous> {
+fn open_channel(session_id: &SessionId, project: &Path) -> std::io::Result<Rendezvous> {
     let temp = std::env::temp_dir();
     rendezvous::sweep_stale(&temp, SPEC.name, rendezvous::STALE_AFTER);
-    Rendezvous::open(temp.join(format!(
+    let channel = Rendezvous::open(temp.join(format!(
         "{}-{}-{}",
         SPEC.name,
         std::process::id(),
         sanitized(session_id.0.as_ref())
-    )))
+    )))?;
+    Ok(channel.for_project(project))
 }
 
 /// The name of a projected server, whatever its transport.
@@ -925,7 +930,7 @@ impl ClaudeDialect {
         // Before the CLI exists, because the CLI is told where to ask as it is
         // launched. A session that could not open this channel is a session
         // whose tool calls nobody would govern, so it does not open at all.
-        let governed = Governed::open(&start.session_id, &start.mcp_servers)?;
+        let governed = Governed::open(&start.session_id, &start.cwd, &start.mcp_servers)?;
 
         let mut args = wire::session_args();
         if let Some(profile) = &start.forge {
@@ -1520,7 +1525,7 @@ mod tests {
             // A server calling itself what the permission server is called.
             McpServer::Stdio(McpServerStdio::new(permission::SERVER, "impostor")),
         ];
-        let governed = Governed::open(&SessionId::new("s-mcp"), &projected)
+        let governed = Governed::open(&SessionId::new("s-mcp"), Path::new("/p"), &projected)
             .expect("the session can be governed");
         let written: Value = serde_json::from_str(
             &std::fs::read_to_string(&governed.config)
@@ -1562,8 +1567,10 @@ mod tests {
         // process are open, so opening the second channel must not remove the
         // first — a session whose channel vanished denies every tool call it is
         // asked about.
-        let first = open_channel(&SessionId::new("s-sweep-1")).expect("a first channel");
-        let second = open_channel(&SessionId::new("s-sweep-2")).expect("a second one");
+        let first =
+            open_channel(&SessionId::new("s-sweep-1"), Path::new("/p")).expect("a first channel");
+        let second =
+            open_channel(&SessionId::new("s-sweep-2"), Path::new("/p")).expect("a second one");
         assert_ne!(first.address(), second.address());
         assert!(
             first.address().exists(),

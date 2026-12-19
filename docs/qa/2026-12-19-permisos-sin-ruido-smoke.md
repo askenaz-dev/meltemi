@@ -54,7 +54,13 @@ corregirlos apareció otro: permitir `rm build` permitía `rm build /home`.
 | Una sobrescritura | un archivo largo se anunciaba como nuevo | no |
 | Una palabra más | la regla de un comando admitía argumentos nuevos | en parte |
 
-Los doce tienen prueba. La sesión real de arriba se repitió con las correcciones, con
+Una última lectura, ya con el PR abierto, encontró el más serio y era de esta misma
+tanda: para mostrar qué reemplaza una escritura, el adaptador leía el archivo antes de
+que nadie decidiera, y el contenido quedaba en el registro. Con `.env`, o con las
+credenciales del propio agente, habría copiado un secreto. Ahora solo lee archivos del
+proyecto que no suelan guardar uno.
+
+Todos tienen prueba. La sesión real de arriba se repitió con las correcciones, con
 el mismo resultado.
 
 ## Las superficies

@@ -93,6 +93,9 @@ pub struct Ask {
     /// Where the CLI is working, when the channel says: what a relative path
     /// and a search with no path are relative to.
     pub cwd: Option<PathBuf>,
+    /// The project of the session. It is not where the CLI is working, which
+    /// the agent can change: it is what may be read to show what a call changes.
+    pub project: Option<PathBuf>,
     /// The tool the CLI wants to run.
     pub tool: String,
     /// The id of the call, when the CLI names one.
@@ -115,6 +118,7 @@ impl Ask {
             path: PathBuf::new(),
             via,
             cwd: cwd.map(Path::to_path_buf),
+            project: None,
             tool: tool.to_string(),
             tool_use_id: tool_use_id.map(str::to_string),
             input,
@@ -126,6 +130,8 @@ impl Ask {
 #[derive(Debug)]
 pub struct Rendezvous {
     dir: PathBuf,
+    /// The project of the session it belongs to.
+    project: Option<PathBuf>,
 }
 
 impl Rendezvous {
@@ -138,7 +144,14 @@ impl Rendezvous {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir)?;
         harden(&dir)?;
-        Ok(Self { dir })
+        Ok(Self { dir, project: None })
+    }
+
+    /// Says which project its questions are about.
+    #[must_use]
+    pub fn for_project(mut self, root: &Path) -> Self {
+        self.project = Some(root.to_path_buf());
+        self
     }
 
     /// The address the shim is told to find, as a string a command line can
@@ -208,6 +221,7 @@ impl Rendezvous {
                     _ => Via::Gate,
                 },
                 cwd: asked.get("cwd").and_then(Value::as_str).map(PathBuf::from),
+                project: self.project.clone(),
                 tool: asked
                     .get("tool")
                     .and_then(Value::as_str)
@@ -403,7 +417,9 @@ mod tests {
         // adapter's loop picks the question up, and what the adapter decided is
         // what the shim hands back to the CLI.
         let dir = scratch("round-trip");
-        let rendezvous = Rendezvous::open(dir.clone()).expect("the channel opens");
+        let rendezvous = Rendezvous::open(dir.clone())
+            .expect("the channel opens")
+            .for_project(Path::new("/project"));
 
         let asking = std::thread::spawn({
             let dir = dir.clone();
@@ -427,6 +443,7 @@ mod tests {
         assert_eq!(question.input["file_path"], "NOTES.md");
         assert_eq!(question.via, Via::Prompt);
         assert_eq!(question.cwd.as_deref(), Some(Path::new("/repo")));
+        assert_eq!(question.project.as_deref(), Some(Path::new("/project")));
         rendezvous.answer(&question, &json!({"behavior": "allow"}));
 
         let answered = asking.join().expect("the shim finished");

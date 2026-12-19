@@ -73,7 +73,9 @@ del protocolo ACP, con el contenido anterior cuando el archivo existe, aunque so
 se pueda leer en parte. Una búsqueda SHALL nombrar el directorio donde empieza y
 lo que su patrón quiere, y un comando de cualquier shell del CLI SHALL declararse
 como ejecución. Un cambio que borra o mueve un archivo SHALL declararse como tal,
-con su destino.
+con su destino. El contenido anterior viaja antes de que nadie decida y queda en el
+registro: el adaptador SHALL leerlo solo de un archivo del proyecto y NO SHALL
+leerlo de uno que suele guardar secretos.
 
 #### Scenario: Escribir un archivo nuevo muestra sus líneas
 - **WHEN** el CLI pide permiso para escribir un archivo que no existe
@@ -82,6 +84,11 @@ con su destino.
 #### Scenario: Una sobrescritura no se anuncia como archivo nuevo
 - **WHEN** el CLI pide escribir un archivo que existe y no se puede leer entero
 - **THEN** la petición SHALL NOT presentarlo como un archivo nuevo
+
+#### Scenario: Mostrar un cambio no copia un secreto
+- **WHEN** el CLI pide sobrescribir `.env`, un archivo de credenciales o uno de fuera del proyecto
+- **THEN** la petición SHALL NOT llevar su contenido anterior
+- **AND** SHALL NOT presentarlo como un archivo nuevo
 
 #### Scenario: Un patrón que sale del proyecto pregunta
 - **WHEN** el CLI pide buscar con un patrón que empieza en otra raíz o sube de carpeta

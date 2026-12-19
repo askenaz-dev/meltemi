@@ -239,7 +239,7 @@ impl Governance {
             path,
             more_paths,
             preview: offers::preview_of(tool_call),
-            governs: !asked.only_reads() && asked.any(|place| place.governs),
+            governs: asked.touches_what_governs(),
             offers,
             granted_by,
         }
@@ -820,6 +820,29 @@ mod tests {
             RuleDecision::Ask
         );
         assert!(bench.grants(SEMI, &bench.edit("packages/api/a.rs")));
+    }
+
+    #[test]
+    fn the_folder_a_command_runs_in_is_not_what_it_writes() {
+        let bench = Bench::new("runs-in").with(rule(ALLOW, None, Some("cargo test"), None));
+        let repo = bench.scratch.repo();
+        std::fs::create_dir_all(repo.join(".git")).expect("a folder");
+        let root = [repo.display().to_string()];
+        let test = request("execute", Some("cargo test --all"), &root);
+        for mode in [None, SEMI, AUTONOMOUS] {
+            assert!(bench.grants(mode, &test), "{mode:?}");
+        }
+        let said = |facts: &RequestFacts| {
+            bench
+                .governance(None)
+                .describe(facts, &Value::Null, &[])
+                .governs
+        };
+        // Nor is a person warned of a folder a tool may only be looking at.
+        assert!(!said(&test));
+        assert!(!said(&request("other", None, &root)));
+        assert!(said(&request("other", None, &bench.at(".git/config"))));
+        assert!(said(&request("delete", None, &root)));
     }
 
     #[test]

@@ -418,21 +418,29 @@ fn leaves_by_a_choice(pattern: &str) -> bool {
 ///
 /// `None` for a call that writes nothing, or one whose arguments are not the
 /// shape this adapter knows: those travel as they came.
-pub(crate) fn change_in(name: &str, input: &Value, cwd: Option<&Path>) -> Option<Diff> {
+pub(crate) fn change_in(
+    name: &str,
+    input: &Value,
+    cwd: Option<&Path>,
+    project: Option<&Path>,
+) -> Option<Diff> {
     let text =
         |value: &Value, field: &str| value.get(field).and_then(Value::as_str).map(str::to_string);
     let path = path_in(input)?;
     match name {
         // What is there now is read from the disk: the call does not say, and a
         // person deciding on an overwrite has to see that it is one.
-        "Write" => Some(Diff::new(&path, text(input, "content")?).old_text(current(&path, cwd))),
+        "Write" => {
+            Some(Diff::new(&path, text(input, "content")?).old_text(current(&path, cwd, project)))
+        }
         "Edit" => {
             let (old, new) = (text(input, "old_string")?, text(input, "new_string")?);
             // Every occurrence is more than the one it spells, so the file is
             // shown before and after when it can be read whole.
             if input.get("replace_all").and_then(Value::as_bool) == Some(true)
                 && !old.is_empty()
-                && let Some(whole) = current(&path, cwd).filter(|whole| whole.contains(&old))
+                && let Some(whole) =
+                    current(&path, cwd, project).filter(|whole| whole.contains(&old))
             {
                 return Some(Diff::new(&path, whole.replace(&old, &new)).old_text(whole));
             }
@@ -457,17 +465,30 @@ const READABLE: u64 = 256 * 1024;
 /// What a file holds now: its first part when it is long, and nothing rather
 /// than `None` when it is there and cannot be read. `None` says that it does not
 /// exist, and a write over something nobody could show must not say that.
-fn current(path: &str, cwd: Option<&Path>) -> Option<String> {
+///
+/// What it returns travels with the request and stays in the session's log, and
+/// nobody has decided yet: only a file of the project is read, and never one
+/// that usually holds a secret.
+fn current(path: &str, cwd: Option<&Path>, project: Option<&Path>) -> Option<String> {
     use std::io::Read;
     let path = cwd.map_or_else(|| PathBuf::from(path), |cwd| cwd.join(path));
-    if is_on_another_machine(&path, cwd) {
+    if is_on_another_machine(&path, project) {
         // Opening it would sign in there before anybody allowed it.
         return Some(String::new());
     }
     let mut start = Vec::new();
-    match std::fs::File::open(&path) {
-        Ok(file) => {
-            let _ = file.take(READABLE).read_to_end(&mut start);
+    match std::fs::canonicalize(&path) {
+        Ok(real) => {
+            let project = project.and_then(|project| std::fs::canonicalize(project).ok());
+            // Where it leads is what counts, and the name it was asked for too.
+            let named = path.file_name().map(Path::new);
+            let ordinary = project
+                .and_then(|project| real.strip_prefix(project).ok().map(Path::to_path_buf))
+                .is_some_and(|inside| !holds_secrets(&inside))
+                && !named.is_some_and(holds_secrets);
+            if ordinary && let Ok(file) = std::fs::File::open(&real) {
+                let _ = file.take(READABLE).read_to_end(&mut start);
+            }
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
         Err(_) => {}
@@ -475,9 +496,32 @@ fn current(path: &str, cwd: Option<&Path>) -> Option<String> {
     Some(String::from_utf8_lossy(&start).into_owned())
 }
 
-/// Whether a path is on a share the CLI is not working in.
+/// Whether the name of a file, or of a folder it is in, says that it usually
+/// holds secrets. The agents' own credentials are among them.
+fn holds_secrets(path: &Path) -> bool {
+    path.components().any(|part| {
+        let name = part.as_os_str().to_string_lossy().to_lowercase();
+        let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+        // `credentials.json` holds some and `credentials.rs` is about them.
+        let is_data = matches!(
+            ending,
+            "" | "json" | "toml" | "yaml" | "yml" | "ini" | "txt" | "xml" | "properties"
+        ) || !name.contains('.');
+        matches!(
+            name.as_str(),
+            ".npmrc" | ".netrc" | ".pypirc" | ".ssh" | ".aws" | ".gnupg"
+        ) || name.starts_with(".env")
+            || matches!(ending, "pem" | "key" | "p12" | "pfx" | "keystore" | "jks")
+            || ["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"]
+                .iter()
+                .any(|key| name.starts_with(key))
+            || (is_data && (name.contains("credential") || name.contains("secret")))
+    })
+}
+
+/// Whether a path is on a share the project is not on.
 #[cfg(windows)]
-fn is_on_another_machine(path: &Path, cwd: Option<&Path>) -> bool {
+fn is_on_another_machine(path: &Path, project: Option<&Path>) -> bool {
     use std::path::{Component, Prefix};
     let prefix = |path: &Path| match path.components().next() {
         Some(Component::Prefix(prefix)) => Some(prefix.as_os_str().to_ascii_lowercase()),
@@ -488,13 +532,13 @@ fn is_on_another_machine(path: &Path, cwd: Option<&Path>) -> bool {
         Some(Component::Prefix(found))
             if matches!(found.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
     );
-    !local && prefix(path).is_some() && prefix(path) != cwd.and_then(prefix)
+    !local && prefix(path).is_some() && prefix(path) != project.and_then(prefix)
 }
 
-/// Whether a path is on a share the CLI is not working in. Elsewhere a share is
+/// Whether a path is on a share the project is not on. Elsewhere a share is
 /// mounted by a person before it has a path.
 #[cfg(not(windows))]
-fn is_on_another_machine(_path: &Path, _cwd: Option<&Path>) -> bool {
+fn is_on_another_machine(_path: &Path, _project: Option<&Path>) -> bool {
     false
 }
 
@@ -878,12 +922,14 @@ mod tests {
     #[test]
     fn an_overwrite_is_never_announced_as_a_new_file() {
         // Scenario: Una sobrescritura no se anuncia como archivo nuevo
+        // Scenario: Mostrar un cambio no copia un secreto
         let dir = std::env::temp_dir().join(format!("meltemi-overwrite-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("a folder");
         let write = |name: &str| {
             change_in(
                 "Write",
                 &json!({"file_path": name, "content": "x"}),
+                Some(&dir),
                 Some(&dir),
             )
             .expect("a change")
@@ -897,13 +943,36 @@ mod tests {
         assert!(write("bytes.bin").is_some(), "nor one that is not text");
         assert!(write(".").is_some(), "nor one that cannot be read");
 
+        // What nobody may copy is said to be there, and not what it says.
+        let outside = std::env::temp_dir().join(format!("meltemi-outside-{}", std::process::id()));
+        std::fs::write(&outside, "not the project's").expect("a file outside");
+        for name in [".env", ".env.local", "server.pem", ".credentials.json"] {
+            std::fs::write(dir.join(name), "hunter2").expect("a secret");
+            assert_eq!(write(name).as_deref(), Some(""), "{name}");
+        }
+        assert_eq!(write(&outside.display().to_string()).as_deref(), Some(""));
+        std::fs::write(dir.join("credentials.rs"), "code").expect("a source");
+        assert_eq!(write("credentials.rs").as_deref(), Some("code"));
+        // Working somewhere else does not make that the project.
+        let there = json!({"file_path": &outside, "content": "x"});
+        let elsewhere = change_in("Write", &there, outside.parent(), Some(&dir)).expect("a change");
+        assert_eq!(elsewhere.old_text.as_deref(), Some(""));
+        let _ = std::fs::remove_file(&outside);
+        let all = json!({"file_path": ".env", "old_string": "hunter", "new_string": "x", "replace_all": true});
+        let edited = change_in("Edit", &all, Some(&dir), Some(&dir)).expect("a change");
+        assert_eq!(
+            edited.old_text.as_deref(),
+            Some("hunter"),
+            "only what the call itself says"
+        );
+
         // Every occurrence is shown, and not only the one it spells.
         std::fs::write(dir.join("many.txt"), "a\nb\na\n").expect("a file");
         let edit = |all: bool| {
             change_in(
                 "Edit",
                 &json!({"file_path": "many.txt", "old_string": "a", "new_string": "c", "replace_all": all}),
-                Some(&dir),
+                Some(&dir), Some(&dir),
             )
             .expect("a change")
         };
