@@ -18,12 +18,12 @@ va primero.
 
 ## 2. Una pregunta por llamada
 
-- [ ] 2.1 El canal privado dice quién pregunta, y el adaptador contesta la segunda
+- [x] 2.1 El canal privado dice quién pregunta, y el adaptador contesta la segunda
   consulta con la decisión tomada (D1), con pruebas de cada diferencia
-- [ ] 2.2 El proveedor simulado consulta dos veces por una ruta protegida, como el
+- [x] 2.2 El proveedor simulado consulta dos veces por una ruta protegida, como el
   real, y el e2e cuenta una petición
-- [ ] 2.3 El gancho entrega la respuesta de `AskUserQuestion` (D1), con prueba
-- [ ] 2.4 `PowerShell` es ejecución; `Glob` y `Grep` sin ruta nombran su directorio
+- [x] 2.3 El gancho entrega la respuesta de `AskUserQuestion` (D1), con prueba
+- [x] 2.4 `PowerShell` es ejecución; `Glob` y `Grep` sin ruta nombran su directorio
   (D4); la escritura viaja como `diff` (D8), con pruebas
 
 ## 3. Reglas vivas

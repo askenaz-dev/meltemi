@@ -29,9 +29,11 @@
 //!   a stop reason of its own in ACP; every other error ends the turn as an
 //!   error, with the provider's own words.
 
+use std::path::Path;
+
 use agent_client_protocol::schema::v1::PromptRequest;
 use agent_client_protocol::schema::v1::{
-    Content, ContentBlock, ContentChunk, SessionUpdate, StopReason, TextContent, ToolCall,
+    Content, ContentBlock, ContentChunk, Diff, SessionUpdate, StopReason, TextContent, ToolCall,
     ToolCallContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
     ToolKind,
 };
@@ -360,6 +362,57 @@ pub(crate) fn path_in(input: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
+/// Where a call acts, as an absolute path when it can be one: the file it names,
+/// resolved against where the CLI is working, or that very directory for a
+/// search that names none.
+pub(crate) fn place_of(name: &str, input: &Value, cwd: Option<&Path>) -> Option<String> {
+    match (path_in(input), cwd) {
+        (Some(path), Some(cwd)) => Some(cwd.join(path).display().to_string()),
+        (Some(path), None) => Some(path),
+        (None, Some(cwd)) if kind_of(name) == ToolKind::Search => Some(cwd.display().to_string()),
+        (None, _) => None,
+    }
+}
+
+/// The change a writing call would make, as the protocol says a change.
+///
+/// `None` for a call that writes nothing, or one whose arguments are not the
+/// shape this adapter knows: those travel as they came.
+pub(crate) fn change_in(name: &str, input: &Value) -> Option<Diff> {
+    let text =
+        |value: &Value, field: &str| value.get(field).and_then(Value::as_str).map(str::to_string);
+    let path = path_in(input)?;
+    match name {
+        // What is there now is read from the disk: the call does not say, and a
+        // person deciding on an overwrite has to see that it is one.
+        "Write" => Some(Diff::new(&path, text(input, "content")?).old_text(current(&path))),
+        "Edit" => {
+            Some(Diff::new(&path, text(input, "new_string")?).old_text(text(input, "old_string")?))
+        }
+        "MultiEdit" => {
+            let edits = input.get("edits").and_then(Value::as_array)?;
+            let joined = |field: &str| {
+                let parts: Option<Vec<String>> =
+                    edits.iter().map(|edit| text(edit, field)).collect();
+                parts.map(|parts| parts.join("\n"))
+            };
+            Some(Diff::new(&path, joined("new_string")?).old_text(joined("old_string")?))
+        }
+        _ => None,
+    }
+}
+
+/// The largest file that is read to show what a write replaces.
+const READABLE: u64 = 256 * 1024;
+
+/// What a file holds now, when it is a text of a size somebody would read.
+fn current(path: &str) -> Option<String> {
+    let size = std::fs::metadata(path).ok()?.len();
+    (size <= READABLE)
+        .then(|| std::fs::read_to_string(path).ok())
+        .flatten()
+}
+
 /// How a tool's name reads in ACP's vocabulary.
 ///
 /// The names are the provider's, and the list is knowingly incomplete: a tool
@@ -371,7 +424,7 @@ pub fn kind_of(name: &str) -> ToolKind {
     match name {
         "Read" | "NotebookRead" => ToolKind::Read,
         "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
-        "Bash" | "BashOutput" | "KillShell" | "KillBash" => ToolKind::Execute,
+        "Bash" | "PowerShell" | "BashOutput" | "KillShell" | "KillBash" => ToolKind::Execute,
         "Glob" | "Grep" => ToolKind::Search,
         "WebFetch" | "WebSearch" => ToolKind::Fetch,
         _ => ToolKind::Other,

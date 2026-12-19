@@ -64,17 +64,62 @@ const ANSWER: &str = "answer-";
 /// every platform Meltemi supports.
 const PARTIAL: &str = ".partial";
 
+/// Which of the CLI's two ways of asking a question came through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The hook in front of every call ([`super::gate`]).
+    Gate,
+    /// The permission tool, consulted for what the hook did not settle
+    /// ([`super::shim`]).
+    Prompt,
+}
+
+impl Via {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gate => "gate",
+            Self::Prompt => "prompt",
+        }
+    }
+}
+
 /// One question the shim is waiting on an answer for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
     /// The file the question arrived in, which is deleted when it is answered.
     path: PathBuf,
+    /// Who is asking.
+    pub via: Via,
+    /// Where the CLI is working, when the channel says: what a relative path
+    /// and a search with no path are relative to.
+    pub cwd: Option<PathBuf>,
     /// The tool the CLI wants to run.
     pub tool: String,
     /// The id of the call, when the CLI names one.
     pub tool_use_id: Option<String>,
     /// The arguments the tool would run with.
     pub input: Value,
+}
+
+impl Ask {
+    /// A question that has not been put on any channel yet.
+    #[must_use]
+    pub fn about(
+        via: Via,
+        tool: &str,
+        tool_use_id: Option<&str>,
+        cwd: Option<&Path>,
+        input: Value,
+    ) -> Self {
+        Self {
+            path: PathBuf::new(),
+            via,
+            cwd: cwd.map(Path::to_path_buf),
+            tool: tool.to_string(),
+            tool_use_id: tool_use_id.map(str::to_string),
+            input,
+        }
+    }
 }
 
 /// The adapter's side of the channel: the directory it owns for one session.
@@ -155,6 +200,14 @@ impl Rendezvous {
         asks.into_iter().find_map(|path| {
             let asked: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
             Some(Ask {
+                // A question that does not say which way it came is put to a
+                // person like any other: only the prompt tool is ever answered
+                // from memory.
+                via: match asked.get("via").and_then(Value::as_str) {
+                    Some("prompt") => Via::Prompt,
+                    _ => Via::Gate,
+                },
+                cwd: asked.get("cwd").and_then(Value::as_str).map(PathBuf::from),
                 tool: asked
                     .get("tool")
                     .and_then(Value::as_str)
@@ -256,12 +309,14 @@ fn last_touched(dir: &Path) -> Option<Duration> {
 /// wait ran out, the channel could not be written. Every one of those is a
 /// denial at the caller, and none of them is a maybe.
 #[must_use]
-pub fn ask(dir: &Path, tool: &str, tool_use_id: Option<&str>, input: &Value) -> Option<Value> {
+pub fn ask(dir: &Path, asking: &Ask) -> Option<Value> {
     let id = format!("{}-{}", std::process::id(), now_nanos());
     let question = serde_json::json!({
-        "tool": tool,
-        "toolUseId": tool_use_id,
-        "input": input,
+        "via": asking.via.as_str(),
+        "cwd": asking.cwd,
+        "tool": asking.tool,
+        "toolUseId": asking.tool_use_id,
+        "input": asking.input,
     });
     if !write_atomically(&dir.join(format!("{ASK}{id}.json")), &question) {
         // A question nobody could ask is a question nobody will answer. Waiting
@@ -355,9 +410,13 @@ mod tests {
             move || {
                 ask(
                     &dir,
-                    "Write",
-                    Some("toolu_1"),
-                    &json!({"file_path": "NOTES.md"}),
+                    &Ask::about(
+                        Via::Prompt,
+                        "Write",
+                        Some("toolu_1"),
+                        Some(Path::new("/repo")),
+                        json!({"file_path": "NOTES.md"}),
+                    ),
                 )
             }
         });
@@ -366,6 +425,8 @@ mod tests {
         assert_eq!(question.tool, "Write");
         assert_eq!(question.tool_use_id.as_deref(), Some("toolu_1"));
         assert_eq!(question.input["file_path"], "NOTES.md");
+        assert_eq!(question.via, Via::Prompt);
+        assert_eq!(question.cwd.as_deref(), Some(Path::new("/repo")));
         rendezvous.answer(&question, &json!({"behavior": "allow"}));
 
         let answered = asking.join().expect("the shim finished");
@@ -388,7 +449,7 @@ mod tests {
         let dir = scratch("gone");
         let asked_at = Instant::now();
         assert!(
-            ask(&dir, "Bash", None, &json!({})).is_none(),
+            ask(&dir, &Ask::about(Via::Gate, "Bash", None, None, json!({}))).is_none(),
             "a channel that does not exist decides nothing"
         );
         assert!(

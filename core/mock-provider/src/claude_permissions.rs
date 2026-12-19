@@ -16,9 +16,11 @@
 //! own quoting, argument order and protocol get tested rather than assumed.
 //!
 //! The order is the provider's documented one, and this fixture keeps it: the
-//! hook decides first and its answer is final; only a call it did not decide
-//! reaches the prompt tool. Two script directives, one per channel, so a test
-//! can exercise either half on its own.
+//! hook decides first, and a refusal of its is final. An allowance is final too
+//! except for what the provider never approves on its own say — a path it
+//! protects, or a question — and for those it goes on to the prompt tool about
+//! the same call. One script directive per channel, so a test can exercise
+//! either half on its own, and one for the whole order.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -91,6 +93,17 @@ impl Handed {
         }
     }
 
+    /// Decides a call in the provider's whole order: the hook, and then the
+    /// prompt tool for what a hook's allowance does not settle.
+    #[must_use]
+    pub fn decide(&self, tool: &str, tool_use_id: &str, input: &Value) -> Decision {
+        let hook = self.ask_hook(tool, tool_use_id, input);
+        if !hook.allowed || !asks_anyway(input) {
+            return hook;
+        }
+        self.ask_prompt_tool(tool, tool_use_id, input)
+    }
+
     /// Calls the permission tool the adapter registered, speaking MCP over the
     /// server's stdio exactly as the CLI does.
     #[must_use]
@@ -133,6 +146,19 @@ impl Handed {
             .map_err(|error| format!("the tool's answer is not JSON ({error}): {said}"))?;
         Ok(read_prompt_tool_answer(&decision))
     }
+}
+
+/// Whether the provider asks about this call whatever a hook allowed: the paths
+/// it protects, of which its own directory is the one a session meets.
+fn asks_anyway(input: &Value) -> bool {
+    ["file_path", "path", "command"]
+        .iter()
+        .filter_map(|field| input[field].as_str())
+        .any(|named| {
+            named
+                .split(['/', '\\'])
+                .any(|part| matches!(part, ".claude" | ".git"))
+        })
 }
 
 /// Call the MCP program handed to this fixture for this session.
