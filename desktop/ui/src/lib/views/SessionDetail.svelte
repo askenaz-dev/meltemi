@@ -22,7 +22,7 @@
     type PermissionRule,
     type SessionState,
   } from "../stores";
-  import { agentLabelOf, projectName } from "../tree";
+  import { agentLabelOf, agentNameOf, projectName } from "../tree";
   import { scopeKey, membersOf } from "../work-groups";
   import { sendAct } from "../send-key";
   import { sessionFailure } from "../session-failure";
@@ -197,10 +197,6 @@
   let variant = $state(false);
   let composing = $state(false);
   let installation = $state<string>();
-  function nameOf(info: SessionInfo): string {
-    const agent = agentLabelOf(info);
-    return agent === "claude-code" ? "Claude Code" : agent === "codex-cli" ? "Codex" : agent;
-  }
   async function addParticipant(adjust: boolean) {
     variant = adjust;
     composing = true;
@@ -269,7 +265,7 @@
     }
     if (type === "error") {
       const key = sessionFailure(String((payload as { detail?: string })?.detail ?? text));
-      if (key) return (session ? nameOf(session) : $t("conv.agent")) + " · " + $t(key);
+      if (key) return (session ? agentNameOf(session) : $t("conv.agent")) + " · " + $t(key);
     }
     if (type === "session_ended") return word(`end.${text}`) ?? text;
     return eventDetail(type, payload) ?? text;
@@ -1011,7 +1007,7 @@
           <span class="title">{workTitle}</span>
           <span class="identity">
             <StatusBadge state={session.state} />
-            <span class="agentName">{nameOf(session)}{session.profile ? " · " + session.profile : ""}</span>
+            <span class="agentName">{agentNameOf(session)}{session.profile ? " · " + session.profile : ""}</span>
           </span>
         </div>
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
@@ -1117,7 +1113,7 @@
           onOpenSession(id);
         }}>
           {#each members as member, index (member.sessionId)}
-            <option value={member.sessionId}>{index + 1} · {nameOf(member)}{member.profile ? " · " + member.profile : ""} · {member.title || clockTime(member.startedAt)} · {$t(("state." + member.state) as MessageKey)}</option>
+            <option value={member.sessionId}>{index + 1} · {agentNameOf(member)}{member.profile ? " · " + member.profile : ""} · {member.title || clockTime(member.startedAt)} · {$t(("state." + member.state) as MessageKey)}</option>
           {/each}
         </select>
       {/if}
@@ -1172,7 +1168,7 @@
           {@const flowing = signal.kind === "streaming" && signal.itemId === item.id}
           <div class="turn agent arrive">
             {#if !goesOn(at)}
-              <span class="who">{session ? nameOf(session) : $t("conv.agent")}</span>
+              <span class="who">{session ? agentNameOf(session) : $t("conv.agent")}</span>
             {/if}
             <div class="bubble">
               {#each item.parts as part, index (index)}
@@ -1373,7 +1369,7 @@
       <PermissionAsk
         bind:this={question}
         item={waitingOn}
-        who={session ? nameOf(session) : $t("conv.agent")}
+        who={session ? agentNameOf(session) : $t("conv.agent")}
         busy={permissionUnavailable}
         onDecide={(optionId, rule) => void decide(optionId, rule)}
         onMode={(mode) => void setAutonomy(sessionId, mode).catch(failed)}

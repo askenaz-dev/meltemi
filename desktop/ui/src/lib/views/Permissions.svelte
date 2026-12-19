@@ -13,7 +13,7 @@
     setAutonomy,
     type PermissionRule,
   } from "../stores";
-  import { agentLabelOf } from "../tree";
+  import { agentNameOf } from "../tree";
   import EmptyState from "../components/EmptyState.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
 
@@ -96,7 +96,7 @@
         {:else}
           <PermissionAsk
             {item}
-            who={owner ? agentLabelOf(owner) : $t("conv.agent")}
+            who={owner ? agentNameOf(owner) : $t("conv.agent")}
             {busy}
             autofocus={index === 0}
             onDecide={(optionId, rule) => void decide(item.requestId, optionId, rule)}

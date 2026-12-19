@@ -22,7 +22,7 @@
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
   import PermissionAsk from "./lib/components/PermissionAsk.svelte";
-  import { agentLabelOf } from "./lib/tree";
+  import { agentLabelOf, agentNameOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
   import {
@@ -676,7 +676,7 @@
             </div>
           {/if}
           {#if isLive(openedSession.state)}
-            <MobileAutonomy session={openedSession} who={agentLabelOf(openedSession)} onError={failed} />
+            <MobileAutonomy session={openedSession} who={agentNameOf(openedSession)} onError={failed} />
           {/if}
           {#key openedSession.sessionId}
             <MobileSessionLog session={openedSession} />
@@ -742,7 +742,7 @@
                 {:else}
                   <PermissionAsk
                     item={waiting}
-                    who={session ? agentLabelOf(session) : $t("conv.agent")}
+                    who={session ? agentNameOf(session) : $t("conv.agent")}
                     {busy}
                     touch
                     onDecide={(optionId, rule) => void decide(waiting.requestId, optionId, rule)}

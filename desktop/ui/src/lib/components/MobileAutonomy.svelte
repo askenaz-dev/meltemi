@@ -139,6 +139,10 @@
     border: 1px solid var(--warn);
     border-radius: var(--radius-control);
   }
+  .sure button {
+    justify-content: center;
+    text-align: center;
+  }
   .sure p {
     margin: 0;
   }

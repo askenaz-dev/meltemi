@@ -299,8 +299,12 @@
     /* Its own scroll, bounded: a long change never pushes the answers away. */
     max-height: 11rem;
     overflow: auto;
-    white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  /* On the text alone: on the box it would draw the markup's own line breaks. */
+  .command,
+  .change span {
+    white-space: pre-wrap;
   }
   .change span {
     display: block;

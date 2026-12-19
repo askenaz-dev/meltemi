@@ -202,3 +202,12 @@ export function agentLabelOf(session: SessionInfo): string {
   const leaf = program.replaceAll("\\", "/").split("/").pop() ?? program;
   return leaf.replace(/\.(exe|cmd|bat|ps1)$/i, "") || "?";
 }
+
+/**
+ * The agent as a person knows it, for a sentence about what it wants. The two
+ * Meltemi pilots through its own adapters have a name; any other keeps its id.
+ */
+export function agentNameOf(session: SessionInfo): string {
+  const agent = agentLabelOf(session);
+  return agent === "claude-code" ? "Claude Code" : agent === "codex-cli" ? "Codex" : agent;
+}
