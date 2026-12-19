@@ -81,11 +81,11 @@ impl DaemonState {
     }
 
     /// Convenience constructor for tests and tooling: data/config isolated
-    /// under a unique temp subdirectory, so a test daemon never touches the
-    /// user's real data.
+    /// under a temp subdirectory no earlier run has used, so a test daemon never
+    /// touches the user's real data nor finds another test's
+    /// ([`crate::test_state`]).
     pub fn for_test(tag: &str, shutdown: mpsc::Sender<()>) -> Arc<Self> {
-        let base =
-            std::env::temp_dir().join(format!("meltemid-state-{}-{tag}", std::process::id()));
+        let base = crate::test_state::base(tag);
         Self::new(base.join("data"), base.join("config"), shutdown)
     }
 }

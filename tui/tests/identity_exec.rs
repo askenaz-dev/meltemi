@@ -43,12 +43,9 @@ fn mock_mesh(dir: &Path) -> PathBuf {
 
 /// The user configuration the test daemon will read, naming `client`.
 ///
-/// Written into the directory `DaemonState::for_test` derives from the tag, which
-/// is also why the tag is spelled the same in both places.
+/// Written where `DaemonState::for_test` will look for it under the same tag.
 fn write_user_config(tag: &str, client: &Path) {
-    let config_dir = std::env::temp_dir()
-        .join(format!("meltemid-state-{}-{tag}", std::process::id()))
-        .join("config");
+    let config_dir = meltemid::test_state::base(tag).join("config");
     std::fs::create_dir_all(&config_dir).expect("the config directory");
     std::fs::write(
         config_dir.join("config.toml"),
