@@ -59,11 +59,11 @@ va primero.
 
 ## 6. Cierre
 
-- [ ] 6.1 `docs/sesion-libre.md`, `docs/agentes.md` y la referencia, en sus dos
+- [x] 6.1 `docs/sesion-libre.md`, `docs/agentes.md` y la referencia, en sus dos
   idiomas; design system; `docs/plan-de-cambios.md`; se retira
   `regla-precisa-en-la-bandeja` y se recorta `auditar-reglas-y-procedencia`
 - [ ] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
-- [ ] 6.3 Con el CLI real de Claude: crear tres agentes en `.claude/agents/` pide una
+- [x] 6.3 Con el CLI real de Claude: crear tres agentes en `.claude/agents/` pide una
   decisión y ninguna repetida; una pregunta del agente se contesta una vez. Nota en
   `docs/qa/`

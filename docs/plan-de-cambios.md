@@ -2039,6 +2039,8 @@ Implementada el 2026-12-19 en las cuatro superficies. La medida y la sesión rea
 
 Queda nombrada `reglas-de-un-repositorio-ajeno`: un proyecto clonado puede traer
 `.meltemi/permissions.toml` con reglas `allow`, y rigen sin que nadie las acepte.
+Y `herramientas-internas-del-agente`: las que no tocan nada fuera del propio CLI, como
+`ToolSearch`, preguntan cada vez porque no admiten regla.
 
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
