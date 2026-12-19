@@ -4,7 +4,7 @@
 // a spec obligation (a timeout that expires or an operation that fails must not
 // be discarded silently) and obligations are driven by an executed test.
 
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 
 export interface Notice {
   id: number;
@@ -50,7 +50,25 @@ function cancel(id: number): void {
   }
 }
 
+/**
+ * A notice that says what another one still says renews it instead of piling a
+ * second line on top: the same failure twice is one fact with a later hour. It
+ * comes back to the front, where a new one would have been read.
+ */
+function renew(text: string, tone: Notice["tone"]): boolean {
+  const same = get(notices).find((n) => n.text === text && n.tone === tone);
+  if (!same) return false;
+  notices.update((all) => [
+    ...all.filter((n) => n.id !== same.id),
+    { ...same, at: Date.now() },
+  ]);
+  // A held one has no timer, and renewing it must not take it from the reader.
+  if (timers.has(same.id)) schedule(same.id);
+  return true;
+}
+
 export function pushNotice(text: string, tone: Notice["tone"] = "warn"): void {
+  if (renew(text, tone)) return;
   noticeSeq += 1;
   const id = noticeSeq;
   notices.update((all) => [...all, { id, text, tone, at: Date.now() }]);

@@ -3103,9 +3103,12 @@ fn every_session_state_is_declared_by_every_surface_that_shows_state() {
 // Scenario: Ctrl+Enter mientras trabaja avisa antes y releva
 // Scenario: Con el compositor vacío no hay nada que relevar
 // Scenario: Los acordes viejos no se pisan
-// Scenario: Enter sigue siendo salto de línea
+// Scenario: Enter envía cuando la sesión espera
+// Scenario: Enter inicia la sesión nueva
+// Scenario: Enter con un turno en vuelo encola
+// Scenario: El campo dice lo que hará la tecla
 #[test]
-fn two_chords_that_say_what_they_do() {
+fn the_sending_keys_say_what_they_do() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     let keys = detail
         .split("function onDraftKeydown")
@@ -3118,38 +3121,33 @@ fn two_chords_that_say_what_they_do() {
         .next()
         .expect("body");
 
-    // A bare Enter is a newline, still: only a chord sends anything.
+    // What a press means is read in one module, whose own test executes it; a
+    // press it does not claim stays with the field, the line break included.
     assert!(
-        keys.contains("if (event.key !== \"Enter\" || !(event.ctrlKey || event.metaKey)) return;"),
-        "Enter on its own is a line break: {keys}"
+        keys.contains("const act = sendAct(event);") && keys.contains("if (!act) return;"),
+        "the composer reads its keys where every composer does: {keys}"
     );
-    // Shift+chord queues, and the queueing path never carries `interrupt`.
+    // Only the dispatching chord may interrupt, and only when there is a turn to
+    // relay and something to relay with, which is what `relays` answers. Enter
+    // and the queueing chord reach the same call without it.
     assert!(
-        keys.contains(
-            "if (event.shiftKey) {
-      void direct();"
-        ),
-        "Ctrl+Shift+Enter queues: {keys}"
-    );
-    assert!(
-        !keys.contains("event.shiftKey")
-            || !keys.contains(
-                "direct(true)
-"
-            ),
-        "and it is never the one that interrupts"
-    );
-    // The plain chord dispatches NOW: relaying only when there is a turn to
-    // relay and something to relay with, which is what `relays` answers.
-    assert!(
-        keys.contains("void direct(relays);"),
-        "Ctrl+Enter dispatches now, relaying only when relaying is what now means: {keys}"
+        keys.contains("void direct(act === \"dispatch\" && relays);")
+            && !keys.contains("direct(true)"),
+        "Enter queues behind a turn in flight and never interrupts it: {keys}"
     );
     // The pair of buttons is drawn under the SAME answer, so the keys and the
     // labels cannot disagree about what the chord will do.
     assert!(
         detail.contains("{#if relays}"),
         "the labels are drawn from the same condition the keys read"
+    );
+    // And the empty field says which of the two it will be, in the state the
+    // session is in; with a question open, the list above says it.
+    assert!(
+        detail.contains(
+            "waitingOn ? \"\" : \"\\n\" + $t(working ? \"composer.newline.queue\" : \"composer.newline\")"
+        ),
+        "the field never says it sends when it queues"
     );
     // With a turn in flight, nothing is labelled "Send" — which is what keeps
     // `conversational-session`'s "sending does not interrupt" literally true.
@@ -3187,12 +3185,14 @@ fn two_chords_that_say_what_they_do() {
         palette.contains("(event.ctrlKey || event.metaKey) && !event.shiftKey"),
         "the palette answers the plain chord and leaves the other alone"
     );
-    // And the new-session composer sends on both, because there is no turn
-    // behind which to queue.
+    // And the new-session composer sends on all of them, because there is no
+    // turn behind which to queue.
     let home = read("desktop/ui/src/lib/views/Home.svelte");
     assert!(
-        home.contains("if (event.key === \"Enter\" && (event.ctrlKey || event.metaKey)) {"),
-        "a new session starts on either chord"
+        home.contains(
+            "if (!sendAct(event)) return;\n    event.preventDefault();\n    void send();"
+        ),
+        "a new session starts on any sending key"
     );
 
     // `help.keys` names them, in both languages.
@@ -4897,7 +4897,7 @@ fn the_split_is_remembered_beside_the_other_layout_preferences() {
 
     // A remembered split is re-clamped against the bar that exists now.
     assert!(
-        sidebar.contains("<svelte:window onresize={reclamp} />"),
+        sidebar.contains("<svelte:window bind:innerWidth={windowWidth} onresize={reclamp} />"),
         "a smaller window re-clamps the split"
     );
     let reclamp = sidebar
@@ -7216,6 +7216,7 @@ fn an_agents_message_is_drawn_from_data_and_never_from_html() {
 }
 
 // Scenario: El aviso no mueve la vista
+// Scenario: El aviso no tapa dónde se escribe ni se decide
 // Scenario: El aviso dice qué y cómo
 #[test]
 fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
@@ -7225,6 +7226,15 @@ fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
     assert!(
         card.contains("position: fixed"),
         "the notice is a card over the corner, outside the document's flow: {card}"
+    );
+    assert!(
+        card.contains("top:") && !card.contains("bottom:"),
+        "and not over the corner where one writes and decides: {card}"
+    );
+    assert!(
+        read("desktop/ui/tests/polish-browser.mjs")
+            .contains("The update card covered the composer"),
+        "which the browser scenario measures on the real shell"
     );
     for gesture in ["updates.apply", "updates.notes", "updates.later"] {
         assert!(notice.contains(gesture), "the notice offers `{gesture}`");
@@ -7292,4 +7302,293 @@ fn the_webview_asks_the_host_and_never_the_network() {
         host.contains("remembered(Surface::Desktop, &data)"),
         "otherwise it answers from memory, with no request"
     );
+}
+
+// Scenario: Un permiso pendiente se queda quieto
+// Scenario: Reconectar sí reconcilia
+#[test]
+fn a_status_of_the_same_link_reaches_nobody() {
+    let daemon = read("desktop/ui/src/lib/daemon.ts");
+    assert!(
+        daemon.contains("if (sameLink(get(connStore), event.payload)) return;"),
+        "the store drops a report that says nothing new, before any reader runs"
+    );
+    let app = read("desktop/ui/src/App.svelte");
+    let seed = app
+        .split("const seed = conn.subscribe((state) => {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n    });").next())
+        .expect("the shell seeds itself from the connection");
+    assert!(
+        seed.contains("invalidatePendingSnapshot();") && seed.contains("refreshPending()"),
+        "a new link drops the old queue and asks for the current one: {seed}"
+    );
+    // What the daemon never announces is asked for again, and never emptied.
+    let quiet = app
+        .split("const quiet = setInterval(() => {")
+        .nth(1)
+        .and_then(|rest| rest.split("}, QUIET_REFRESH_MS);").next())
+        .expect("the quiet refresh");
+    assert!(
+        quiet.contains("refreshProjects()") && quiet.contains("refreshChanges()"),
+        "the registry and the changes have no push of their own: {quiet}"
+    );
+    assert!(
+        !quiet.contains("invalidate") && !quiet.contains("refreshIdentity"),
+        "it empties nothing, and it never runs the user's mesh client on a timer: {quiet}"
+    );
+}
+
+// Scenario: Una sesión que termina dice si se puede reanudar
+#[test]
+fn an_ending_session_is_read_once_more() {
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    let state = stores
+        .split("case \"session/state\": {")
+        .nth(1)
+        .and_then(|rest| rest.split("case \"permission/changed\"").next())
+        .expect("the state affirmation");
+    assert!(
+        state.contains(
+            "if (isLive(known[at].state) && !isLive(state)) void refreshSessions().catch(() => {});"
+        ),
+        "the affirmation does not say whether it can be resumed, so the list does: {state}"
+    );
+}
+
+// Scenario: Doce permisos no apilan nada
+// Scenario: El vencimiento nombra la sesión
+#[test]
+fn a_permission_leaves_no_notice_unless_it_is_lost() {
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    let arrival = stores
+        .split("case \"permission/request\": {")
+        .nth(1)
+        .and_then(|rest| rest.split("case \"permission/timeout\"").next())
+        .expect("the arrival of a request");
+    assert!(
+        !arrival.contains("pushNotice(") && arrival.contains("attention("),
+        "a request calls the person and piles nothing: {arrival}"
+    );
+    let timeout = stores
+        .split("case \"permission/timeout\": {")
+        .nth(1)
+        .and_then(|rest| rest.split("case \"session/event\"").next())
+        .expect("a request that timed out");
+    assert!(
+        timeout.contains("pushNotice(")
+            && timeout.contains("session: owner?.title || sessionId || \"?\""),
+        "what was lost is said, by the session's title: {timeout}"
+    );
+    for view in ["SessionDetail", "Permissions"] {
+        let source = read(&format!("desktop/ui/src/lib/views/{view}.svelte"));
+        let decide = source
+            .split("async function decide(")
+            .nth(1)
+            .and_then(|rest| rest.split("\n  }").next())
+            .expect("the decision");
+        assert!(
+            decide.contains("await decidePending(") && decide.matches("pushNotice(").count() == 1,
+            "{view}: deciding says nothing but its failure: {decide}"
+        );
+    }
+}
+
+// Scenario: Un rótulo genérico se dice en el idioma de la superficie
+// Scenario: La espera se explica en el idioma de la superficie
+#[test]
+fn every_surface_says_a_permission_in_its_own_words() {
+    for (path, item) in [
+        ("desktop/ui/src/lib/views/SessionDetail.svelte", "waitingOn"),
+        ("desktop/ui/src/lib/views/Permissions.svelte", "item"),
+        ("desktop/ui/src/Mobile.svelte", "waiting"),
+    ] {
+        let view = read(path);
+        assert!(
+            view.contains("inWords($t, optionWord(option), option.name)"),
+            "{path}: a generic label is the surface's to say"
+        );
+        assert!(
+            view.contains(&format!("inWords($t, kindWord({item}.tool), {item}.tool)")),
+            "{path}: the kind of operation is said in words"
+        );
+        assert!(
+            !view.contains(&format!("<code>{{{item}.tool}}</code>")),
+            "{path}: and never by the protocol's identifier"
+        );
+    }
+}
+
+// Scenario: El arrastre ajusta y se recuerda
+// Scenario: El teclado llega a los mismos límites
+// Scenario: La vista conserva su sitio
+#[test]
+fn the_edge_of_the_sidebar_is_a_control_that_remembers() {
+    let sidebar = read("desktop/ui/src/lib/components/Sidebar.svelte");
+    let edge = sidebar
+        .split("class=\"edge\"")
+        .nth(1)
+        .and_then(|rest| rest.split("></div>").next())
+        .expect("the bar's edge");
+    for needed in [
+        "role=\"separator\"",
+        "tabindex=\"0\"",
+        "aria-orientation=\"vertical\"",
+        "aria-valuenow=",
+        "aria-valuemin=",
+        "aria-valuemax=",
+        "onkeydown={onEdgeKeys}",
+        "ondblclick={resetWidth}",
+    ] {
+        assert!(
+            edge.contains(needed),
+            "the edge declares `{needed}`: {edge}"
+        );
+    }
+    // Written on release and never mid-drag, like the split inside the bar.
+    let body = |name: &str| {
+        sidebar
+            .split(&format!("function {name}("))
+            .nth(1)
+            .and_then(|rest| rest.split("\n  }").next())
+            .unwrap_or_else(|| panic!("{name}"))
+            .to_string()
+    };
+    assert!(body("endEdge").contains("setNavWidth(navWidth)"));
+    assert!(
+        !body("onEdgeMove").contains("setNavWidth("),
+        "a drag writes once, when it ends"
+    );
+    // What is drawn is what the window admits; what is remembered is untouched.
+    assert!(
+        sidebar.contains("clampNavWidth(navWidth, windowWidth)")
+            && sidebar.contains("bind:innerWidth={windowWidth}"),
+        "a narrow window borrows the room and gives it back"
+    );
+    assert!(
+        sidebar.contains("{#if !folded}\n    <!-- The bar's own edge"),
+        "the rail offers no width to adjust"
+    );
+    assert!(
+        read("desktop/src/uistate.rs").contains("pub nav_width: Option<u32>"),
+        "the host keeps the field instead of dropping it on save"
+    );
+}
+
+// Scenario: Una aplicación abierta varios días se entera
+#[test]
+fn an_open_app_keeps_asking_the_host() {
+    let app = read("desktop/ui/src/App.svelte");
+    let again = app
+        .split("const checkAgain = setInterval(() => {")
+        .nth(1)
+        .and_then(|rest| rest.split("}, CHECK_EVERY_MS);").next())
+        .expect("the repeated check");
+    assert!(
+        again.contains("checkUpdates(false)"),
+        "it is the automatic check, so the host keeps its once-a-day rule: {again}"
+    );
+    assert!(
+        again.contains("get(flow).step === \"idle\""),
+        "and it never runs over an update in progress: {again}"
+    );
+    assert!(app.contains("clearInterval(checkAgain)"));
+    // Only opens: the card may be open because the person asked for it back.
+    let module = read("desktop/ui/src/lib/updates.ts");
+    assert!(
+        module.contains("if (opensCard(force, view.notice)) noticeOpen.set(true);"),
+        "an answer opens the card or leaves it as it was"
+    );
+}
+
+// Scenario: Lo pendiente queda en la barra de estado
+// Scenario: Sin versión nueva no hay control
+#[test]
+fn a_new_version_put_off_waits_in_the_status_bar() {
+    let bar = read("desktop/ui/src/lib/components/StatusBar.svelte");
+    assert!(
+        bar.contains("{#if newer.length > 0 && !$noticeOpen}"),
+        "it exists only while there is something to apply, and not beside the card"
+    );
+    let pill = bar
+        .split("class=\"seg newer\"")
+        .nth(1)
+        .and_then(|rest| rest.split("</button>").next())
+        .expect("the segment");
+    assert!(
+        pill.contains("noticeOpen.set(true)") && pill.contains("status.newVersion"),
+        "in words, and it brings the card back: {pill}"
+    );
+    let notice = read("desktop/ui/src/lib/components/UpdateNotice.svelte");
+    assert!(
+        notice.contains("applicable($updates?.report.rows ?? [])"),
+        "the card names what can be applied, put off or not"
+    );
+    // The top strip carries no permanent control; Help keeps the way in.
+    let menu = read("desktop/ui/src/lib/components/DesktopMenu.svelte");
+    assert!(
+        !menu.contains("class=\"ghost update\"") && !menu.contains("$updates"),
+        "the strip says nothing about updates"
+    );
+    assert!(menu.contains("[\"updates\",\"settings.updates\""));
+}
+
+// Scenario: Mayús+Enter salta de línea
+// Scenario: Confirmar una composición no envía
+// Scenario: El rótulo propio del agente no se toca
+// Scenario: El mismo error dos veces es una línea
+// Scenario: Pensar sin texto no pinta líneas
+#[test]
+fn the_rules_that_are_pure_are_executed_where_they_live() {
+    // `npm test` runs these on every platform; here it is checked that each one
+    // is still there and still exercises the module the surface imports.
+    for (test, module, witness) in [
+        (
+            "send-key.test.ts",
+            "../src/lib/send-key.ts",
+            "Shift+Enter is the field's, like every other key",
+        ),
+        (
+            "send-key.test.ts",
+            "../src/lib/send-key.ts",
+            "the Enter that accepts a composition sends nothing, however it is reported",
+        ),
+        (
+            "permission-words.test.ts",
+            "../src/lib/permission-words.ts",
+            "an option the agent wrote keeps its words, whatever its kind",
+        ),
+        (
+            "notices.test.ts",
+            "../src/lib/notices.ts",
+            "a notice that repeats another renews it and adds no line",
+        ),
+        (
+            "conversation.test.ts",
+            "../src/lib/conversation.ts",
+            "a fragment with nothing in it is counted and draws nothing",
+        ),
+    ] {
+        let source = read(&format!("desktop/ui/tests/{test}"));
+        assert!(
+            source.contains(module) && source.contains(witness),
+            "{test} no longer holds «{witness}»"
+        );
+    }
+    // And the same rules on the real shell, with a fake daemon behind it.
+    let browser = read("desktop/ui/tests/polish-browser.mjs");
+    for witness in [
+        "The waiting permission blinked",
+        "Twelve permissions piled notices",
+        "The conversation showed the protocol",
+        "A line break or a composition started a session",
+        "Enter interrupted the turn in flight",
+        "The width was not remembered",
+        "The version put off was lost",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }

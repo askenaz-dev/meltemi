@@ -20,6 +20,8 @@
     usageToday,
   } from "../stores";
   import { projectName } from "../tree";
+  import { applicable, oneVersion } from "../update-rows";
+  import { noticeOpen, updates } from "../updates";
   import type { ViewId } from "../registry";
 
   let { onNavigate, onGate }: { onGate?: (name: string, artifact?: string) => void; onNavigate?: (view: ViewId) => void } = $props();
@@ -44,6 +46,11 @@
   // lives in the store so both readers share it (design D2).
   const gate = $derived(gateWaiting($changes));
   const activeChanges = $derived($changes.filter((c) => !c.archived).length);
+
+  // A new version that was put off. It exists only while there is one to apply,
+  // and not beside the card that already says it (aviso-de-version-en-calma D4).
+  const newer = $derived(applicable($updates?.report.rows ?? []));
+  const version = $derived(newer.length > 0 ? oneVersion(newer) : null);
 
   const go = (view: ViewId) => onNavigate?.(view);
 </script>
@@ -94,6 +101,11 @@
   {/if}
 
   <span class="right muted">
+    {#if newer.length > 0 && !$noticeOpen}
+      <button class="seg newer" onclick={() => noticeOpen.set(true)}>
+        {version ? $t("status.newVersion", { version }) : $t("status.newVersions")}
+      </button>
+    {/if}
     <!-- Measured or silent. A zero here would be a claim about an agent that
          does not count its tokens, and ACP carries no usage for levels 1 and 2
          — which is most of the fleet (design D3). -->
@@ -133,6 +145,7 @@
   footer > .ok,
   footer > .info,
   footer > .danger,
+  .right > .newer,
   .right > .warn {
     flex: none;
   }
@@ -182,6 +195,9 @@
   }
   .danger {
     color: var(--danger);
+  }
+  .newer {
+    color: var(--accent);
   }
   .warn {
     color: var(--warn);

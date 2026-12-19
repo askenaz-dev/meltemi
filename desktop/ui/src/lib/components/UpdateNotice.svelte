@@ -13,11 +13,14 @@
     startUpdate,
     updates,
   } from "../updates";
+  import { applicable } from "../update-rows";
   import { dirtyFiles } from "../editor/dirty";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import UpdateResults from "./UpdateResults.svelte";
 
-  const rows = $derived($updates?.notice ?? []);
+  // What can be applied, put off or not: the card the person asks back from the
+  // status bar names the same as the one that opened on its own.
+  const rows = $derived(applicable($updates?.report.rows ?? []));
   const running = $derived($flow.step === "running");
 </script>
 
@@ -75,8 +78,10 @@
   .updateNotice {
     position: fixed;
     right: var(--sp-4);
-    /* Above the status bar, never over it. */
-    bottom: calc(var(--sp-6) + var(--sp-4));
+    /* Under the menu strip and the top bar. It can arrive in the middle of a
+       session now, and the other corner is where one writes, sends and decides
+       a permission (aviso-de-version-en-calma D5). */
+    top: calc(34px + 4rem);
     z-index: 40;
     width: min(360px, calc(100vw - 2 * var(--sp-4)));
     display: grid;

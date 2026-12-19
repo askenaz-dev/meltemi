@@ -22,6 +22,7 @@
   } from "../stores";
   import { agentLabelOf, projectName } from "../tree";
   import { scopeKey, membersOf } from "../work-groups";
+  import { sendAct } from "../send-key";
   import { sessionFailure } from "../session-failure";
   import { linkParticipant, uiState } from "../ui-state";
   import Home from "./Home.svelte";
@@ -34,6 +35,7 @@
     type SystemLine,
   } from "../conversation";
   import { eventDetail, ruleCovers, toolLabel } from "../event-words";
+  import { inWords, kindWord, optionWord } from "../permission-words";
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import ForgeSession from "../components/ForgeSession.svelte";
@@ -692,9 +694,7 @@
   async function decide(optionId: string) {
     if (!waitingOn || permissionUnavailable) return;
     try {
-      if (await decidePending(waitingOn.requestId, optionId)) {
-        pushNotice($t("permissions.decided"), "info");
-      }
+      await decidePending(waitingOn.requestId, optionId);
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null };
       pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");
@@ -765,6 +765,14 @@
    */
   const relays = $derived(
     Boolean(canSend && session && WORKING.includes(session.state) && draft.trim() !== ""),
+  );
+
+  /**
+   * What `Enter` will do here and now, said where it is pressed. Nothing while a
+   * question is open: there the list above answers with the same key and says so.
+   */
+  const keyHint = $derived(
+    waitingOn ? "" : "\n" + $t(working ? "composer.newline.queue" : "composer.newline"),
   );
 
   async function direct(interrupt = false) {
@@ -875,40 +883,30 @@
   }
 
   /**
-   * The two chords (design D5).
+   * The keys of the composer, read in `send-key.ts` (pulido-de-la-sesion D6).
    *
-   * `Ctrl+Shift+Enter` QUEUES, always and without exception: it never carries
-   * `interrupt`, so a turn in flight finishes. It is checked first, because a
-   * chord that is a superset of another has to be.
+   * `Enter` sends the next turn; with one in flight it QUEUES, like
+   * `Ctrl+Shift+Enter`: neither ever carries `interrupt`, so a turn in flight
+   * finishes. `Ctrl+Enter` dispatches NOW: with a turn in flight and something
+   * written it relays — interrupts and sends — which is the only way "now" can
+   * differ from "queued". With the box empty nothing happens, which is the
+   * standing rule of `redirigir-turno`: there is nothing to relay with.
    *
-   * `Ctrl+Enter` dispatches NOW. With a turn in flight and something written it
-   * relays — interrupts and sends — which is the only way "now" can differ from
-   * "queued". With the box empty it offers nothing, which is the standing rule
-   * of `redirigir-turno`: there is nothing to relay with.
-   *
-   * The normative text never calls the relaying chord "send", and with a turn
-   * in flight no control is labelled "Send": "sending does not interrupt" stays
-   * true word for word.
+   * With a turn in flight no control is labelled "Send": "sending does not
+   * interrupt" stays true word for word.
    */
   function onDraftKeydown(event: KeyboardEvent) {
     event.stopPropagation();
-    if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
+    const act = sendAct(event);
+    if (!act) return;
     event.preventDefault();
     // While a question is open, the box answers the question rather than
     // queueing a turn — that is what the user was told it would do.
-    if (waitingOn && freeText) {
-      if (event.shiftKey) {
-        void direct();
-        return;
-      }
+    if (waitingOn && freeText && act !== "queue") {
       void answerFreely();
       return;
     }
-    if (event.shiftKey) {
-      void direct();
-      return;
-    }
-    void direct(relays);
+    void direct(act === "dispatch" && relays);
   }
 
   /**
@@ -1404,7 +1402,7 @@
               onclick={() => void decide(option.optionId)}
             >
               <span class="askIndex" aria-hidden="true">{at + 1}</span>
-              {option.name}
+              {inWords($t, optionWord(option), option.name)}
             </button>
           {/each}
           <!-- The escape, last and always. Its label says what it will really
@@ -1429,7 +1427,7 @@
         aria-label={$t("conv.placeholder")}
         placeholder={waitingOn && freeText
           ? $t("conv.ask.relayPlaceholder")
-          : $t("conv.placeholder")}
+          : $t("conv.placeholder") + keyHint}
       ></textarea>
     {:else if !session && !gone}
       <!-- A session just started is not in the list yet. Its field will be, so
@@ -1537,7 +1535,7 @@
             <span class="remedy">{$t("common.remedy")}: {refused.remedy}</span>
           {/if}
         {:else if waitingOn}
-          <span class="waiting">{$t("conv.waiting", { tool: waitingOn.tool })}</span>
+          <span class="waiting">{$t("conv.waiting", { tool: inWords($t, kindWord(waitingOn.tool), waitingOn.tool) })}</span>
         {:else if outcome?.relayed}
           <span class="queued">{$t("conv.relayed")}</span>
         {:else if outcome}
@@ -2298,6 +2296,19 @@
   .turnActions .stop { color: var(--danger); font-size: var(--fs-dense); }
   .composerRow .primary {
     font-size: var(--fs-dense);
+  }
+  /* The key beside the word it performs, as the palette's is in the top bar. */
+  .turnActions button:has(kbd) {
+    align-items: center;
+  }
+  .turnActions kbd {
+    font: inherit;
+    font-size: var(--fs-caption);
+    font-weight: 400;
+    padding: 0 5px;
+    border: 1px solid color-mix(in srgb, currentColor 40%, transparent);
+    border-radius: 3px;
+    white-space: nowrap;
   }
   .empty {
     margin: var(--sp-3);

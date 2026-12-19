@@ -467,8 +467,9 @@ fn a_permission_is_decided_one_at_a_time_in_the_agents_own_words() {
         "one decision per request, by option"
     );
     assert!(
-        mobile.contains("{option.name}"),
-        "with the agent's own word for each option, not a Yes/No invented here"
+        mobile.contains("{inWords($t, optionWord(option), option.name)}"),
+        "with the agent's own word for each option, not a Yes/No invented here: only a \
+         generic label is said in the reader's language (pulido-de-la-sesion D5)"
     );
 }
 
@@ -543,4 +544,47 @@ fn the_generated_android_project_is_not_committed_and_neither_is_a_key() {
     }
     // And nothing of the sort is in the tree right now.
     assert!(!exists("mobile/gen/android/app/release.keystore"));
+}
+
+// Scenario: La sesión abierta no parpadea en el teléfono
+// Scenario: Lo que cambia llega sin sondeo
+// Scenario: Se ve sin entrar en Permisos
+// Scenario: Pensar en silencio no dibuja una tarjeta
+// Scenario: El final y el fallo se dicen con palabras
+// Scenario: Solo lo que persiste lleva la marca
+#[test]
+fn the_companion_keeps_still_and_says_what_waits() {
+    // Measured on the real companion over a fake channel; this pins that each
+    // witness is still there.
+    let browser = read("desktop/ui/tests/mobile-browser.mjs");
+    for witness in [
+        "The open session blinked on the phone",
+        "A status of the same link read everything again.",
+        "A state pushed by the daemon did not show.",
+        "A session another client opened was not asked for.",
+        "The navigation did not say that a permission waits.",
+        "A turn that only thought drew an empty card.",
+        "The phone showed the protocol.",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    assert!(
+        mobile.contains("$pending.filter((item) => !item.expired).length"),
+        "a lost request is not counted as waiting"
+    );
+    assert!(
+        mobile.contains("{#if persists(option)}"),
+        "the mark follows what lasts, which is executed in permission-words.test.ts"
+    );
+    // The same four verbs: the counter is on a destination, not a fifth one.
+    assert_eq!(
+        read("desktop/ui/src/lib/mobile-nav.ts")
+            .matches("{ id: \"")
+            .count(),
+        4
+    );
 }

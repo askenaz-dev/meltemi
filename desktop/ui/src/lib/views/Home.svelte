@@ -28,6 +28,7 @@
     scopedTo,
     type AutonomyMode,
   } from "../stores";
+  import { sendAct } from "../send-key";
   import { agentLabelOf, projectName } from "../tree";
   import { markFleetGreeted, uiState } from "../ui-state";
   import Avatar from "../components/Avatar.svelte";
@@ -477,17 +478,16 @@
   }
 
   /**
-   * Both chords start the session here (design D5). There is no turn in flight
-   * to queue behind, so "dispatch now" and "queue" are the same act — and a
-   * chord that did nothing in the one place a new session is written would be
-   * the surface teaching a key and then ignoring it.
+   * Every sending key starts the session here (pulido-de-la-sesion D6). There is
+   * no turn in flight to queue behind, so the three mean the same act — and a key
+   * that did nothing in the one place a new session is written would be the
+   * surface teaching it and then ignoring it.
    */
   function onBoxKeydown(event: KeyboardEvent): void {
     event.stopPropagation();
-    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
-      event.preventDefault();
-      void send();
-    }
+    if (!sendAct(event)) return;
+    event.preventDefault();
+    void send();
   }
 </script>
 
@@ -509,7 +509,7 @@
         rows="3"
         spellcheck="false"
         aria-label={$t(("home.placeholder." + mode) as never)}
-        placeholder={$t(("home.placeholder." + mode) as never)}
+        placeholder={$t(("home.placeholder." + mode) as never) + "\n" + $t("composer.newline")}
       ></textarea>
 
       <div class="chips">

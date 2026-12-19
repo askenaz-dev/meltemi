@@ -28,9 +28,10 @@
   import Avatar from "./Avatar.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
-  import { setNavCollapsed, setNavOpenExpanded, setNavSplit, uiState } from "../ui-state";
+  import { setNavCollapsed, setNavOpenExpanded, setNavSplit, setNavWidth, uiState } from "../ui-state";
   import { NEW_SESSION_TAB } from "../session-tabs";
   import { MIN_NAV_PX, MIN_TREE_PX, STEP_PX, clampNavHeight, stepNavHeight } from "../nav-split";
+  import { MIN_WIDTH_PX, clampNavWidth, maxNavWidth } from "../nav-width";
 
   let {
     view,
@@ -176,6 +177,65 @@
     navSplit = next;
     setNavSplit(next);
   }
+
+  /**
+   * The bar's width as its edge left it; `null` is the default, which follows
+   * the window. What is drawn is always what the window admits, so a narrow
+   * window borrows the room and gives it back instead of rewriting the choice
+   * (pulido-de-la-sesion D7).
+   */
+  let navWidth: number | null = $state($uiState.navWidth);
+  let windowWidth = $state(window.innerWidth);
+  const shownWidth = $derived(navWidth === null ? null : clampNavWidth(navWidth, windowWidth));
+  let barEl: HTMLElement | undefined = $state();
+  /** Plain, not reactive: only the pointer handlers read it, mid-drag. */
+  let edgeFrom: { x: number; width: number } | null = null;
+
+  function currentWidth(): number {
+    return shownWidth ?? barEl?.offsetWidth ?? MIN_WIDTH_PX;
+  }
+
+  function startEdge(event: PointerEvent) {
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    edgeFrom = { x: event.clientX, width: currentWidth() };
+    event.preventDefault();
+  }
+
+  function onEdgeMove(event: PointerEvent) {
+    if (!edgeFrom) return;
+    navWidth = clampNavWidth(edgeFrom.width + (event.clientX - edgeFrom.x), windowWidth);
+  }
+
+  function endEdge() {
+    if (!edgeFrom) return;
+    edgeFrom = null;
+    // A press that moved nothing chose nothing: the default stays the default.
+    if (navWidth !== $uiState.navWidth) setNavWidth(navWidth);
+  }
+
+  function resetWidth() {
+    navWidth = null;
+    setNavWidth(null);
+  }
+
+  /** The same keys as the divider inside the bar, along the other axis. */
+  function onEdgeKeys(event: KeyboardEvent) {
+    let next: number | null = null;
+    if (event.key === "ArrowLeft") next = currentWidth() - STEP_PX;
+    else if (event.key === "ArrowRight") next = currentWidth() + STEP_PX;
+    else if (event.key === "Home") next = MIN_WIDTH_PX;
+    else if (event.key === "End") next = maxNavWidth(windowWidth);
+    else if (event.key !== "Delete") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (next === null) {
+      resetWidth();
+      return;
+    }
+    navWidth = clampNavWidth(next, windowWidth);
+    setNavWidth(navWidth);
+  }
+
   /** The node whose forget is awaiting confirmation. */
   let forgetTarget: { root: string; name: string } | null = $state(null);
 
@@ -299,9 +359,38 @@
   }
 </script>
 
-<svelte:window onresize={reclamp} />
+<svelte:window bind:innerWidth={windowWidth} onresize={reclamp} />
 
-<aside class:folded aria-label={$t("nav.viewLabel")}>
+<aside
+  class:folded
+  bind:this={barEl}
+  style:width={folded || shownWidth === null ? null : shownWidth + "px"}
+  aria-label={$t("nav.viewLabel")}
+>
+  {#if !folded}
+    <!-- The bar's own edge, which is what moves it: the ARIA window-splitter
+         again, along the other axis. Silenced for the same reason as the one
+         between the entries and the tree. -->
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div
+      class="edge"
+      role="separator"
+      tabindex="0"
+      aria-orientation="vertical"
+      aria-label={$t("nav.width.label")}
+      aria-valuenow={Math.round(shownWidth ?? barEl?.offsetWidth ?? MIN_WIDTH_PX)}
+      aria-valuemin={MIN_WIDTH_PX}
+      aria-valuemax={maxNavWidth(windowWidth)}
+      title={$t("nav.width.hint")}
+      onpointerdown={startEdge}
+      onpointermove={onEdgeMove}
+      onpointerup={endEdge}
+      onpointercancel={endEdge}
+      ondblclick={resetWidth}
+      onkeydown={onEdgeKeys}
+    ></div>
+  {/if}
   <div class="identity">
     <svg
         class="mark"
@@ -758,6 +847,33 @@
     padding: var(--sp-3) var(--sp-2) var(--sp-2);
     gap: var(--sp-3);
     min-height: 0;
+    position: relative;
+  }
+  /* A 9px grab area straddling the bar's border. It sits over the view's first
+     pixels, never over a control: every view starts with its own padding. */
+  .edge {
+    position: absolute;
+    z-index: 2;
+    inset-block: 0;
+    right: -5px;
+    width: 9px;
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .edge::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    left: 3px;
+    width: 2px;
+  }
+  .edge:hover::after,
+  .edge:focus-visible::after {
+    background: var(--accent);
+  }
+  .edge:focus-visible {
+    outline-offset: -3px;
+    border-radius: 2px;
   }
   .project {
     display: flex;

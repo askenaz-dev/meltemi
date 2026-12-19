@@ -23,6 +23,7 @@
   import { agentLabelOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
+  import { inWords, kindWord, optionWord, persists } from "./lib/permission-words";
   import {
     activeProject,
     allSessions,
@@ -323,6 +324,9 @@
   const shownPermissions = $derived(focusedPermissionId
     ? $pending.filter((item) => item.requestId === focusedPermissionId)
     : $pending);
+  /** What still waits for a person, said from every destination: the phone has no
+      tray in sight and no other sign of it inside the app. */
+  const waitingCount = $derived($pending.filter((item) => !item.expired).length);
   const sessionPermission = $derived($pendingStatus === "ready" &&
     $pending.find((item) => item.sessionId === openedSessionId && !item.expired));
   let drafts: Record<string, string> = $state({});
@@ -718,7 +722,7 @@
               {@const session = sessionsById.get(waiting.sessionId)}
               {@const busy = $decidingPermissions.has(waiting.requestId)}
               <li>
-                <span class="name">{waiting.tool}</span>
+                <span class="name said-kind">{inWords($t, kindWord(waiting.tool), waiting.tool)}</span>
                 <span class="hint detail">{waiting.summary}</span>
                 <dl class="permissionContext">
                   <dt>{$t("permissions.session")}</dt>
@@ -739,8 +743,8 @@
                         disabled={busy}
                         onclick={() => void decide(waiting.requestId, option.optionId)}
                       >
-                        {option.name}
-                        {#if option.kind === "allow_always" || option.kind === "deny_always"}
+                        {inWords($t, optionWord(option), option.name)}
+                        {#if persists(option)}
                           <small>{$t("mobile.permissions.persistent")}</small>
                         {/if}
                       </button>
@@ -852,13 +856,18 @@
        holds, not from markup somebody can extend on an afternoon. -->
   <nav aria-label={$t("mobile.nav.label")}>
     {#each DESTINATIONS as destination (destination.id)}
+      {@const count = destination.id === "permissions" ? waitingCount : 0}
       <button
         class:current={view === destination.id}
         aria-current={view === destination.id ? "page" : undefined}
+        aria-label={count > 0
+          ? `${$t(destination.label as never)}, ${$t("permissions.waiting", { n: count })}`
+          : undefined}
         onclick={() => { view = destination.id; if (destination.id === "permissions") focusedPermissionId = null; }}
       >
         <Icon name={destination.icon} size={20} />
         <span>{$t(destination.label as never)}</span>
+        {#if count > 0}<span class="count">{count}</span>{/if}
       </button>
     {/each}
   </nav>
@@ -1078,5 +1087,30 @@
   }
   nav button.current {
     color: var(--accent);
+  }
+  nav button {
+    position: relative;
+  }
+  /* Beside the icon, over nothing: the label under it stays whole. */
+  .count {
+    position: absolute;
+    top: var(--sp-1);
+    left: calc(50% + 10px);
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--tint-warn);
+    color: var(--warn);
+    font-weight: 600;
+    line-height: 18px;
+    text-align: center;
+  }
+  .said-kind,
+  .permissionContext dt {
+    display: block;
+  }
+  .said-kind::first-letter,
+  .permissionContext dt::first-letter {
+    text-transform: uppercase;
   }
 </style>

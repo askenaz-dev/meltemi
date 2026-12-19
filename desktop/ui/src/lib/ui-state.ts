@@ -30,6 +30,8 @@ export interface UiState {
   navCollapsed: boolean;
   /** Navigation height in px; null means "as the browser lays it out". */
   navSplit: number | null;
+  /** Sidebar width in px; null means the default, which follows the window. */
+  navWidth: number | null;
   /** Whether the sidebar lists the open tabs, or only says how many there are. */
   navOpenExpanded: boolean;
   /**
@@ -62,6 +64,7 @@ const EMPTY: UiState = {
   activeProject: null,
   navCollapsed: false,
   navSplit: null,
+  navWidth: null,
   navOpenExpanded: false,
   fleetGreeted: false,
   noticesEnabled: true,
@@ -155,6 +158,11 @@ export function setNavCollapsed(collapsed: boolean): void {
     with its own load-modify-save of the window geometry (D3). */
 export function setNavSplit(px: number | null): void {
   persist({ ...get(store), navSplit: px });
+}
+
+/** Remembers the sidebar's width, on release and never mid-drag, like the split. */
+export function setNavWidth(px: number | null): void {
+  persist({ ...get(store), navWidth: px });
 }
 
 /** Remembers whether the sidebar's open tabs are unfolded. */

@@ -2,7 +2,6 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { t } from "../i18n";
-  import { updates } from "../updates";
   import type { MessageKey } from "../messages";
   import type { IconName } from "../icons";
   import Icon from "./Icon.svelte";
@@ -42,7 +41,6 @@
   let bar: HTMLElement;
   let opened = $state(-1);
   let origin = $state<HTMLElement|null>(null);
-  const available = $derived($updates?.report.rows.some(row => row.action === "apply" && row.state === "newer"));
 
   function remember(e: FocusEvent) {
     if (e.target instanceof HTMLElement && !bar?.contains(e.target)) origin = e.target;
@@ -142,9 +140,6 @@
         disabled={disabled(action)} onclick={() => run(action)}><Icon name={icon} size={16}/></button>
     {/if}
   {/each}
-  <button class="ghost update" class:available onclick={() => run("updates")}>
-    <Icon name="refresh" size={14}/>{$t("settings.updates")}
-  </button>
 </nav>
 
 <style>
@@ -157,7 +152,4 @@
   kbd {color:var(--text-muted);font:inherit;font-size:var(--fs-caption);}
   .divider {height:16px;width:1px;background:var(--border);margin:0 9px;}
   .tool {padding:4px 7px;}
-  .update {margin-left:auto;gap:6px;}
-  .available {color:var(--accent);}
-  .available::after {content:"";width:6px;height:6px;background:currentColor;border-radius:50%;}
 </style>

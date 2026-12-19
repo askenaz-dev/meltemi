@@ -2,8 +2,8 @@
 
 [English](../actualizaciones.md)
 
-Pulsa **Actualizaciones** en la barra superior o entra en **Ajustes › Actualizaciones**.
-La consulta automática avisa de versiones nuevas. La CLI y el escritorio hacen las
+Cuando hay una versión nueva, el escritorio lo dice en un aviso flotante. Para consultar a
+mano, usa **Ayuda › Actualizaciones** o **Ajustes › Actualizaciones**. La CLI y el escritorio hacen las
 consultas. El daemon permanece sin acceso de red.
 
 ## Qué se consulta
@@ -41,11 +41,12 @@ archivo, su `SHA256SUMS` y, si está instalado `gh`, `attestation.sigstore.json`
 
 ## Cuándo se consulta
 
-- **El escritorio** consulta al abrir, como mucho una vez al día. Guarda la última respuesta en
+- **El escritorio** consulta al abrir y mientras sigue abierto, como mucho una vez al día. Guarda la última respuesta en
   `updates.json`, en la carpeta de datos de Meltemi, y la compara con lo que está instalado
   ahora, así que el aviso no vuelve después de actualizar.
 - **`meltemi update` y «Consultar ahora»** en Ajustes consultan siempre, porque lo pediste.
-- **«Ahora no»** en el aviso oculta esas versiones hasta que se publique otra.
+- **«Más tarde»** guarda el aviso. La barra de estado deja a mano **Versión nueva** mientras
+  haya una que aplicar, y el aviso no vuelve a abrirse solo hasta que se publique otra.
 
 ## Preparar el instalador al salir
 

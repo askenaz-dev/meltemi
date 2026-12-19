@@ -450,3 +450,66 @@ test("El cierre alcanza al turno que una tarjeta partio", () => {
   );
   accountsFor(feed);
 });
+
+// Scenario: Pensar sin texto no pinta líneas
+test("a fragment with nothing in it is counted and draws nothing", () => {
+  const thought = (text: string) =>
+    event("agent_update", {
+      update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text } },
+    });
+  // The order of the owner's recording: the agent thinks in silence before it
+  // calls a tool, and again before it answers.
+  const feed = [
+    event("prompt_sent", { text: "Crea 3 agentes" }),
+    thought(""),
+    thought(""),
+    event("agent_update", {
+      update: { sessionUpdate: "tool_call", toolCallId: "t1", title: "Glob: *.md", status: "in_progress" },
+    }),
+    thought(""),
+    event("permission_requested", {
+      request: { toolCall: { toolCallId: "t1", title: "Glob: *.md" }, options: [] },
+    }),
+    event("permission_decided", { decidedBy: "client", denied: false }),
+    thought(""),
+    chunk("uno"),
+    chunk("\n\n"),
+    chunk("dos"),
+  ];
+  const items = fold(feed);
+
+  assert.deepEqual(items.map((item) => item.kind), ["human", "agent"], "no line of its own");
+  const turn = items[1];
+  if (turn.kind !== "agent") return;
+  assert.deepEqual(turn.parts.map((part) => part.kind), ["tool", "text"], "and no split turn");
+  assert.ok(turn.parts[0].kind === "tool" && turn.parts[0].permission?.decided);
+  assert.ok(
+    turn.parts[1].kind === "text" && turn.parts[1].text === "uno\n\ndos",
+    "a break between two fragments belongs to the prose",
+  );
+  assert.deepEqual(
+    items.flatMap((item) => item.eventIds).sort((a, b) => a - b),
+    feed.map((one) => one.id),
+    "every event is still accounted for, once",
+  );
+});
+
+test("silence before the first word leaves the wait as it was", () => {
+  const items = fold([
+    event("prompt_sent", { text: "hola" }),
+    event("agent_update", {
+      update: { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "" } },
+    }),
+  ]);
+  assert.deepEqual(items.map((item) => item.kind), ["human"]);
+});
+
+test("a fragment that is not text is told by what it is, without its content", () => {
+  const [, line] = fold([
+    event("prompt_sent", { text: "hola" }),
+    event("agent_update", {
+      update: { sessionUpdate: "agent_message_chunk", content: { type: "image", data: "iVBORw0KGgo=" } },
+    }),
+  ]);
+  assert.ok(line.kind === "system" && line.text === "image");
+});

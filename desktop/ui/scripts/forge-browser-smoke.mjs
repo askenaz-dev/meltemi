@@ -11,9 +11,15 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 const chrome = process.env.CHROME_BIN;
 if (!chrome) throw Error("Set CHROME_BIN to an installed Chromium browser.");
 const root = fileURLToPath(new URL("../", import.meta.url));
-const permissions = process.argv[2] === "permissions";
-const entry = permissions ? "/tests/permissions-browser.mjs" : "/tests/forge-browser.mjs";
-const pass = permissions ? "PERMISSIONS-BROWSER-PASS" : "FORGE-BROWSER-PASS";
+const SCENARIOS = {
+  forge: "Passed account actions, reading preferences, keyboard navigation, profile selection, session start, history preview, revision-bound capture and adding a second agent.",
+  permissions: "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation.",
+  polish: "Passed a still permission queue, no piled notices, no protocol in the conversation, the sending keys, the sidebar's width and the update notice.",
+};
+const scenario = process.argv[2] ?? "forge";
+if (!SCENARIOS[scenario]) throw Error("Unknown scenario: " + scenario);
+const entry = `/tests/${scenario}-browser.mjs`;
+const pass = `${scenario.toUpperCase()}-BROWSER-PASS`;
 const server = await createServer({
   root, configFile: false, logLevel: "error", plugins: [svelte(), {
     name: "forge-smoke",
@@ -40,9 +46,7 @@ try {
     if (code || !html.includes(`id="result">${pass}`)) {
       throw Error(html.match(/id="result">([^<]*)/)?.[1] || "The browser did not complete the scenario.");
     }
-    console.log(permissions
-      ? "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation."
-      : "Passed account actions, reading preferences, keyboard navigation, profile selection, session start, history preview, revision-bound capture and adding a second agent.");
+    console.log(SCENARIOS[scenario]);
   } finally { clearTimeout(timer); }
 } finally {
   await server.close();

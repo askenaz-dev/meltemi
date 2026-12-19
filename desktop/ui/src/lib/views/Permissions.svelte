@@ -12,6 +12,7 @@
     refreshPending,
     type PermissionRule,
   } from "../stores";
+  import { inWords, kindWord, optionWord } from "../permission-words";
   import EmptyState from "../components/EmptyState.svelte";
 
   let { target, onShowAll }: {
@@ -49,9 +50,7 @@
     persistRule?: PermissionRule,
   ) {
     try {
-      if (await decidePending(requestId, optionId, persistRule)) {
-        pushNotice($t("permissions.decided"), "info");
-      }
+      await decidePending(requestId, optionId, persistRule);
     } catch (raw) {
       const e = raw as { message?: string };
       pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
@@ -99,7 +98,7 @@
           {/if}
         </div>
         <p class="meta">
-          {$t("permissions.tool")}: <code>{item.tool}</code> ·
+          {$t("permissions.tool")}: {inWords($t, kindWord(item.tool), item.tool)} ·
           {$t("permissions.session")}: <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span>
           {#if item.coordinatorSessionId} · {$t("lead.title")} {coordinator?.title ?? item.coordinatorSessionId.slice(0, 8)}{/if} ·
           {$t("permissions.waitingFor", { s: item.waitingSeconds })}
@@ -124,7 +123,7 @@
                     persistRules[item.requestId] ? item.suggestedRule : undefined,
                   )}
               >
-                {option.name}
+                {inWords($t, optionWord(option), option.name)}
               </button>
             {/each}
           </div>

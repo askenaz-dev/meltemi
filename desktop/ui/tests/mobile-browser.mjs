@@ -34,6 +34,7 @@ let waiting = [];
 let isOnline = false;
 let failPermissions = false;
 let decisions = 0;
+let lists = 0;
 let finishDecision;
 const connection = async (state) => {
   isOnline = state === "connected";
@@ -51,7 +52,7 @@ mockIPC(async (command, { method, params } = {}) => {
   if (command !== "daemon_request") return;
   if (!isOnline) throw Error("fixture disconnected");
   switch (method) {
-    case "session/list": return { sessions: [session] };
+    case "session/list": lists += 1; return { sessions: [session] };
     case "session/watch":
       if (params.watch) watches.push(params.sessionId);
       return {};
@@ -135,6 +136,58 @@ try {
       occurrence("After reconnecting") !== 1 || occurrence("While returning") !== 1) {
     throw Error("Returning to the initial route changed the conversation.");
   }
+
+  // The bridge reports its status every two seconds. A report of the same link is
+  // not a reconnection: nothing on screen may go away under the finger
+  // (pulido-de-la-sesion, "El compañero conserva lo que muestra").
+  waiting = [pendingPermission];
+  await emit("daemon:incoming", { method: "permission/changed", params: { pending: waiting } });
+  await until(() => button("Review permission"), "A pushed permission did not reach the open session.");
+  const tab = [...app.querySelectorAll("nav button")].find((node) => node.textContent.includes("Permissions"));
+  if (tab.getAttribute("aria-label") !== "Permissions, 1 waiting" || tab.querySelector(".count")?.textContent !== "1") {
+    throw Error("The navigation did not say that a permission waits.");
+  }
+  const still = { watches: watches.length, lists };
+  let vanished = 0;
+  const watcher = new MutationObserver(() => {
+    if (!button("Review permission") || visible("Syncing") || !visible("Before leaving")) vanished += 1;
+  });
+  watcher.observe(app, { childList: true, subtree: true, characterData: true });
+  for (let uptimeSeconds = 3; uptimeSeconds < 23; uptimeSeconds += 2) {
+    await emit("daemon:state", { state: "connected", endpoint, version: "fixture", uptimeSeconds, sessions: 1 });
+    await settled();
+  }
+  watcher.disconnect();
+  if (vanished) throw Error("The open session blinked on the phone " + vanished + " times.");
+  if (watches.length !== still.watches || lists !== still.lists) {
+    throw Error("A status of the same link read everything again.");
+  }
+  // Thinking in silence draws no empty card, and what went wrong is said in words.
+  const turns = () => [...app.querySelectorAll("article h3")].filter((node) => node.textContent === "Agent").length;
+  const before = turns();
+  const update = (body) => JSON.stringify({ ts: "2026-12-11T00:01:00Z", type: "agent_update", payload: { update: body } });
+  log.push(update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "" } }),
+    update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "let me see" } }), entry("After thinking"));
+  await published();
+  await until(() => visible("After thinking"), "The log did not go on after the thoughts.");
+  if (turns() !== before) throw Error("A turn that only thought drew an empty card.");
+  log.push(JSON.stringify({ ts: "2026-12-11T00:02:00Z", type: "error", payload: {
+    kind: "agent_session_failed", detail: 'acp session failed: Error { code: -32010, data: "provider_handshake_failed" }' } }),
+    JSON.stringify({ ts: "2026-12-11T00:02:01Z", type: "session_ended", payload: { reason: "idle_timeout" } }));
+  await published();
+  await until(() => visible("closed after sitting idle"), "The ending was not said in words.");
+  if (visible("idle_timeout") || visible("-32010") || visible("acp session failed")) {
+    throw Error("The phone showed the protocol.");
+  }
+  // And what does change still arrives, with no polling behind it.
+  session.state = "active";
+  await emit("daemon:incoming", { method: "session/state", params: { sessionId, state: "active" } });
+  await until(() => visible("active"), "A state pushed by the daemon did not show.");
+  await emit("daemon:incoming", { method: "session/state", params: { sessionId: "session-borea", state: "active" } });
+  await until(() => lists > still.lists, "A session another client opened was not asked for.");
+  waiting = [];
+  await emit("daemon:incoming", { method: "permission/changed", params: { pending: waiting } });
+  await until(() => !button("Review permission"), "A resolved permission stayed on the phone.");
 
   failPermissions = true;
   await connection("unreachable");

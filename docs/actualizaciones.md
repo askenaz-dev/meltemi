@@ -2,8 +2,8 @@
 
 [Español](es/actualizaciones.md)
 
-Choose **Updates** on the menu bar or go to **Settings › Updates**.
-Automatic checks notify you of new releases. The CLI and desktop run the checks.
+When there is a new version, the desktop says so in a floating notice. To check by hand, use
+**Help › Updates** or **Settings › Updates**. The CLI and desktop run the checks.
 The daemon stays offline.
 
 ## What is checked
@@ -39,11 +39,13 @@ When you choose to update, the files come from the same release the check named:
 
 ## When it is checked
 
-- **The desktop** checks when it opens, at most once a day. It remembers the last answer in
+- **The desktop** checks when it opens and while it stays open, at most once a day. It remembers the last answer in
   `updates.json`, in Meltemi's data folder, and compares it with what is installed now, so the
   notice does not come back after you update.
 - **`meltemi update` and "Check now"** in Settings always ask, because you asked.
-- **"Not now"** in the notice hides those versions until a different one is published.
+- **"Later"** in the notice puts it away. The status bar keeps **New version** at hand while
+  there is one to apply, and the notice does not open on its own again until a different
+  version is published.
 
 ## Prepare the installer on exit
 
