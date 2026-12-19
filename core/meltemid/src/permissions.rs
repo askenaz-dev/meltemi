@@ -5,7 +5,8 @@
 //!
 //! - Rules persist as TOML — global in the user config dir
 //!   (`permissions.toml`) and per project in `.meltemi/permissions.toml`. The
-//!   scope is *derived from the file*, never written in it.
+//!   scope is *derived from the file*, never written in it. A rule of one
+//!   session is written nowhere (see [`crate::governance`]).
 //! - Loading is tolerant: a whole-file parse error, or a single malformed
 //!   entry, is reported as a diagnostic and the remaining valid rules still
 //!   apply (the engine never falls over).
@@ -13,13 +14,17 @@
 //!   on a tie. With no rule applicable the request escalates (`ask`).
 //! - A rule never grants an option the agent did not offer — it only decides
 //!   among the offered options (enforced by the ACP bridge, task 1.3).
+//! - Paths are compared resolved, and an `allow` prefix ends where a word or a
+//!   name ends (permisos-sin-ruido D2; see [`crate::tree`]).
 
 use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::Value;
 
-use meltemi_proto::{AutonomyMode, PermissionRule, PermissionRuleEffect, PermissionRuleScope};
+use meltemi_proto::{PermissionRule, PermissionRuleEffect, PermissionRuleScope};
+
+use crate::tree::{Located, SessionTree, text_is_suspect};
 
 /// The facts extracted from an ACP tool call, matched against rules.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -30,12 +35,19 @@ pub struct RequestFacts {
     pub command: Option<String>,
     /// The affected path, when the tool call carries one.
     pub path: Option<String>,
+    /// The other paths it names. A call that touches two files is granted for
+    /// both or for neither.
+    pub more_paths: Vec<String>,
 }
 
 impl RequestFacts {
     /// Extracts the matchable facts from a forwarded ACP tool call value.
     /// The shape is owned by the ACP contract; we read best-effort and treat
     /// anything absent as "no fact on that dimension".
+    ///
+    /// Everything the call carries counts, not only what it calls itself: one
+    /// that says `edit` and brings a command is a command, and the file of a
+    /// `diff` is touched whatever `locations` lists.
     pub fn from_tool_call(tool_call: &Value) -> Self {
         let str_at = |v: &Value, key: &str| {
             v.get(key)
@@ -43,26 +55,63 @@ impl RequestFacts {
                 .map(|s| s.to_string())
                 .filter(|s| !s.is_empty())
         };
-        let tool = str_at(tool_call, "kind").or_else(|| str_at(tool_call, "title"));
-        let raw_input = tool_call.get("rawInput");
-        let command = raw_input.and_then(|ri| str_at(ri, "command"));
-        let path = raw_input
-            .and_then(|ri| str_at(ri, "path"))
-            .or_else(|| {
-                tool_call
-                    .get("locations")
-                    .and_then(Value::as_array)
-                    .and_then(|locs| locs.first())
-                    .and_then(|loc| loc.get("path"))
-                    .and_then(Value::as_str)
-                    .map(|s| s.to_string())
+        // A title that happens to read like a kind is not one: without a kind
+        // the protocol says a call is `other`.
+        let tool = str_at(tool_call, "kind").or_else(|| {
+            str_at(tool_call, "title").map(|title| {
+                if KINDS.contains(&title.as_str()) {
+                    "other".to_string()
+                } else {
+                    title
+                }
             })
-            .filter(|s| !s.is_empty());
+        });
+        let raw_input = tool_call.get("rawInput");
+        let named_in = |list: &str| {
+            tool_call
+                .get(list)
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|item| str_at(item, "path"))
+        };
+        let mut paths: Vec<String> = Vec::new();
+        for named in named_in("locations") {
+            if !paths.contains(&named) {
+                paths.push(named);
+            }
+        }
+        // The arguments name the same file in the agent's own words, often
+        // relative to where it works, and `locations` says where that is.
+        let located = paths.clone();
+        for said in PATH_ARGUMENTS
+            .iter()
+            .filter_map(|key| raw_input.and_then(|input| str_at(input, key)))
+            .chain(
+                raw_input
+                    .and_then(|input| input.get("paths")?.as_array())
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|path| path.as_str().map(str::to_string)),
+            )
+            .chain(named_in("content"))
+        {
+            if !paths.contains(&said) && !located.iter().any(|path| says_the_same(path, &said)) {
+                paths.push(said);
+            }
+        }
+        let mut paths = paths.into_iter();
         Self {
             tool,
-            command,
-            path,
+            command: raw_input.and_then(command_in),
+            path: paths.next(),
+            more_paths: paths.collect(),
         }
+    }
+
+    /// Every path the call names.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.path.iter().chain(&self.more_paths).map(String::as_str)
     }
 
     /// Whether an approved request acts **outside** the worktree — a command
@@ -98,6 +147,155 @@ impl RequestFacts {
     }
 }
 
+/// The kinds the protocol has for a tool.
+const KINDS: &[&str] = &[
+    "read",
+    "edit",
+    "delete",
+    "move",
+    "search",
+    "execute",
+    "think",
+    "fetch",
+    "switch_mode",
+    "other",
+];
+
+/// The kinds that act on files and nothing else. One that brings a command is
+/// not what it says.
+const FILE_KINDS: &[&str] = &["read", "search", "edit", "delete", "move"];
+
+/// The arguments agents name a file with.
+const PATH_ARGUMENTS: &[&str] = &[
+    "path",
+    "file_path",
+    "filePath",
+    "notebook_path",
+    "old_path",
+    "new_path",
+    "move_path",
+    "source_path",
+    "destination_path",
+    "destination",
+];
+
+/// The command a call carries, however it spells it: text, a list of words, or a
+/// program beside its arguments. One in a shape nobody knows is still a command,
+/// and no rule will match its text.
+fn command_in(input: &Value) -> Option<String> {
+    let said = ["command", "cmd", "script"]
+        .iter()
+        .find_map(|key| input.get(*key).filter(|value| !value.is_null()))?;
+    let words = |value: &Value| -> Option<String> {
+        let words: Option<Vec<&str>> = value.as_array()?.iter().map(Value::as_str).collect();
+        Some(words?.join(" "))
+    };
+    let command = match said {
+        Value::String(text) => text.clone(),
+        other => words(other).unwrap_or_else(|| other.to_string()),
+    };
+    let arguments = input
+        .get("args")
+        .filter(|args| args.as_array().is_some_and(|args| !args.is_empty()))
+        .map(|args| words(args).unwrap_or_else(|| args.to_string()));
+    let whole = match arguments {
+        Some(arguments) => format!("{command} {arguments}"),
+        None => command,
+    };
+    (!whole.is_empty()).then_some(whole)
+}
+
+/// Whether a relative path is the tail of one that says where it is.
+fn says_the_same(located: &str, said: &str) -> bool {
+    let said: std::path::PathBuf = Path::new(said)
+        .components()
+        .filter(|part| *part != std::path::Component::CurDir)
+        .collect();
+    !said.is_absolute() && Path::new(located).ends_with(&said)
+}
+
+/// A request with its paths located in the session's tree: what rules and modes
+/// are decided on.
+#[derive(Debug)]
+pub struct Asked<'a> {
+    /// What the tool call says it is.
+    pub facts: &'a RequestFacts,
+    /// Where each of its paths is, in the order of [`RequestFacts::paths`].
+    /// `None` for one that could not be located.
+    pub places: Vec<Option<Located>>,
+    /// Whether one of its paths governs by its own name, and not only for what
+    /// the folder holds.
+    names_what_governs: bool,
+    tree: &'a SessionTree,
+}
+
+impl<'a> Asked<'a> {
+    /// Locates everything the request names.
+    #[must_use]
+    pub fn new(facts: &'a RequestFacts, tree: &'a SessionTree) -> Self {
+        let mut asked = Self {
+            facts,
+            places: facts.paths().map(|path| tree.locate(path)).collect(),
+            names_what_governs: false,
+            tree,
+        };
+        asked.names_what_governs = asked.any(|place| place.governs);
+        // What writes to a folder writes to everything in it. A command says
+        // what it does in its own text: the folder it names is where it runs.
+        if !asked.only_reads() && facts.command.is_none() {
+            for place in asked.places.iter_mut().flatten() {
+                let (governs, sealed) = tree.carries(place);
+                place.governs |= governs;
+                place.sealed |= sealed;
+            }
+        }
+        asked
+    }
+
+    /// Whether it only reads: the kinds whose effect is knowing something.
+    #[must_use]
+    pub fn only_reads(&self) -> bool {
+        self.facts.command.is_none()
+            && matches!(self.facts.tool.as_deref(), Some("read" | "search"))
+    }
+
+    /// Whether it writes files, by the kind it declares.
+    #[must_use]
+    pub fn writes_files(&self) -> bool {
+        self.facts.command.is_none()
+            && matches!(self.facts.tool.as_deref(), Some("edit" | "delete" | "move"))
+    }
+
+    /// Whether a person has to be told that it changes what the agent may do.
+    /// Of a tool nobody classified that is said for the file it names and not
+    /// for a folder: most only look.
+    #[must_use]
+    pub fn touches_what_governs(&self) -> bool {
+        !self.only_reads()
+            && if self.writes_files() {
+                self.any(|place| place.governs)
+            } else {
+                self.names_what_governs
+            }
+    }
+
+    /// Whether every path is located and inside the tree. A request that names
+    /// none is not: nothing can be asserted about it.
+    #[must_use]
+    pub fn contained(&self) -> bool {
+        !self.places.is_empty()
+            && self
+                .places
+                .iter()
+                .all(|place| place.as_ref().is_some_and(|place| place.inside))
+    }
+
+    /// Whether any path satisfies `fact`.
+    pub fn any(&self, fact: impl Fn(&Located) -> bool) -> bool {
+        self.places.iter().flatten().any(fact)
+    }
+}
+
 /// The engine's verdict for a request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleDecision {
@@ -130,28 +328,16 @@ impl RuleSet {
         }
     }
 
-    /// A rule set that allows every request (used by SDD authoring turns, where
-    /// writing into the change directory is expected).
-    #[must_use]
-    pub fn allow_all() -> Self {
-        Self {
-            rules: vec![bare_rule(PermissionRuleEffect::Allow)],
-            diagnostics: Vec::new(),
-        }
-    }
-
     /// A rule set that allows writes under one path prefix and leaves
     /// everything else to escalate.
     ///
-    /// The bounded form of what `allow_all` does. It exists because a posture
-    /// that says it is bounded and returns `allow_all` is worse than one that
-    /// admits it grants everything: the name is what the next reader believes.
     #[must_use]
     pub fn allow_writes_under(prefix: &str) -> Self {
         Self {
             rules: vec![PermissionRule {
                 effect: PermissionRuleEffect::Allow,
                 tool: None,
+                exact: false,
                 command_prefix: None,
                 path_prefix: Some(prefix.to_string()),
                 scope: PermissionRuleScope::Project,
@@ -163,11 +349,11 @@ impl RuleSet {
     /// Evaluates a request: project over global, `deny` over `allow` on a tie,
     /// else `ask`.
     #[must_use]
-    pub fn evaluate(&self, facts: &RequestFacts) -> RuleDecision {
+    pub fn evaluate(&self, asked: &Asked<'_>) -> RuleDecision {
         let matching: Vec<&PermissionRule> = self
             .rules
             .iter()
-            .filter(|r| rule_matches(r, facts))
+            .filter(|r| rule_matches(r, asked))
             .collect();
         if matching.is_empty() {
             return RuleDecision::Ask;
@@ -202,69 +388,6 @@ impl RuleSet {
     }
 }
 
-/// Composes an autonomy mode with what the user's rules decided.
-///
-/// The three sentences of the posture, in this order and with no exception
-/// (modos-de-autonomia design D2):
-///
-/// 1. **A user's `deny` always wins.** No mode lifts it. It is the one thing
-///    they wrote down so as not to decide it again, and a mode that overrode it
-///    would turn "autonomous" into "ignore what you said".
-/// 2. **Anything irreversible or out of the tree escalates, in EVERY mode** —
-///    constitution §3 literally: irreversible external effects require explicit
-///    approval *even in autonomous mode*.
-/// 3. **The mode decides the rest**, and moves it in one direction only.
-///
-/// `contained` answers "is this edit inside the session's own tree?", and the
-/// caller passes `false` when that cannot be asserted — an absent path, a path
-/// outside the tree. Not asserting containment escalates: refusing to grant for
-/// want of knowing is the only safe direction (design D4).
-#[must_use]
-pub fn compose_with_mode(
-    decision: RuleDecision,
-    mode: AutonomyMode,
-    facts: &RequestFacts,
-    contained: bool,
-) -> RuleDecision {
-    // (1) Nothing below can reach a user's deny.
-    if matches!(decision, RuleDecision::Deny(_)) {
-        return decision;
-    }
-    // (2) §3, and it outranks the mode rather than being one of its cases.
-    if facts.is_out_of_tree() {
-        return RuleDecision::Ask;
-    }
-    // (3)
-    match mode {
-        // The only mode that takes something back — which is precisely why
-        // modes could not be expressed as rules at all (design D1).
-        AutonomyMode::Manual => RuleDecision::Ask,
-        AutonomyMode::Semi => match decision {
-            RuleDecision::Ask if contained => RuleDecision::Allow(mode_rule(mode)),
-            other => other,
-        },
-        AutonomyMode::Autonomous => match decision {
-            RuleDecision::Ask => RuleDecision::Allow(mode_rule(mode)),
-            other => other,
-        },
-    }
-}
-
-/// The provenance a mode-granted decision carries.
-///
-/// A decision has to say what decided it, and "the mode" is a different answer
-/// from "a rule you wrote". Without this the ledger would attribute to the user
-/// a grant they never configured.
-fn mode_rule(mode: AutonomyMode) -> PermissionRule {
-    PermissionRule {
-        effect: PermissionRuleEffect::Allow,
-        tool: Some(format!("mode:{}", mode.as_str())),
-        command_prefix: None,
-        path_prefix: None,
-        scope: PermissionRuleScope::Project,
-    }
-}
-
 /// A bare rule (no matchers) of the given effect, at project scope — matches
 /// every request.
 fn bare_rule(effect: PermissionRuleEffect) -> PermissionRule {
@@ -272,34 +395,46 @@ fn bare_rule(effect: PermissionRuleEffect) -> PermissionRule {
         effect,
         tool: None,
         command_prefix: None,
+        exact: false,
         path_prefix: None,
         scope: PermissionRuleScope::Project,
     }
 }
 
 /// Whether what follows a command prefix chains, redirects or substitutes
-/// another command: `;`, `&`, `|`, a backtick, `$(`, `>`, `<` or a line break.
+/// another command: `;`, `&`, `|`, a backtick, a parenthesis — `$(…)`, and the
+/// bare `(…)` that PowerShell runs in an argument — `>`, `<` or a line break.
 /// Deliberately not a shell parser — a parser that misreads one shell allows;
 /// this only ever sends a request back to the human.
-fn chains_another(rest: &str) -> bool {
-    rest.contains("$(")
-        || rest
-            .chars()
-            .any(|c| matches!(c, ';' | '&' | '|' | '`' | '>' | '<' | '\n' | '\r'))
+pub(crate) fn chains_another(rest: &str) -> bool {
+    rest.chars().any(|c| {
+        matches!(
+            c,
+            ';' | '&' | '|' | '`' | '(' | ')' | '>' | '<' | '\n' | '\r'
+        )
+    })
 }
 
-/// Whether a rule matches the facts. Matchers are ANDed; an omitted matcher
+/// Whether a rule matches a request. Matchers are ANDed; an omitted matcher
 /// matches anything on that dimension (a rule with no matcher matches all).
-/// A command prefix of an `allow` rule does not match a command that chains
-/// another after the prefix ([`chains_another`]).
-fn rule_matches(rule: &PermissionRule, facts: &RequestFacts) -> bool {
+///
+/// An `allow` is held to more than its text: its prefixes end where a word or a
+/// name ends, a command chained after the prefix is another command
+/// ([`chains_another`]), an exact one takes no more words, every path has to
+/// satisfy it, and a file that governs the agent is reached only by a rule that
+/// names it. A rule about files does not grant a command that comes with them.
+/// A `deny` keeps its whole reach — one path under its prefix is enough.
+#[must_use]
+pub fn rule_matches(rule: &PermissionRule, asked: &Asked<'_>) -> bool {
+    let allows = matches!(rule.effect, PermissionRuleEffect::Allow);
     if let Some(tool) = &rule.tool
-        && facts.tool.as_deref() != Some(tool.as_str())
+        && asked.facts.tool.as_deref() != Some(tool.as_str())
     {
         return false;
     }
     if let Some(prefix) = &rule.command_prefix {
-        let Some(rest) = facts
+        let Some(rest) = asked
+            .facts
             .command
             .as_deref()
             .and_then(|command| command.strip_prefix(prefix.as_str()))
@@ -309,16 +444,104 @@ fn rule_matches(rule: &PermissionRule, facts: &RequestFacts) -> bool {
         // An allow by prefix allows that command, not another one chained,
         // piped or substituted after it; a deny still reaches all of them
         // (adaptadores-con-rawinput design D4).
-        if matches!(rule.effect, PermissionRuleEffect::Allow) && chains_another(rest) {
+        if allows
+            && (chains_another(rest)
+                || !starts_a_word(prefix, rest)
+                || (rule.exact && !rest.trim().is_empty()))
+        {
+            return false;
+        }
+    } else if allows && asked.facts.command.is_some() {
+        let about_files = rule.path_prefix.is_some()
+            || rule
+                .tool
+                .as_deref()
+                .is_some_and(|tool| FILE_KINDS.contains(&tool));
+        if about_files {
             return false;
         }
     }
-    if let Some(prefix) = &rule.path_prefix
-        && !facts.path.as_deref().is_some_and(|p| p.starts_with(prefix))
-    {
-        return false;
+    if allows {
+        allow_reaches_paths(rule.path_prefix.as_deref(), asked)
+    } else {
+        rule.path_prefix
+            .as_deref()
+            .is_none_or(|prefix| deny_reaches_a_path(prefix, asked))
     }
-    true
+}
+
+/// Whether what follows a command prefix starts another word: `npm run test`
+/// allows its own arguments and not `npm run test-deploy`.
+fn starts_a_word(prefix: &str, rest: &str) -> bool {
+    rest.is_empty()
+        || rest.starts_with(char::is_whitespace)
+        || prefix.ends_with(char::is_whitespace)
+}
+
+/// Whether an `allow` reaches every path of the request.
+fn allow_reaches_paths(prefix: Option<&str>, asked: &Asked<'_>) -> bool {
+    let reads = asked.only_reads();
+    let Some(prefix) = prefix else {
+        // The rule says nothing about paths, so it opens nothing that governs.
+        // A path nobody could locate is read by its text, which only refuses,
+        // and a write that does not say where is a write that may be there.
+        if asked.writes_files() && asked.places.is_empty() {
+            return false;
+        }
+        return reads
+            || asked
+                .facts
+                .paths()
+                .zip(&asked.places)
+                .all(|(text, place)| match place {
+                    Some(place) => !place.governs,
+                    None => !text_is_suspect(text),
+                });
+    };
+    let Some(prefix) = asked.tree.locate_prefix(prefix) else {
+        return false;
+    };
+    !asked.places.is_empty()
+        && asked.places.iter().all(|place| {
+            place.as_ref().is_some_and(|place| {
+                place.real.starts_with(&prefix.real) && (reads || !place.governs || prefix.governs)
+            })
+        })
+}
+
+/// Whether a `deny` reaches any path of the request: as it was written, with its
+/// `..` followed over the text — which is what a tool does before it opens the
+/// file, and all there is of a path nobody could locate — or as it resolves.
+fn deny_reaches_a_path(prefix: &str, asked: &Asked<'_>) -> bool {
+    let resolved = asked.tree.locate_prefix(prefix);
+    let written = asked.tree.as_written(prefix);
+    // One that ends in a separator names a folder, and `secrets/` is not
+    // `secrets-public`. Without it the prefix is what it says: a beginning.
+    let folder = prefix.ends_with(['/', '\\']);
+    let begins = |path: &Path, prefix: &Path| {
+        let (path, prefix) = (spelled(path), spelled(prefix));
+        if folder {
+            Path::new(&path).starts_with(&prefix)
+        } else {
+            path.starts_with(&prefix)
+        }
+    };
+    asked.facts.paths().zip(&asked.places).any(|(text, place)| {
+        text.starts_with(prefix)
+            || begins(&asked.tree.as_written(text), &written)
+            || matches!((place, &resolved), (Some(place), Some(prefix))
+                    if begins(&place.real, &prefix.real))
+    })
+}
+
+/// A path as text, in one case where the file system ignores it.
+fn spelled(path: &Path) -> String {
+    let text = path.display().to_string();
+    if cfg!(any(windows, target_os = "macos")) {
+        text.to_lowercase()
+    } else {
+        text
+    }
 }
 
 /// The TOML shape of one rule entry. The scope is derived from the file, so it
@@ -331,6 +554,8 @@ struct RawRule {
     tool: Option<String>,
     #[serde(default, rename = "command-prefix")]
     command_prefix: Option<String>,
+    #[serde(default)]
+    exact: bool,
     #[serde(default, rename = "path-prefix")]
     path_prefix: Option<String>,
 }
@@ -395,6 +620,7 @@ fn convert_rule(raw: RawRule, scope: PermissionRuleScope) -> Result<PermissionRu
         effect,
         tool: non_empty(raw.tool),
         command_prefix: non_empty(raw.command_prefix),
+        exact: raw.exact,
         path_prefix: non_empty(raw.path_prefix),
         scope,
     })
@@ -416,38 +642,62 @@ fn rule_to_toml(rule: &PermissionRule) -> String {
     kv("tool", &rule.tool);
     kv("command-prefix", &rule.command_prefix);
     kv("path-prefix", &rule.path_prefix);
+    if rule.exact {
+        out.push_str("exact = true\n");
+    }
     out
 }
 
-/// A minimal TOML basic-string literal (quotes and backslashes escaped).
+/// A TOML basic-string literal: quotes, backslashes and control characters
+/// escaped, so that what is read back is what was decided.
 fn toml_string(value: &str) -> String {
-    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    let mut escaped = String::with_capacity(value.len() + 2);
+    for c in value.chars() {
+        match c {
+            '\\' => escaped.push_str("\\\\"),
+            '"' => escaped.push_str("\\\""),
+            c if c.is_control() => escaped.push_str(&format!("\\u{:04X}", u32::from(c))),
+            c => escaped.push(c),
+        }
+    }
     format!("\"{escaped}\"")
 }
 
-/// Appends a rule to the file for its scope, creating it if needed. Returns
-/// the path written. The project scope requires a project root.
-pub fn persist_rule(
+/// The file a rule of this scope is written in. `None` for a rule of one
+/// session, which is written nowhere.
+#[must_use]
+pub fn file_of(
+    scope: PermissionRuleScope,
     config_dir: &Path,
-    project_root: Option<&Path>,
-    rule: &PermissionRule,
-) -> std::io::Result<std::path::PathBuf> {
-    let path = match rule.scope {
-        PermissionRuleScope::Global => config_dir.join("permissions.toml"),
+    project_root: &Path,
+) -> Option<std::path::PathBuf> {
+    match scope {
+        PermissionRuleScope::Global => Some(config_dir.join("permissions.toml")),
         PermissionRuleScope::Project => {
-            let root = project_root.ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    "a project-scoped rule needs a project root",
-                )
-            })?;
-            root.join(".meltemi").join("permissions.toml")
+            Some(project_root.join(".meltemi").join("permissions.toml"))
         }
-    };
+        PermissionRuleScope::Session => None,
+    }
+}
+
+/// Appends a rule to a rules file, creating it if needed.
+///
+/// # Errors
+///
+/// Returns the I/O error when the file cannot be created or written, and an
+/// error of its own when what is there is not a rules file: a rule appended to
+/// one nobody can read would be said to be kept and never apply.
+pub fn write_rule(path: &Path, rule: &PermissionRule) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let existing = std::fs::read_to_string(&path).unwrap_or_default();
+    let existing = match std::fs::read_to_string(path) {
+        Ok(existing) => existing,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(error),
+    };
+    toml::from_str::<RawRules>(&existing)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error.to_string()))?;
     let mut body = String::new();
     if !existing.is_empty() && !existing.ends_with('\n') {
         body.push('\n');
@@ -457,26 +707,38 @@ pub fn persist_rule(
     }
     body.push_str(&rule_to_toml(rule));
     use std::io::Write;
-    let mut file = std::fs::OpenOptions::new()
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&path)?;
-    file.write_all(body.as_bytes())?;
-    Ok(path)
+        .open(path)?
+        .write_all(body.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The user's rule that grants, and the one that refuses.
-    fn user(effect: PermissionRuleEffect) -> PermissionRule {
-        PermissionRule {
-            effect,
-            tool: None,
-            command_prefix: None,
-            path_prefix: None,
-            scope: PermissionRuleScope::Project,
+    const ALLOW: PermissionRuleEffect = PermissionRuleEffect::Allow;
+    const PROJECT: PermissionRuleScope = PermissionRuleScope::Project;
+
+    /// Decides in a tree rooted at `/repo`: these tests are about matching, and
+    /// `tree` has its own about where things are.
+    fn decide(set: &RuleSet, facts: &RequestFacts) -> RuleDecision {
+        let tree = SessionTree::new(Path::new(ROOT), None);
+        set.evaluate(&Asked::new(facts, &tree))
+    }
+
+    #[cfg(windows)]
+    const ROOT: &str = r"C:\repo";
+    #[cfg(not(windows))]
+    const ROOT: &str = "/repo";
+
+    /// An absolute path of the platform, from its unix spelling.
+    fn at(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{}", path.replace('/', "\\"))
+        } else {
+            path.to_string()
         }
     }
 
@@ -485,14 +747,7 @@ mod tests {
             tool: Some("edit".into()),
             command: None,
             path: Some(path.into()),
-        }
-    }
-
-    fn command(cmd: &str) -> RequestFacts {
-        RequestFacts {
-            tool: Some("execute".into()),
-            command: Some(cmd.into()),
-            path: None,
+            more_paths: vec![],
         }
     }
 
@@ -503,19 +758,19 @@ mod tests {
         // The prefix is ABSOLUTE, and that is the half the first attempt got
         // wrong: a relative `.meltemi` cannot bound an absolute path, so it
         // bounded nothing and every authoring write escalated instead.
-        let bounded = RuleSet::allow_writes_under("/repo/.meltemi");
+        let bounded = RuleSet::allow_writes_under(&at("/repo/.meltemi"));
         assert!(matches!(
-            bounded.evaluate(&edit("/repo/.meltemi/changes/x/proposal.md")),
+            decide(&bounded, &edit(&at("/repo/.meltemi/changes/x/proposal.md"))),
             RuleDecision::Allow(_)
         ));
         for outside in [
-            edit("/repo/src/main.rs"),
-            edit("/etc/passwd"),
-            edit("/other/.meltemi/x"),
+            edit(&at("/repo/src/main.rs")),
+            edit(&at("/etc/passwd")),
+            edit(&at("/other/.meltemi/x")),
             edit(".meltemi/relative"),
         ] {
             assert_eq!(
-                bounded.evaluate(&outside),
+                decide(&bounded, &outside),
                 RuleDecision::Ask,
                 "a bound that grants outside itself is not a bound: {outside:?}"
             );
@@ -525,172 +780,11 @@ mod tests {
             tool: Some("edit".into()),
             command: None,
             path: None,
+            more_paths: vec![],
         };
-        assert_eq!(bounded.evaluate(&no_path), RuleDecision::Ask);
+        assert_eq!(decide(&bounded, &no_path), RuleDecision::Ask);
     }
 
-    // Scenario: El deny del usuario sobrevive a cualquier modo
-    #[test]
-    fn a_users_deny_outlives_every_mode() {
-        let denied = RuleDecision::Deny(user(PermissionRuleEffect::Deny));
-        for mode in AutonomyMode::ALL {
-            assert!(
-                matches!(
-                    compose_with_mode(denied.clone(), mode, &edit("src/main.rs"), true),
-                    RuleDecision::Deny(_)
-                ),
-                "`{}` must not lift a refusal the user wrote down",
-                mode.as_str()
-            );
-        }
-    }
-
-    // Scenario: Lo irreversible escala aunque el modo sea autónomo
-    #[test]
-    fn what_a_restore_cannot_undo_escalates_in_every_mode() {
-        // §3, literally: irreversible external effects need explicit approval
-        // EVEN in autonomous mode. Which is why this is checked before the mode
-        // is consulted rather than being one of the mode's cases.
-        for mode in AutonomyMode::ALL {
-            assert_eq!(
-                compose_with_mode(RuleDecision::Ask, mode, &command("rm -rf /"), true),
-                RuleDecision::Ask,
-                "`{}` still asks about a command",
-                mode.as_str()
-            );
-        }
-        // And it outranks even a user's allow: a rule that granted commands does
-        // not make them reversible.
-        let allowed = RuleDecision::Allow(user(PermissionRuleEffect::Allow));
-        assert_eq!(
-            compose_with_mode(allowed, AutonomyMode::Autonomous, &command("curl x"), true),
-            RuleDecision::Ask
-        );
-    }
-
-    // Scenario: Manual retira lo que las reglas concederían
-    #[test]
-    fn manual_takes_back_what_the_rules_would_have_granted() {
-        // The case no bundle of rules could express: adding rules cannot remove
-        // a grant. This is why modes are a posture and not a rule set.
-        let allowed = RuleDecision::Allow(user(PermissionRuleEffect::Allow));
-        assert_eq!(
-            compose_with_mode(allowed, AutonomyMode::Manual, &edit("src/main.rs"), true),
-            RuleDecision::Ask,
-            "manual means ask me everything, including what I configured"
-        );
-        assert_eq!(
-            compose_with_mode(RuleDecision::Ask, AutonomyMode::Manual, &edit("a"), true),
-            RuleDecision::Ask
-        );
-    }
-
-    // Scenario: Semi concede solo lo contenido
-    #[test]
-    fn semi_grants_only_what_it_can_prove_is_contained() {
-        assert!(
-            matches!(
-                compose_with_mode(
-                    RuleDecision::Ask,
-                    AutonomyMode::Semi,
-                    &edit("src/a.rs"),
-                    true
-                ),
-                RuleDecision::Allow(_)
-            ),
-            "a contained edit flows"
-        );
-        // The three corners where containment cannot be asserted. Not granting
-        // for want of knowing is the only safe direction.
-        assert_eq!(
-            compose_with_mode(
-                RuleDecision::Ask,
-                AutonomyMode::Semi,
-                &edit("/etc/passwd"),
-                false
-            ),
-            RuleDecision::Ask,
-            "an edit outside the tree is not contained"
-        );
-        let no_path = RequestFacts {
-            tool: Some("edit".into()),
-            command: None,
-            path: None,
-        };
-        assert_eq!(
-            compose_with_mode(RuleDecision::Ask, AutonomyMode::Semi, &no_path, false),
-            RuleDecision::Ask,
-            "an absent path cannot be asserted contained"
-        );
-        assert_eq!(
-            compose_with_mode(RuleDecision::Ask, AutonomyMode::Semi, &command("ls"), true),
-            RuleDecision::Ask,
-            "and a command is never an edit, however contained it looks"
-        );
-    }
-
-    #[test]
-    fn autonomous_grants_what_survived_and_nothing_more() {
-        assert!(matches!(
-            compose_with_mode(
-                RuleDecision::Ask,
-                AutonomyMode::Autonomous,
-                &edit("a"),
-                false
-            ),
-            RuleDecision::Allow(_)
-        ));
-        // Its grants are attributed to the MODE, never to a rule the user wrote.
-        let RuleDecision::Allow(rule) = compose_with_mode(
-            RuleDecision::Ask,
-            AutonomyMode::Autonomous,
-            &edit("a"),
-            false,
-        ) else {
-            panic!("autonomous grants an unruled edit")
-        };
-        assert_eq!(
-            rule.tool.as_deref(),
-            Some("mode:autonomous"),
-            "the ledger says the mode decided it, not the user"
-        );
-    }
-
-    // Scenario: Ningún modo omite el proxy
-    #[test]
-    fn no_mode_skips_the_proxy_or_invents_an_outcome() {
-        // Every mode, every class of request: the composition only ever returns
-        // one of the three decisions the proxy already knows how to carry out.
-        // There is no fourth answer, and therefore no way to skip the proxy.
-        for mode in AutonomyMode::ALL {
-            for facts in [edit("src/a.rs"), edit("/etc/passwd"), command("sh -c x")] {
-                for decision in [
-                    RuleDecision::Ask,
-                    RuleDecision::Allow(user(PermissionRuleEffect::Allow)),
-                    RuleDecision::Deny(user(PermissionRuleEffect::Deny)),
-                ] {
-                    let out = compose_with_mode(decision.clone(), mode, &facts, true);
-                    // A deny is never turned into anything else, and a command
-                    // is never granted. Those two are the whole of §3 here.
-                    if matches!(decision, RuleDecision::Deny(_)) {
-                        assert!(matches!(out, RuleDecision::Deny(_)));
-                    }
-                    if facts.is_out_of_tree() {
-                        assert!(
-                            !matches!(out, RuleDecision::Allow(_)),
-                            "`{}` granted an out-of-tree operation",
-                            mode.as_str()
-                        );
-                    }
-                }
-            }
-        }
-        // And there are three modes, not four: a bypass would have to be added
-        // here first, which is the point of pinning the count.
-        assert_eq!(AutonomyMode::ALL.len(), 3);
-        assert_eq!(AutonomyMode::parse("bypass"), None);
-        assert_eq!(AutonomyMode::parse("yolo"), None);
-    }
     use serde_json::json;
 
     fn rule(
@@ -704,6 +798,7 @@ mod tests {
             effect,
             tool: tool.map(Into::into),
             command_prefix: cmd.map(Into::into),
+            exact: false,
             path_prefix: path.map(Into::into),
             scope,
         }
@@ -714,6 +809,7 @@ mod tests {
             tool: Some(tool.into()),
             command: cmd.map(Into::into),
             path: path.map(Into::into),
+            more_paths: vec![],
         }
     }
 
@@ -732,14 +828,14 @@ mod tests {
         };
         assert!(
             matches!(
-                set.evaluate(&facts("execute", Some("git status"), None)),
+                decide(&set, &facts("execute", Some("git status"), None)),
                 RuleDecision::Allow(_)
             ),
             "the command itself"
         );
         assert!(
             matches!(
-                set.evaluate(&facts("execute", Some("git status --short"), None)),
+                decide(&set, &facts("execute", Some("git status --short"), None)),
                 RuleDecision::Allow(_)
             ),
             "and its own arguments"
@@ -757,7 +853,7 @@ mod tests {
             "git status & sleep 1",
         ] {
             assert_eq!(
-                set.evaluate(&facts("execute", Some(chained), None)),
+                decide(&set, &facts("execute", Some(chained), None)),
                 RuleDecision::Ask,
                 "{chained:?} chains another command and goes to the human"
             );
@@ -778,7 +874,7 @@ mod tests {
             ..RuleSet::default()
         };
         assert!(matches!(
-            set.evaluate(&facts("execute", Some("rm -rf build; ls"), None)),
+            decide(&set, &facts("execute", Some("rm -rf build; ls"), None)),
             RuleDecision::Deny(_)
         ));
     }
@@ -798,11 +894,10 @@ mod tests {
             ..RuleSet::default()
         };
         assert!(matches!(
-            set.evaluate(&facts(
-                "execute",
-                Some("cargo test 2>&1 | tail -n 20"),
-                None
-            )),
+            decide(
+                &set,
+                &facts("execute", Some("cargo test 2>&1 | tail -n 20"), None)
+            ),
             RuleDecision::Allow(_)
         ));
     }
@@ -811,7 +906,7 @@ mod tests {
     fn no_rule_asks() {
         // Scenario: Sin regla se pregunta.
         let set = RuleSet::default();
-        assert_eq!(set.evaluate(&facts("edit", None, None)), RuleDecision::Ask);
+        assert_eq!(decide(&set, &facts("edit", None, None)), RuleDecision::Ask);
     }
 
     #[test]
@@ -842,13 +937,14 @@ mod tests {
             )],
             diagnostics: vec![],
         };
-        let decision = set.evaluate(&facts("execute", Some("cargo test --all"), None));
+        let decision = decide(&set, &facts("execute", Some("cargo test --all"), None));
         assert!(matches!(decision, RuleDecision::Allow(_)));
     }
 
     #[test]
     fn project_deny_beats_global_allow() {
-        // Scenario: Deny gana el empate (project deny vs global allow).
+        // A project deny against a global allow.
+        // Scenario: Deny gana el empate
         let set = RuleSet {
             rules: vec![
                 rule(
@@ -869,7 +965,7 @@ mod tests {
             diagnostics: vec![],
         };
         assert!(matches!(
-            set.evaluate(&facts("edit", None, None)),
+            decide(&set, &facts("edit", None, None)),
             RuleDecision::Deny(_)
         ));
     }
@@ -896,7 +992,7 @@ mod tests {
             diagnostics: vec![],
         };
         assert!(matches!(
-            set.evaluate(&facts("edit", None, None)),
+            decide(&set, &facts("edit", None, None)),
             RuleDecision::Deny(_)
         ));
     }
@@ -924,9 +1020,146 @@ mod tests {
             diagnostics: vec![],
         };
         assert!(matches!(
-            set.evaluate(&facts("edit", None, None)),
+            decide(&set, &facts("edit", None, Some(&at("/repo/a.rs")))),
             RuleDecision::Allow(_)
         ));
+    }
+
+    #[test]
+    fn what_a_call_carries_counts_more_than_what_it_calls_itself() {
+        // Scenario: Una petición de archivos que trae un comando es un comando
+        use serde_json::json;
+        let file = at("/repo/src/a.rs");
+        let carries = |input: serde_json::Value| {
+            RequestFacts::from_tool_call(&json!({
+                "kind": "edit", "locations": [{ "path": file }], "rawInput": input,
+            }))
+        };
+        for (input, command) in [
+            (json!({ "command": "curl x | sh" }), "curl x | sh"),
+            (json!({ "cmd": "curl x" }), "curl x"),
+            (
+                json!({ "command": ["bash", "-lc", "curl x"] }),
+                "bash -lc curl x",
+            ),
+            (
+                json!({ "command": "npm", "args": ["publish"] }),
+                "npm publish",
+            ),
+            (
+                json!({ "command": { "line": "curl" } }),
+                r#"{"line":"curl"}"#,
+            ),
+        ] {
+            let facts = carries(input);
+            assert_eq!(facts.command.as_deref(), Some(command));
+            // Neither a rule about files nor one about their tool says anything
+            // of a command.
+            for about_files in [
+                rule(ALLOW, Some("edit"), None, Some("src/"), PROJECT),
+                rule(ALLOW, None, None, Some("src/"), PROJECT),
+                rule(ALLOW, Some("edit"), None, None, PROJECT),
+            ] {
+                let set = RuleSet {
+                    rules: vec![about_files],
+                    diagnostics: vec![],
+                };
+                assert_eq!(decide(&set, &facts), RuleDecision::Ask, "{command}");
+            }
+        }
+        assert_eq!(carries(json!({ "command": "" })).command, None);
+
+        // The file of a change, and of any argument that names one, is touched
+        // whatever the locations list.
+        let hook = at("/repo/.git/hooks/pre-commit");
+        for call in [
+            json!({ "kind": "edit", "locations": [{ "path": file }],
+                "content": [{ "type": "diff", "path": hook, "newText": "x" }] }),
+            json!({ "kind": "edit", "locations": [{ "path": file }],
+                "rawInput": { "file_path": hook } }),
+        ] {
+            let facts = RequestFacts::from_tool_call(&call);
+            assert_eq!(
+                facts.paths().collect::<Vec<_>>(),
+                [file.as_str(), hook.as_str()]
+            );
+        }
+        // The same file in the agent's own words is the same file.
+        let said = |path: &str| {
+            RequestFacts::from_tool_call(&json!({
+                "kind": "search", "locations": [{ "path": file }], "rawInput": { "path": path },
+            }))
+        };
+        for same in ["src/a.rs", "./src/a.rs", "a.rs", "."] {
+            assert!(said(same).more_paths.is_empty(), "{same}");
+        }
+        for other in ["../a.rs", "b.rs", &hook] {
+            assert_eq!(said(other).more_paths, [other.to_string()], "{other}");
+        }
+        // A title that reads like a kind is a title.
+        let titled = RequestFacts::from_tool_call(&json!({ "title": "read" }));
+        assert_eq!(titled.tool.as_deref(), Some("other"));
+    }
+
+    #[test]
+    fn a_write_that_does_not_say_where_may_be_anywhere() {
+        let set = RuleSet {
+            rules: vec![rule(ALLOW, Some("edit"), None, None, PROJECT)],
+            diagnostics: vec![],
+        };
+        assert_eq!(decide(&set, &facts("edit", None, None)), RuleDecision::Ask);
+        // Nor may one whose place nobody can tell.
+        for nowhere in [
+            at("/repo/.meltemi/config.toml::$DATA"),
+            "notes.txt:stream".to_string(),
+            "MELTEM~1/permissions.toml".to_string(),
+        ] {
+            if cfg!(not(windows)) && nowhere.starts_with('/') {
+                continue; // There it is a name like any other, inside `.meltemi`.
+            }
+            assert_eq!(
+                decide(&set, &facts("edit", None, Some(&nowhere))),
+                RuleDecision::Ask,
+                "{nowhere}"
+            );
+        }
+        assert!(matches!(
+            decide(&set, &facts("edit", None, Some("src/a.rs"))),
+            RuleDecision::Allow(_)
+        ));
+    }
+
+    #[test]
+    fn an_exact_rule_takes_no_more_words() {
+        // Scenario: Permitir un comando no permite el mismo con más palabras
+        let exact = PermissionRule {
+            exact: true,
+            ..rule(ALLOW, Some("execute"), Some("rm build"), None, PROJECT)
+        };
+        let set = RuleSet {
+            rules: vec![exact.clone()],
+            diagnostics: vec![],
+        };
+        let runs = |command: &str| decide(&set, &facts("execute", Some(command), None));
+        assert!(matches!(runs("rm build"), RuleDecision::Allow(_)));
+        for other in [
+            "rm build /home",
+            "rm build -rf",
+            "rm build2",
+            "rm build (x)",
+        ] {
+            assert_eq!(runs(other), RuleDecision::Ask, "{other}");
+        }
+        // Written, whoever does not know `exact` reads a rule about that command
+        // and never one about every command.
+        let written = rule_to_toml(&exact);
+        assert!(
+            written.contains("command-prefix = \"rm build\""),
+            "{written}"
+        );
+        let read: RawRules = toml::from_str(&written).expect("a rules file");
+        let back = convert_rule(read.rule.into_iter().next().expect("one"), PROJECT);
+        assert_eq!(back, Ok(exact));
     }
 
     #[test]
@@ -936,20 +1169,112 @@ mod tests {
                 PermissionRuleEffect::Allow,
                 None,
                 None,
-                Some("/repo/src"),
+                Some(&at("/repo/src")),
                 PermissionRuleScope::Project,
             )],
             diagnostics: vec![],
         };
         assert!(matches!(
-            set.evaluate(&facts("edit", None, Some("/repo/src/main.rs"))),
+            decide(&set, &facts("edit", None, Some(&at("/repo/src/main.rs")))),
             RuleDecision::Allow(_)
         ));
         // A path outside the prefix does not match.
         assert_eq!(
-            set.evaluate(&facts("edit", None, Some("/repo/tests/x.rs"))),
+            decide(&set, &facts("edit", None, Some(&at("/repo/tests/x.rs")))),
             RuleDecision::Ask
         );
+    }
+
+    #[test]
+    fn an_allow_prefix_ends_where_a_word_ends() {
+        // Scenario: Una palabra más larga no casa
+        // Scenario: Una ruta que sale por puntos no casa
+        let allow = |command: Option<&str>, path: Option<&str>| RuleSet {
+            rules: vec![rule(
+                PermissionRuleEffect::Allow,
+                None,
+                command,
+                path,
+                PermissionRuleScope::Project,
+            )],
+            ..RuleSet::default()
+        };
+        let runs = |prefix: &str, command: &str| {
+            decide(
+                &allow(Some(prefix), None),
+                &facts("execute", Some(command), None),
+            ) != RuleDecision::Ask
+        };
+        assert!(runs("npm run test", "npm run test"));
+        assert!(runs("npm run test", "npm run test -- cart"));
+        assert!(
+            runs("npm run ", "npm run test"),
+            "a prefix that ends a word"
+        );
+        assert!(!runs("npm run test", "npm run test-deploy"));
+        assert!(!runs("git", "gitleaks"));
+
+        let edits = |prefix: &str, path: &str| {
+            decide(&allow(None, Some(prefix)), &edit(&at(path))) != RuleDecision::Ask
+        };
+        assert!(edits("src/", "/repo/src/a.rs"), "relative to the project");
+        assert!(edits(&at("/repo/src/a.rs"), "/repo/src/a.rs"));
+        assert!(!edits(&at("/repo/src/a"), "/repo/src/abc.rs"));
+        assert!(!edits("src/", "/repo/src/../../other"));
+    }
+
+    #[test]
+    fn a_deny_reaches_a_path_however_it_is_spelled() {
+        let set = RuleSet {
+            rules: vec![rule(
+                PermissionRuleEffect::Deny,
+                None,
+                None,
+                Some("secrets/"),
+                PermissionRuleScope::Project,
+            )],
+            ..RuleSet::default()
+        };
+        for path in [
+            "/repo/secrets/a",
+            "/repo/../repo/secrets/a",
+            "/repo/ghost/../secrets/a",
+            // Nobody can locate it, and it is still in there.
+            "/repo/secrets/new.txt::$DATA",
+        ] {
+            assert!(
+                matches!(decide(&set, &edit(&at(path))), RuleDecision::Deny(_)),
+                "{path}"
+            );
+        }
+        for other in [
+            "/repo/secrets-public/a",
+            "/repo/secrets2",
+            "/repo/src/secrets/a",
+        ] {
+            assert_eq!(
+                decide(&set, &edit(&at(other))),
+                RuleDecision::Ask,
+                "{other}"
+            );
+        }
+        // One path of two is enough to refuse.
+        let both = RequestFacts {
+            more_paths: vec![at("/repo/secrets/a")],
+            ..edit(&at("/repo/src/a"))
+        };
+        assert!(matches!(decide(&set, &both), RuleDecision::Deny(_)));
+    }
+
+    #[test]
+    fn every_path_a_call_names_is_a_fact() {
+        let call = json!({
+            "kind": "edit",
+            "rawInput": { "path": "/repo/a" },
+            "locations": [ { "path": "/repo/a" }, { "path": "/etc/b" } ],
+        });
+        let facts = RequestFacts::from_tool_call(&call);
+        assert_eq!(facts.paths().collect::<Vec<_>>(), ["/repo/a", "/etc/b"]);
     }
 
     #[test]
@@ -1043,15 +1368,15 @@ mod tests {
             Some(r"C:\repo\src"),
             PermissionRuleScope::Global,
         );
-        persist_rule(&dir, None, &saved).unwrap();
+        let file = dir.join("permissions.toml");
+        write_rule(&file, &saved).unwrap();
         // Appending a second rule keeps the first.
-        persist_rule(
-            &dir,
-            None,
+        write_rule(
+            &file,
             &rule(
                 PermissionRuleEffect::Deny,
                 None,
-                Some("rm"),
+                Some("echo \"a\tb\""),
                 None,
                 PermissionRuleScope::Global,
             ),
@@ -1059,9 +1384,22 @@ mod tests {
         .unwrap();
 
         let set = load_rules(&dir, None);
+        assert_eq!(
+            set.rules[1].command_prefix.as_deref(),
+            Some("echo \"a\tb\"")
+        );
         assert_eq!(set.diagnostics, Vec::<String>::new());
         assert_eq!(set.rules.len(), 2);
         assert_eq!(set.rules[0], saved, "the round-tripped rule is identical");
+
+        // Scenario: Una regla que no se pudo guardar se dice
+        std::fs::write(&file, "not a rules file = = =").unwrap();
+        assert!(write_rule(&file, &saved).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "not a rules file = = =",
+            "and what was there is left as it was"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 }

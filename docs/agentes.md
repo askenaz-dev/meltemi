@@ -144,6 +144,10 @@ uses asks Meltemi for permission. Read the entry's restrictions and inspect the 
   names, so a rule by command or by path decides it without asking you. A rule
   that allows a command does not allow another command chained, piped or
   redirected after it; that one still asks.
+- Claude Code protects some paths of its own, such as `.claude/`, and asks a
+  second time about a call you already allowed. The adapter answers that second
+  question with your decision when the call, the tool and its arguments are the
+  same; if anything differs, you are asked.
 - Per-session levers by launch flag: `model`, `effort`. Choose either or both when starting Claude Code.
 
 ### codex-cli — Codex CLI
@@ -174,11 +178,11 @@ uses asks Meltemi for permission. Read the entry's restrictions and inspect the 
   provider's own web search; and calls to MCP servers from Codex's own
   configuration that Codex does not submit for approval. Each of those servers
   is named in the session when Codex starts it.
-- Permission rules: an approval carries the command, or the file of a change
-  that touches only one, as the session showed it, so a rule by command or by
-  path decides it. A change of several files carries no single path, and a
-  network access or input to a running terminal does not carry the command:
-  those ask you.
+- Permission rules: an approval carries the command, or the files of a change,
+  as the session showed them, so a rule by command or by path decides it. A
+  change of several files is decided for all of them or for none. A network
+  access or input to a running terminal does not carry the command: those ask
+  you.
 - The name Meltemi uses: the adapter introduces itself to the CLI as
   `meltemi-codex-acp`, and the CLI reports that name to the provider's backend
   as the `originator` of its requests. Meltemi never presents itself as one of

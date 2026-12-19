@@ -379,11 +379,12 @@ async fn the_remembered_rule_governs_the_next_session(endpoint: &str) {
     let (code, stdout, _) = run(endpoint, &session(&instruction, &root), human.approver).await;
     assert_eq!(code, 0, "{stdout}");
     let said = human.said.text();
-    assert!(said.contains("r allow and remember"), "{said}");
-    assert!(
-        said.contains("remember: allow tool edit, paths starting with"),
-        "{said}"
-    );
+    for line in [
+        "s allow and remember: allow tool edit, everything in notes/ until this session ends",
+        "r allow and remember: allow tool edit, the path notes/plan.md in this project",
+    ] {
+        assert!(said.contains(line), "{said}");
+    }
     assert!(said.contains("and remembered"), "{said}");
     let rules = std::fs::read_to_string(root.join(".meltemi/permissions.toml"))
         .expect("the rule was written in the project");

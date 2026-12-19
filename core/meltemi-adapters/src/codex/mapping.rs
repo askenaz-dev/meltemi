@@ -133,10 +133,11 @@ pub struct ItemFacts {
     pub title: String,
     /// The command line of a command execution.
     pub command: Option<String>,
-    /// The file of a change that touches exactly one. A change of several has
-    /// none: the proxy matches a single path, and one of several would let a
-    /// rule by path allow the others (design D3).
-    pub path: Option<String>,
+    /// Every file a change touches, with where each one ends up when it moves.
+    /// The proxy grants all of them or none (permisos-sin-ruido D2).
+    pub paths: Vec<String>,
+    /// What is done to them, when it is one thing.
+    pub kind: Option<ToolKind>,
 }
 
 impl Mapper {
@@ -416,7 +417,7 @@ impl Mapper {
                     ItemFacts {
                         title: rendered.title.clone(),
                         command: Some(command.clone()),
-                        path: None,
+                        ..ItemFacts::default()
                     },
                 );
             }
@@ -426,10 +427,8 @@ impl Mapper {
                     ItemFacts {
                         title: rendered.title.clone(),
                         command: None,
-                        path: match changes.as_slice() {
-                            [one] => Some(one.path.clone()),
-                            _ => None,
-                        },
+                        paths: places(changes),
+                        kind: Some(rendered.kind),
                     },
                 );
             }
@@ -699,15 +698,15 @@ fn render(item: &ThreadItem, raw: &Value, completed: bool) -> Option<Rendered> {
         } => Rendered {
             id: id.clone(),
             title: file_change_title(changes),
-            kind: ToolKind::Edit,
+            kind: kind_of_changes(changes),
             status: tool_status(*status),
             content: changes
                 .iter()
                 .map(|change| text_content(&format!("{}\n{}", change.path, change.diff)))
                 .collect(),
-            locations: changes
-                .iter()
-                .map(|change| ToolCallLocation::new(change.path.clone()))
+            locations: places(changes)
+                .into_iter()
+                .map(ToolCallLocation::new)
                 .collect(),
         },
         ThreadItem::McpToolCall {
@@ -768,6 +767,49 @@ fn tool_status(status: ItemStatus) -> ToolCallStatus {
 
 fn text_content(text: &str) -> ToolCallContent {
     ToolCallContent::Content(Content::new(ContentBlock::Text(TextContent::new(text))))
+}
+
+/// Where a change leaves its file, when it is not where it was.
+fn destination(kind: &wire::PatchKind) -> Option<String> {
+    match kind {
+        wire::PatchKind::Update { move_path } => move_path.clone().filter(|path| !path.is_empty()),
+        _ => None,
+    }
+}
+
+/// Every path a change touches, in its order and each once.
+fn places(changes: &[wire::FileUpdateChange]) -> Vec<String> {
+    let mut places = Vec::new();
+    for change in changes {
+        for path in std::iter::once(change.path.clone()).chain(destination(&change.kind)) {
+            if !places.contains(&path) {
+                places.push(path);
+            }
+        }
+    }
+    places
+}
+
+/// What several changes are together: one thing when they all are, and `other`
+/// when they are not, because no one word says all of it.
+fn kind_of_changes(changes: &[wire::FileUpdateChange]) -> ToolKind {
+    let mut kinds = changes.iter().map(|change| kind_of_change(&change.kind));
+    match kinds.next() {
+        None => ToolKind::Edit,
+        Some(first) if kinds.all(|kind| kind == first) => first,
+        Some(_) => ToolKind::Other,
+    }
+}
+
+/// What a change is in the protocol's words. One nobody can name is `other`, so
+/// that nothing grants it for the file it starts from.
+fn kind_of_change(kind: &wire::PatchKind) -> ToolKind {
+    match kind {
+        wire::PatchKind::Delete => ToolKind::Delete,
+        wire::PatchKind::Update { .. } if destination(kind).is_some() => ToolKind::Move,
+        wire::PatchKind::Add | wire::PatchKind::Update { .. } => ToolKind::Edit,
+        wire::PatchKind::Unsaid => ToolKind::Other,
+    }
 }
 
 fn file_change_title(changes: &[wire::FileUpdateChange]) -> String {

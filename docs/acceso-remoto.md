@@ -33,7 +33,8 @@ ssh <tu-pc> meltemi watch <sesión>
 
 `permissions` muestra las peticiones pendientes y las opciones que ofreció el agente.
 `approve <id>` elige su aprobación de una sola vez si hay exactamente una; `deny <id>` elige el
-rechazo o cancela si no lo hay. `--option <id>` elige una opción concreta. Se decide una petición
+rechazo o cancela si no lo hay. `--option <id>` elige una opción concreta. `--remember session` lo
+permite hasta que termine la sesión y `--remember project` escribe la regla en el proyecto. Se decide una petición
 por vez, nunca en bloque. La primera decisión gana; una decisión sobre una petición ya resuelta
 termina con código `12`.
 
@@ -305,6 +306,7 @@ prevalece:
 | `[permissions] wait` | `"while-connected"` | Espera interactiva mientras haya un cliente; también acepta segundos. Al vencer, deniega la petición. |
 | `[permissions] implement-wait` | `30` | Segundos de espera en los turnos de `implement`. |
 | `[permissions] no-client-grace` | `30` | Segundos que tolera una desconexión antes de denegar peticiones pendientes. |
+| `[permissions] project-reads` | `"allow"` | Leer y buscar en el proyecto pasa sin preguntar. Con `"ask"` en cualquiera de los dos archivos, pregunta: el proyecto no lo puede deshacer. |
 | `[sessions] idle-timeout` | `900` | Segundos que una sesión conserva al agente esperando otra instrucción; `0` no espera. |
 | `[sessions] max-idle` | `3` | Sesiones que pueden esperar a la vez; al alcanzar el límite cierra la espera más antigua. |
 | `[sessions] lever-wait` | `30` | Segundos para que el agente confirme el modelo o esfuerzo solicitado. |

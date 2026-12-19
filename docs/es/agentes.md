@@ -141,6 +141,10 @@ agente pida permiso a Meltemi. Lee las restricciones de la entrada y revisa la s
   que nombra, por lo que una regla por comando o por ruta la resuelve sin preguntarte.
   Una regla que permite un comando no permite otro comando encadenado, conectado por
   una tubería o redirigido después de él; ese otro sigue preguntando.
+- Claude Code protege por su cuenta algunas rutas, como `.claude/`, y pregunta una segunda
+  vez por una llamada que ya permitiste. El adaptador contesta esa segunda pregunta con tu
+  decisión cuando la llamada, la herramienta y sus argumentos son los mismos; si algo
+  difiere, se te pregunta.
 - Controles por sesión mediante argumento de inicio: `model` y `effort`. Puedes elegir uno o ambos al abrir Claude Code.
 
 ### codex-cli — Codex CLI
@@ -170,11 +174,10 @@ agente pida permiso a Meltemi. Lee las restricciones de la entrada y revisa la s
   la búsqueda web del propio proveedor; y las llamadas a servidores MCP de la configuración
   de Codex que éste no somete a aprobación. La sesión nombra cada uno de esos servidores
   cuando Codex lo inicia.
-- Reglas de permisos: una aprobación lleva el comando o el archivo de un cambio que
-  sólo afecta a uno, tal como lo mostró la sesión, para que una regla por comando o por
-  ruta la resuelva. Un cambio de varios archivos no lleva una única ruta, y un acceso
-  a la red o una entrada a una terminal en ejecución no lleva el comando: esas acciones
-  te preguntan.
+- Reglas de permisos: una aprobación lleva el comando o los archivos de un cambio, tal
+  como los mostró la sesión, para que una regla por comando o por ruta la resuelva. Un
+  cambio de varios archivos se decide para todos o para ninguno. Un acceso a la red o una
+  entrada a una terminal en ejecución no lleva el comando: esas acciones te preguntan.
 - El nombre que usa Meltemi: el adaptador se presenta ante la CLI como `meltemi-codex-acp`,
   y la CLI informa de ese nombre al backend del proveedor como `originator` de sus
   solicitudes. Meltemi nunca se presenta como uno de los clientes del proveedor. La CLI

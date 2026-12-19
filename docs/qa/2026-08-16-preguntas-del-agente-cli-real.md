@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Preguntas del agente — validación manual contra el CLI real (pendiente)
+# Preguntas del agente — validación manual contra el CLI real
 
 Esta change levanta el rehúso de `AskUserQuestion` en el adaptador de Claude. La
 mitad que CI **no puede** verificar —y que por tanto no se afirma— es la forma
@@ -32,14 +32,19 @@ sí está probado sin intervención:
 
 ## Lo declarado por adelantado
 
-El campo bajo el que la respuesta se escribe (`answer`, dentro de la pregunta que
-el agente envió) **no lo especificamos nosotros**. Si el proveedor lo cambia, el
+> **Actualizado el 2026-12-19** (`permisos-sin-ruido` 2.3): el proveedor documenta
+> ya la forma. Es `answers`, un mapa de cada pregunta a su respuesta, junto a las
+> preguntas. El adaptador escribe esa, y el gancho la entrega: antes perdía la
+> respuesta y la pregunta se repetía.
+
+El campo bajo el que la respuesta se escribe (entonces `answer`, dentro de la pregunta
+que el agente envió) **no lo especificamos nosotros**. Si el proveedor lo cambia, el
 requisito de **conformidad por versión** de `own-adapters` es lo que rehúsa antes
 que adivinar, y el síntoma será una denegación visible con su motivo — nunca una
 respuesta silenciosa a otra pregunta.
 
 | | |
 |---|---|
-| Versión del CLI probada | _pendiente_ |
-| Fecha | _pendiente_ |
-| Resultado | _pendiente_ |
+| Versión del CLI probada | 2.1.336 |
+| Fecha | 2026-12-19 |
+| Resultado | Con `answers`, el CLI anota la respuesta y el agente la usa. Con el adaptador de v0.2.58 la anotaba como no contestada y preguntaba dos veces. Detalle: `2026-12-19-permisos-sin-ruido-smoke.md` |

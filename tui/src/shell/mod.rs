@@ -27,6 +27,8 @@ use std::io;
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
+use meltemi_proto::PermissionRuleScope;
+
 use conn::{Command, connection_actor};
 use keymap::{Action, Direction, Key};
 use live::LiveData;
@@ -423,14 +425,16 @@ fn handle_action(
             let _ = commands.send(Command::ForgetProject(root));
         }
         Some(Effect::CreateRuleForPermission) => {
-            // Approve the request and persist the proposed rule in one gesture.
-            if let (Some((request_id, option_id)), Some(rule)) =
-                (live.selected_allow_option(), live.selected_rule_proposal())
-            {
-                let _ = commands.send(Command::DecidePermission {
-                    request_id,
-                    option_id: Some(option_id),
-                    persist_rule: Some(rule),
+            approve_with_rule(live, commands, PermissionRuleScope::Project, lang);
+        }
+        Some(Effect::AllowInSession) => {
+            approve_with_rule(live, commands, PermissionRuleScope::Session, lang);
+        }
+        Some(Effect::SetAutonomy(mode)) => {
+            if let Some(row) = live.selected_session() {
+                let _ = commands.send(Command::SetAutonomy {
+                    session_id: row.id.clone(),
+                    mode,
                 });
             }
         }
@@ -462,6 +466,29 @@ fn handle_action(
         let _ = commands.send(Command::WatchLead(None));
     }
     false
+}
+
+/// Approves the selected request and makes the rule the daemon offers for it in
+/// that scope. With none, it says so and decides nothing: an approval that
+/// quietly forgot the rule is not what the key said.
+fn approve_with_rule(
+    live: &mut LiveData,
+    commands: &UnboundedSender<Command>,
+    scope: PermissionRuleScope,
+    lang: Lang,
+) {
+    let (Some((request_id, option_id)), Some(rule)) =
+        (live.selected_allow_option(), live.selected_rule(scope))
+    else {
+        live.notices
+            .push(messages::text(messages::Msg::NoRuleToMake, lang).to_string());
+        return;
+    };
+    let _ = commands.send(Command::DecidePermission {
+        request_id,
+        option_id: Some(option_id),
+        persist_rule: Some(rule),
+    });
 }
 
 fn inspect_session(live: &mut LiveData, commands: &tokio::sync::mpsc::UnboundedSender<Command>) {

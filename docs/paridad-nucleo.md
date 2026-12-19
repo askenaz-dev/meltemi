@@ -36,6 +36,7 @@ future change — never a silent omission.
 | `session/cancel` | `cancel` | `cancel` (`x`) | registry + session drill-in |
 | `session/direct` | `direct` | `direct` (drill-in, entrada de instrucción) | registry |
 | `session/set-config-option` | `set-option` | `set-option` (reservado) | registry + selector en la ficha de sesión |
+| `session/set-autonomy` | `autonomy` | session drill-in (`m`) | registry + the autonomy chip of the composer, and the companion's session |
 | `session/start` | `session` | `session` | registry |
 | `lead/start` | `lead start` | CLI | composer Lead Agent |
 | `lead/list` | `lead list` | CLI | active coordinators in composer |
@@ -68,7 +69,9 @@ future change — never a silent omission.
 | `spec/list` | `specs` | `specs` | registry + Project view |
 | `spec/show` | `specs <capability>` | `specs` | registry |
 | `permission/pending` | `permissions`; the terminal approver (every verb: a question is asked only while it still stands) | `permissions` (`a`, tray) | registry + Permissions view |
-| `permission/decide` | `approve`, `deny`; the terminal approver (`r` + `y` in `session` and `propose`) | `permissions` (tray) | registry + Permissions view |
+| `permission/decide` | `approve`, `deny`; the terminal approver (`s`, or `r` + `y`) | `permissions` (tray: Enter, `s`, `r`, `d`) | registry + the question in the composer, the Permissions view and the companion |
+| `permission/rules` | `rules` | `rules` (reserved; the CLI lists them) | registry + the autonomy chip of the composer |
+| `permission/forget` | `forget` | `rules` (reserved; the CLI takes them back) | registry + the autonomy chip of the composer |
 | `worktree/assign` | `assign` | `assign` | registry |
 | `worktree/list` | `worktrees` | `worktrees` | registry |
 | `worktree/remove` | — | `worktree-remove` | registry |
@@ -177,7 +180,9 @@ in its own words, and each bounds the lists and escapes the agent's text itself.
 ### `requestId`, and why only the CLI reads it from the push
 
 The live push carries the id its request holds in the pending queue
-(aprobador-en-el-cli D4). The CLI reads it because it answers the push itself:
+(aprobador-en-el-cli D4). The rules a request can become travel with its queue
+entry, made by the daemon, so no surface builds one (permisos-sin-ruido D5).
+The CLI reads the id because it answers the push itself:
 with the id it confirms the request still stands before asking, remembers a rule
 by `permission/decide`, and withdraws the question once the queue lets the
 request go. The TUI and the GUI decide from the queue — `permission/pending` and

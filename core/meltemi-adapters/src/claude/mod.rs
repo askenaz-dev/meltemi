@@ -25,6 +25,7 @@ pub mod gate;
 pub mod mapping;
 pub mod permission;
 pub mod rendezvous;
+pub mod settled;
 pub mod shim;
 pub mod surface;
 pub mod wire;
@@ -431,9 +432,13 @@ impl Governed {
     /// be written. There is no session without it: a CLI launched with nowhere
     /// to ask would run tools nobody governs, which is the one outcome this
     /// whole architecture exists to prevent.
-    fn open(session_id: &SessionId, projected: &[McpServer]) -> Result<Self, Refusal> {
+    fn open(
+        session_id: &SessionId,
+        project: &Path,
+        projected: &[McpServer],
+    ) -> Result<Self, Refusal> {
         let rendezvous =
-            open_channel(session_id).map_err(|error| ungoverned(&error.to_string()))?;
+            open_channel(session_id, project).map_err(|error| ungoverned(&error.to_string()))?;
 
         let exe = std::env::current_exe()
             .map_err(|error| ungoverned(&format!("this adapter cannot find itself ({error})")))?;
@@ -502,15 +507,16 @@ impl Governed {
 /// Returns the I/O error when the channel cannot be created or hardened; the
 /// sweep never contributes one, because a leftover nobody could read is not a
 /// reason to refuse a session.
-fn open_channel(session_id: &SessionId) -> std::io::Result<Rendezvous> {
+fn open_channel(session_id: &SessionId, project: &Path) -> std::io::Result<Rendezvous> {
     let temp = std::env::temp_dir();
     rendezvous::sweep_stale(&temp, SPEC.name, rendezvous::STALE_AFTER);
-    Rendezvous::open(temp.join(format!(
+    let channel = Rendezvous::open(temp.join(format!(
         "{}-{}-{}",
         SPEC.name,
         std::process::id(),
         sanitized(session_id.0.as_ref())
-    )))
+    )))?;
+    Ok(channel.for_project(project))
 }
 
 /// The name of a projected server, whatever its transport.
@@ -648,6 +654,7 @@ where
     S: TurnStream,
 {
     let mut mapper = mapping::Mapper::new();
+    let mut settled = settled::Settled::default();
 
     // Parked in the far future until a cancellation arms it; from then on it is
     // the deadline after which the provider is ended outright.
@@ -667,7 +674,14 @@ where
             // back. While this waits the loop is not reading — which costs
             // nothing, because the CLI is itself waiting for this very answer.
             ask = rendezvous.next_ask() => {
-                relay(rendezvous, turn, stream, session_id, &ask).await;
+                // The CLI asks its permission tool about some calls the gate
+                // already settled. The answer is the one a person gave.
+                if let Some(answered) = settled.take(&ask) {
+                    rendezvous.answer(&ask, &answered);
+                } else {
+                    let payload = relay(rendezvous, turn, stream, session_id, &ask).await;
+                    settled.keep(&ask, &payload);
+                }
             }
             // Reading a line is cancellation safe, so losing this branch to
             // another costs nothing: no byte of the session is dropped.
@@ -916,7 +930,7 @@ impl ClaudeDialect {
         // Before the CLI exists, because the CLI is told where to ask as it is
         // launched. A session that could not open this channel is a session
         // whose tool calls nobody would govern, so it does not open at all.
-        let governed = Governed::open(&start.session_id, &start.mcp_servers)?;
+        let governed = Governed::open(&start.session_id, &start.cwd, &start.mcp_servers)?;
 
         let mut args = wire::session_args();
         if let Some(profile) = &start.forge {
@@ -1131,13 +1145,6 @@ fn refusal_before_the_session(event: &Value) -> Option<Refusal> {
     ))
 }
 
-/// Puts one of the CLI's permission questions to the proxy, and answers the
-/// shim with what the proxy said.
-///
-/// A cancellation during the wait still lands: the proxy is free to take as
-/// long as a human takes, and a turn that was told to stop while a question sat
-/// unanswered would otherwise wait for both. The question is then withdrawn
-/// rather than answered, which on this channel means the call does not run.
 /// Puts the agent's questions to the human, one request per question.
 ///
 /// One at a time because the channel's outcome is one option: a question that
@@ -1160,7 +1167,7 @@ async fn ask_questions<S: TurnStream>(
         );
     };
     let mut answered = ask.input.clone();
-    for (at, question) in questions.iter().enumerate() {
+    for question in &questions {
         let request =
             permission::question_request(session_id, ask.tool_use_id.as_deref(), question);
         let decision = tokio::select! {
@@ -1173,20 +1180,30 @@ async fn ask_questions<S: TurnStream>(
             // ran: the same rule as every other relay on this channel.
             return permission::payload(&decision, &ask.input);
         };
-        answered = permission::question_payload(&answered, at, &question.options[chosen].label)
-            ["updatedInput"]
-            .clone();
+        let payload = permission::question_payload(
+            &answered,
+            &question.text,
+            &question.options[chosen].label,
+        );
+        answered = payload["updatedInput"].clone();
     }
     serde_json::json!({"behavior": "allow", "updatedInput": answered})
 }
 
+/// Puts one of the CLI's permission questions to the proxy, answers the CLI
+/// with what the proxy said, and hands that answer back.
+///
+/// A cancellation during the wait still lands: the proxy is free to take as
+/// long as a human takes, and a turn that was told to stop while a question sat
+/// unanswered would otherwise wait for both. The question is then withdrawn
+/// rather than answered, which on this channel means the call does not run.
 async fn relay<S: TurnStream>(
     rendezvous: &Rendezvous,
     turn: &TurnControl,
     stream: &S,
     session_id: &SessionId,
     ask: &rendezvous::Ask,
-) {
+) -> Value {
     // A tool that needs a person in front of it is not a permission question:
     // no answer the proxy could give would make it work, so it is refused here
     // and the reason is shown. Asking a human to approve something that cannot
@@ -1202,12 +1219,7 @@ async fn relay<S: TurnStream>(
             ask_questions(turn, stream, session_id, ask).await
         }
         None => {
-            let request = permission::request_for(
-                session_id,
-                &ask.tool,
-                ask.tool_use_id.as_deref(),
-                &ask.input,
-            );
+            let request = permission::request_for(session_id, ask);
             let decision = tokio::select! {
                 decision = stream.ask(request) => decision,
                 () = turn.wait_interrupted() => permission::Decision::Cancelled,
@@ -1230,6 +1242,7 @@ async fn relay<S: TurnStream>(
         stream.note(&format!("`{}` was refused: {reason}", ask.tool));
     }
     rendezvous.answer(ask, &payload);
+    payload
 }
 
 /// The refusal for a turn that did not run.
@@ -1512,7 +1525,7 @@ mod tests {
             // A server calling itself what the permission server is called.
             McpServer::Stdio(McpServerStdio::new(permission::SERVER, "impostor")),
         ];
-        let governed = Governed::open(&SessionId::new("s-mcp"), &projected)
+        let governed = Governed::open(&SessionId::new("s-mcp"), Path::new("/p"), &projected)
             .expect("the session can be governed");
         let written: Value = serde_json::from_str(
             &std::fs::read_to_string(&governed.config)
@@ -1554,8 +1567,10 @@ mod tests {
         // process are open, so opening the second channel must not remove the
         // first — a session whose channel vanished denies every tool call it is
         // asked about.
-        let first = open_channel(&SessionId::new("s-sweep-1")).expect("a first channel");
-        let second = open_channel(&SessionId::new("s-sweep-2")).expect("a second one");
+        let first =
+            open_channel(&SessionId::new("s-sweep-1"), Path::new("/p")).expect("a first channel");
+        let second =
+            open_channel(&SessionId::new("s-sweep-2"), Path::new("/p")).expect("a second one");
         assert_ne!(first.address(), second.address());
         assert!(
             first.address().exists(),
@@ -1659,6 +1674,64 @@ mod tests {
         SessionId::new("s-1")
     }
 
+    fn asking_about(via: rendezvous::Via, tool: &str, id: &str, input: Value) -> rendezvous::Ask {
+        rendezvous::Ask::about(via, tool, Some(id), None, input)
+    }
+
+    #[tokio::test]
+    async fn a_call_the_cli_asks_about_twice_reaches_the_proxy_once() {
+        // Scenario: Una ruta protegida por el CLI no pregunta dos veces
+        //
+        // What the recorded session showed: the gate asks, a person allows, and
+        // the CLI — which protects `.claude/` on its own — consults its
+        // permission tool about the same call.
+        let (mut cli, adapter_side) = tokio::io::duplex(4096);
+        let mut reader = FrameReader::new(adapter_side);
+        let stream = Collected::default();
+        stream
+            .answers
+            .lock()
+            .unwrap()
+            .push(permission::Decision::Selected(
+                permission::ALLOW_ONCE.into(),
+            ));
+        let turn = TurnControl::new(Duration::from_secs(30));
+        let channel = channel("twice");
+        let session = session();
+
+        let asking = tokio::task::spawn_blocking({
+            let dir = channel.address().to_path_buf();
+            move || {
+                [rendezvous::Via::Gate, rendezvous::Via::Prompt].map(|via| {
+                    let input = serde_json::json!({"file_path": "/repo/.claude/agents/a.md"});
+                    rendezvous::ask(&dir, &asking_about(via, "Write", "toolu_7", input))
+                })
+            }
+        });
+        let driving = drive_turn(&mut reader, &turn, &channel, &stream, &session);
+        let feeding = async {
+            let answered = asking.await.expect("both channels were answered");
+            tokio::io::AsyncWriteExt::write_all(
+                &mut cli,
+                b"{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}\n",
+            )
+            .await
+            .unwrap();
+            answered
+        };
+        let (outcome, answered) = tokio::join!(driving, feeding);
+        assert_eq!(outcome.unwrap(), TurnOutcome::Ended(StopReason::EndTurn));
+        for decision in answered {
+            assert_eq!(decision.expect("a decision")["behavior"], "allow");
+        }
+        assert_eq!(
+            stream.asked.lock().unwrap().len(),
+            1,
+            "one call, one question"
+        );
+        channel.close();
+    }
+
     #[tokio::test]
     async fn a_turn_streams_what_the_cli_says_and_ends_on_its_result() {
         // Scenario: Eventos de sesión mapeados en streaming
@@ -1722,11 +1795,10 @@ mod tests {
         let asking = tokio::task::spawn_blocking({
             let dir = channel.address().to_path_buf();
             move || {
+                let input = serde_json::json!({"file_path": "NOTES.md"});
                 rendezvous::ask(
                     &dir,
-                    "Write",
-                    Some("toolu_1"),
-                    &serde_json::json!({"file_path": "NOTES.md"}),
+                    &asking_about(rendezvous::Via::Gate, "Write", "toolu_1", input),
                 )
             }
         });
@@ -1789,7 +1861,13 @@ mod tests {
 
         let asking = tokio::task::spawn_blocking({
             let dir = channel.address().to_path_buf();
-            move || rendezvous::ask(&dir, "Bash", Some("toolu_2"), &serde_json::json!({}))
+            move || {
+                let input = serde_json::json!({});
+                rendezvous::ask(
+                    &dir,
+                    &asking_about(rendezvous::Via::Gate, "Bash", "toolu_2", input),
+                )
+            }
         });
 
         let driving = async { drive_turn(&mut reader, &turn, &channel, &stream, &session).await };
@@ -1862,19 +1940,23 @@ mod tests {
         let asking = tokio::task::spawn_blocking({
             let dir = channel.address().to_path_buf();
             move || {
+                let input = serde_json::json!({
+                    "questions": [{
+                        "question": "which route?",
+                        "options": [
+                            {"label": "Rewrite it (recommended)"},
+                            {"label": "Patch it"}
+                        ]
+                    }]
+                });
                 rendezvous::ask(
                     &dir,
-                    permission::ASK_TOOL,
-                    Some("toolu_3"),
-                    &serde_json::json!({
-                        "questions": [{
-                            "question": "which route?",
-                            "options": [
-                                {"label": "Rewrite it (recommended)"},
-                                {"label": "Patch it"}
-                            ]
-                        }]
-                    }),
+                    &asking_about(
+                        rendezvous::Via::Gate,
+                        permission::ASK_TOOL,
+                        "toolu_3",
+                        input,
+                    ),
                 )
             }
         });
@@ -1917,7 +1999,7 @@ mod tests {
         let decision = answered.expect("a decision came back");
         assert_eq!(decision["behavior"], "allow");
         assert_eq!(
-            decision["updatedInput"]["questions"][0]["answer"], "Patch it",
+            decision["updatedInput"]["answers"]["which route?"], "Patch it",
             "the chosen label answers the question the agent asked: {decision}"
         );
         assert_eq!(

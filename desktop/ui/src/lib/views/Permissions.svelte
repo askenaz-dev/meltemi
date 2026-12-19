@@ -10,17 +10,18 @@
     pendingStatus,
     pushNotice,
     refreshPending,
+    setAutonomy,
     type PermissionRule,
   } from "../stores";
-  import { inWords, kindWord, optionWord } from "../permission-words";
+  import { agentNameOf } from "../tree";
   import EmptyState from "../components/EmptyState.svelte";
+  import PermissionAsk from "../components/PermissionAsk.svelte";
 
   let { target, onShowAll }: {
     target?: { sessionId: string; requestId?: string };
     onShowAll?: () => void;
   } = $props();
   let heading: HTMLHeadingElement | undefined = $state();
-  let persistRules: Record<string, boolean> = $state({});
   const visible = $derived(target
     ? $pending.filter((item) => item.sessionId === target?.sessionId &&
         (!target.requestId || item.requestId === target.requestId))
@@ -39,21 +40,16 @@
     return () => clearInterval(timer);
   });
 
-  function ruleLabel(rule: PermissionRule): string {
-    const match = rule.tool ?? rule.commandPrefix ?? rule.pathPrefix ?? "*";
-    return `${rule.effect}: ${match}`;
+  function failed(raw: unknown) {
+    const e = raw as { message?: string };
+    pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
   }
 
-  async function decide(
-    requestId: string,
-    optionId: string,
-    persistRule?: PermissionRule,
-  ) {
+  async function decide(requestId: string, optionId: string, persistRule?: PermissionRule) {
     try {
       await decidePending(requestId, optionId, persistRule);
     } catch (raw) {
-      const e = raw as { message?: string };
-      pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
+      failed(raw);
     }
   }
 </script>
@@ -85,48 +81,27 @@
       {@const owner = $allSessions.find((session) => session.sessionId === item.sessionId)}
       {@const coordinator = $allSessions.find((session) => session.sessionId === item.coordinatorSessionId)}
       <li class:expired={item.expired}>
-        <div class="head">
-          <strong>{item.summary}</strong>
-          {#if item.expired}
-            <span class="expiredTag">! {$t("permissions.expired")}</span>
-          {:else if item.expiresInSeconds !== undefined}
-            <span class="timer">
-              {$t("permissions.expiresIn", { s: item.expiresInSeconds })}
-            </span>
-          {:else}
-            <span class="timer">{$t("permissions.waitingHuman")}</span>
-          {/if}
-        </div>
         <p class="meta">
-          {$t("permissions.tool")}: {inWords($t, kindWord(item.tool), item.tool)} ·
-          {$t("permissions.session")}: <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span>
+          <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span>
           {#if item.coordinatorSessionId} · {$t("lead.title")} {coordinator?.title ?? item.coordinatorSessionId.slice(0, 8)}{/if} ·
           {$t("permissions.waitingFor", { s: item.waitingSeconds })}
-        </p>
-        {#if !item.expired}
-          {#if item.suggestedRule}
-            <label class="rule">
-              <input type="checkbox" bind:checked={persistRules[item.requestId]} disabled={busy} />
-              {$t("permissions.persistRule")}
-              <code>{ruleLabel(item.suggestedRule)}</code>
-            </label>
+          {#if item.expired}
+            · <span class="expiredTag">! {$t("permissions.expired")}</span>
+          {:else if item.expiresInSeconds !== undefined}
+            · <span class="timer">{$t("permissions.expiresIn", { s: item.expiresInSeconds })}</span>
           {/if}
-          <div class="options" aria-busy={busy}>
-            {#each item.options as option (option.optionId)}
-              <button
-                data-autofocus={index === 0 ? "true" : undefined}
-                disabled={busy}
-                onclick={() =>
-                  void decide(
-                    item.requestId,
-                    option.optionId,
-                    persistRules[item.requestId] ? item.suggestedRule : undefined,
-                  )}
-              >
-                {inWords($t, optionWord(option), option.name)}
-              </button>
-            {/each}
-          </div>
+        </p>
+        {#if item.expired}
+          <strong>{item.summary}</strong>
+        {:else}
+          <PermissionAsk
+            {item}
+            who={owner ? agentNameOf(owner) : $t("conv.agent")}
+            {busy}
+            autofocus={index === 0}
+            onDecide={(optionId, rule) => void decide(item.requestId, optionId, rule)}
+            onMode={(mode) => void setAutonomy(item.sessionId, mode).catch(failed)}
+          />
         {/if}
       </li>
     {/each}
@@ -171,12 +146,6 @@
   li.expired {
     border-color: var(--warn);
   }
-  .head {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--sp-3);
-    align-items: baseline;
-  }
   .expiredTag {
     color: var(--warn);
     white-space: nowrap;
@@ -191,28 +160,9 @@
     color: var(--text-muted);
     font-size: 0.8125rem;
   }
-  .rule {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    color: var(--text-muted);
-    font-size: 0.8125rem;
-  }
-  code {
-    font-family: var(--font-mono);
-  }
-  .options {
-    display: flex;
-    gap: var(--sp-2);
-    flex-wrap: wrap;
-  }
   /* Hard rule: the tray never animates its layout — nothing moves under
      the cursor while a permission is being decided. */
-  li,
-  .options {
+  li {
     transition: none !important;
-  }
-  .rule input {
-    width: auto;
   }
 </style>

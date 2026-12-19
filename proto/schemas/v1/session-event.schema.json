@@ -345,6 +345,69 @@
         },
         {
           "properties": {
+            "type": { "const": "permission_rule_added" },
+            "payload": {
+              "type": "object",
+              "required": ["rule", "requestId", "saved"],
+              "properties": {
+                "rule": {
+                  "type": "object",
+                  "description": "The rule a person made while deciding a request (see permission.schema.json#/$defs/rule)."
+                },
+                "requestId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The request it was made from."
+                },
+                "file": {
+                  "type": "string",
+                  "description": "The file it was written to. Absent for a rule of the session."
+                },
+                "saved": {
+                  "type": "boolean",
+                  "description": "Whether it was kept. A file that could not be written leaves the rule in force for the live sessions and nowhere else."
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "permission_rule_removed" },
+            "payload": {
+              "type": "object",
+              "required": ["rule"],
+              "properties": {
+                "rule": {
+                  "type": "object",
+                  "description": "The rule of this session a person took back (see permission.schema.json#/$defs/rule)."
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "autonomy_changed" },
+            "payload": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "type": "string",
+                  "enum": ["manual", "semi", "autonomous"],
+                  "description": "The mode that was in force. Absent when the rules decided alone."
+                },
+                "to": {
+                  "type": "string",
+                  "enum": ["manual", "semi", "autonomous"],
+                  "description": "The mode now in force. Absent when the rules decide alone."
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
             "type": { "const": "mcp_injected" },
             "payload": {
               "type": "object",

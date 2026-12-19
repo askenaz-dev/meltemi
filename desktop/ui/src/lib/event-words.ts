@@ -60,12 +60,37 @@ export function toolLabel(title: string, root: string | null): ToolLabel {
   };
 }
 
+function ruleText(value: unknown): string {
+  const rule = record(value);
+  return join(rule.commandPrefix ?? rule.pathPrefix ?? rule.tool);
+}
+
 /** What a rule covers: the tool, the command, the path. Empty means everything. */
 export function ruleCovers(rule: DecidingRule, root: string | null): string {
   return join(rule.tool, rule.commandPrefix, rule.pathPrefix && fromProject(rule.pathPrefix, root));
 }
 
+/**
+ * What decided a request nobody was asked about. The daemon names the project's
+ * reads and the session's autonomy in the rule's place, because the log has to
+ * say what it was and neither is a rule somebody wrote.
+ */
+export function decidedWithoutAsking(
+  rule: DecidingRule | null,
+): { by: "read" } | { by: "mode"; mode: string } | null {
+  if (rule?.tool === "read:project") return { by: "read" };
+  const mode = /^mode:(.+)$/.exec(rule?.tool ?? "");
+  return mode ? { by: "mode", mode: mode[1] } : null;
+}
+
+/** A rule's reach alone: what it allows, without the kind of operation. */
+export function ruleReach(rule: DecidingRule, root: string | null): string {
+  return rule.commandPrefix ?? (rule.pathPrefix && fromProject(rule.pathPrefix, root)) ?? rule.tool ?? "";
+}
+
 const DETAIL: Record<string, (payload: Record<string, unknown>) => string> = {
+  permission_rule_added: (p) => ruleText(p.rule),
+  permission_rule_removed: (p) => ruleText(p.rule),
   refs_expanded: (p) =>
     (Array.isArray(p.expansions) ? p.expansions : []).map((one) => record(one).path).join(", "),
   mcp_injected: (p) => (Array.isArray(p.servers) ? p.servers.join(", ") : ""),

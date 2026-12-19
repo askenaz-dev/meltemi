@@ -249,10 +249,7 @@ pub async fn handle_session_start(
 
     // The same rule set every other session loads. Nothing is relaxed for
     // lacking a specification (constitution §3).
-    let rules = Arc::new(crate::permissions::load_rules(
-        &state.config_dir,
-        Some(&project_root),
-    ));
+    let rules = crate::permissions::load_rules(&state.config_dir, Some(&project_root));
     for diagnostic in &rules.diagnostics {
         tracing::warn!(diagnostic, "permission rule skipped");
     }
@@ -308,6 +305,19 @@ pub async fn handle_session_start(
                 }
             },
         };
+
+    // The caller's declared posture, or none at all, over the user's rules. What
+    // a mode may delete depends on the restore point that was just taken.
+    let governance = crate::governance::Governance::new(
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        &project_root,
+        rules,
+        crate::governance::Posture {
+            mode: params.mode,
+            restorable: checkpoint_ref.is_some(),
+            reads_ask: config.project_reads_ask,
+        },
+    );
 
     // `@` references in the instruction are expanded against the repo and the
     // expansion audited, exactly as `propose` does with an idea.
@@ -378,7 +388,7 @@ pub async fn handle_session_start(
                 no_client_grace: config.no_client_grace(),
                 clients: state.clients.clone(),
                 sessions: state.sessions.clone(),
-                rules,
+                governance,
                 pending: state.pending.clone(),
                 // A free session always opens fresh; resuming one is `session/direct`.
                 forge,
@@ -386,8 +396,6 @@ pub async fn handle_session_start(
                 mcp_servers,
                 env: resolved.env.clone(),
                 instruction_queue,
-                // The caller's declared posture, or none at all.
-                mode: params.mode,
                 edit_scope: Some(edit_scope.handle()),
                 announced_levers,
                 lever_wait: config.lever_wait(),

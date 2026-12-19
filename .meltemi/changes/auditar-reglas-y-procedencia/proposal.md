@@ -1,42 +1,30 @@
 # auditar-reglas-y-procedencia
 
-> Vía completa: toca el log de sesión y la respuesta de `permission/decide`.
-> Nace de los límites que `aprobador-en-el-cli` declaró al cerrar (design D1 y
-> D5).
+> Vía completa: toca el registro de sesión. Nace de los límites que
+> `aprobador-en-el-cli` declaró al cerrar (design D1 y D5). **Recortada el
+> 2026-12-19**: dos de sus tres puntos —el rastro de una regla creada y el fallo
+> al escribirla— los hizo `permisos-sin-ruido` (D6).
 
 ## Why
 
-Tres huecos de auditoría quedaron escritos:
-
-- **Una regla creada no deja rastro.** `permission/decide {persistRule}` la
-  escribe en `permissions.toml`, pero ningún log de sesión lo registra: una
-  concesión futura por esa regla no se puede rastrear hasta quién la creó,
-  cuándo y desde qué superficie, y ahora puede crearla también un terminal.
-- **Un fallo al escribirla no se dice.** Si la persistencia falla, el daemon lo
-  anota en su propio registro y responde `applied` igual
-  (`server.rs:2786-2795`): la superficie le dice al humano que recordó algo que
-  no quedó escrito.
-- **La denegación de un cliente sin terminal parece una persona.** El CLI sin
-  terminal responde el push con el rechazo del agente, y el log lo anota
-  `decidedBy: client`, igual que una tecla pulsada.
+**La denegación de un cliente sin terminal parece una persona.** El CLI sin
+terminal responde el push con el rechazo del agente, y el log lo anota
+`decidedBy: client`, igual que una tecla pulsada. Quien audita una sesión no
+puede distinguir a alguien que dijo que no de un script donde nadie miraba.
 
 ## What Changes
 
-- Evento `permission_rule_persisted` en el log de la sesión de la petición: la
-  regla, el archivo, el `requestId` y el cliente que lo pidió.
-- `PermissionDecideResult` gana si la regla se escribió (aditivo), y cada
-  superficie dice la verdad cuando no.
 - La respuesta del push puede declararse desatendida (aditivo); el daemon la
   anota con una procedencia propia, distinta de la de una persona.
+- Las superficies que muestran quién decidió dicen la diferencia.
 
 ## Capabilities
 
 ### Modified Capabilities
 
-- `permission-rules`: auditoría de las reglas creadas y procedencia de un
-  cliente sin humano.
+- `permission-rules`: procedencia de un cliente sin humano.
 
 ## Impact
 
-- `proto/`, `core/meltemid/src/{server.rs,acp.rs,pending.rs}`, el aprobador del
-  CLI y las dos bandejas.
+- `proto/`, `core/meltemid/src/{acp.rs,pending.rs}`, el aprobador del CLI y las
+  palabras de la conversación.

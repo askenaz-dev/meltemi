@@ -135,6 +135,9 @@ pub struct Config {
     /// with no client connected before the constitutional deny (§3). `None`
     /// keeps the default (30).
     pub no_client_grace: Option<u64>,
+    /// `[permissions] project-reads = "ask"`: reading and searching inside the
+    /// project ask too (permisos-sin-ruido D4).
+    pub project_reads_ask: bool,
     /// Diagnostics for invalid `[permissions]` values (default kept).
     pub permission_diagnostics: Vec<String>,
     /// `[sessions] idle-timeout`: seconds a session waits for its next
@@ -337,6 +340,9 @@ struct RawPermissions {
     /// when the last client disconnects).
     #[serde(default, rename = "no-client-grace")]
     no_client_grace: Option<i64>,
+    /// `"allow"` (the default) or `"ask"`.
+    #[serde(default, rename = "project-reads")]
+    project_reads: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -598,6 +604,17 @@ impl Config {
                 parse_wait(spec, "implement-wait", &mut self.permission_diagnostics)
         {
             self.implement_wait = Some(policy);
+        }
+        // Either file can ask for more and neither can ask for less: a project's
+        // configuration arrives with the repository, and it does not undo what
+        // the user decided for their machine.
+        match raw.permissions.project_reads.as_deref() {
+            None | Some("allow") => {}
+            Some("ask") => self.project_reads_ask = true,
+            Some(other) => self.permission_diagnostics.push(format!(
+                "permissions.project-reads `{other}` is not recognized; use \"allow\" or \"ask\" \
+                 (default kept)"
+            )),
         }
         if let Some(grace) = raw.permissions.no_client_grace {
             if grace >= 0 {
@@ -1220,6 +1237,19 @@ mod espera_humana_tests {
         assert_eq!(config.autonomous_wait(), WaitPolicy::WhileConnected);
         assert_eq!(config.no_client_grace(), Duration::ZERO);
         assert!(config.permission_diagnostics.is_empty());
+    }
+
+    #[test]
+    fn reading_the_project_can_be_made_to_ask_and_not_to_stop_asking() {
+        assert!(!parse("").project_reads_ask);
+        assert!(parse("[permissions]\nproject-reads = \"ask\"\n").project_reads_ask);
+        let odd = parse("[permissions]\nproject-reads = \"never\"\n");
+        assert!(!odd.project_reads_ask);
+        assert_eq!(odd.permission_diagnostics.len(), 1);
+        // The user asks, the project says not to: it still asks.
+        let mut both = parse("[permissions]\nproject-reads = \"ask\"\n");
+        both.apply(toml::from_str("[permissions]\nproject-reads = \"allow\"\n").expect("parses"));
+        assert!(both.project_reads_ask);
     }
 
     #[test]

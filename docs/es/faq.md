@@ -48,16 +48,24 @@ Un comando que se ejecuta sin terminal, desde un script, una tubería o CI, no t
 preguntar: cada solicitud se deniega con el rechazo del propio agente y se indica en stderr. En
 una terminal se te pregunta. Para conceder permisos sin intervención humana, escribe una regla
 en `.meltemi/permissions.toml` del proyecto o en tu archivo global `permissions.toml`; pulsar `r`
-ante una solicitud escribe la regla más específica por ti. Consulta
+ante una solicitud escribe por ti la regla del proyecto. Consulta
 [sesiones libres](sesion-libre.md).
 
 ## Se me pregunta repetidamente por el mismo comando
 
-Pulsa `r` cuando se te pregunte: Meltemi escribe una regla para ese comando o ruta exactos y deja
-de preguntar a partir de la siguiente sesión. Una regla que permite un comando no permite otro
+Pulsa `s` cuando se te pregunte para permitirlo hasta que termine la sesión, o `r` para escribir la
+regla en el proyecto. En el escritorio y en el teléfono son **Permitir en esta sesión** y
+**Siempre…**. Meltemi deja de preguntar de inmediato. Una regla que permite un comando no permite otro
 comando encadenado, conectado por una tubería, redirigido o sustituido después de él (`;`, `&&`,
 `|`, `>`, `$(…)`); por eso esas variantes siguen preguntando. Una regla de denegación las abarca a
 todas.
+
+## Una sesión autónoma sigue preguntando
+
+La autonomía cubre los archivos del proyecto. Un comando, la red y una herramienta MCP preguntan
+hasta que una regla tuya los permite, y también pregunta todo lo que está fuera del proyecto y cada
+archivo que gobierna al agente, como `.git/` o `.claude/`. La
+[tabla](sesion-libre.md#cuánto-decide-una-sesión-por-su-cuenta) dice qué deja pasar cada modo.
 
 ## El agente editó archivos sin preguntarme
 

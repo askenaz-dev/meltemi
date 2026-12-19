@@ -519,8 +519,31 @@ pub enum ItemStatus {
 pub struct FileUpdateChange {
     /// The file's path.
     pub path: String,
+    /// What is done to it.
+    #[serde(default)]
+    pub kind: PatchKind,
     /// The change, as a unified diff.
     pub diff: String,
+}
+
+/// What a change does to its file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum PatchKind {
+    /// The file is new.
+    Add,
+    /// The file goes.
+    Delete,
+    /// The file changes, and may end up under another path.
+    Update {
+        /// Where it ends up, when it moves.
+        #[serde(default, alias = "movePath")]
+        move_path: Option<String>,
+    },
+    /// A server that does not say, or says something this adapter does not know.
+    #[default]
+    #[serde(other)]
+    Unsaid,
 }
 
 /// The items a turn is made of, in the kinds this adapter maps.

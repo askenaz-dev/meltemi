@@ -200,6 +200,8 @@ try {
   button("Retry").click();
   await until(() => button("Allow once") && !button("Allow once").disabled, "Pending permission never loaded.");
   const allow = button("Allow once");
+  // A request that just appeared has not been read: the first taps decide nothing.
+  await new Promise((resolve) => setTimeout(resolve, 560));
   allow.click();
   allow.click();
   await until(() => button("Allow once")?.disabled && finishDecision,

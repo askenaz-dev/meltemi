@@ -83,10 +83,9 @@ fn main() {
 /// Runs one permission directive the way the CLI would run that channel, and
 /// answers with the events the CLI would emit for the decision.
 ///
-/// Two directives, one per channel, because the provider's documented order
-/// means only one of them decides any given call: the hook first and finally,
-/// the prompt tool only for what the hook did not decide. A test picks the
-/// channel it means to exercise.
+/// One directive per channel, so a test picks the half it means to exercise,
+/// and `call` for the provider's whole order: the hook first, and the prompt
+/// tool as well for a path the provider protects.
 fn ask(handed: &claude_permissions::Handed, directive: &Value) -> Result<Vec<String>, String> {
     let which = directive
         .get("mock")
@@ -108,6 +107,8 @@ fn ask(handed: &claude_permissions::Handed, directive: &Value) -> Result<Vec<Str
     let decision = match which {
         "ask-hook" => handed.ask_hook(tool, tool_use_id, &input),
         "ask-prompt-tool" => handed.ask_prompt_tool(tool, tool_use_id, &input),
+        // The whole order, for a call the provider may ask about twice.
+        "call" => handed.decide(tool, tool_use_id, &input),
         // A wire that will not end its turn and will not take the hint: the
         // shape a cancellation has to survive. It ignores the end of its input
         // too, which is the only stop this dialect documents.

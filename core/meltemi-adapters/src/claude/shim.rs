@@ -26,7 +26,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{permission, rendezvous};
+use super::permission;
+use super::rendezvous::{self, Ask, Via};
 
 /// The flag that runs this binary as the permission shim, followed by the
 /// address of the channel back to the adapter that launched the CLI.
@@ -153,7 +154,8 @@ fn call(dir: &Path, params: &Value) -> Value {
 
     // The whole of this process's judgement: ask, and deny when there is no
     // answer. It does not know what the tool does and must not learn.
-    let decided = rendezvous::ask(dir, tool, tool_use_id, &input).unwrap_or_else(|| {
+    let asking = Ask::about(Via::Prompt, tool, tool_use_id, None, input);
+    let decided = rendezvous::ask(dir, &asking).unwrap_or_else(|| {
         permission::deny("Meltemi could not be reached to decide this, so the request was refused")
     });
     payload(&decided)

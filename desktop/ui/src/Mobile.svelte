@@ -18,12 +18,13 @@
   import Icon from "./lib/components/Icon.svelte";
   import StatusBadge from "./lib/components/StatusBadge.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
+  import MobileAutonomy from "./lib/components/MobileAutonomy.svelte";
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
-  import { agentLabelOf } from "./lib/tree";
+  import PermissionAsk from "./lib/components/PermissionAsk.svelte";
+  import { agentLabelOf, agentNameOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
-  import { inWords, kindWord, optionWord, persists } from "./lib/permission-words";
   import {
     activeProject,
     allSessions,
@@ -35,8 +36,10 @@
     refreshSessions,
     resetCompanionSnapshots,
     sessionListStatus,
+    setAutonomy,
     startIncomingRouter,
     isLive,
+    type PermissionRule,
     type ReadStatus,
     type SessionInfo,
     type SessionState,
@@ -368,16 +371,20 @@
    * which is the subset rule holding: this surface is not the only consumer of
    * anything (design D5).
    */
-  async function decide(requestId: string, optionId: string) {
+  async function decide(requestId: string, optionId: string, rule?: PermissionRule) {
     said = null;
     try {
-      if (await decidePending(requestId, optionId)) {
+      if (await decidePending(requestId, optionId, rule)) {
         said = $t("mobile.permissions.decided");
       }
     } catch (raw) {
-      const e = raw as { message?: string };
-      said = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
+      failed(raw);
     }
+  }
+
+  function failed(raw: unknown) {
+    const e = raw as { message?: string };
+    said = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
   }
 
   /** One worktree of the active project, as `worktree/list` reports it. */
@@ -668,6 +675,9 @@
               </button>
             </div>
           {/if}
+          {#if isLive(openedSession.state)}
+            <MobileAutonomy session={openedSession} who={agentNameOf(openedSession)} onError={failed} />
+          {/if}
           {#key openedSession.sessionId}
             <MobileSessionLog session={openedSession} />
           {/key}
@@ -722,34 +732,23 @@
               {@const session = sessionsById.get(waiting.sessionId)}
               {@const busy = $decidingPermissions.has(waiting.requestId)}
               <li>
-                <span class="name said-kind">{inWords($t, kindWord(waiting.tool), waiting.tool)}</span>
-                <span class="hint detail">{waiting.summary}</span>
-                <dl class="permissionContext">
-                  <dt>{$t("permissions.session")}</dt>
-                  <dd>{session?.title || waiting.sessionId}</dd>
-                  <dt>{$t("mobile.permissions.project")}</dt>
-                  <dd>{session?.projectRoot || $t("mobile.permissions.unknown")}</dd>
-                  <dt>{$t("mobile.permissions.agent")}</dt>
-                  <dd>{session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${session.profile}` : ""}</dd>
-                </dl>
+                <p class="hint detail">
+                  {session?.title || waiting.sessionId} · {session?.projectRoot || $t("mobile.permissions.unknown")} ·
+                  {session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${session.profile}` : ""}
+                </p>
                 {#if waiting.expired}
+                  <span class="name">{waiting.summary}</span>
                   <span class="hint">{$t("permissions.expired")}</span>
                 {:else}
+                  <PermissionAsk
+                    item={waiting}
+                    who={session ? agentNameOf(session) : $t("conv.agent")}
+                    {busy}
+                    touch
+                    onDecide={(optionId, rule) => void decide(waiting.requestId, optionId, rule)}
+                    onMode={(mode) => void setAutonomy(waiting.sessionId, mode).catch(failed)}
+                  />
                   {#if busy}<span class="hint" role="status">{$t("mobile.permissions.sending")}</span>{/if}
-                  <div class="actions wrap" aria-busy={busy}>
-                    {#each waiting.options as option (option.optionId)}
-                      <button
-                        class:primary={option.kind === "allow_once"}
-                        disabled={busy}
-                        onclick={() => void decide(waiting.requestId, option.optionId)}
-                      >
-                        {inWords($t, optionWord(option), option.name)}
-                        {#if persists(option)}
-                          <small>{$t("mobile.permissions.persistent")}</small>
-                        {/if}
-                      </button>
-                    {/each}
-                  </div>
                 {/if}
                 {#if session}
                   {@const sessionId = session.sessionId}
@@ -939,21 +938,6 @@
     align-items: center;
     flex-wrap: wrap;
   }
-  .permissionContext {
-    margin: var(--sp-2) 0 0;
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    column-gap: var(--sp-2);
-    row-gap: var(--sp-1);
-    font-size: var(--fs-caption);
-  }
-  .permissionContext dt {
-    color: var(--text-muted);
-  }
-  .permissionContext dd {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
   .label {
     display: block;
     color: var(--text-muted);
@@ -1017,9 +1001,6 @@
   }
   .actions button:disabled {
     opacity: 0.5;
-  }
-  .actions button small {
-    color: var(--text-muted);
   }
   .app :global([role="alertdialog"]) {
     max-width: min(44ch, calc(100vw - 2 * var(--sp-3)));
@@ -1104,13 +1085,5 @@
     font-weight: 600;
     line-height: 18px;
     text-align: center;
-  }
-  .said-kind,
-  .permissionContext dt {
-    display: block;
-  }
-  .said-kind::first-letter,
-  .permissionContext dt::first-letter {
-    text-transform: uppercase;
   }
 </style>

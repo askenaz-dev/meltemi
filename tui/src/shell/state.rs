@@ -6,7 +6,9 @@
 //! optional [`Effect`] for the event loop to perform. It is pure and fully
 //! unit-testable without a terminal or a daemon.
 
-use crate::shell::keymap::{Action, InputMode};
+use meltemi_proto::AutonomyMode;
+
+use crate::shell::keymap::{Action, Direction, InputMode};
 
 /// A first-level view. The digit order is the navigation contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +99,11 @@ pub enum Overlay {
     Confirm {
         action: ConfirmAction,
     },
+    /// How much the open session decides on its own: the choices, with one under
+    /// the cursor (permisos-sin-ruido D7).
+    Autonomy {
+        selected: usize,
+    },
     /// First-run welcome, teaching the navigation model.
     Onboarding,
 }
@@ -130,6 +137,11 @@ pub enum Effect {
     ProjectContext,
     /// Approve the selected pending permission (grant option).
     ApprovePermission,
+    /// Approve the selected permission and what its session rule covers, until
+    /// the session ends.
+    AllowInSession,
+    /// Change how much the open session decides on its own.
+    SetAutonomy(Option<AutonomyMode>),
     /// Deny the selected pending permission (reject option / cancel).
     DenyPermission,
     /// Approve the selected permission and persist the proposed rule.
@@ -279,6 +291,7 @@ impl ShellState {
             Some(Overlay::Filter { .. }) => self.reduce_filter(action),
             Some(Overlay::Input { .. }) => self.reduce_input(action),
             // Help and onboarding are passive overlays: Back closes them.
+            Some(Overlay::Autonomy { .. }) => self.reduce_autonomy(action),
             Some(Overlay::Help | Overlay::Onboarding) => self.reduce_passive(action),
             None => self.reduce_navigation(action),
         }
@@ -358,6 +371,16 @@ impl ShellState {
             // Permissions view. Rule creation is gated by a confirmation that
             // shows the proposed rule (the most specific one).
             Action::Local('d') if self.view == View::Permissions => Some(Effect::DenyPermission),
+            // Allowed until the session ends: one key, because the row says what
+            // it allows and the session's end takes it back.
+            Action::Local('s') if self.view == View::Permissions => Some(Effect::AllowInSession),
+            // The open session's autonomy.
+            Action::Local('m')
+                if self.view == View::Sessions && matches!(self.drill, Some(Drill::Session)) =>
+            {
+                self.overlays.push(Overlay::Autonomy { selected: 0 });
+                None
+            }
             Action::Local('r') if self.view == View::Permissions => {
                 self.overlays.push(Overlay::Confirm {
                     action: ConfirmAction::CreateRule,
@@ -741,6 +764,41 @@ impl ShellState {
     }
 
     /// Passive overlays (help, onboarding) close on Back and ignore the rest.
+    /// The choices of autonomy, from the one that asks most to the one that asks
+    /// least. `None` is the rules alone.
+    pub const AUTONOMY: [Option<AutonomyMode>; 4] = [
+        Some(AutonomyMode::Manual),
+        None,
+        Some(AutonomyMode::Semi),
+        Some(AutonomyMode::Autonomous),
+    ];
+
+    fn reduce_autonomy(&mut self, action: Action) -> Option<Effect> {
+        let Some(Overlay::Autonomy { selected }) = self.overlays.last_mut() else {
+            return None;
+        };
+        match action {
+            Action::Move(Direction::Down) | Action::Local('j') => {
+                *selected = (*selected + 1).min(Self::AUTONOMY.len() - 1);
+                None
+            }
+            Action::Move(Direction::Up) | Action::Local('k') => {
+                *selected = selected.saturating_sub(1);
+                None
+            }
+            Action::DrillIn => {
+                let mode = Self::AUTONOMY[*selected];
+                self.overlays.pop();
+                Some(Effect::SetAutonomy(mode))
+            }
+            Action::Back => {
+                self.overlays.pop();
+                None
+            }
+            _ => None,
+        }
+    }
+
     fn reduce_passive(&mut self, action: Action) -> Option<Effect> {
         if matches!(action, Action::Back) {
             self.overlays.pop();
@@ -1033,6 +1091,36 @@ mod tests {
         assert_eq!(s.view(), View::Permissions);
         assert_eq!(press(&mut s, Key::Enter), Some(Effect::ApprovePermission));
         assert_eq!(press(&mut s, Key::Char('d')), Some(Effect::DenyPermission));
+    }
+
+    #[test]
+    fn the_session_rule_is_one_key_and_the_autonomy_is_a_choice() {
+        // Scenario: Permitir en la sesión es un gesto
+        // Scenario: Cambiar la autonomía de la sesión abierta
+        let mut s = ShellState::new();
+        assert_eq!(press(&mut s, Key::Char('s')), None, "only in the tray");
+        press(&mut s, Key::Char('3'));
+        assert_eq!(press(&mut s, Key::Char('s')), Some(Effect::AllowInSession));
+        assert_eq!(press(&mut s, Key::Char('m')), None, "only in a session");
+
+        press(&mut s, Key::Char('1'));
+        press(&mut s, Key::Enter);
+        assert!(press(&mut s, Key::Char('m')).is_none());
+        assert!(matches!(s.top_overlay(), Some(Overlay::Autonomy { .. })));
+        press(&mut s, Key::Down);
+        press(&mut s, Key::Down);
+        assert_eq!(
+            press(&mut s, Key::Enter),
+            Some(Effect::SetAutonomy(Some(AutonomyMode::Semi)))
+        );
+        assert!(s.top_overlay().is_none());
+        // The rules alone are a choice like any other, and Esc is none.
+        press(&mut s, Key::Char('m'));
+        press(&mut s, Key::Char('j'));
+        assert_eq!(press(&mut s, Key::Enter), Some(Effect::SetAutonomy(None)));
+        press(&mut s, Key::Char('m'));
+        assert_eq!(press(&mut s, Key::Esc), None);
+        assert!(s.top_overlay().is_none());
     }
 
     #[test]

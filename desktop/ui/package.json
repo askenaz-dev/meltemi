@@ -13,6 +13,7 @@
     "test:mobile-ui": "node scripts/mobile-browser-smoke.mjs",
     "test:forge-ui": "node scripts/forge-browser-smoke.mjs",
     "test:permissions-ui": "node scripts/forge-browser-smoke.mjs permissions",
+    "test:decisions-ui": "node scripts/forge-browser-smoke.mjs decisions",
     "test:polish-ui": "node scripts/forge-browser-smoke.mjs polish",
     "gen:forms": "node scripts/gen-method-forms.mjs",
     "check:forms": "node scripts/gen-method-forms.mjs --check",

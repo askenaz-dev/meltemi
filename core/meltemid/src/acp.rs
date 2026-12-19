@@ -45,10 +45,13 @@ use meltemi_proto::{
 };
 
 use crate::config::WaitPolicy;
+use crate::governance::Governance;
 use crate::lever_options::{self, AnnouncedLevers, Asked};
-use crate::pending::{NewRequest, PendingQueue, Resolution};
-use crate::permissions::{RequestFacts, RuleDecision, RuleSet};
+use crate::offers::can_be_refused;
+use crate::pending::{NewRequest, PendingQueue, Resolution, allow_outcome};
+use crate::permissions::{RequestFacts, RuleDecision};
 use crate::rpc::Peer;
+use crate::session::Governed;
 use crate::session_log::SessionLog;
 
 /// Everything one ACP-driven turn needs.
@@ -85,11 +88,9 @@ pub struct SessionParams {
     /// The session registry, so an escalated request declares the session
     /// blocked on a human decision (sesion-esperando).
     pub sessions: crate::session::SessionRegistry,
-    /// The permission rules evaluated before escalation (proxy-permisos D1).
-    pub rules: Arc<RuleSet>,
-    /// How much this session decides on its own. `None` composes nothing: the
-    /// user's rules decide, exactly as before modes existed (design D3).
-    pub mode: Option<meltemi_proto::AutonomyMode>,
+    /// What is decided before a person is asked: the rules, the autonomy mode
+    /// and the tree they are read against (permisos-sin-ruido D3).
+    pub governance: Arc<Governance>,
     /// The daemon's shared pending-permission queue (D2).
     pub pending: PendingQueue,
     /// When resuming, the agent session id to load instead of opening a new
@@ -189,8 +190,7 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         no_client_grace,
         clients,
         sessions,
-        rules,
-        mode,
+        governance,
         pending,
         load_session_id,
         forge,
@@ -204,6 +204,15 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         lever_wait,
     } = params;
 
+    sessions
+        .govern(
+            &meltemi_session_id,
+            Governed {
+                governance: Arc::clone(&governance),
+                log: log.clone(),
+            },
+        )
+        .await;
     let forge = forge.map(Arc::new);
     if let Some(launch) = &forge {
         launch.add_server(&mut mcp_servers)?;
@@ -292,34 +301,28 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         peer: peer.clone(),
         log: log.clone(),
         session_id: meltemi_session_id.clone(),
-        rules: rules.clone(),
+        governance: Arc::clone(&governance),
         pending: pending.clone(),
-        project_root: project_root.clone(),
         denials: denials.clone(),
         carried: carried.clone(),
         wait,
         no_client_grace,
         clients: clients.clone(),
         sessions: sessions.clone(),
-        mode,
-        tree: project_root.clone(),
         cancel: Arc::clone(&cancel),
     };
     let perm = HandlerState {
         peer: peer.clone(),
         log: log.clone(),
         session_id: meltemi_session_id.clone(),
-        rules: rules.clone(),
+        governance: Arc::clone(&governance),
         pending: pending.clone(),
-        project_root: project_root.clone(),
         denials: denials.clone(),
         carried: carried.clone(),
         wait,
         no_client_grace,
         clients: clients.clone(),
         sessions: sessions.clone(),
-        mode,
-        tree: project_root.clone(),
         cancel: Arc::clone(&cancel),
     };
 
@@ -1015,12 +1018,10 @@ struct HandlerState {
     peer: Peer,
     log: Arc<Mutex<SessionLog>>,
     session_id: String,
-    /// Rules evaluated before a request is escalated.
-    rules: Arc<RuleSet>,
+    /// What is decided before a request is escalated.
+    governance: Arc<Governance>,
     /// The daemon's pending-permission queue.
     pending: PendingQueue,
-    /// The session's project root (for project-scoped rule creation).
-    project_root: PathBuf,
     /// Count of denied permissions this turn.
     denials: Arc<AtomicU32>,
     /// What the turn in flight carried: every update that is the agent's work,
@@ -1034,12 +1035,6 @@ struct HandlerState {
     clients: crate::clients::ClientRegistry,
     /// The session registry, to declare the session blocked while it waits.
     sessions: crate::session::SessionRegistry,
-    /// The session's autonomy mode, composed with the rules at the single
-    /// evaluation point (modos-de-autonomia).
-    mode: Option<meltemi_proto::AutonomyMode>,
-    /// The tree this session's edits are contained in, for the mode that grants
-    /// only contained ones.
-    tree: PathBuf,
     /// The same signal the prompt races. A permission waiting on a human is the
     /// one place where a turn can be stopped and nobody would notice: the agent
     /// is blocked on our answer, so it cannot honour a cancel it never gets to
@@ -1207,27 +1202,8 @@ async fn passthrough_permission(
     // the same fact seen from the other side. Deny-by-default is meaningless
     // where there is no deny, so the answer has to come from a person
     // (preguntas-del-agente).
-    let answerable_by_rule = options.iter().any(|option| {
-        matches!(
-            option.kind,
-            PermissionOptionKind::RejectOnce | PermissionOptionKind::RejectAlways
-        )
-    });
-    let decision = if answerable_by_rule {
-        let decided = state.rules.evaluate(&facts);
-        // The mode is a posture over what the rules decided, and composing
-        // nothing is what an absent mode means — not a mode that resembles the
-        // old behaviour (modos-de-autonomia design D2, D3).
-        match state.mode {
-            Some(mode) => {
-                let contained = facts
-                    .path
-                    .as_deref()
-                    .is_some_and(|path| std::path::Path::new(path).starts_with(&state.tree));
-                crate::permissions::compose_with_mode(decided, mode, &facts, contained)
-            }
-            None => decided,
-        }
+    let decision = if can_be_refused(&options) {
+        state.governance.decide(&facts)
     } else {
         RuleDecision::Ask
     };
@@ -1255,7 +1231,7 @@ async fn passthrough_permission(
         let _ = log.append(SessionEventKind::PermissionDecided {
             // Recorded whether or not the mode intervened: a history that names
             // it only where it changed something cannot be read backwards.
-            mode: state.mode,
+            mode: state.governance.mode(),
             outcome: serde_json::to_value(&resolution.outcome).unwrap_or(Value::Null),
             decided_by: resolution.decided_by,
             denied: Some(resolution.denied),
@@ -1299,11 +1275,17 @@ async fn escalate(
             session_id: state.session_id.clone(),
             tool,
             summary,
-            command: facts.command.clone(),
             options: options.to_vec(),
-            project_root: Some(state.project_root.clone()),
+            facts: facts.clone(),
+            described: state.governance.describe(facts, tool_call, options),
             deadline,
         })
+        .await;
+    // A rule or a mode decided while this was on its way to the queue found
+    // nothing here to resolve.
+    state
+        .pending
+        .settle(&state.session_id, &state.governance)
         .await;
 
     // From here the session is blocked on a human: say so, so `session/list`
@@ -1487,22 +1469,6 @@ async fn default_deny_queue(pending: &PendingQueue, request_id: &str) {
             },
         )
         .await;
-}
-
-/// The allow outcome: select the agent's allow option, or cancel if it offered
-/// none. A rule never invents an option the agent did not offer.
-fn allow_outcome(options: &[PermissionOption]) -> PermissionOutcome {
-    match options.iter().find(|o| {
-        matches!(
-            o.kind,
-            PermissionOptionKind::AllowOnce | PermissionOptionKind::AllowAlways
-        )
-    }) {
-        Some(option) => PermissionOutcome::Selected {
-            option_id: option.option_id.clone(),
-        },
-        None => PermissionOutcome::Cancelled,
-    }
 }
 
 /// The deny outcome: select a reject option, or cancel the turn if the agent

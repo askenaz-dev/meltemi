@@ -18,6 +18,8 @@
 //   sdd/review-decide
 //   permission/pending
 //   permission/decide
+//   permission/rules
+//   permission/forget
 
 export interface MethodField {
   name: string;
@@ -353,6 +355,27 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
         "name": "value",
         "kind": "string",
         "required": true
+      }
+    ]
+  },
+  "session/set-autonomy": {
+    "schema": "session-autonomy.schema.json",
+    "def": "params",
+    "fields": [
+      {
+        "name": "sessionId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "mode",
+        "kind": "string",
+        "required": false,
+        "options": [
+          "manual",
+          "semi",
+          "autonomous"
+        ]
       }
     ]
   },

@@ -377,6 +377,9 @@ async fn dispatch_request(
         methods::SESSION_LOG => handle_session_log(params, state).await,
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
+        methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state).await,
+        methods::PERMISSION_RULES => handle_permission_rules(params, state).await,
+        methods::PERMISSION_FORGET => handle_permission_forget(params, state).await,
         methods::FORGE_PROFILES => {
             let root = params
                 .get("projectRoot")
@@ -1073,10 +1076,7 @@ pub(crate) async fn dispatch_worktree(
         level,
     });
     let log = std::sync::Arc::new(tokio::sync::Mutex::new(log));
-    let rules = std::sync::Arc::new(crate::permissions::load_rules(
-        &state.config_dir,
-        Some(&root),
-    ));
+    let rules = crate::permissions::load_rules(&state.config_dir, Some(&root));
 
     // The start record, so a dispatch is a first-class session in the index
     // rather than something only reconstructable from its log — reconstruction
@@ -1207,12 +1207,23 @@ pub(crate) async fn dispatch_worktree(
             .await;
         return Err(RpcError::invalid_params(error));
     }
-    let _ = crate::checkpoints::create(
+    let restorable = crate::checkpoints::create(
         &root,
         &worktree,
         &params.change,
         &params.task,
         &params.agent,
+    )
+    .is_ok();
+    let governance = crate::governance::Governance::new(
+        crate::tree::SessionTree::new(&worktree, Some(&state.config_dir)),
+        &root,
+        rules,
+        crate::governance::Posture {
+            mode,
+            restorable,
+            reads_ask: config.project_reads_ask,
+        },
     );
 
     let mut mcp_servers = config.mcp_servers.clone();
@@ -1249,8 +1260,7 @@ pub(crate) async fn dispatch_worktree(
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
-        rules,
-        mode,
+        governance,
         pending: state.pending.clone(),
         forge: None,
         load_session_id: None,
@@ -2191,8 +2201,9 @@ async fn handle_sdd_implement(
                 )
             })?;
         let worktree = PathBuf::from(&wt.path);
-        let _ =
-            crate::checkpoints::create(&root, &worktree, &params.change, &task.id, &params.agent);
+        let restorable =
+            crate::checkpoints::create(&root, &worktree, &params.change, &task.id, &params.agent)
+                .is_ok();
 
         append(
             &log,
@@ -2231,9 +2242,17 @@ async fn handle_sdd_implement(
             no_client_grace: config.no_client_grace(),
             clients: state.clients.clone(),
             sessions: state.sessions.clone(),
-            rules: rules.clone(),
-            // Declared per session at start; these flows declare none.
-            mode: None,
+            // Declared per session at start; this flow declares no mode.
+            governance: crate::governance::Governance::new(
+                crate::tree::SessionTree::new(&worktree, Some(&state.config_dir)),
+                &root,
+                rules.as_ref().clone(),
+                crate::governance::Posture {
+                    restorable,
+                    reads_ask: config.project_reads_ask,
+                    ..Default::default()
+                },
+            ),
             pending: state.pending.clone(),
             forge: None,
             load_session_id: None,
@@ -2805,7 +2824,10 @@ async fn resume_with_instruction(
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
         resumed_from: Some(record.session_id.clone()),
-        mode: None,
+        // The conversation continues under the posture it had: a session told to
+        // ask about everything does not stop asking by being continued
+        // (permisos-sin-ruido D7).
+        mode: record.mode,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
         project_root: record.project_root.clone(),
@@ -2842,7 +2864,7 @@ async fn resume_with_instruction(
             // A resume runs the same agent and subscription it resumed.
             agent_id: record.agent_id.clone(),
             profile: record.profile.clone(),
-            mode: None,
+            mode: record.mode,
             model: launch_model.clone(),
             effort: launch_effort.clone(),
             source: record.source,
@@ -2852,10 +2874,21 @@ async fn resume_with_instruction(
         },
     );
 
-    let rules = Arc::new(crate::permissions::load_rules(
-        &state.config_dir,
-        Some(&project_root),
-    ));
+    let governance = crate::governance::Governance::new(
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        owner.as_deref().unwrap_or(&project_root),
+        crate::permissions::load_rules(
+            &state.config_dir,
+            // A lane is governed by its project, as it was when it was opened.
+            Some(owner.as_deref().unwrap_or(&project_root)),
+        ),
+        crate::governance::Posture {
+            mode: record.mode,
+            // No restore point is taken for the continuation.
+            restorable: false,
+            reads_ask: config.project_reads_ask,
+        },
+    );
 
     let edit_scope = state.edits.enter(&project_root, &session_id, log.clone());
     let outcome = crate::acp::run_session(crate::acp::SessionParams {
@@ -2882,9 +2915,7 @@ async fn resume_with_instruction(
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
-        rules,
-        // Declared per session at start; these flows declare none.
-        mode: None,
+        governance,
         pending: state.pending.clone(),
         // The heart of resume: load the agent's prior session instead of a new
         // one (only honored if the agent re-announces load support).
@@ -2903,7 +2934,7 @@ async fn resume_with_instruction(
     .await;
 
     let ctx = crate::session_finalize::SessionContext {
-        mode: None,
+        mode: record.mode,
         data_dir: &state.data_dir,
         sessions: &state.sessions,
         log: &log,
@@ -3273,23 +3304,36 @@ async fn handle_permission_pending(state: &Arc<DaemonState>) -> Result<Value, Rp
     Ok(serde_json::to_value(result).expect("PermissionPendingResult serializes"))
 }
 
-/// `permission/decide`: resolve a pending request by id (first-wins), and
-/// persist an accompanying rule when the client asked to remember the choice.
+/// `permission/decide`: resolve a pending request by id (first-wins), and make
+/// the rule that came with the decision.
+///
+/// The rule is one the request offered, or nothing is decided: what a person
+/// confirmed is what their surface showed them, and the surfaces show the
+/// daemon's offers (permisos-sin-ruido D5).
 async fn handle_permission_decide(
     params: Value,
     state: &Arc<DaemonState>,
 ) -> Result<Value, RpcError> {
     let params: PermissionDecideParams = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("permission/decide: {e}")))?;
+    let session_id = state.pending.session_of(&params.request_id).await;
 
-    // Persist the rule before resolving, so a crash cannot resolve-without-
-    // remembering; the project root comes from the pending entry's session.
-    if let Some(rule) = &params.persist_rule {
-        let project_root = state.pending.project_root_of(&params.request_id).await;
-        if let Err(e) =
-            crate::permissions::persist_rule(&state.config_dir, project_root.as_deref(), rule)
+    let mut making = None;
+    if let Some(rule) = params.persist_rule {
+        match state
+            .pending
+            .can_make(&params.request_id, params.option_id.as_deref(), &rule)
+            .await
         {
-            tracing::warn!(error = %e, "failed to persist permission rule");
+            Some(true) => making = Making::begin(state, session_id.as_deref(), rule).await,
+            Some(false) => {
+                return Err(RpcError::invalid_params(
+                    "permission/decide: this request does not offer that rule with that option, \
+                     so nothing was decided",
+                ));
+            }
+            // Resolved by somebody else: `decide` says so below.
+            None => {}
         }
     }
 
@@ -3298,8 +3342,228 @@ async fn handle_permission_decide(
         .pending
         .decide(&params.request_id, params.option_id)
         .await;
-    let result = PermissionDecideResult { status };
+    let mut result = PermissionDecideResult {
+        status,
+        rule_saved: None,
+        rule_file: None,
+    };
+    match making {
+        Some(making) if status == meltemi_proto::PermissionDecideStatus::Applied => {
+            let (saved, file) = making.keep(state, &params.request_id).await;
+            result.rule_saved = Some(saved);
+            result.rule_file = file;
+        }
+        // Somebody else decided first, and their decision made no rule.
+        Some(making) => making.undo(),
+        None => {}
+    }
     Ok(serde_json::to_value(result).expect("PermissionDecideResult serializes"))
+}
+
+/// A rule being made while a request is decided.
+///
+/// It is put in force **before** the request is resolved, because the agent's
+/// next call can arrive before anything after it runs; and written to its file
+/// after, because a rule must not outlive a decision that was never taken.
+struct Making {
+    rule: meltemi_proto::PermissionRule,
+    /// The session it was decided in.
+    session: crate::session::Governed,
+    /// The sessions it was put in force in, with their ids.
+    reached: Vec<(String, crate::session::Governed)>,
+}
+
+impl Making {
+    /// Puts the rule in force in every live session it reaches.
+    async fn begin(
+        state: &Arc<DaemonState>,
+        session_id: Option<&str>,
+        rule: meltemi_proto::PermissionRule,
+    ) -> Option<Self> {
+        let session_id = session_id?;
+        let session = state.sessions.governed(session_id).await?;
+        let mut reached = if rule.scope == meltemi_proto::PermissionRuleScope::Session {
+            vec![(session_id.to_string(), session.clone())]
+        } else {
+            let project = crate::paths::project_key(session.governance.project());
+            let mut all = state.sessions.all_governed().await;
+            all.retain(|(_, other)| {
+                crate::paths::project_key(other.governance.project()) == project
+            });
+            all
+        };
+        reached.retain(|(_, other)| other.governance.add(&rule));
+        Some(Self {
+            rule,
+            session,
+            reached,
+        })
+    }
+
+    /// Takes the rule back out of force where this put it.
+    fn undo(self) {
+        for (_, session) in self.reached {
+            session.governance.forget(&self.rule);
+        }
+    }
+
+    /// Writes the rule where its scope says, records it, and resolves what was
+    /// waiting for it. Answers whether it was kept, and its file.
+    async fn keep(self, state: &Arc<DaemonState>, request_id: &str) -> (bool, Option<String>) {
+        let file = crate::permissions::file_of(
+            self.rule.scope,
+            &state.config_dir,
+            self.session.governance.project(),
+        );
+        let saved = file.as_ref().is_none_or(|file| {
+            crate::permissions::write_rule(file, &self.rule)
+                .inspect_err(|error| {
+                    tracing::warn!(%error, file = %file.display(), "a permission rule was not written");
+                })
+                .is_ok()
+        });
+        let file = file.map(|file| file.display().to_string());
+        append(
+            &self.session.log,
+            meltemi_proto::SessionEventKind::PermissionRuleAdded {
+                rule: self.rule,
+                request_id: request_id.to_string(),
+                file: file.clone(),
+                saved,
+            },
+        )
+        .await;
+        for (session_id, session) in self.reached {
+            state.pending.settle(&session_id, &session.governance).await;
+        }
+        (saved, file)
+    }
+}
+
+/// What governs a live session, or the refusal that it is not one.
+async fn live_governance(
+    state: &Arc<DaemonState>,
+    method: &str,
+    session_id: &str,
+) -> Result<crate::session::Governed, RpcError> {
+    if !is_safe_session_id(session_id) {
+        return Err(RpcError::invalid_params(format!(
+            "{method}: invalid session id"
+        )));
+    }
+    state.sessions.governed(session_id).await.ok_or_else(|| {
+        RpcError::application(
+            error_codes::SESSION_NOT_FOUND,
+            "no live session to govern",
+            "session_not_found",
+            format!("`{session_id}` is not a live session"),
+            Some("start or resume the session first".into()),
+        )
+    })
+}
+
+/// `permission/rules`: the mode and the rules that reach a live session.
+async fn handle_permission_rules(
+    params: Value,
+    state: &Arc<DaemonState>,
+) -> Result<Value, RpcError> {
+    use meltemi_proto::{PermissionRulesParams, PermissionRulesResult, ReachingRule};
+    let params: PermissionRulesParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("permission/rules: {e}")))?;
+    let session = live_governance(state, methods::PERMISSION_RULES, &params.session_id).await?;
+    let governance = &session.governance;
+    let rules = if governance.is_fixed() {
+        Vec::new()
+    } else {
+        governance.rules()
+    };
+    let result = PermissionRulesResult {
+        mode: governance.mode(),
+        rules: rules
+            .into_iter()
+            .map(|rule| ReachingRule {
+                file: crate::permissions::file_of(
+                    rule.scope,
+                    &state.config_dir,
+                    governance.project(),
+                )
+                .map(|file| file.display().to_string()),
+                rule,
+            })
+            .collect(),
+    };
+    Ok(serde_json::to_value(result).expect("PermissionRulesResult serializes"))
+}
+
+/// `permission/forget`: take back a rule of a live session.
+async fn handle_permission_forget(
+    params: Value,
+    state: &Arc<DaemonState>,
+) -> Result<Value, RpcError> {
+    use meltemi_proto::{PermissionForgetParams, PermissionForgetResult};
+    let params: PermissionForgetParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("permission/forget: {e}")))?;
+    if params.rule.scope != meltemi_proto::PermissionRuleScope::Session {
+        return Err(RpcError::invalid_params(
+            "permission/forget: only a rule of the session can be taken back here; \
+             one written in a file is edited in its file",
+        ));
+    }
+    let session = live_governance(state, methods::PERMISSION_FORGET, &params.session_id).await?;
+    let forgotten = session.governance.forget(&params.rule);
+    if forgotten {
+        append(
+            &session.log,
+            meltemi_proto::SessionEventKind::PermissionRuleRemoved { rule: params.rule },
+        )
+        .await;
+    }
+    Ok(serde_json::to_value(PermissionForgetResult { forgotten })
+        .expect("PermissionForgetResult serializes"))
+}
+
+/// `session/set-autonomy`: change how much a live session decides on its own.
+///
+/// What it grants from here on includes what is already waiting: the person has
+/// just said so. What it takes back is only what comes next.
+async fn handle_session_set_autonomy(
+    params: Value,
+    state: &Arc<DaemonState>,
+) -> Result<Value, RpcError> {
+    use meltemi_proto::{SessionSetAutonomyParams, SessionSetAutonomyResult};
+    let params: SessionSetAutonomyParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("session/set-autonomy: {e}")))?;
+    let session = live_governance(state, methods::SESSION_SET_AUTONOMY, &params.session_id).await?;
+    if session.governance.is_fixed() {
+        return Err(RpcError::invalid_params(
+            "session/set-autonomy: this flow carries rules of its own, and no mode changes them",
+        ));
+    }
+    let from = session.governance.set_mode(params.mode);
+    let mut resolved = 0;
+    if from != params.mode {
+        {
+            let mut log = session.log.lock().await;
+            let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
+                from,
+                to: params.mode,
+            });
+            if let Err(error) =
+                crate::session_index::note_autonomy(log.path(), &params.session_id, params.mode)
+            {
+                tracing::warn!(%error, "the change of autonomy was not noted in the index");
+            }
+        }
+        resolved = state
+            .pending
+            .settle(&params.session_id, &session.governance)
+            .await;
+    }
+    Ok(serde_json::to_value(SessionSetAutonomyResult {
+        mode: params.mode,
+        resolved,
+    })
+    .expect("SessionSetAutonomyResult serializes"))
 }
 
 async fn handle_status(state: &Arc<DaemonState>) -> Result<Value, RpcError> {

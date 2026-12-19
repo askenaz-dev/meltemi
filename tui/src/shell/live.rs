@@ -5,10 +5,11 @@
 //! reducer stays testable, and so rendering reads one coherent snapshot.
 
 use meltemi_proto::{
-    FleetAgent, FleetAgentSource, PendingPermission, PermissionRule, PermissionRuleEffect,
-    PermissionRuleScope, SessionInfo, SessionState,
+    FleetAgent, FleetAgentSource, PendingPermission, PermissionRule, PermissionRuleScope,
+    SessionInfo, SessionState,
 };
 
+use crate::approver::offered_by;
 use crate::shell::pulse::Pulse;
 use crate::shell::render::ConnState;
 
@@ -643,22 +644,12 @@ impl LiveData {
         Some((row.request_id.clone(), option))
     }
 
-    /// The most specific rule to propose for the selected request: the
-    /// daemon's anti-fatigue suggestion when present, else tool + command
-    /// prefix at project scope (never broader than what is known).
+    /// The rule the daemon offers for the selected request, of one scope. This
+    /// surface builds none: what it cannot show is not offered
+    /// (permisos-sin-ruido D5).
     #[must_use]
-    pub fn selected_rule_proposal(&self) -> Option<PermissionRule> {
-        let row = self.selected_permission()?;
-        if let Some(rule) = &row.suggested_rule {
-            return Some(rule.clone());
-        }
-        Some(PermissionRule {
-            effect: PermissionRuleEffect::Allow,
-            tool: (!row.tool.is_empty()).then(|| row.tool.clone()),
-            command_prefix: None,
-            path_prefix: None,
-            scope: PermissionRuleScope::Project,
-        })
+    pub fn selected_rule(&self, scope: PermissionRuleScope) -> Option<PermissionRule> {
+        offered_by(self.selected_permission()).rule(scope).cloned()
     }
 
     /// Walks the lanes of the open race board, clamped at both ends.

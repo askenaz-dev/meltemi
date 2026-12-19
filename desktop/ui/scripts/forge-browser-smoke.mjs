@@ -14,6 +14,7 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SCENARIOS = {
   forge: "Passed account actions, reading preferences, keyboard navigation, profile selection, session start, history preview, revision-bound capture and adding a second agent.",
   permissions: "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation.",
+  decisions: "Passed what a request shows, the fixed order, the keys, always with its file, a rule that was lost, the autonomy and its rules, the offer, and the same on the phone.",
   polish: "Passed a still permission queue, no piled notices, no protocol in the conversation, the sending keys, the sidebar's width and the update notice.",
 };
 const scenario = process.argv[2] ?? "forge";
@@ -36,7 +37,7 @@ try {
   await server.listen();
   const { port } = server.httpServer.address();
   const browser = spawn(chrome, ["--headless", "--window-size=1280,840", "--disable-background-networking", "--no-first-run", "--disable-gpu",
-    "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=5000", "--dump-dom",
+    "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=20000", "--dump-dom",
     "http://127.0.0.1:" + port + "/forge-smoke"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let html = "";
   browser.stdout.on("data", (chunk) => { html += chunk; });

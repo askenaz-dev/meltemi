@@ -117,6 +117,40 @@ pub fn append(data_dir: &Path, project_key: &str, record: &SessionRecord) -> std
     file.write_all(line.as_bytes())
 }
 
+/// A change of autonomy, as its own line of the index: the last one is the mode
+/// the session has, and none is a mode like any other.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AutonomyNote {
+    session_id: String,
+    autonomy_now: Option<meltemi_proto::AutonomyMode>,
+}
+
+/// Notes that a session's autonomy changed, beside its log: continuing the
+/// session later continues under the mode it had, even after a crash.
+///
+/// # Errors
+///
+/// Returns the I/O error when the index cannot be written.
+pub fn note_autonomy(
+    session_log: &Path,
+    session_id: &str,
+    mode: Option<meltemi_proto::AutonomyMode>,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let note = AutonomyNote {
+        session_id: session_id.to_string(),
+        autonomy_now: mode,
+    };
+    let mut line = serde_json::to_string(&note).expect("AutonomyNote serializes");
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(session_log.with_file_name("index.jsonl"))?
+        .write_all(line.as_bytes())
+}
+
 /// The metadata records of a project, most recent first. Reads the index and
 /// folds it last-wins; when the index is absent, rebuilds from the logs.
 pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRecord> {
@@ -131,6 +165,10 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
                 // Last write wins, but keep an end that a later start would
                 // otherwise clobber (records are appended start-then-end).
                 merge_into(&mut folded, record);
+            } else if let Ok(note) = serde_json::from_str::<AutonomyNote>(line)
+                && let Some(record) = folded.get_mut(&note.session_id)
+            {
+                record.mode = note.autonomy_now;
             }
         }
     }
@@ -297,6 +335,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                     effort = set_effort;
                 }
             }
+            SessionEventKind::AutonomyChanged { to, .. } => mode = to,
             SessionEventKind::TurnCompleted { stop_reason } => final_status = Some(stop_reason),
             SessionEventKind::SessionEnded { .. } => ended_at = Some(event.ts.clone()),
             _ => {}

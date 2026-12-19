@@ -41,6 +41,7 @@ use agent_client_protocol::schema::v1::{
 use serde_json::{Value, json};
 
 use super::mapping;
+use super::rendezvous::Ask;
 
 /// Allow this one call.
 pub const ALLOW_ONCE: &str = "allow-once";
@@ -96,37 +97,50 @@ pub fn shim_server(exe: &std::path::Path, channel: &std::path::Path) -> (String,
 /// actually do is the thing the human needs.
 ///
 /// They travel twice, for two readers (adaptadores-con-rawinput design D1): as
-/// text, which is what the surfaces show, and as `rawInput`, unedited, which is
-/// where the proxy's rules and the terminal approver read the command. The path
-/// goes in `locations`, as the call showed it, because the provider names it
-/// `file_path` and the proxy reads a path from there rather than from a key
-/// this adapter would have to rename.
+/// content, which is what the surfaces show — the change itself as the protocol's
+/// `diff` when the call writes a file (permisos-sin-ruido D8) — and as
+/// `rawInput`, unedited, which is where the proxy's rules and the terminal
+/// approver read the command. The path goes in `locations`, because the provider
+/// names it `file_path` and the proxy reads a path from there rather than from a
+/// key this adapter would have to rename; a search that names none searches
+/// where the CLI is working, and says so there, with the files its pattern wants.
 #[must_use]
-pub fn request_for(
-    session_id: &SessionId,
-    tool: &str,
-    tool_use_id: Option<&str>,
-    input: &Value,
-) -> RequestPermissionRequest {
+pub fn request_for(session_id: &SessionId, ask: &Ask) -> RequestPermissionRequest {
+    let (tool, input) = (ask.tool.as_str(), &ask.input);
     let mut fields = ToolCallUpdateFields::new()
         .kind(mapping::kind_of(tool))
         .status(ToolCallStatus::Pending)
         .title(mapping::title_for(tool, input));
     if !input.is_null() {
         fields = fields
-            .content(vec![
-                ContentBlock::Text(TextContent::new(input.to_string())).into(),
-            ])
+            .content(vec![match mapping::change_in(
+                tool,
+                input,
+                ask.cwd.as_deref(),
+                ask.project.as_deref(),
+            ) {
+                Some(change) => change.into(),
+                None => ContentBlock::Text(TextContent::new(input.to_string())).into(),
+            }])
             .raw_input(input.clone());
     }
-    if let Some(path) = mapping::path_in(input) {
-        fields = fields.locations(vec![ToolCallLocation::new(path)]);
+    let places = mapping::places_of(tool, input, ask.cwd.as_deref());
+    if !places.is_empty() {
+        fields = fields.locations(
+            places
+                .into_iter()
+                .map(ToolCallLocation::new)
+                .collect::<Vec<_>>(),
+        );
     }
     RequestPermissionRequest::new(
         session_id.clone(),
         // Without an id from the CLI the question still has to be about
         // something: the tool's own name is what the human is looking at.
-        ToolCallUpdate::new(tool_use_id.unwrap_or(tool).to_string(), fields),
+        ToolCallUpdate::new(
+            ask.tool_use_id.as_deref().unwrap_or(tool).to_string(),
+            fields,
+        ),
         vec![
             PermissionOption::new(ALLOW_ONCE, "Allow once", PermissionOptionKind::AllowOnce),
             PermissionOption::new(REJECT, "Reject", PermissionOptionKind::RejectOnce),
@@ -209,21 +223,19 @@ pub fn question_choice(decision: &Decision, question: &Question) -> Option<usize
 /// are completing what the agent came to ask (design D2). Every other tool's
 /// input still travels byte for byte; see [`payload`].
 ///
-/// The answer is written back into the question the agent sent, under `answer`,
-/// leaving the rest of the input untouched. That field name is **the half of
-/// this change we do not control**: it belongs to the provider's tool, it is
-/// not specified by us, and it can move with a version. When it does, the
+/// The answer is written where the provider documents it: `answers`, a map from
+/// the text of each question to the label that was chosen, beside the questions
+/// the agent sent. That shape is **the half of this we do not control**: it
+/// belongs to the provider's tool and can move with a version. When it does, the
 /// version conformance requirement is what refuses rather than guesses.
 #[must_use]
-pub fn question_payload(input: &Value, at: usize, answer: &str) -> Value {
+pub fn question_payload(input: &Value, question: &str, answer: &str) -> Value {
     let mut updated = input.clone();
-    if let Some(question) = updated
-        .get_mut("questions")
-        .and_then(Value::as_array_mut)
-        .and_then(|all| all.get_mut(at))
-        && let Some(object) = question.as_object_mut()
-    {
-        object.insert("answer".into(), Value::String(answer.to_string()));
+    if let Some(form) = updated.as_object_mut() {
+        let answers = form.entry("answers").or_insert_with(|| json!({}));
+        if let Some(answers) = answers.as_object_mut() {
+            answers.insert(question.to_string(), Value::String(answer.to_string()));
+        }
     }
     json!({"behavior": "allow", "updatedInput": updated})
 }
@@ -396,11 +408,91 @@ mod tests {
     use super::*;
     use agent_client_protocol::schema::v1::ToolKind;
 
+    fn asked(tool: &str, tool_use_id: Option<&str>, input: &Value) -> Ask {
+        Ask::about(
+            super::super::rendezvous::Via::Gate,
+            tool,
+            tool_use_id,
+            None,
+            input.clone(),
+        )
+    }
+
+    #[test]
+    fn a_write_travels_as_the_change_it_makes() {
+        // Scenario: Escribir un archivo nuevo muestra sus líneas
+        let dir = std::env::temp_dir().join(format!("meltemi-change-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory of this test's own");
+        let there = dir.join("there.md").display().to_string();
+        let new = dir.join("new.md").display().to_string();
+        std::fs::write(&there, "before").expect("a file to replace");
+        let diff = |tool: &str, input: Value| {
+            let mut ask = asked(tool, Some("t"), &input);
+            ask.project = Some(dir.clone());
+            let request = request_for(&SessionId::new("s"), &ask);
+            serde_json::to_value(&request.tool_call).expect("serialise")["content"][0].clone()
+        };
+
+        let created = diff("Write", json!({"file_path": new, "content": "after"}));
+        assert_eq!(created["type"], "diff", "{created}");
+        assert_eq!(created["newText"], "after");
+        assert!(created["oldText"].is_null(), "a new file replaces nothing");
+        let replaced = diff("Write", json!({"file_path": there, "content": "after"}));
+        assert_eq!(replaced["oldText"], "before", "an overwrite says it is one");
+        let edited = diff(
+            "Edit",
+            json!({"file_path": there, "old_string": "before", "new_string": "after"}),
+        );
+        assert_eq!(
+            (&edited["oldText"], &edited["newText"]),
+            (&json!("before"), &json!("after"))
+        );
+        // What writes nothing, or is not in a shape this adapter knows, travels
+        // as it came.
+        for (tool, input) in [
+            ("Bash", json!({"command": "ls"})),
+            ("Edit", json!({"file_path": there})),
+        ] {
+            assert_eq!(diff(tool, input)["type"], "content");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_search_says_where_it_searches_and_a_shell_is_a_shell() {
+        // Scenario: Un comando de PowerShell es una ejecución
+        let root = std::env::temp_dir();
+        let placed = |tool: &str, input: Value| {
+            let mut ask = asked(tool, Some("t"), &input);
+            ask.cwd = Some(root.clone());
+            let call = request_for(&SessionId::new("s"), &ask).tool_call;
+            serde_json::to_value(&call).expect("serialise")
+        };
+        let everywhere = placed("Glob", json!({"pattern": "*.md"}));
+        assert_eq!(
+            everywhere["locations"][0]["path"],
+            root.display().to_string(),
+            "a search with no path searches where the CLI works"
+        );
+        let inside = placed("Grep", json!({"pattern": "x", "path": "src"}));
+        assert_eq!(
+            inside["locations"][0]["path"],
+            root.join("src").display().to_string()
+        );
+        let shell = placed("PowerShell", json!({"command": "Get-ChildItem"}));
+        assert_eq!(shell["kind"], "execute");
+        assert_eq!(shell["rawInput"]["command"], "Get-ChildItem");
+        assert!(shell.get("locations").is_none_or(Value::is_null));
+    }
+
     #[test]
     fn the_question_reaches_the_proxy_against_the_call_it_is_about() {
         // Scenario: Permiso decidido por el proxy vigente
         let input = json!({"file_path": "NOTES.md", "content": "hola"});
-        let request = request_for(&SessionId::new("s-1"), "Write", Some("toolu_1"), &input);
+        let request = request_for(
+            &SessionId::new("s-1"),
+            &asked("Write", Some("toolu_1"), &input),
+        );
         assert_eq!(request.session_id.0.as_ref(), "s-1");
         assert_eq!(
             request.tool_call.tool_call_id.0.as_ref(),
@@ -417,7 +509,7 @@ mod tests {
             "and what the tool would actually do travels with it"
         );
 
-        let anonymous = request_for(&SessionId::new("s-1"), "Bash", None, &json!({}));
+        let anonymous = request_for(&SessionId::new("s-1"), &asked("Bash", None, &json!({})));
         assert_eq!(
             anonymous.tool_call.tool_call_id.0.as_ref(),
             "Bash",
@@ -429,7 +521,10 @@ mod tests {
     fn the_request_carries_the_input_and_the_path_the_rules_read() {
         // Scenario: La petición lleva la entrada y la ruta
         let input = json!({"file_path": "/repo/NOTES.md", "content": "hola"});
-        let write = request_for(&SessionId::new("s-1"), "Write", Some("toolu_1"), &input);
+        let write = request_for(
+            &SessionId::new("s-1"),
+            &asked("Write", Some("toolu_1"), &input),
+        );
         assert_eq!(
             write.tool_call.fields.raw_input.as_ref(),
             Some(&input),
@@ -447,7 +542,10 @@ mod tests {
         assert_eq!(paths, vec!["/repo/NOTES.md".to_string()]);
 
         let command = json!({"command": "git status"});
-        let bash = request_for(&SessionId::new("s-1"), "Bash", Some("toolu_2"), &command);
+        let bash = request_for(
+            &SessionId::new("s-1"),
+            &asked("Bash", Some("toolu_2"), &command),
+        );
         assert_eq!(
             bash.tool_call
                 .fields
@@ -467,7 +565,7 @@ mod tests {
         assert_eq!(wire["rawInput"]["file_path"], "/repo/NOTES.md");
         assert_eq!(wire["locations"][0]["path"], "/repo/NOTES.md");
 
-        let nothing = request_for(&SessionId::new("s-1"), "Bash", None, &Value::Null);
+        let nothing = request_for(&SessionId::new("s-1"), &asked("Bash", None, &Value::Null));
         assert!(nothing.tool_call.fields.raw_input.is_none());
     }
 
@@ -505,7 +603,7 @@ mod tests {
         // The CLI's permission channel answers one call at a time; there is no
         // "and stop asking" on it, so none is offered. An option that could not
         // be kept would be a promise made in somebody else's name.
-        let request = request_for(&SessionId::new("s"), "Bash", None, &json!({}));
+        let request = request_for(&SessionId::new("s"), &asked("Bash", None, &json!({})));
         let offered: Vec<&str> = request
             .options
             .iter()
@@ -636,17 +734,19 @@ mod tests {
                 {"question": "and then?", "options": [{"label": "Ship"}]}
             ]
         });
-        let answer = question_payload(&input, 0, "Rewrite it");
+        let answer = question_payload(&input, "which route?", "Rewrite it");
         let updated = &answer["updatedInput"];
         assert_eq!(answer["behavior"], "allow");
-        assert_eq!(updated["questions"][0]["answer"], "Rewrite it");
+        assert_eq!(updated["answers"], json!({"which route?": "Rewrite it"}));
         assert_eq!(
-            updated["questions"][0]["question"], "which route?",
-            "the question itself is not rewritten"
+            updated["questions"], input["questions"],
+            "the questions themselves are not rewritten"
         );
-        assert!(
-            updated["questions"][1].get("answer").is_none(),
-            "a question that was not answered gains nothing"
+        let both = question_payload(updated, "and then?", "Ship");
+        assert_eq!(
+            both["updatedInput"]["answers"],
+            json!({"which route?": "Rewrite it", "and then?": "Ship"}),
+            "and the next answer joins the first"
         );
         assert_eq!(updated["context"], "keep me", "and the rest is untouched");
     }

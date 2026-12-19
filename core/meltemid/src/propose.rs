@@ -210,13 +210,20 @@ pub async fn handle_propose(
     );
 
     // Load the permission rules once for the session (proxy-permisos D1).
-    let rules = Arc::new(crate::permissions::load_rules(
-        &state.config_dir,
-        Some(&project_root),
-    ));
+    let rules = crate::permissions::load_rules(&state.config_dir, Some(&project_root));
     for diagnostic in &rules.diagnostics {
         tracing::warn!(diagnostic, "permission rule skipped");
     }
+    // A proposal declares no mode: the user's rules, and a person for the rest.
+    let governance = crate::governance::Governance::new(
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        &project_root,
+        rules,
+        crate::governance::Posture {
+            reads_ask: config.project_reads_ask,
+            ..Default::default()
+        },
+    );
     // MCP hygiene diagnostics (mcp-passthrough D1) surface as warnings; the
     // offending values are never carried into the diagnostic.
     for diagnostic in &config.mcp_diagnostics {
@@ -260,7 +267,7 @@ pub async fn handle_propose(
         no_client_grace: config.no_client_grace(),
         clients: state.clients.clone(),
         sessions: state.sessions.clone(),
-        rules,
+        governance,
         pending: state.pending.clone(),
         // `propose` always opens a fresh session; resume is a separate flow.
         forge: None,
@@ -271,9 +278,6 @@ pub async fn handle_propose(
         env: resolved.env.clone(),
         // Directable: directed instructions run as follow-up turns.
         instruction_queue,
-        // Authoring flows carry their own rule posture and declare no mode.
-        // Authoring flows carry their own rule posture and declare no mode.
-        mode: None,
         edit_scope: Some(edit_scope.handle()),
         announced_levers,
         lever_wait: config.lever_wait(),

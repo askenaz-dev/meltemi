@@ -354,6 +354,7 @@ fn permission_rules_and_queue_conform() {
     let rule = PermissionRule {
         effect: PermissionRuleEffect::Allow,
         tool: Some("edit".into()),
+        exact: false,
         command_prefix: None,
         path_prefix: Some("/repo/src".into()),
         scope: PermissionRuleScope::Project,
@@ -366,6 +367,7 @@ fn permission_rules_and_queue_conform() {
         &PermissionRule {
             effect: PermissionRuleEffect::Deny,
             tool: None,
+            exact: false,
             command_prefix: None,
             path_prefix: None,
             scope: PermissionRuleScope::Global,
@@ -387,8 +389,54 @@ fn permission_rules_and_queue_conform() {
         expires_in_seconds: Some(108),
         expired: false,
         suggested_rule: Some(rule.clone()),
+        command: None,
+        path: Some("src/main.rs".into()),
+        more_paths: vec!["src/b.rs".into()],
+        preview: Some(PermissionPreview {
+            created: false,
+            lines: vec![" a".into(), "-b".into(), "+c".into()],
+            omitted_lines: 3,
+        }),
+        governs: true,
+        offers: vec![
+            PermissionRule {
+                scope: PermissionRuleScope::Session,
+                ..rule.clone()
+            },
+            rule.clone(),
+        ],
+        no_rule: None,
+        offered_mode: Some(AutonomyMode::Semi),
     };
     assert_conforms("permission", "pendingPermission", &pending);
+    // Every reason there can be for offering no rule, beside the command it is
+    // about.
+    for reason in [
+        NoRuleReason::Question,
+        NoRuleReason::NoTool,
+        NoRuleReason::NoTarget,
+        NoRuleReason::NoSingleApproval,
+        NoRuleReason::Meltemi,
+        NoRuleReason::OneOff,
+        NoRuleReason::FixedPosture,
+        NoRuleReason::Manual,
+    ] {
+        assert_conforms(
+            "permission",
+            "pendingPermission",
+            &PendingPermission {
+                command: Some("meltemi status".into()),
+                path: None,
+                preview: None,
+                governs: false,
+                offers: vec![],
+                suggested_rule: None,
+                offered_mode: None,
+                no_rule: Some(reason),
+                ..pending.clone()
+            },
+        );
+    }
     // An expired entry (negative remaining) is still valid and shown.
     assert_conforms(
         "permission",
@@ -432,8 +480,52 @@ fn permission_rules_and_queue_conform() {
         &PermissionDecideParams {
             request_id: "req-1".into(),
             option_id: Some("allow".into()),
-            persist_rule: Some(rule),
+            persist_rule: Some(rule.clone()),
         },
+    );
+    // What governs a live session, and taking a rule back.
+    assert_conforms(
+        "permission",
+        "rulesParams",
+        &PermissionRulesParams {
+            session_id: "sess-1".into(),
+        },
+    );
+    assert_conforms(
+        "permission",
+        "rulesResult",
+        &PermissionRulesResult {
+            mode: None,
+            rules: vec![
+                ReachingRule {
+                    rule: PermissionRule {
+                        scope: PermissionRuleScope::Session,
+                        ..rule.clone()
+                    },
+                    file: None,
+                },
+                ReachingRule {
+                    rule: rule.clone(),
+                    file: Some("/repo/.meltemi/permissions.toml".into()),
+                },
+            ],
+        },
+    );
+    assert_conforms(
+        "permission",
+        "forgetParams",
+        &PermissionForgetParams {
+            session_id: "sess-1".into(),
+            rule: PermissionRule {
+                scope: PermissionRuleScope::Session,
+                ..rule
+            },
+        },
+    );
+    assert_conforms(
+        "permission",
+        "forgetResult",
+        &PermissionForgetResult { forgotten: true },
     );
     // A cancel (deny) carries no option id.
     assert_conforms(
@@ -452,7 +544,40 @@ fn permission_rules_and_queue_conform() {
         assert_conforms(
             "permission",
             "decideResult",
-            &PermissionDecideResult { status },
+            &PermissionDecideResult {
+                status,
+                rule_saved: None,
+                rule_file: None,
+            },
+        );
+    }
+    // A decision that stands with a rule that could not be written.
+    assert_conforms(
+        "permission",
+        "decideResult",
+        &PermissionDecideResult {
+            status: PermissionDecideStatus::Applied,
+            rule_saved: Some(false),
+            rule_file: Some("/repo/.meltemi/permissions.toml".into()),
+        },
+    );
+}
+
+#[test]
+fn the_autonomy_of_a_live_session_conforms() {
+    for mode in AutonomyMode::ALL.into_iter().map(Some).chain([None]) {
+        assert_conforms(
+            "session-autonomy",
+            "params",
+            &SessionSetAutonomyParams {
+                session_id: "sess-1".into(),
+                mode,
+            },
+        );
+        assert_conforms(
+            "session-autonomy",
+            "result",
+            &SessionSetAutonomyResult { mode, resolved: 2 },
         );
     }
 }
@@ -1583,10 +1708,42 @@ fn session_events_conform() {
             rule: Some(PermissionRule {
                 effect: PermissionRuleEffect::Allow,
                 tool: Some("edit".into()),
+                exact: false,
                 command_prefix: None,
                 path_prefix: Some("/repo".into()),
                 scope: PermissionRuleScope::Project,
             }),
+        },
+        SessionEventKind::PermissionRuleAdded {
+            rule: PermissionRule {
+                effect: PermissionRuleEffect::Allow,
+                tool: Some("execute".into()),
+                exact: false,
+                command_prefix: Some("npm test".into()),
+                path_prefix: None,
+                scope: PermissionRuleScope::Session,
+            },
+            request_id: "perm-1".into(),
+            file: None,
+            saved: true,
+        },
+        SessionEventKind::PermissionRuleRemoved {
+            rule: PermissionRule {
+                effect: PermissionRuleEffect::Allow,
+                tool: Some("execute".into()),
+                exact: false,
+                command_prefix: Some("npm test".into()),
+                path_prefix: None,
+                scope: PermissionRuleScope::Session,
+            },
+        },
+        SessionEventKind::AutonomyChanged {
+            from: None,
+            to: Some(AutonomyMode::Semi),
+        },
+        SessionEventKind::AutonomyChanged {
+            from: Some(AutonomyMode::Semi),
+            to: None,
         },
         SessionEventKind::LeadStarted {},
         SessionEventKind::LeadWorker {

@@ -21,14 +21,15 @@ use meltemi_client::rpc::{Incoming, Peer, RpcError};
 use meltemi_proto::{
     PendingPermission, PermissionChangedParams, PermissionDecideParams, PermissionDecideResult,
     PermissionDecideStatus, PermissionOutcome, PermissionPendingResult, PermissionRequestParams,
-    PermissionRequestResult, PermissionRule, PermissionTimeoutParams, SessionCancelParams, methods,
+    PermissionRequestResult, PermissionRule, PermissionRuleScope, PermissionTimeoutParams,
+    SessionCancelParams, methods,
 };
 
 use super::keys::{Arming, KeySource, Read, TerminalKeys, read_answer};
 use super::{
-    Answer, Confirmation, Key, Question, Remember, StreamedCalls, Withdrawal, allow_once_option,
-    answer_for, calls_for_check, clean, confirmation_for, describe_rule, no_terminal_notice,
-    reject_option, rule_to_remember,
+    Answer, Confirmation, Key, Question, StreamedCalls, Withdrawal, allow_once_option, answer_for,
+    calls_for_check, clean, confirmation_for, describe_rule, no_terminal_notice, offered_by,
+    reject_option,
 };
 
 /// Consecutive reads with keys typed before the question could be read, after
@@ -152,7 +153,6 @@ impl Approver {
         peer: Peer,
         mut incoming: UnboundedReceiver<Incoming>,
         closing: Arc<Notify>,
-        root: Option<String>,
     ) {
         let mut talk = Talk {
             peer: &peer,
@@ -160,7 +160,6 @@ impl Approver {
             closing: &closing,
             waiting: VecDeque::new(),
             calls: StreamedCalls::default(),
-            root,
             ended: false,
         };
         while !talk.ended {
@@ -265,7 +264,7 @@ impl Approver {
     ) -> PermissionOutcome {
         let streamed = talk.streamed(push);
         let mut question = Question::from_push(push, streamed.as_ref());
-        let mut remember = rule_to_remember(&question, entry.as_ref(), talk.root.as_deref());
+        let remember = offered_by(entry.as_ref());
         if let Some(source) = slot.as_mut() {
             source.begin();
         }
@@ -290,8 +289,6 @@ impl Approver {
                     }
                     Reading::Redraw(updated) => {
                         question = *updated;
-                        remember =
-                            rule_to_remember(&question, entry.as_ref(), talk.root.as_deref());
                         continue 'show;
                     }
                     Reading::Withdrawn(why) => {
@@ -304,8 +301,7 @@ impl Approver {
                     }
                 };
                 strikes = 0;
-                let offered = matches!(remember, Remember::Offered(_));
-                match answer_for(key, &question, offered) {
+                match answer_for(key, &question, &remember) {
                     Answer::Nothing => {
                         if key == Key::Paste {
                             self.say(PASTE);
@@ -345,14 +341,19 @@ impl Approver {
                         }
                         return option_id.map_or(PermissionOutcome::Cancelled, selected);
                     }
-                    Answer::Remember => {
-                        let Remember::Offered(rule) = &remember else {
+                    Answer::Remember(scope) => {
+                        let Some(rule) = remember.rule(scope) else {
                             continue;
                         };
+                        // The session's rule was whole in the line of its key and
+                        // ends with the session. The project's writes a file the
+                        // team shares, and that takes a second key.
+                        if scope == PermissionRuleScope::Session {
+                            return self.remember(talk, &question, rule).await;
+                        }
                         self.say(&format!(
-                            "  remember: {}\n  it governs from the next session opened without \
-                             --mode; this session keeps asking\n  y confirm   any other key goes \
-                             back",
+                            "  remember: {}\n  it governs from now on, here and in the next \
+                             sessions\n  y confirm   any other key goes back",
                             describe_rule(rule)
                         ));
                         match self.confirm(talk, slot, &question, push).await {
@@ -446,7 +447,7 @@ impl Approver {
         PermissionOutcome::Cancelled
     }
 
-    /// `r` + `y` (design D5): persist the rule the way the tray does, then
+    /// `s`, or `r` + `y` (design D5): make the rule the way the tray does, then
     /// approve once with the same option — the first resolution wins, and the
     /// push's answer after it changes nothing.
     async fn remember(
@@ -477,15 +478,19 @@ impl Approver {
             .ok()
             .and_then(|value| serde_json::from_value::<PermissionDecideResult>(value).ok());
         let chosen = question.describe_option(&option_id);
-        match decided.map(|result| result.status) {
-            Some(PermissionDecideStatus::Applied) => self.say(&format!(
-                "  → {chosen}, and remembered: {} — from the next session opened without --mode",
+        match decided {
+            Some(result) if result.status == PermissionDecideStatus::AlreadyResolved => {
+                self.say("  → it had already been resolved elsewhere, so nothing was remembered")
+            }
+            Some(result) if result.rule_saved == Some(false) => self.say(&format!(
+                "  → {chosen}; the rule governs until this session ends, but it could not be \
+                 written to {}",
+                clean(result.rule_file.as_deref().unwrap_or("its file"))
+            )),
+            Some(_) => self.say(&format!(
+                "  → {chosen}, and remembered: {}",
                 describe_rule(rule)
             )),
-            Some(PermissionDecideStatus::AlreadyResolved) => self.say(
-                "  → it had already been resolved elsewhere; the rule may not have been written — \
-                 check .meltemi/permissions.toml",
-            ),
             None => self.say(&format!(
                 "  → {chosen}; the rule could not be sent to the daemon and was not remembered"
             )),
@@ -636,9 +641,6 @@ struct Talk<'a> {
     waiting: VecDeque<(Value, Value)>,
     /// The tool calls the sessions streamed, to complete a question with.
     calls: StreamedCalls,
-    /// The project a remembered rule is written for, when the command's
-    /// sessions work there.
-    root: Option<String>,
     /// The command is ending, or the connection closed.
     ended: bool,
 }
@@ -842,18 +844,14 @@ mod tests {
         }
     }
 
-    fn start(
-        approver: &Approver,
-        root: Option<&str>,
-    ) -> (Daemon, Arc<Notify>, tokio::task::JoinHandle<()>) {
+    fn start(approver: &Approver) -> (Daemon, Arc<Notify>, tokio::task::JoinHandle<()>) {
         let (ours, theirs) = tokio::io::duplex(64 * 1024);
         let (peer, incoming) = Peer::start(Box::new(ours));
         let closing = Arc::new(Notify::new());
         let task = tokio::spawn({
             let approver = approver.clone();
             let closing = Arc::clone(&closing);
-            let root = root.map(str::to_string);
-            async move { approver.serve(peer, incoming, closing, root).await }
+            async move { approver.serve(peer, incoming, closing).await }
         });
         let (read, write) = tokio::io::split(theirs);
         let daemon = Daemon {
@@ -892,6 +890,18 @@ mod tests {
         })
     }
 
+    /// The rule the daemon offers for the request these tests push.
+    fn notes_rule(scope: PermissionRuleScope) -> PermissionRule {
+        PermissionRule {
+            effect: PermissionRuleEffect::Allow,
+            tool: Some("edit".into()),
+            exact: false,
+            command_prefix: None,
+            path_prefix: Some("notes/a.md".into()),
+            scope,
+        }
+    }
+
     fn entry(session: &str, request_id: &str) -> PendingPermission {
         PendingPermission {
             coordinator_session_id: None,
@@ -903,7 +913,10 @@ mod tests {
             waiting_seconds: 0,
             expires_in_seconds: None,
             expired: false,
-            suggested_rule: None,
+            offers: [PermissionRuleScope::Session, PermissionRuleScope::Project]
+                .map(notes_rule)
+                .to_vec(),
+            ..PendingPermission::default()
         }
     }
 
@@ -926,7 +939,7 @@ mod tests {
     async fn a_snapshot_older_than_the_request_does_not_withdraw_it() {
         // Scenario: Una instantánea anterior a la petición no la retira
         let (approver, said, counts) = scripted([Scripted::Hold]);
-        let (mut daemon, _closing, task) = start(&approver, None);
+        let (mut daemon, _closing, task) = start(&approver);
         daemon
             .push(
                 100,
@@ -967,7 +980,7 @@ mod tests {
     async fn a_second_request_waits_for_the_first_answer() {
         let (approver, said, _) =
             scripted([Scripted::Key(Key::Char('1')), Scripted::Key(Key::Char('2'))]);
-        let (mut daemon, _closing, task) = start(&approver, None);
+        let (mut daemon, _closing, task) = start(&approver);
         daemon
             .push(
                 100,
@@ -1010,7 +1023,7 @@ mod tests {
     #[tokio::test]
     async fn ctrl_c_cancels_the_session_before_answering_and_asks_nothing_more() {
         let (approver, said, _) = scripted([Scripted::Key(Key::CtrlC)]);
-        let (mut daemon, _closing, task) = start(&approver, None);
+        let (mut daemon, _closing, task) = start(&approver);
         daemon
             .push(
                 100,
@@ -1063,7 +1076,7 @@ mod tests {
     async fn remembering_decides_by_id_with_the_rule_then_answers_the_push() {
         let (approver, said, _) =
             scripted([Scripted::Key(Key::Char('r')), Scripted::Key(Key::Char('y'))]);
-        let (mut daemon, _closing, task) = start(&approver, Some("/repo"));
+        let (mut daemon, _closing, task) = start(&approver);
         let call = json!({
             "toolCallId": "c1", "kind": "edit", "rawInput": { "path": "/repo/notes/a.md" }
         });
@@ -1071,20 +1084,15 @@ mod tests {
         daemon.queue(vec![entry("s1", "perm-1")]).await;
         let decide = daemon.next().await;
         assert_eq!(decide["method"], methods::PERMISSION_DECIDE, "{decide}");
-        let rule = PermissionRule {
-            effect: PermissionRuleEffect::Allow,
-            tool: Some("edit".into()),
-            command_prefix: None,
-            path_prefix: Some("/repo/notes/a.md".into()),
-            scope: PermissionRuleScope::Project,
-        };
+        let rule = notes_rule(PermissionRuleScope::Project);
         assert_eq!(
             decide["params"],
             json!({ "requestId": "perm-1", "optionId": "allow", "persistRule": rule })
         );
         daemon
             .send(json!({
-                "jsonrpc": "2.0", "id": decide["id"], "result": { "status": "applied" }
+                "jsonrpc": "2.0", "id": decide["id"],
+                "result": { "status": "applied", "ruleSaved": true }
             }))
             .await;
         let answered = daemon.next().await;
@@ -1092,15 +1100,57 @@ mod tests {
         assert_eq!(outcome(&answered), chose("allow"));
         let text = said.text();
         assert!(
-            text.contains("remember: allow tool edit, paths starting with /repo/notes/a.md"),
+            text.contains("remember: allow tool edit, the path notes/a.md in this project"),
             "{text}"
         );
-        assert!(
-            text.contains("from the next session opened without --mode"),
-            "{text}"
-        );
+        assert!(text.contains("it governs from now on"), "{text}");
+        assert!(text.contains("and remembered: allow"), "{text}");
         drop(daemon);
         ends(task).await;
+    }
+
+    #[tokio::test]
+    async fn the_sessions_rule_is_one_key_and_a_rule_that_was_lost_is_said_so() {
+        // Scenario: Permitir en la sesión es un gesto
+        // Scenario: Una regla que no se pudo guardar se dice
+        for (keys, scope, saved, said_so) in [
+            (
+                vec!['s'],
+                PermissionRuleScope::Session,
+                true,
+                "and remembered: allow tool edit, the path notes/a.md until this session ends",
+            ),
+            (
+                vec!['r', 'y'],
+                PermissionRuleScope::Project,
+                false,
+                "it could not be written to rules.toml",
+            ),
+        ] {
+            let (approver, said, _) =
+                scripted(keys.into_iter().map(|key| Scripted::Key(Key::Char(key))));
+            let (mut daemon, _closing, task) = start(&approver);
+            let call = json!({ "toolCallId": "c1", "kind": "edit" });
+            daemon.push(100, request("s1", "perm-1", call)).await;
+            daemon.queue(vec![entry("s1", "perm-1")]).await;
+            let decide = daemon.next().await;
+            assert_eq!(
+                decide["params"]["persistRule"],
+                json!(notes_rule(scope)),
+                "{decide}"
+            );
+            daemon
+                .send(json!({
+                    "jsonrpc": "2.0", "id": decide["id"],
+                    "result": { "status": "applied", "ruleSaved": saved, "ruleFile": "rules.toml" }
+                }))
+                .await;
+            assert_eq!(outcome(&daemon.next().await), chose("allow"));
+            let text = said.text();
+            assert!(text.contains(said_so), "{text}");
+            drop(daemon);
+            ends(task).await;
+        }
     }
 
     #[tokio::test]
@@ -1110,7 +1160,7 @@ mod tests {
             Scripted::Early(Key::Char('1')),
             Scripted::Key(Key::Char('2')),
         ]);
-        let (mut daemon, _closing, task) = start(&approver, None);
+        let (mut daemon, _closing, task) = start(&approver);
         daemon
             .push(
                 100,
@@ -1137,7 +1187,7 @@ mod tests {
 
         // Input that never stops is taken for no person at all: denied.
         let (approver, said, counts) = scripted([Scripted::Stream(Key::Char('1'))]);
-        let (mut daemon, _closing, task) = start(&approver, None);
+        let (mut daemon, _closing, task) = start(&approver);
         daemon
             .push(
                 100,
@@ -1164,7 +1214,7 @@ mod tests {
     #[tokio::test]
     async fn a_call_streamed_late_redraws_the_question() {
         let (approver, said, _) = scripted([Scripted::Hold, Scripted::Key(Key::Char('d'))]);
-        let (mut daemon, _closing, task) = start(&approver, None);
+        let (mut daemon, _closing, task) = start(&approver);
         let call = json!({ "toolCallId": "item-7", "kind": "execute" });
         daemon.push(100, request("s1", "perm-1", call)).await;
         daemon.queue(vec![entry("s1", "perm-1")]).await;
@@ -1199,7 +1249,7 @@ mod tests {
     #[tokio::test]
     async fn a_question_open_when_the_command_ends_is_withdrawn_out_of_raw_mode() {
         let (approver, said, counts) = scripted([Scripted::Hold]);
-        let (mut daemon, closing, task) = start(&approver, None);
+        let (mut daemon, closing, task) = start(&approver);
         daemon
             .push(
                 100,
@@ -1234,7 +1284,7 @@ mod tests {
     async fn without_a_terminal_the_agents_rejection_answers() {
         let said = Said::default();
         let approver = Approver::denying(Box::new(said.clone()));
-        let (mut daemon, _closing, task) = start(&approver, None);
+        let (mut daemon, _closing, task) = start(&approver);
         daemon
             .push(
                 100,

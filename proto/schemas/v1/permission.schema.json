@@ -106,15 +106,19 @@
           "minLength": 1,
           "description": "Match when the request's command starts with this prefix."
         },
+        "exact": {
+          "type": "boolean",
+          "description": "Whether an allow takes the command of commandPrefix as it is, and no word after it. Absent means no."
+        },
         "pathPrefix": {
           "type": "string",
           "minLength": 1,
-          "description": "Match when the affected path starts with this prefix."
+          "description": "Match when the affected path is this one or is under it. A relative prefix is relative to the project."
         },
         "scope": {
           "type": "string",
-          "enum": ["global", "project"],
-          "description": "Where the rule lives: the user's global file or the project's .meltemi/permissions.toml."
+          "enum": ["global", "project", "session"],
+          "description": "Where the rule lives: the user's global file, the project's .meltemi/permissions.toml, or one session in the daemon's memory."
         }
       }
     },
@@ -170,7 +174,64 @@
         },
         "suggestedRule": {
           "$ref": "#/$defs/rule",
-          "description": "A rule suggested to end repeated identical approvals (anti-fatigue)."
+          "description": "The first of `offers`, for a client that reads only one."
+        },
+        "command": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The command it would run, whole."
+        },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The path it acts on: relative to the project, with `/`, when inside it."
+        },
+        "morePaths": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "description": "The other paths it acts on, in the same form: allowing it allows all."
+        },
+        "preview": { "$ref": "#/$defs/preview" },
+        "governs": {
+          "type": "boolean",
+          "description": "Whether the file runs later or changes what an agent may do. Absent means no."
+        },
+        "offers": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/rule" },
+          "minItems": 1,
+          "description": "The rules that can be made from this request, and no others: for each scope the one to propose first, and then the other reach it may have."
+        },
+        "noRule": {
+          "type": "string",
+          "enum": ["question", "no_tool", "no_target", "no_single_approval", "meltemi", "one_off", "fixed_posture", "manual"],
+          "description": "Why there is no rule to offer: the agent is asking a question; the request names no tool; it names neither a command nor a path; it cannot be allowed once; it acts on Meltemi itself; it is a command too long to come back the same; the flow carries rules of its own; the session asks about everything, so no rule would be read."
+        },
+        "offeredMode": {
+          "type": "string",
+          "enum": ["manual", "semi", "autonomous"],
+          "description": "The mode that would have granted this one and several the person already granted in this session. Offered, never applied on its own."
+        }
+      }
+    },
+    "preview": {
+      "type": "object",
+      "description": "What a request would change, so that it can be read before it is allowed.",
+      "required": ["created", "lines", "omittedLines"],
+      "properties": {
+        "created": {
+          "type": "boolean",
+          "description": "Whether the file does not exist yet."
+        },
+        "lines": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The change, one line each, starting with `+`, `-` or a space; and with `@` the name of each file, when there is more than one."
+        },
+        "omittedLines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many more lines the change has."
         }
       }
     },
@@ -209,7 +270,7 @@
         },
         "persistRule": {
           "$ref": "#/$defs/rule",
-          "description": "A rule to persist alongside this decision (allow/deny always)."
+          "description": "A rule to make alongside this decision: one of the `offers` of the request. Any other is refused and nothing is decided. It reaches live sessions at once."
         }
       }
     },
@@ -221,6 +282,69 @@
           "type": "string",
           "enum": ["applied", "already_resolved"],
           "description": "applied: this call resolved the request; already_resolved: another path resolved it first, nothing changed."
+        },
+        "ruleSaved": {
+          "type": "boolean",
+          "description": "Whether the rule that came with the decision was kept. Absent when none came, or when the decision did not apply."
+        },
+        "ruleFile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The file the rule was written to, or could not be written to."
+        }
+      }
+    },
+    "rulesParams": {
+      "type": "object",
+      "description": "Params of `permission/rules` (client -> daemon): the rules that reach a live session.",
+      "required": ["sessionId"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "rulesResult": {
+      "type": "object",
+      "description": "Result of `permission/rules`: what governs the session now. The session's rules first, then the project's, then the user's.",
+      "required": ["rules"],
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": ["manual", "semi", "autonomous"],
+          "description": "The autonomy mode in force. Absent when the rules decide alone."
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule"],
+            "properties": {
+              "rule": { "$ref": "#/$defs/rule" },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The file it is written in. Absent for a rule of the session."
+              }
+            }
+          }
+        }
+      }
+    },
+    "forgetParams": {
+      "type": "object",
+      "description": "Params of `permission/forget` (client -> daemon): take back a rule of a live session. A rule written in a file is edited in its file.",
+      "required": ["sessionId", "rule"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "rule": { "$ref": "#/$defs/rule" }
+      }
+    },
+    "forgetResult": {
+      "type": "object",
+      "required": ["forgotten"],
+      "properties": {
+        "forgotten": {
+          "type": "boolean",
+          "description": "Whether the session had that rule."
         }
       }
     }

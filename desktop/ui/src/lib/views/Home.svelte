@@ -688,7 +688,7 @@
         </button>
       </div>
       {#if mode === "free" && autonomy}
-        <p class="scopeHint">{$t("mode.label")} · {$t(("mode." + autonomy) as MessageKey)} — {autonomy === "semi" ? $t("mode.semi.wholeTree") : $t(("mode." + autonomy + ".hint") as MessageKey)}</p>
+        <p class="scopeHint">{$t("mode.label")} · {$t(("mode." + autonomy) as MessageKey)} — {$t(("mode." + autonomy + ".hint") as MessageKey)}</p>
       {/if}
       {#if expanded}
       <div class="chips advanced">
@@ -706,18 +706,7 @@
             tone="plain"
           >
             {#snippet menu(close)}
-              <button
-                class="item"
-                aria-current={autonomy === null ? "true" : undefined}
-                onclick={() => {
-                  autonomy = null;
-                  close();
-                }}
-              >
-                <span class="itemName">{$t("mode.none")}</span>
-                <span class="itemMeta">{$t("mode.none.hint")}</span>
-              </button>
-              {#each AUTONOMY_MODES as option (option)}
+              {#each [AUTONOMY_MODES[0], null, ...AUTONOMY_MODES.slice(1)] as option (option ?? "none")}
                 <button
                   class="item"
                   aria-current={autonomy === option ? "true" : undefined}
@@ -726,8 +715,8 @@
                     close();
                   }}
                 >
-                  <span class="itemName">{$t(`mode.${option}` as MessageKey)}</span>
-                  <span class="itemMeta">{$t(`mode.${option}.hint` as MessageKey)}</span>
+                  <span class="itemName">{option ? $t(`mode.${option}` as MessageKey) : $t("mode.none")}</span>
+                  <span class="itemMeta">{option ? $t(`mode.${option}.hint` as MessageKey) : $t("mode.none.hint")}</span>
                 </button>
               {/each}
             {/snippet}

@@ -16,12 +16,12 @@ use tokio::time::interval;
 use meltemi_client::bootstrap;
 use meltemi_client::rpc::{Incoming, Peer, RpcError};
 use meltemi_proto::{
-    ChangeListParams, ChangeListResult, ContextProjectParams, ContextProjectResult,
+    AutonomyMode, ChangeListParams, ChangeListResult, ContextProjectParams, ContextProjectResult,
     FleetListParams, FleetListResult, HarnessEffectiveParams, HarnessEffectiveResult,
     InitializeParams, LeverRefusal, PROTOCOL_VERSION, PeerInfo, PermissionChangedParams,
     PermissionDecideParams, PermissionPendingResult, PermissionRule, SessionCancelParams,
     SessionDirectParams, SessionListParams, SessionListResult, SessionLogParams, SessionLogResult,
-    StatusResult, WorktreeDiffResult, methods,
+    SessionSetAutonomyParams, StatusResult, WorktreeDiffResult, methods,
 };
 
 use crate::shell::live::{
@@ -124,6 +124,12 @@ pub enum Command {
         request_id: String,
         option_id: Option<String>,
         persist_rule: Option<PermissionRule>,
+    },
+    /// Change how much a live session decides on its own
+    /// (`session/set-autonomy`).
+    SetAutonomy {
+        session_id: String,
+        mode: Option<AutonomyMode>,
     },
 }
 
@@ -571,8 +577,29 @@ async fn serve_connection(
                     let params = PermissionDecideParams { request_id, option_id, persist_rule };
                     // The daemon broadcasts permission/changed on resolution;
                     // refresh too so a lost broadcast still updates the tray.
-                    let _ = peer.request(methods::PERMISSION_DECIDE, &params).await;
+                    match peer.request(methods::PERMISSION_DECIDE, &params).await {
+                        Ok(answer) if answer["ruleSaved"] == false => {
+                            let file = answer["ruleFile"].as_str().unwrap_or_default();
+                            let _ = updates.send(Update::Notice(format!(
+                                "{} {file}",
+                                text(Msg::RuleNotSaved, lang)
+                            )));
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            let _ = updates.send(Update::Notice(error.to_string()));
+                        }
+                    }
                     refresh_pending(&peer, updates).await;
+                }
+                Some(Command::SetAutonomy { session_id, mode }) => {
+                    let params = SessionSetAutonomyParams { session_id, mode };
+                    let notice = match peer.request(methods::SESSION_SET_AUTONOMY, &params).await {
+                        Ok(_) => text(Msg::AutonomyChanged, lang).to_string(),
+                        Err(error) => error.to_string(),
+                    };
+                    let _ = updates.send(Update::Notice(notice));
+                    refresh_sessions(&peer, updates).await;
                 }
             },
             _ = ticker.tick() => {

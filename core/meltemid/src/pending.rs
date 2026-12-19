@@ -16,23 +16,26 @@
 //! are pruned — never dropped silently.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use tokio::sync::{Mutex, broadcast, oneshot};
 
 use meltemi_proto::{
-    PendingPermission, PermissionDecideStatus, PermissionDecidedBy, PermissionOption,
+    AutonomyMode, PendingPermission, PermissionDecideStatus, PermissionDecidedBy, PermissionOption,
     PermissionOptionKind, PermissionOutcome, PermissionRule,
 };
+
+use crate::governance::{Described, Governance};
+use crate::offers::can_be_refused;
+use crate::permissions::{RequestFacts, RuleDecision};
 
 /// How long an expired entry stays visible before it is pruned.
 const EXPIRED_GRACE: Duration = Duration::from_secs(10);
 
-/// Approvals of the same request shape after which the daemon suggests a rule
-/// (anti-fatigue). Initial constant; configurable later (design open question).
-const FATIGUE_THRESHOLD: u32 = 3;
+/// How many requests a person grants in a session, of those a mode would have
+/// granted, before the next one offers that mode (permisos-sin-ruido D7).
+const GRANTS_BEFORE_AN_OFFER: u32 = 3;
 
 /// The resolution handed back to the ACP bridge for one request.
 #[derive(Debug, Clone)]
@@ -47,25 +50,22 @@ pub struct Resolution {
     pub denied: bool,
 }
 
-/// A stable, comparable shape of a request, for anti-fatigue counting: the
-/// tool and the (whole) command, ignoring volatile ids.
-type ShapeKey = (String, String);
-
 struct Entry {
     request_id: String,
     session_id: String,
     tool: String,
     summary: String,
     options: Vec<PermissionOption>,
-    /// The project root of the owning session, so a project-scoped rule
-    /// created from the tray knows where to persist.
-    project_root: Option<PathBuf>,
+    /// What the rules and the mode read, to decide it again when they change.
+    facts: RequestFacts,
+    /// What a person is shown, and the rules they can make from it.
+    described: Described,
+    /// The mode this request offers.
+    offered_mode: Option<AutonomyMode>,
     created: Instant,
     /// `None` when the wait policy imposes no deadline (waiting for the
     /// human, espera-humana D4).
     deadline: Option<Instant>,
-    shape: ShapeKey,
-    suggested_rule: Option<PermissionRule>,
     /// `Some` while unresolved; taken by the first resolver (first-wins).
     resolver: Option<oneshot::Sender<Resolution>>,
     /// When the entry expired (timeout); kept visible until the grace passes.
@@ -76,8 +76,9 @@ struct Entry {
 struct Inner {
     /// Live entries, oldest first (insertion order preserved).
     entries: Vec<Entry>,
-    /// Anti-fatigue: how many times each shape has been approved by a human.
-    approvals: HashMap<ShapeKey, u32>,
+    /// How many requests each session's person granted that each mode would have
+    /// granted for them.
+    granted: HashMap<(String, AutonomyMode), u32>,
     /// Monotonic counter for request ids (avoids any time/random source).
     next_id: u64,
 }
@@ -103,9 +104,11 @@ pub struct NewRequest {
     pub session_id: String,
     pub tool: String,
     pub summary: String,
-    pub command: Option<String>,
     pub options: Vec<PermissionOption>,
-    pub project_root: Option<PathBuf>,
+    /// What the rules and the mode read.
+    pub facts: RequestFacts,
+    /// What a person is shown, and the rules they can make from it.
+    pub described: Described,
     /// `None` = no deadline (the policy waits for the human).
     pub deadline: Option<Instant>,
 }
@@ -127,31 +130,28 @@ impl PendingQueue {
     }
 
     /// Registers a request and returns its id plus the receiver the bridge
-    /// awaits. Attaches an anti-fatigue rule suggestion when the same shape
-    /// has been approved past the threshold.
+    /// awaits. Offers the mode that would have granted it, once the person has
+    /// granted enough like it.
     pub async fn register(&self, request: NewRequest) -> (String, oneshot::Receiver<Resolution>) {
         let (tx, rx) = oneshot::channel();
         let mut inner = self.inner.lock().await;
         inner.next_id += 1;
         let request_id = format!("perm-{}", inner.next_id);
-        let shape: ShapeKey = (
-            request.tool.clone(),
-            request.command.clone().unwrap_or_default(),
-        );
-        let suggested_rule = (inner.approvals.get(&shape).copied().unwrap_or(0)
-            >= FATIGUE_THRESHOLD)
-            .then(|| suggest_rule(&request));
+        let offered_mode = request.described.granted_by.filter(|mode| {
+            let key = (request.session_id.clone(), *mode);
+            inner.granted.get(&key).copied().unwrap_or(0) >= GRANTS_BEFORE_AN_OFFER
+        });
         inner.entries.push(Entry {
             request_id: request_id.clone(),
             session_id: request.session_id,
             tool: request.tool,
             summary: request.summary,
             options: request.options,
-            project_root: request.project_root,
+            facts: request.facts,
+            described: request.described,
+            offered_mode,
             created: Instant::now(),
             deadline: request.deadline,
-            shape,
-            suggested_rule,
             resolver: Some(tx),
             expired_at: None,
         });
@@ -178,10 +178,13 @@ impl PendingQueue {
         let Some(sender) = inner.entries[pos].resolver.take() else {
             return PermissionDecideStatus::AlreadyResolved;
         };
-        // Human approvals feed the anti-fatigue counter.
-        if matches!(resolution.decided_by, PermissionDecidedBy::Client) && !resolution.denied {
-            let shape = inner.entries[pos].shape.clone();
-            *inner.approvals.entry(shape).or_insert(0) += 1;
+        // What a person grants by hand is what a mode could be granting.
+        if matches!(resolution.decided_by, PermissionDecidedBy::Client)
+            && !resolution.denied
+            && let Some(mode) = inner.entries[pos].described.granted_by
+        {
+            let key = (inner.entries[pos].session_id.clone(), mode);
+            *inner.granted.entry(key).or_insert(0) += 1;
         }
         inner.entries.remove(pos);
         drop(inner);
@@ -227,14 +230,63 @@ impl PendingQueue {
         .await
     }
 
-    /// The project root of the session that owns a pending request.
-    pub async fn project_root_of(&self, request_id: &str) -> Option<PathBuf> {
+    /// Whether `rule` can be made while deciding a request with `option_id`: it
+    /// is one of those the request offers, and the option allows it. `None` when
+    /// the request no longer waits.
+    pub async fn can_make(
+        &self,
+        request_id: &str,
+        option_id: Option<&str>,
+        rule: &PermissionRule,
+    ) -> Option<bool> {
         let inner = self.inner.lock().await;
         inner
             .entries
             .iter()
-            .find(|e| e.request_id == request_id)
-            .and_then(|e| e.project_root.clone())
+            .find(|e| e.request_id == request_id && e.resolver.is_some())
+            .map(|e| e.described.offers.rules.contains(rule) && !is_denial(&e.options, option_id))
+    }
+
+    /// Decides again what a session is waiting on, after its rules or its mode
+    /// changed, and resolves what they now grant. Only grants: a person is
+    /// looking at these, and nothing but their own answer refuses one. Returns
+    /// how many it resolved.
+    pub async fn settle(&self, session_id: &str, governance: &Governance) -> u32 {
+        let waiting: Vec<(String, RequestFacts, PermissionOutcome)> = {
+            let inner = self.inner.lock().await;
+            inner
+                .entries
+                .iter()
+                .filter(|e| e.session_id == session_id && e.resolver.is_some())
+                // A question has no answer a rule can give (preguntas-del-agente).
+                .filter(|e| can_be_refused(&e.options))
+                .map(|e| {
+                    (
+                        e.request_id.clone(),
+                        e.facts.clone(),
+                        allow_outcome(&e.options),
+                    )
+                })
+                .collect()
+        };
+        // Deciding reads the disk, and the queue is every session's: it is not
+        // held meanwhile. One that somebody answers first stays answered.
+        let mut resolved = 0;
+        for (request_id, facts, outcome) in waiting {
+            let RuleDecision::Allow(rule) = governance.decide(&facts) else {
+                continue;
+            };
+            let resolution = Resolution {
+                outcome,
+                decided_by: PermissionDecidedBy::Rule,
+                rule: Some(rule),
+                denied: false,
+            };
+            if self.resolve(&request_id, resolution).await == PermissionDecideStatus::Applied {
+                resolved += 1;
+            }
+        }
+        resolved
     }
 
     /// Marks a request expired: its resolver is consumed (so a late decide is
@@ -311,7 +363,15 @@ impl PendingQueue {
                     waiting_seconds: now.duration_since(e.created).as_secs(),
                     expires_in_seconds,
                     expired,
-                    suggested_rule: e.suggested_rule.clone(),
+                    suggested_rule: e.described.offers.rules.first().cloned(),
+                    command: e.described.command.clone(),
+                    path: e.described.path.clone(),
+                    more_paths: e.described.more_paths.clone(),
+                    preview: e.described.preview.clone(),
+                    governs: e.described.governs,
+                    offers: e.described.offers.rules.clone(),
+                    no_rule: e.described.offers.none,
+                    offered_mode: e.offered_mode,
                 }
             })
             .collect()
@@ -344,22 +404,29 @@ pub fn is_denial(options: &[PermissionOption], option_id: Option<&str>) -> bool 
     }
 }
 
-/// The most specific rule a repeated approval justifies: exact tool, and the
-/// command as a prefix when present, at project scope.
-fn suggest_rule(request: &NewRequest) -> PermissionRule {
-    use meltemi_proto::{PermissionRuleEffect, PermissionRuleScope};
-    PermissionRule {
-        effect: PermissionRuleEffect::Allow,
-        tool: Some(request.tool.clone()),
-        command_prefix: request.command.clone(),
-        path_prefix: None,
-        scope: PermissionRuleScope::Project,
-    }
+/// The outcome that grants a request: one of the options the agent offered, and
+/// the one for this time when there is a choice.
+pub fn allow_outcome(options: &[PermissionOption]) -> PermissionOutcome {
+    [
+        PermissionOptionKind::AllowOnce,
+        PermissionOptionKind::AllowAlways,
+    ]
+    .iter()
+    .find_map(|kind| options.iter().find(|option| option.kind == *kind))
+    .map_or(PermissionOutcome::Cancelled, |option| {
+        PermissionOutcome::Selected {
+            option_id: option.option_id.clone(),
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::governance::Posture;
+    use crate::permissions::RuleSet;
+    use crate::tree::SessionTree;
+    use crate::tree::tests::Scratch;
     use meltemi_proto::PermissionOptionKind;
 
     fn option(id: &str, kind: PermissionOptionKind) -> PermissionOption {
@@ -375,12 +442,16 @@ mod tests {
             session_id: "sess-1".into(),
             tool: "execute".into(),
             summary: "run a command".into(),
-            command: Some(command.into()),
+            facts: RequestFacts {
+                tool: Some("execute".into()),
+                command: Some(command.into()),
+                ..RequestFacts::default()
+            },
+            described: Described::default(),
             options: vec![
                 option("allow", PermissionOptionKind::AllowOnce),
                 option("reject", PermissionOptionKind::RejectOnce),
             ],
-            project_root: None,
             deadline: Some(Instant::now() + Duration::from_secs(120)),
         }
     }
@@ -490,22 +561,95 @@ mod tests {
         );
     }
 
+    /// A contained edit of `scratch`, as the bridge would register it.
+    fn edit_in(scratch: &Scratch, governance: &Governance) -> NewRequest {
+        let facts = RequestFacts {
+            tool: Some("edit".into()),
+            path: Some(scratch.at("src/a.rs")),
+            ..RequestFacts::default()
+        };
+        let request = new_request("");
+        NewRequest {
+            described: governance.describe(&facts, &serde_json::Value::Null, &request.options),
+            facts,
+            ..request
+        }
+    }
+
+    fn governing(scratch: &Scratch) -> Arc<Governance> {
+        Governance::new(
+            SessionTree::new(&scratch.repo(), None),
+            &scratch.repo(),
+            RuleSet::default(),
+            Posture::default(),
+        )
+    }
+
     #[tokio::test]
-    async fn anti_fatigue_suggests_a_rule_after_repeated_approvals() {
-        // Scenario: Sugerencia anti-fatiga.
+    async fn after_enough_grants_the_mode_that_would_have_made_them_is_offered() {
+        // Scenario: La cuarta edición ofrece dejar de preguntar
+        let scratch = Scratch::new("pending-offer");
+        let governance = governing(&scratch);
         let queue = PendingQueue::default();
-        // Approve the same shape FATIGUE_THRESHOLD times.
-        for _ in 0..FATIGUE_THRESHOLD {
-            let (id, _rx) = queue.register(new_request("cargo test")).await;
+        for _ in 0..GRANTS_BEFORE_AN_OFFER {
+            let (id, _rx) = queue.register(edit_in(&scratch, &governance)).await;
+            assert_eq!(queue.snapshot().await[0].offered_mode, None);
             queue.resolve(&id, allow_resolution()).await;
         }
-        // The next identical request carries a suggested rule.
+        let (_id, _rx) = queue.register(edit_in(&scratch, &governance)).await;
+        assert_eq!(
+            queue.snapshot().await[0].offered_mode,
+            Some(AutonomyMode::Semi)
+        );
+        // Another session starts its own count, and a command is no mode's.
+        let mut elsewhere = edit_in(&scratch, &governance);
+        elsewhere.session_id = "sess-2".into();
+        let (_id, _rx) = queue.register(elsewhere).await;
         let (_id, _rx) = queue.register(new_request("cargo test")).await;
-        let snap = queue.snapshot().await;
-        let entry = snap.last().unwrap();
-        let rule = entry.suggested_rule.as_ref().expect("rule suggested");
-        assert_eq!(rule.tool.as_deref(), Some("execute"));
-        assert_eq!(rule.command_prefix.as_deref(), Some("cargo test"));
+        for entry in &queue.snapshot().await[1..] {
+            assert_eq!(entry.offered_mode, None, "{entry:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn what_waits_and_is_now_granted_is_resolved_with_what_granted_it() {
+        // Scenario: Lo que esperaba y casa se resuelve
+        // Scenario: Subir la autonomía resuelve lo que esperaba
+        let scratch = Scratch::new("pending-settle");
+        let governance = governing(&scratch);
+        let queue = PendingQueue::default();
+        let (_id, edit) = queue.register(edit_in(&scratch, &governance)).await;
+        let (_id, test) = queue.register(new_request("npm test")).await;
+        let (_id, push) = queue.register(new_request("git push")).await;
+        let mut question = new_request("npm test");
+        question.options.retain(|o| o.option_id == "allow");
+        let (_id, _asked) = queue.register(question).await;
+        assert_eq!(queue.settle("sess-1", &governance).await, 0);
+
+        governance.set_mode(Some(AutonomyMode::Semi));
+        governance.add(&PermissionRule {
+            effect: meltemi_proto::PermissionRuleEffect::Allow,
+            tool: None,
+            exact: false,
+            command_prefix: Some("npm test".into()),
+            path_prefix: None,
+            scope: meltemi_proto::PermissionRuleScope::Session,
+        });
+        assert_eq!(queue.settle("sess-other", &governance).await, 0);
+        assert_eq!(queue.settle("sess-1", &governance).await, 2);
+        for (resolved, by) in [(edit, "mode:semi"), (test, "npm test")] {
+            let resolution = resolved.await.expect("resolved");
+            assert_eq!(resolution.decided_by, PermissionDecidedBy::Rule);
+            let rule = resolution.rule.expect("and it says by what");
+            assert_eq!(rule.tool.or(rule.command_prefix).as_deref(), Some(by));
+        }
+        let left = queue.snapshot().await;
+        assert_eq!(
+            left.len(),
+            2,
+            "the push still waits, and a question is a person's: {left:?}"
+        );
+        drop(push);
     }
 
     #[tokio::test]
@@ -565,13 +709,13 @@ mod espera_humana_tests {
                 session_id: "sess-1".into(),
                 tool: "execute".into(),
                 summary: "run".into(),
-                command: None,
+                facts: RequestFacts::default(),
+                described: Described::default(),
                 options: vec![PermissionOption {
                     option_id: "allow".into(),
                     name: "Allow".into(),
                     kind: meltemi_proto::PermissionOptionKind::AllowOnce,
                 }],
-                project_root: None,
                 deadline: None,
             })
             .await;

@@ -9,7 +9,7 @@
 /// Subcommands reserved for the SDD authoring cycle. The cycle is now fully
 /// operative (comando-implement un-reserved `implement`), so nothing remains
 /// reserved; the list is kept for the grammar's forward-compatibility.
-use meltemi_proto::AutonomyMode;
+use meltemi_proto::{AutonomyMode, PermissionRuleScope};
 
 use crate::format::Format;
 
@@ -44,6 +44,7 @@ pub const FLAGS: &[&str] = &[
     "--branch",
     "--unique",
     "--option",
+    "--remember",
     "--follow",
     "--hostname",
     "--check",
@@ -181,6 +182,15 @@ SUBCOMMANDS:
                         set one of the options the AGENT announced for a live
                         session, without relaunching it; the option ids and
                         their values are the agent's, never a list of ours
+    autonomy <session> manual|semi|autonomous|rules
+                        change how much a live session decides on its own, from
+                        its next request on; what was waiting and the new mode
+                        grants goes through. `rules` is your rules alone
+    rules <session>     what governs a live session: its autonomy and every
+                        rule that reaches it, with its file
+    forget <session> <number>
+                        take back a rule of the session, by the number `rules`
+                        gives it; one written in a file is edited in its file
     watch <session>     follow a live session: each record of it as it happens,
                         one JSON object per line, until the session ends —
                         records only `log` has if this reader falls behind.
@@ -193,12 +203,15 @@ SUBCOMMANDS:
     permissions         the permission requests waiting for a decision: id,
                         session, tool, title, how long each has waited, when it
                         expires, and the options its agent offered
-    approve <request> [--option <option-id>]
+    approve <request> [--option <option-id>] [--remember session|project]
                         decide ONE waiting request with an option its agent
                         offered: its one-time approval when it offered exactly
                         one; `--option` names another of its approvals, and
                         naming it is consent. A request no longer waiting is
-                        not decided (exit 12): the first decision wins
+                        not decided (exit 12): the first decision wins.
+                        `--remember` also makes the rule the daemon offers for
+                        it — until the session ends, or written in the project —
+                        and decides nothing when there is none
     deny <request> [--option <option-id>]
                         decide ONE waiting request with the agent's rejection,
                         or cancel it when the agent offered none; `--option`
@@ -251,13 +264,13 @@ PERMISSIONS:
     When stdin and stderr are a terminal, each permission an agent asks for
     is asked on stderr — never on stdout — with what the agent sent (tool,
     title, command, path, content) and the agent's own options by number.
-    `d` or Esc denies with the agent's rejection; `r` allows once and
-    remembers the most specific rule (offered only when one can be written,
-    confirmed with `y`, in force from the next session opened without
-    `--mode`); Ctrl+C cancels the session and the command exits 13. A key
-    counts only once the question could be read: keys typed before it, and
-    keys arriving together, answer nothing. A question that expires or is
-    decided elsewhere is withdrawn with its reason.
+    `d` or Esc denies with the agent's rejection. `s` allows and remembers
+    it until the session ends; `r` allows and writes the rule in the project,
+    confirmed with `y`. Both are offered only when a rule can be made, and
+    govern at once. Ctrl+C cancels the session and the command exits 13. A
+    key counts only once the question could be read: keys typed before it,
+    and keys arriving together, answer nothing. A question that expires or
+    is decided elsewhere is withdrawn with its reason.
     Without a terminal every request is denied with the agent's rejection;
     to grant without a human, write a rule in .meltemi/permissions.toml or in
     your global permissions.toml. No flag grants permissions.
@@ -459,8 +472,20 @@ pub enum Command {
         instruction: String,
         project_root: Option<String>,
     },
-    /// Set one of the configuration options the AGENT announced for a live
-    /// session (`session/set-config-option`), without relaunching it.
+    /// Change how much a live session decides on its own
+    /// (`session/set-autonomy`).
+    Autonomy {
+        session: String,
+        /// `None` is the user's rules alone.
+        mode: Option<AutonomyMode>,
+    },
+    /// The rules that reach a live session (`permission/rules`).
+    Rules { session: String },
+    /// Take back a rule of a live session, by its number in `rules`
+    /// (`permission/forget`).
+    Forget { session: String, rule: usize },
+    /// Set one of the options the agent announced on a LIVE session
+    /// (`session/set-config-option`).
     SetOption {
         session: String,
         option: String,
@@ -480,6 +505,8 @@ pub enum Command {
     Approve {
         request: String,
         option: Option<String>,
+        /// The rule to make with it: the one the daemon offers of this scope.
+        remember: Option<PermissionRuleScope>,
     },
     /// Decide one waiting request with its agent's rejection, or cancel it when
     /// the agent offered none (`permission/decide`).
@@ -624,6 +651,7 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             | "--branch"
             | "--unique"
             | "--option"
+            | "--remember"
             | "--follow"
             | "--hostname" => {
                 positionals.push(arg.as_str());
@@ -754,6 +782,18 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
         }
     };
 
+    // `--remember` makes the rule that comes with an approval.
+    let remember = match take_remember(&mut positionals) {
+        Ok(remember) => remember,
+        Err(message) => {
+            return Plan {
+                action: Action::Usage(message),
+                format,
+                no_color,
+            };
+        }
+    };
+
     let action = match positionals.split_first() {
         None => {
             // A bare invocation goes interactive only with a TTY and without
@@ -777,6 +817,7 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
                 model,
                 effort,
                 option,
+                remember,
             },
         ),
     };
@@ -862,6 +903,22 @@ fn take_option(positionals: &mut Vec<&str>) -> Result<Option<String>, String> {
     }
 }
 
+/// Reads `--remember`, with the two places a rule can be kept in from here. The
+/// user's own file is written by hand: a rule for every project is not something
+/// one request says.
+fn take_remember(positionals: &mut Vec<&str>) -> Result<Option<PermissionRuleScope>, String> {
+    let Some(index) = positionals.iter().position(|token| *token == "--remember") else {
+        return Ok(None);
+    };
+    let scope = match positionals.get(index + 1) {
+        Some(&"session") => PermissionRuleScope::Session,
+        Some(&"project") => PermissionRuleScope::Project,
+        _ => return Err("`--remember` requires `session` or `project`".into()),
+    };
+    positionals.drain(index..=index + 1);
+    Ok(Some(scope))
+}
+
 /// Reads `--mode`, refusing an unknown name **with the valid ones**.
 ///
 /// A mode that does not exist is never degraded into one that does: the whole
@@ -905,6 +962,8 @@ struct Local {
     effort: Option<String>,
     /// `--option`: only `approve` and `deny`.
     option: Option<String>,
+    /// `--remember`: only `approve`.
+    remember: Option<PermissionRuleScope>,
 }
 
 /// Maps a subcommand and its remaining positionals to an action, refusing each
@@ -919,7 +978,13 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
         model,
         effort,
         option,
+        remember,
     } = local;
+    if remember.is_some() && subcommand != "approve" {
+        return Action::Usage(format!(
+            "`--remember` applies to `approve`, not `{subcommand}`"
+        ));
+    }
     // A verb that decides no request has nothing to do with an option of one,
     // and swallowing the flag would be a lie about what was decided.
     if option.is_some() && !matches!(subcommand, "approve" | "deny") {
@@ -1319,6 +1384,47 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
                     .into(),
             ),
         },
+        "autonomy" => match rest {
+            [session, "rules"] => Action::Run(Command::Autonomy {
+                session: (*session).to_string(),
+                mode: None,
+            }),
+            [session, name] => match AutonomyMode::parse(name) {
+                Some(mode) => Action::Run(Command::Autonomy {
+                    session: (*session).to_string(),
+                    mode: Some(mode),
+                }),
+                None => Action::Usage(format!(
+                    "`{name}` is not an autonomy; it is one of: manual, semi, autonomous, rules"
+                )),
+            },
+            _ => Action::Usage(
+                "`autonomy` requires: meltemi autonomy <session> manual|semi|autonomous|rules"
+                    .into(),
+            ),
+        },
+        "rules" => match rest {
+            [session] => Action::Run(Command::Rules {
+                session: (*session).to_string(),
+            }),
+            _ => Action::Usage("`rules` requires: meltemi rules <session>".into()),
+        },
+        "forget" => match rest {
+            [session, number] => match number.parse() {
+                Ok(rule) => Action::Run(Command::Forget {
+                    session: (*session).to_string(),
+                    rule,
+                }),
+                Err(_) => Action::Usage(format!(
+                    "`{number}` is not the number of a rule; `meltemi rules {session}` numbers them"
+                )),
+            },
+            _ => Action::Usage(
+                "`forget` requires: meltemi forget <session> <number>  (`meltemi rules <session>` \
+                 numbers them)"
+                    .into(),
+            ),
+        },
         "set-option" => match rest {
             [session, option, value] => Action::Run(Command::SetOption {
                 session: (*session).to_string(),
@@ -1364,7 +1470,11 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             [request] => {
                 let request = (*request).to_string();
                 if subcommand == "approve" {
-                    Action::Run(Command::Approve { request, option })
+                    Action::Run(Command::Approve {
+                        request,
+                        option,
+                        remember,
+                    })
                 } else {
                     Action::Run(Command::Deny { request, option })
                 }
@@ -1612,6 +1722,82 @@ mod tests {
 
     fn plan_of(items: &[&str], tty: bool) -> Plan {
         plan(&args(items), tty)
+    }
+
+    #[test]
+    fn the_rules_and_the_autonomy_of_a_session_are_named_from_the_shell() {
+        // Scenario: autonomy cambia una sesión viva
+        // Scenario: approve recuerda durante la sesión
+        let run = |line: &[&str]| plan_of(line, false).action;
+        assert_eq!(
+            run(&["autonomy", "s-1", "semi"]),
+            Action::Run(Command::Autonomy {
+                session: "s-1".into(),
+                mode: Some(AutonomyMode::Semi),
+            })
+        );
+        assert_eq!(
+            run(&["autonomy", "s-1", "rules"]),
+            Action::Run(Command::Autonomy {
+                session: "s-1".into(),
+                mode: None,
+            })
+        );
+        assert_eq!(
+            run(&["rules", "s-1"]),
+            Action::Run(Command::Rules {
+                session: "s-1".into()
+            })
+        );
+        assert_eq!(
+            run(&["forget", "s-1", "2"]),
+            Action::Run(Command::Forget {
+                session: "s-1".into(),
+                rule: 2,
+            })
+        );
+        for (line, scope) in [
+            (
+                &["approve", "perm-1", "--remember", "session"][..],
+                PermissionRuleScope::Session,
+            ),
+            (
+                &["approve", "--remember", "project", "perm-1"][..],
+                PermissionRuleScope::Project,
+            ),
+        ] {
+            assert_eq!(
+                run(line),
+                Action::Run(Command::Approve {
+                    request: "perm-1".into(),
+                    option: None,
+                    remember: Some(scope),
+                }),
+                "{line:?}"
+            );
+        }
+        for (line, says) in [
+            (&["autonomy", "s-1", "yolo"][..], "manual, semi"),
+            (&["autonomy", "s-1"][..], "requires"),
+            (&["forget", "s-1", "all"][..], "not the number"),
+            (
+                &["approve", "perm-1", "--remember"][..],
+                "requires `session`",
+            ),
+            (
+                &["approve", "perm-1", "--remember", "global"][..],
+                "requires `session`",
+            ),
+            (
+                &["deny", "perm-1", "--remember", "session"][..],
+                "applies to `approve`",
+            ),
+        ] {
+            match run(line) {
+                Action::Usage(said) => assert!(said.contains(says), "{line:?}: {said}"),
+                other => panic!("{line:?} was taken as {other:?}"),
+            }
+        }
     }
 
     #[test]
@@ -2715,6 +2901,7 @@ mod tests {
                 "--branch",
                 "--unique",
                 "--option",
+                "--remember",
                 // Reading, never granting: it asks the daemon to keep telling
                 // this terminal where sessions stand (estado-en-vivo design D8).
                 "--follow",
@@ -3022,6 +3209,7 @@ mod tests {
             Action::Run(Command::Approve {
                 request: "perm-3".into(),
                 option: None,
+                remember: None,
             })
         );
         // `--option` is read wherever it is written, and its value verbatim.
@@ -3035,6 +3223,7 @@ mod tests {
                 Action::Run(Command::Approve {
                     request: "perm-3".into(),
                     option: Some("Allow-Always".into()),
+                    remember: None,
                 }),
                 "{line:?}"
             );

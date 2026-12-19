@@ -12,11 +12,13 @@
 //! is final.
 //!
 //! So the hook is where the asking actually happens, and the prompt tool is the
-//! belt to its braces: when the hook allows, the CLI's documented order skips
-//! the rest and nobody is asked twice; when the hook cannot run at all, the
-//! prompt tool still governs. Two channels, one authority — the permission
-//! proxy meltemid already runs — and no path on which a tool call reaches the
-//! filesystem without a decision.
+//! belt to its braces: when the hook cannot run at all, it still governs. Two
+//! channels, one authority — the permission proxy meltemid already runs — and
+//! no path on which a tool call reaches the filesystem without a decision.
+//!
+//! An allowance from here does not always end it. For the paths the CLI itself
+//! protects it goes on to ask its prompt tool about the same call, and
+//! [`super::settled`] is what keeps that from asking a person twice.
 //!
 //! Like the shim, this process decides nothing. It asks over the same private
 //! channel and denies when there is no answer.
@@ -26,7 +28,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::rendezvous;
+use super::rendezvous::{self, Ask, Via};
 
 /// The flag that runs this binary as the hard gate, followed by the address of
 /// the channel back to the adapter.
@@ -109,20 +111,31 @@ fn verdict(dir: &Path, said: &str) -> Value {
     let input = event.get("tool_input").cloned().unwrap_or(Value::Null);
     let tool_use_id = event.get("tool_use_id").and_then(Value::as_str);
 
-    let Some(decision) = rendezvous::ask(dir, tool, tool_use_id, &input) else {
+    let cwd = event.get("cwd").and_then(Value::as_str).map(Path::new);
+
+    let asking = Ask::about(Via::Gate, tool, tool_use_id, cwd, input);
+    let Some(decision) = rendezvous::ask(dir, &asking) else {
         return denied("Meltemi could not be reached to decide this, so the call was refused");
     };
     // The channel answers in the vocabulary of the CLI's own permission tool,
     // because that is where the answer is composed; here it is translated into
     // the vocabulary of a hook. Same decision, two shapes, one author.
     if decision.get("behavior").and_then(Value::as_str) == Some("allow") {
-        return json!({
-            "hookSpecificOutput": {
-                "hookEventName": PRE_TOOL_USE,
-                "permissionDecision": "allow",
-                "permissionDecisionReason": "allowed where Meltemi decides permissions",
-            },
+        let mut output = json!({
+            "hookEventName": PRE_TOOL_USE,
+            "permissionDecision": "allow",
+            "permissionDecisionReason": "allowed where Meltemi decides permissions",
         });
+        // Only a question comes back changed, and what changed is its answer:
+        // without it the CLI is told it may ask and never told what was said.
+        // Every other call runs as it was asked, so nothing is handed back.
+        if let Some(answered) = decision
+            .get("updatedInput")
+            .filter(|updated| **updated != asking.input)
+        {
+            output["updatedInput"] = answered.clone();
+        }
+        return json!({ "hookSpecificOutput": output });
     }
     denied(
         decision
@@ -228,6 +241,40 @@ mod tests {
 
         let answer = asking.await.expect("the gate finished");
         assert_eq!(decision_of(&answer), "allow");
+        assert!(
+            answer["hookSpecificOutput"].get("updatedInput").is_none(),
+            "a call that runs as it was asked is not handed back: {answer}"
+        );
+        rendezvous.close();
+    }
+
+    #[tokio::test]
+    async fn the_answer_to_a_question_is_handed_back_with_the_allowance() {
+        // Scenario: La pregunta se contesta una vez y el agente la lee
+        let dir = std::env::temp_dir().join(format!("meltemi-gate-ask-{}", std::process::id()));
+        let rendezvous = rendezvous::Rendezvous::open(dir.clone()).expect("the channel opens");
+        let asking = tokio::task::spawn_blocking({
+            let dir = dir.clone();
+            move || {
+                answering(
+                    &dir,
+                    r#"{"hook_event_name":"PreToolUse","cwd":"/repo","tool_name":"AskUserQuestion","tool_input":{"questions":[{"question":"which?","options":[{"label":"This"}]}]},"tool_use_id":"toolu_6"}"#,
+                )
+            }
+        });
+        let ask = rendezvous.next_ask().await;
+        assert_eq!(ask.cwd.as_deref(), Some(Path::new("/repo")));
+        rendezvous.answer(
+            &ask,
+            &permission::question_payload(&ask.input, "which?", "This"),
+        );
+
+        let answer = asking.await.expect("the gate finished");
+        assert_eq!(decision_of(&answer), "allow");
+        assert_eq!(
+            answer["hookSpecificOutput"]["updatedInput"]["answers"]["which?"], "This",
+            "{answer}"
+        );
         rendezvous.close();
     }
 

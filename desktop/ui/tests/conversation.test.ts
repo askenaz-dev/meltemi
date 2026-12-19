@@ -360,6 +360,26 @@ test("Un permiso decidido por una regla ocupa una linea", () => {
   assert.equal(openPermissions(items).length, 0);
 });
 
+test("the rule made with a decision is read with it, recorded before or after", () => {
+  const rule = { effect: "allow", scope: "session", tool: "edit", pathPrefix: "notes/" };
+  const added = (saved = true) => event("permission_rule_added", { rule, requestId: "r", saved });
+  const decided = () => event("permission_decided", { decidedBy: "client", denied: false });
+  for (const order of [[added, decided], [decided, added]]) {
+    const feed = [call("t1", "Edit: notes/a.md"), asks("t1", "Edit: notes/a.md"),
+      ...order.map((next) => next())];
+    const items = fold(feed);
+    assert.equal(items.length, 1, "it draws no line of its own");
+    const tool = items[0].kind === "agent" ? items[0].parts[0] : null;
+    const made = tool?.kind === "tool" ? tool.permission?.made : null;
+    assert.equal(made?.pathPrefix, "notes/");
+    assert.equal(made?.scope, "session");
+    accountsFor(feed);
+  }
+  // One that was lost is worth a line.
+  const lost = fold([call("t1", "Edit: a"), asks("t1", "Edit: a"), decided(), added(false)]);
+  assert.ok(lost.some((item) => item.kind === "system" && item.type === "permission_rule_added"));
+});
+
 test("Un permiso pendiente ofrece sus opciones", () => {
   const attached = fold([call("t1", "Edit: a.md"), asks("t1", "Edit: a.md")]);
   assert.deepEqual(openPermissions(attached).map((one) => one.options), [

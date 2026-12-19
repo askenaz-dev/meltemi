@@ -14,6 +14,10 @@
 //! decided by it, and the request for `echo hola && rm -rf ~` — the same
 //! prefix with another command chained after it — still reaches the human.
 //!
+//! The same turn writes a file under `.claude/`, which the CLI protects on its
+//! own: it asks through both channels about that one call, and the human is
+//! asked once (permisos-sin-ruido D1).
+//!
 //! Its own test binary, because the scripted wire is chosen by an environment
 //! variable and the tests of one binary share their environment.
 
@@ -29,13 +33,15 @@ use meltemid::server::{DaemonState, serve_until_shutdown};
 use meltemid::transport::{Listener, connect};
 
 /// One turn that asks about two commands with the same prefix, one through
-/// each permission channel the adapter installs.
+/// each permission channel the adapter installs, and about one write through
+/// both, the way the CLI does for a path it protects.
 const TWO_COMMANDS: &str = r#"
 {"mock":"await-input"}
 {"mock":"once"}
 {"type":"system","subtype":"init","cwd":"/mock/project","session_id":"mock-claude-session","tools":["Read","Write","Bash"],"mcp_servers":[],"model":"mock-sonnet","permissionMode":"default","slash_commands":[],"apiKeySource":"none","claude_code_version":"2.0.0-mock"}
 {"mock":"ask-hook","tool":"Bash","toolUseId":"toolu_ruled","input":{"command":"echo hola"}}
 {"mock":"ask-prompt-tool","tool":"Bash","toolUseId":"toolu_chained","input":{"command":"echo hola && rm -rf ~"}}
+{"mock":"call","tool":"Write","toolUseId":"toolu_agent","input":{"file_path":".claude/agents/coder.md","content":"name: coder"}}
 {"type":"result","subtype":"success","is_error":false,"num_turns":1,"session_id":"mock-claude-session","result":"Done.","usage":{"input_tokens":12,"output_tokens":3}}
 "#;
 
@@ -122,7 +128,8 @@ async fn a_rule_by_command_decides_claudes_request_and_not_what_is_chained_after
     .await
     .expect("initialize");
 
-    // The human: records what reached them, and refuses it.
+    // The human: records what reached them, refuses the command and allows the
+    // write.
     let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
     let human = tokio::spawn({
         let peer = peer.clone();
@@ -134,16 +141,21 @@ async fn a_rule_by_command_decides_claudes_request_and_not_what_is_chained_after
                     && method == methods::PERMISSION_REQUEST
                 {
                     asked.lock().unwrap().push(params["toolCall"].clone());
-                    let reject = params["options"]
+                    let wanted = if params["toolCall"]["kind"] == "edit" {
+                        "allow_once"
+                    } else {
+                        "reject_once"
+                    };
+                    let chosen = params["options"]
                         .as_array()
                         .expect("options")
                         .iter()
-                        .find(|option| option["kind"] == "reject_once")
-                        .expect("a reject option")["optionId"]
+                        .find(|option| option["kind"] == wanted)
+                        .expect("the option this human wants")["optionId"]
                         .clone();
                     peer.respond(
                         id,
-                        Ok(json!({ "outcome": { "outcome": "selected", "optionId": reject } })),
+                        Ok(json!({ "outcome": { "outcome": "selected", "optionId": chosen } })),
                     );
                 }
             }
@@ -163,10 +175,17 @@ async fn a_rule_by_command_decides_claudes_request_and_not_what_is_chained_after
     assert_eq!(result["status"], "completed", "{result:#}");
 
     let asked = asked.lock().unwrap().clone();
+    // Scenario: Una ruta protegida por el CLI no pregunta dos veces
+    let calls: Vec<&Value> = asked.iter().map(|call| &call["toolCallId"]).collect();
     assert_eq!(
-        asked.len(),
-        1,
-        "only the chained command reached the human: {asked:#?}"
+        calls,
+        ["toolu_chained", "toolu_agent"],
+        "the chained command and the write, each of them once: {asked:#?}"
+    );
+    assert_eq!(
+        asked[1]["content"][0]["type"], "diff",
+        "and the write as the change it makes: {:#}",
+        asked[1]
     );
     assert_eq!(asked[0]["toolCallId"], "toolu_chained");
     assert_eq!(
@@ -209,12 +228,20 @@ async fn a_rule_by_command_decides_claudes_request_and_not_what_is_chained_after
         "one request decided by the rule: {decided:#?}"
     );
     assert_eq!(by_rule[0]["denied"], false);
+    // Scenario: Decisión por regla auditada
     assert_eq!(by_rule[0]["rule"]["commandPrefix"], "echo");
+    assert_eq!(by_rule[0]["rule"]["scope"], "project");
     assert!(
         decided
             .iter()
             .any(|payload| payload["decidedBy"] == "client" && payload["denied"] == true),
         "and the chained one by the human, who refused it: {decided:#?}"
+    );
+    assert_eq!(decided.len(), 3, "one decision per call: {decided:#?}");
+    assert!(
+        log.to_string().contains("toolu_agent")
+            && !log.to_string().contains("could not be reached"),
+        "and the write went through: {log:#}"
     );
 
     human.abort();

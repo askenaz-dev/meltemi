@@ -49,15 +49,24 @@ A command run without a terminal — from a script, a pipe or CI — has nobody 
 ask, so every request is denied with the agent's own rejection, and stderr
 says so. In a terminal you are asked. To grant without a human, write a rule
 in `.meltemi/permissions.toml` of the project or in your global
-`permissions.toml`; pressing `r` at a question writes the most specific rule
+`permissions.toml`; pressing `r` at a question writes the project's rule
 for you. See [free sessions](sesion-libre.md#answer-a-permission-request).
 
 ## I keep being asked for the same command
 
-Press `r` when it is asked: Meltemi writes a rule for that exact command or
-path and stops asking from the next session. A rule that allows a command does
-not allow another command chained, piped, redirected or substituted after it
+Press `s` when it is asked to allow it until the session ends, or `r` to write
+the rule in the project. On the desktop and on the phone they are **Allow in
+this session** and **Always…**. Meltemi stops asking at once. A rule that allows
+a command does not allow another command chained, piped, redirected or substituted after it
 (`;`, `&&`, `|`, `>`, `$(…)`), so those still ask. A deny rule reaches them all.
+
+## An autonomous session still asks
+
+Autonomy covers the project's files. A command, the network and an MCP tool ask
+until a rule of yours allows them, and so does everything outside the project and
+every file that governs the agent, such as `.git/` or `.claude/`. The
+[table](sesion-libre.md#how-much-a-session-decides-on-its-own) says what each
+mode lets through.
 
 ## The agent edited files without asking me
 
