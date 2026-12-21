@@ -7,7 +7,7 @@ antes de que ninguna superficie ofrezca el modo.
 ## 0. La firma
 
 - [x] 0.1 El mantenedor firma `enmienda.md` (design P1) y responde P2 a P7
-- [ ] 0.2 Aplicar la enmienda a `.meltemi/constitution.md` con su fecha en el
+- [x] 0.2 Aplicar la enmienda a `.meltemi/constitution.md` con su fecha en el
   encabezado, a `meltemi.md` y correr `meltemi project`; la prueba `dogfood` pasa
 
 ## 1. El motor

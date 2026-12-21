@@ -4,7 +4,7 @@ La constitución y el rumbo se **proyectan automáticamente** al bloque gestiona
 
 ## Qué es este proyecto
 
-Meltemi: plano de control spec-driven open source (Apache 2.0) que orquesta agentes de codificación externos vía ACP. Daemon headless `meltemid` (Rust) + TUI `meltemi` + GUI Tauri (fase 2). Documento fundacional: `meltemi.md` (v1.6 enmendada; ratificación de v1.2 a v1.6 pendiente del mantenedor fundador: la de v1.5 es gate de archivo de `lanzador-conversacional` y la de v1.6, de `la-familia-como-plataforma`; base v1.0 y constitución/rumbo ratificados 2026-07-11). La edición de código es *utilitaria al servicio del bucle agéntico*, acotada por la spec de gobernanza `edit-surface`; el compañero móvil (fase 3) está acotado por `mobile-companion`. Backlog maestro: `docs/plan-de-cambios.md`.
+Meltemi: plano de control spec-driven open source (Apache 2.0) que orquesta agentes de codificación externos vía ACP. Daemon headless `meltemid` (Rust) + TUI `meltemi` + GUI Tauri (fase 2). Documento fundacional: `meltemi.md` (v1.7 enmendada; la v1.7, de `modo-sin-preguntas`, ratificada el 2026-12-21; ratificación de v1.2 a v1.6 pendiente del mantenedor fundador: la de v1.5 es gate de archivo de `lanzador-conversacional` y la de v1.6, de `la-familia-como-plataforma`; base v1.0 y constitución/rumbo ratificados 2026-07-11). La edición de código es *utilitaria al servicio del bucle agéntico*, acotada por la spec de gobernanza `edit-surface`; el compañero móvil (fase 3) está acotado por `mobile-companion`. Backlog maestro: `docs/plan-de-cambios.md`.
 
 Workspace Cargo en la raíz: `core/meltemid` (daemon), `core/meltemi-spec` (motor de specs), `core/mock-agent` (agente ACP simulado para e2e), `proto/meltemi-proto` (tipos del contrato), `tui/` (binario `meltemi`: CLI scriptable + TUI). Toolchain pineado en `rust-toolchain.toml` (1.97.0).
 
@@ -39,7 +39,7 @@ El motor de specs de fase 1 está operativo y hospeda las specs del propio proye
 - `docs/plan-de-cambios.md` — backlog ordenado de changes
 - `docs/research/integracion-agentes.md` — matriz de integración por agente (interno)
 
-<!-- meltemi:context:begin sha256=ec162b405c487d0a460f0ee1afa9d804cdbca0c5edb089a6bde5b25145811cef -->
+<!-- meltemi:context:begin sha256=9187752d3c4f2865e5168c19dac7390b6896ad2063cc87dee5a0fcd51268303e -->
 # Meltemi — contexto proyectado
 
 _Compilado desde `.meltemi/` por `meltemi project`. El contenido del bloque gestionado se regenera; no editarlo a mano._
@@ -53,6 +53,8 @@ _Compilado desde `.meltemi/` por `meltemi project`. El contenido del bloque gest
 
 > **§3 ratificado el 11 de diciembre de 2026 por Guillmar Ortiz** (continuidad-entre-dispositivos).
 
+> **§3 enmendado y ratificado el 21 de diciembre de 2026 por Guillmar Ortiz** (modo-sin-preguntas): la persona puede renunciar, para una sesión concreta, a la aprobación de lo irreversible.
+
 ## Principios
 
 ### 1. Spec-first, proporcional
@@ -62,7 +64,7 @@ Ninguna funcionalidad se implementa sin una propuesta de cambio aprobada (propos
 Meltemi ejecuta únicamente los binarios oficiales de los agentes, con la autenticación que cada agente gestiona. Prohibido: leer, almacenar o reutilizar credenciales de agentes; suplantar el tráfico o la identidad de otro cliente; empaquetar agentes de terceros sin permiso expreso de su licencia. Ante la duda, la respuesta es no.
 
 ### 3. Seguridad por defecto
-El daemon escucha en un socket local con permisos exclusivos del usuario. Los clientes remotos acceden al puente por SSH autenticado y cifrado. La ruta directa en la red local funciona sin cuenta Meltemi. El usuario puede habilitar un conector en su equipo para transportar un canal SSH mediante un relé de Meltemi. El conector inicia conexiones salientes y el equipo autoriza cada dispositivo expresamente. Sin cliente efectivo conectado se deniegan las peticiones según la gracia vigente. Los agentes operan en worktrees aislados. Las acciones con efectos externos irreversibles requieren aprobación explícita incluso en modo autónomo.
+El daemon escucha en un socket local con permisos exclusivos del usuario. Los clientes remotos acceden al puente por SSH autenticado y cifrado. La ruta directa en la red local funciona sin cuenta Meltemi. El usuario puede habilitar un conector en su equipo para transportar un canal SSH mediante un relé de Meltemi. El conector inicia conexiones salientes y el equipo autoriza cada dispositivo expresamente. Sin cliente efectivo conectado se deniegan las peticiones según la gracia vigente. Los agentes operan en worktrees aislados. Las acciones con efectos externos irreversibles requieren aprobación explícita incluso en modo autónomo. La persona puede renunciar a esa aprobación para una sesión concreta, con un acto explícito e informado que queda en el registro. La renuncia no es un valor por defecto, no se lee de ningún archivo, no se hereda y no levanta lo que la persona denegó por escrito ni protege menos los archivos que dicen qué se concede.
 
 ### 4. Paridad de núcleo
 Toda capacidad nueva del daemon debe ser consumible desde la TUI y la GUI por igual. Está prohibido añadir al daemon funcionalidad accesible desde una sola superficie.
