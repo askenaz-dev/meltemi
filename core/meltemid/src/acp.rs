@@ -176,6 +176,17 @@ pub enum SessionRun {
 /// Runs one ACP turn end to end and returns the mapped stop reason and the
 /// count of denied permissions — or the lever refused before any turn.
 pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
+    let governance = Arc::clone(&params.governance);
+    let log = params.log.clone();
+    let run = drive(params).await;
+    // However the agent's process ended — a clean exit, a failure to launch, a
+    // protocol error — a stretch of `full` does not outlive it, and the log says
+    // what it granted (modo-sin-preguntas D8).
+    crate::full_mode::end_of_session(&governance, &log).await;
+    run
+}
+
+async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
     let SessionParams {
         agent_command,
         project_root,
@@ -326,6 +337,7 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
         cancel: Arc::clone(&cancel),
     };
 
+    let turn_governance = Arc::clone(&governance);
     let connecting = Client
         .builder()
         .on_receive_notification(
@@ -555,6 +567,19 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
                         r = &mut prompt_future => r,
                         _ = cancel.notified() => {
                             stop_requested = true;
+                            // Asked to stop: `full` stops granting now, and what
+                            // the agent still asks for on its way out is not
+                            // the mode's to grant (modo-sin-preguntas D4).
+                            if cancelled.load(Ordering::SeqCst) {
+                                crate::full_mode::end_of_session(&turn_governance, &log).await;
+                            } else {
+                                crate::full_mode::end_of_turn(
+                                    &turn_governance,
+                                    &log,
+                                    &meltemi_session_id,
+                                )
+                                .await;
+                            }
                             let _ = connection
                                 .send_notification(CancelNotification::new(acp_session_id.clone()));
                             (&mut prompt_future).await
@@ -564,6 +589,11 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
                         scope.end_turn();
                     }
                     in_flight.store(false, Ordering::SeqCst);
+                    // The turn is over, whatever its answer was: `full` declared
+                    // for it ends here, before the answer is read and before
+                    // anything queued behind it is taken (modo-sin-preguntas D4).
+                    crate::full_mode::end_of_turn(&turn_governance, &log, &meltemi_session_id)
+                        .await;
                     let response = response?;
                     let status = map_stop_reason(response.stop_reason);
 
@@ -1228,6 +1258,11 @@ async fn passthrough_permission(
     }
     {
         let mut log = state.log.lock().await;
+        // Counted where it is written, and under the same lock: the account of
+        // a stretch of `full` is what the log names as granted before its end.
+        if !resolution.denied && crate::governance::granted_by_full(resolution.rule.as_ref()) {
+            state.governance.count(&facts);
+        }
         let _ = log.append(SessionEventKind::PermissionDecided {
             // Recorded whether or not the mode intervened: a history that names
             // it only where it changed something cannot be read backwards.

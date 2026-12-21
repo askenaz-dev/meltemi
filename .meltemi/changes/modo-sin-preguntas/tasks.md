@@ -22,13 +22,13 @@ sobre el texto vigente antes de archivar.
 - [x] 1.2 `Governance::decide` concede en `full` lo que llega al paso 5, con
   procedencia `mode:full`; pruebas de la tabla entera, incluidas el `deny`, los
   archivos sellados, la pregunta del agente y la regla que decide antes (D1, D2)
-- [ ] 1.3 El daemon rehúsa `full` sin `acknowledged`, en un flujo de postura fija y
+- [x] 1.3 El daemon rehúsa `full` sin `acknowledged`, en un flujo de postura fija y
   desde cualquier archivo; una sesión nacida de otra no lo hereda (D3), con e2e
-- [ ] 1.4 Alcance: el final del turno devuelve el modo anterior, también al
+- [x] 1.4 Alcance: el final del turno devuelve el modo anterior, también al
   interrumpir y al fallar; la cola corre ya sin él (D4), con e2e
-- [ ] 1.5 Continuar una conversación que lo tenía arranca en el modo anterior (D5),
+- [x] 1.5 Continuar una conversación que lo tenía arranca en el modo anterior (D5),
   con e2e
-- [ ] 1.6 El tramo en el registro: entrada, salida con su causa y recuento por clase
+- [x] 1.6 El tramo en el registro: entrada, salida con su causa y recuento por clase
   con los archivos que gobiernan nombrados (D8), con e2e
 - [x] 1.7 El ofrecimiento de modo nunca propone `full` (D3), con prueba
 - [ ] 1.8 **Revisión independiente**: otra sesión ataca el motor sin ver este

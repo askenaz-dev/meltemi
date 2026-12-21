@@ -236,7 +236,14 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                         Ok(result) => {
                             initialized = true;
                             if client_guard.is_none() {
-                                client_guard = Some(state.clients.register());
+                                // By the name it gave: the log says which
+                                // client declared what only a person can ask.
+                                let name = params
+                                    .pointer("/client/name")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default();
+                                client_guard =
+                                    Some(state.clients.register_as(peer.connection_id(), name));
                             }
                             peer.respond(id, Ok(result));
                             // Where every session stands, before any transition
@@ -377,7 +384,7 @@ async fn dispatch_request(
         methods::SESSION_LOG => handle_session_log(params, state).await,
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
-        methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state).await,
+        methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,
         methods::PERMISSION_RULES => handle_permission_rules(params, state).await,
         methods::PERMISSION_FORGET => handle_permission_forget(params, state).await,
         methods::FORGE_PROFILES => {
@@ -981,6 +988,17 @@ pub(crate) async fn dispatch_worktree(
 ) -> Result<Value, RpcError> {
     use meltemi_proto::{DispatchResolution, SessionEventKind, WorktreeDispatchResult};
 
+    // A session that is born of another does not start in `full`, and neither
+    // does a lane: a person asks it of a session that is already theirs.
+    if params
+        .mode
+        .is_some_and(meltemi_proto::AutonomyMode::needs_declaration)
+    {
+        return Err(RpcError::invalid_params(
+            "worktree/dispatch: `full` is asked of a live session, with its declaration; \
+             a dispatch does not start in it",
+        ));
+    }
     let root = require_git_root(&params.project_root)?;
     let mode = assignment.and(params.mode);
 
@@ -2385,6 +2403,13 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
                 None if record.ended_at.is_some() => SessionState::Ended,
                 None => SessionState::Interrupted,
             };
+            // A live session is in the mode its governance says. The index
+            // never says `full`, by design: it holds what a continuation starts
+            // under, and only a session that is running can be in that mode.
+            let mode = match state.sessions.governed(&record.session_id).await {
+                Some(governed) => governed.governance.mode(),
+                None => record.mode,
+            };
             infos.push(SessionInfo {
                 session_id: record.session_id.clone(),
                 agent_command: record.agent_command.clone(),
@@ -2398,7 +2423,7 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
                 agent_id: record.agent_id.clone(),
                 profile: record.profile.clone(),
                 title: record.title.clone(),
-                mode: record.mode,
+                mode,
                 model: record.model.clone(),
                 effort: record.effort.clone(),
             });
@@ -2633,6 +2658,17 @@ async fn handle_session_direct(
             let interrupting =
                 params.interrupt && state.sessions.turn_in_flight(&params.session_id).await;
             let queued = if interrupting {
+                // Whoever asks a turn to stop asks the mode to stop granting,
+                // from this moment and not from the one in which the agent gets
+                // round to ending it (modo-sin-preguntas D4).
+                if let Some(governed) = state.sessions.governed(&params.session_id).await {
+                    crate::full_mode::end_of_turn(
+                        &governed.governance,
+                        &governed.log,
+                        &params.session_id,
+                    )
+                    .await;
+                }
                 let position = queue.interrupt_with(params.instruction.clone(), &log).await;
                 if position.is_some() {
                     state.sessions.interrupt(&params.session_id).await;
@@ -2822,18 +2858,33 @@ async fn resume_with_instruction(
         crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
             .map_err(RpcError::internal)?
             .streaming(state.events.clone(), peer.connection_id(), &session_id);
+    // The conversation continues under the posture it had: a session told to
+    // ask about everything does not stop asking by being continued
+    // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch
+    // a person declared it for, and a continuation starts in the mode that was
+    // in force before it (modo-sin-preguntas D5).
+    let mode = meltemi_proto::AutonomyMode::kept(record.mode);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
         resumed_from: Some(record.session_id.clone()),
-        // The conversation continues under the posture it had: a session told to
-        // ask about everything does not stop asking by being continued
-        // (permisos-sin-ruido D7).
-        mode: record.mode,
+        mode,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
         project_root: record.project_root.clone(),
         // The same conversation continues, so it keeps its name (design D5).
         title: record.title.clone(),
     });
+    if crate::session_index::ended_in_full(&state.data_dir, &project_key, &record.session_id) {
+        // Said in the log, so that every surface can say it: this conversation
+        // ran in `full`, and this session does not.
+        let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
+            from: Some(meltemi_proto::AutonomyMode::Full),
+            to: mode,
+            until: None,
+            declared_by: None,
+            cause: Some(meltemi_proto::AutonomyExit::Resumed),
+            granted: None,
+        });
+    }
     let log = Arc::new(tokio::sync::Mutex::new(log));
     let instruction_queue = state
         .sessions
@@ -2864,7 +2915,7 @@ async fn resume_with_instruction(
             // A resume runs the same agent and subscription it resumed.
             agent_id: record.agent_id.clone(),
             profile: record.profile.clone(),
-            mode: record.mode,
+            mode,
             model: launch_model.clone(),
             effort: launch_effort.clone(),
             source: record.source,
@@ -2883,7 +2934,7 @@ async fn resume_with_instruction(
             Some(owner.as_deref().unwrap_or(&project_root)),
         ),
         crate::governance::Posture {
-            mode: record.mode,
+            mode,
             // No restore point is taken for the continuation.
             restorable: false,
             reads_ask: config.project_reads_ask,
@@ -2934,7 +2985,7 @@ async fn resume_with_instruction(
     .await;
 
     let ctx = crate::session_finalize::SessionContext {
-        mode: record.mode,
+        mode,
         data_dir: &state.data_dir,
         sessions: &state.sessions,
         log: &log,
@@ -3477,10 +3528,11 @@ async fn handle_permission_rules(
     } else {
         governance.rules()
     };
+    let full = governance.full();
     let result = PermissionRulesResult {
         mode: governance.mode(),
-        until: None,
-        returns_to: None,
+        until: full.map(|(until, _)| until),
+        returns_to: full.and_then(|(_, mode)| mode),
         rules: rules
             .into_iter()
             .map(|rule| ReachingRule {
@@ -3524,64 +3576,48 @@ async fn handle_permission_forget(
         .expect("PermissionForgetResult serializes"))
 }
 
-/// The refusal of `full` while the contract names it and nothing here can put
-/// it in force with its account.
-pub(crate) fn full_is_not_in_force_yet(method: &str) -> RpcError {
-    RpcError::invalid_params(format!(
-        "{method}: `full` is not a mode this daemon puts in force yet"
-    ))
-}
-
 /// `session/set-autonomy`: change how much a live session decides on its own.
 ///
 /// What it grants from here on includes what is already waiting: the person has
 /// just said so. What it takes back is only what comes next.
+///
+/// `full` comes in by this door and by the start of a session, and by no
+/// other: with the reach it is asked for and the client's declaration that a
+/// person saw what it does. Without them it is refused before anything is
+/// touched (modo-sin-preguntas D3).
 async fn handle_session_set_autonomy(
     params: Value,
     state: &Arc<DaemonState>,
+    peer: &Peer,
 ) -> Result<Value, RpcError> {
     use meltemi_proto::{SessionSetAutonomyParams, SessionSetAutonomyResult};
+    let method = methods::SESSION_SET_AUTONOMY;
     let params: SessionSetAutonomyParams = serde_json::from_value(params)
-        .map_err(|e| RpcError::invalid_params(format!("session/set-autonomy: {e}")))?;
-    let session = live_governance(state, methods::SESSION_SET_AUTONOMY, &params.session_id).await?;
+        .map_err(|e| RpcError::invalid_params(format!("{method}: {e}")))?;
+    let session = live_governance(state, method, &params.session_id).await?;
     if session.governance.is_fixed() {
-        return Err(RpcError::invalid_params(
-            "session/set-autonomy: this flow carries rules of its own, and no mode changes them",
-        ));
+        return Err(crate::full_mode::fixed_posture(method));
     }
-    if params
-        .mode
-        .is_some_and(meltemi_proto::AutonomyMode::needs_declaration)
-    {
-        return Err(full_is_not_in_force_yet(methods::SESSION_SET_AUTONOMY));
-    }
-    let changed = session.governance.set_mode(params.mode);
-    let mut resolved = 0;
-    if changed.from != changed.to {
-        {
-            let mut log = session.log.lock().await;
-            let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
-                from: changed.from,
-                to: changed.to,
-                until: None,
-                declared_by: None,
-                cause: None,
-                granted: None,
-            });
-            if let Err(error) =
-                crate::session_index::note_autonomy(log.path(), &params.session_id, params.mode)
-            {
-                tracing::warn!(%error, "the change of autonomy was not noted in the index");
-            }
+    let until =
+        crate::full_mode::declared_reach(method, params.mode, params.until, params.acknowledged)?;
+    let changed = match until {
+        Some(until) => {
+            let declared_by = state.clients.name_of(peer.connection_id());
+            crate::full_mode::enter(&session, &params.session_id, until, &declared_by).await?
         }
-        resolved = state
+        None => crate::full_mode::set(&session, &params.session_id, params.mode).await,
+    };
+    let resolved = if changed {
+        state
             .pending
             .settle(&params.session_id, &session.governance)
-            .await;
-    }
+            .await
+    } else {
+        0
+    };
     Ok(serde_json::to_value(SessionSetAutonomyResult {
-        mode: params.mode,
-        until: None,
+        mode: session.governance.mode(),
+        until: session.governance.full().map(|(until, _)| until),
         resolved,
     })
     .expect("SessionSetAutonomyResult serializes"))
@@ -3622,6 +3658,13 @@ async fn dispatch_notification(method: &str, params: Value, state: &Arc<DaemonSt
     match method {
         methods::SESSION_CANCEL => match serde_json::from_value::<SessionCancelParams>(params) {
             Ok(cancel) => {
+                // The session was told to stop: `full` stops granting before
+                // the agent hears of it, not when its process is finally gone.
+                if is_safe_session_id(&cancel.session_id)
+                    && let Some(governed) = state.sessions.governed(&cancel.session_id).await
+                {
+                    crate::full_mode::end_of_session(&governed.governance, &governed.log).await;
+                }
                 let existed = state.sessions.cancel(&cancel.session_id).await;
                 if !existed {
                     tracing::warn!(session_id = %cancel.session_id, "cancel for unknown session");

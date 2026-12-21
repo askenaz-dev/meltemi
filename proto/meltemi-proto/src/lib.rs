@@ -2772,11 +2772,13 @@ pub enum SessionEventKind {
         /// gave when it connected; present when `to` is `full`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         declared_by: Option<String>,
-        /// Why the session left `full`; present when `from` is `full`.
+        /// Why the session left `full`; present when it did, which is when
+        /// `from` is `full` and `to` is not. Both `full` is the same stretch
+        /// asked for again with another reach.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<AutonomyExit>,
-        /// What `full` granted while it lasted; present when `from` is `full`
-        /// and the stretch was this session's.
+        /// What `full` granted while it lasted; present when the session left
+        /// it and the stretch was its own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         granted: Option<FullTally>,
     },

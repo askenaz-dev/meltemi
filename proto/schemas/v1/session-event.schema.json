@@ -400,7 +400,7 @@
                 "to": {
                   "type": "string",
                   "enum": ["manual", "semi", "autonomous", "full"],
-                  "description": "The mode now in force. Absent when the rules decide alone."
+                  "description": "The mode now in force. Absent when the rules decide alone. When a stretch of `full` ends on its own, the mode the session had before it."
                 },
                 "until": {
                   "type": "string",
@@ -415,11 +415,11 @@
                 "cause": {
                   "type": "string",
                   "enum": ["person", "turn_ended", "session_ended", "resumed"],
-                  "description": "Why the session left `full`; present when `from` is `full`. person: somebody changed the mode. turn_ended: the turn it was declared for finished, was interrupted or failed. session_ended: the session's process ended or was paused. resumed: this session continues one that ended in `full`, and does not get it back."
+                  "description": "Why the session left `full`; present when it did, which is when `from` is `full` and `to` is not. (Both `full` is the same stretch asked for again with another reach.) person: somebody changed the mode. turn_ended: the turn it was declared for finished, was interrupted or failed. session_ended: the session's process ended or was paused. resumed: this session continues one that ended in `full`, and does not get it back."
                 },
                 "granted": {
                   "type": "object",
-                  "description": "What `full` granted while it lasted, composed by the daemon so that every surface says the same. Each request is counted once, under the first of these kinds it fits, in this order, so the kinds add up to the total. Present when `from` is `full` and the stretch was this session's.",
+                  "description": "What `full` granted while it lasted, composed by the daemon so that every surface says the same. Each request is counted once, under the first of these kinds it fits, in this order, so the kinds add up to the total. Present when the session left `full` and the stretch was its own: not when it only continues a conversation that ended in it.",
                   "required": ["governing", "commands", "network", "outside", "removals", "other"],
                   "properties": {
                     "governing": { "type": "integer", "minimum": 0, "description": "Writes of a file that runs later or changes what an agent may do." },

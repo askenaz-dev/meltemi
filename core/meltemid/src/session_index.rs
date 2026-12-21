@@ -14,7 +14,9 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use meltemi_proto::{FleetResolutionSource, SessionEvent, SessionEventKind, TurnStatus};
+use meltemi_proto::{
+    AutonomyExit, AutonomyMode, FleetResolutionSource, SessionEvent, SessionEventKind, TurnStatus,
+};
 
 /// One session's persisted metadata (one JSON line in `index.jsonl`). A start
 /// record has no end fields; the end record is complete, so a last-wins fold
@@ -55,6 +57,11 @@ pub struct SessionRecord {
     /// because a listing that cannot say what a session was allowed to decide
     /// cannot show it, and `#[serde(default)]` because records written before
     /// modes existed declared none (modos-de-autonomia).
+    ///
+    /// Never `full`, whatever a line of the index says: this is the mode a
+    /// continuation starts under, and `full` belongs to the stretch it was
+    /// declared for (modo-sin-preguntas D5). The index is a file, and no file
+    /// puts that mode in force.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<meltemi_proto::AutonomyMode>,
     /// The model that effectively governed, recoverable from the log's own
@@ -123,11 +130,18 @@ pub fn append(data_dir: &Path, project_key: &str, record: &SessionRecord) -> std
 #[serde(rename_all = "camelCase")]
 struct AutonomyNote {
     session_id: String,
+    /// The mode a continuation starts under: never `full`.
     autonomy_now: Option<meltemi_proto::AutonomyMode>,
+    /// Whether a stretch of `full` is running over that mode. It is only ever
+    /// read to SAY that a conversation ran that way; nothing puts the mode in
+    /// force from here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    full: bool,
 }
 
 /// Notes that a session's autonomy changed, beside its log: continuing the
-/// session later continues under the mode it had, even after a crash.
+/// session later continues under the mode it had, even after a crash. `mode` is
+/// the one it goes back to when `full` is what is running.
 ///
 /// # Errors
 ///
@@ -136,11 +150,13 @@ pub fn note_autonomy(
     session_log: &Path,
     session_id: &str,
     mode: Option<meltemi_proto::AutonomyMode>,
+    full: bool,
 ) -> std::io::Result<()> {
     use std::io::Write;
     let note = AutonomyNote {
         session_id: session_id.to_string(),
-        autonomy_now: mode,
+        autonomy_now: AutonomyMode::kept(mode),
+        full,
     };
     let mut line = serde_json::to_string(&note).expect("AutonomyNote serializes");
     line.push('\n');
@@ -149,6 +165,50 @@ pub fn note_autonomy(
         .append(true)
         .open(session_log.with_file_name("index.jsonl"))?
         .write_all(line.as_bytes())
+}
+
+/// Whether a session was running in `full` when it was last heard of: for one
+/// that is over, whether it ended in it. A continuation says so, and starts
+/// without it (modo-sin-preguntas D5).
+///
+/// Read from the notes of the index, and from the session's own log when the
+/// index has none for it.
+#[must_use]
+pub fn ended_in_full(data_dir: &Path, project_key: &str, session_id: &str) -> bool {
+    let noted = std::fs::read_to_string(index_path(data_dir, project_key))
+        .ok()
+        .and_then(|contents| {
+            contents
+                .lines()
+                // A record of the session reads as a note that says nothing:
+                // only what is not a record is one.
+                .filter(|line| serde_json::from_str::<SessionRecord>(line).is_err())
+                .filter_map(|line| serde_json::from_str::<AutonomyNote>(line).ok())
+                .rfind(|note| note.session_id == session_id)
+                .map(|note| note.full)
+        });
+    noted.unwrap_or_else(|| {
+        let log = sessions_dir(data_dir, project_key).join(format!("{session_id}.jsonl"));
+        let mut full = false;
+        for event in std::fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| serde_json::from_str::<SessionEvent>(line).ok())
+        {
+            if let SessionEventKind::AutonomyChanged {
+                from, to, cause, ..
+            } = event.kind
+            {
+                if to == Some(AutonomyMode::Full) {
+                    full = true;
+                } else if from == Some(AutonomyMode::Full) {
+                    // A session that died in it is one that ended in it.
+                    full = cause == Some(AutonomyExit::SessionEnded);
+                }
+            }
+        }
+        full
+    })
 }
 
 /// The metadata records of a project, most recent first. Reads the index and
@@ -171,6 +231,10 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
                 record.mode = note.autonomy_now;
             }
         }
+    }
+    // Whoever wrote the line, `full` is not a mode a record hands on.
+    for record in folded.values_mut() {
+        record.mode = AutonomyMode::kept(record.mode);
     }
 
     // Rebuild from logs when the index gave us nothing (missing/damaged): the
@@ -335,7 +399,13 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                     effort = set_effort;
                 }
             }
-            SessionEventKind::AutonomyChanged { to, .. } => mode = to,
+            // Entering `full` leaves the mode the session goes back to as it
+            // is; leaving it says which one that is.
+            SessionEventKind::AutonomyChanged { to, .. } => {
+                if to != Some(AutonomyMode::Full) {
+                    mode = to;
+                }
+            }
             SessionEventKind::TurnCompleted { stop_reason } => final_status = Some(stop_reason),
             SessionEventKind::SessionEnded { .. } => ended_at = Some(event.ts.clone()),
             _ => {}
@@ -781,6 +851,123 @@ mod tests {
         let records = records_for_project(&data, "k");
         assert_eq!(records[0].agent_id.as_deref(), Some("claude-code"));
         assert_eq!(records[0].profile.as_deref(), Some("work"));
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn no_line_of_the_index_hands_full_on() {
+        // Scenario: Ningún archivo lo activa
+        // Scenario: Continuar no devuelve el modo sin preguntas
+        let data = temp("full-in-a-file");
+        let full = Some(meltemi_proto::AutonomyMode::Full);
+        let semi = Some(meltemi_proto::AutonomyMode::Semi);
+        // A record somebody wrote by hand, and a note that says the same.
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                mode: full,
+                ..started("s-record", "2026-12-21T10:00:00Z")
+            },
+        )
+        .unwrap();
+        append(&data, "k", &started("s-note", "2026-12-21T10:01:00Z")).unwrap();
+        let index = index_path(&data, "k");
+        let mut written = std::fs::read_to_string(&index).unwrap();
+        written.push_str("{\"sessionId\":\"s-note\",\"autonomyNow\":\"full\"}\n");
+        std::fs::write(&index, written).unwrap();
+        for record in records_for_project(&data, "k") {
+            assert_eq!(record.mode, None, "{}", record.session_id);
+        }
+
+        // What the daemon notes of a stretch is the mode it goes back to.
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                mode: semi,
+                ..started("s-live", "2026-12-21T10:02:00Z")
+            },
+        )
+        .unwrap();
+        let log = sessions_dir(&data, "k").join("s-live.jsonl");
+        note_autonomy(&log, "s-live", full, true).unwrap();
+        let mode_of = |id: &str| {
+            records_for_project(&data, "k")
+                .into_iter()
+                .find(|record| record.session_id == id)
+                .and_then(|record| record.mode)
+        };
+        assert_eq!(mode_of("s-live"), None, "`full` is never what a note keeps");
+        note_autonomy(&log, "s-live", semi, true).unwrap();
+        assert_eq!(mode_of("s-live"), semi);
+        assert!(ended_in_full(&data, "k", "s-live"));
+        // Its closing record comes after, and says nothing of the stretch.
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                mode: semi,
+                ended_at: Some("2026-12-21T10:09:00Z".into()),
+                ..started("s-live", "2026-12-21T10:02:00Z")
+            },
+        )
+        .unwrap();
+        assert!(ended_in_full(&data, "k", "s-live"), "it ended in it");
+        note_autonomy(&log, "s-live", semi, false).unwrap();
+        assert!(!ended_in_full(&data, "k", "s-live"));
+        assert!(!ended_in_full(&data, "k", "s-record"), "nobody noted it");
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn a_log_alone_says_whether_a_session_ended_in_full() {
+        let data = temp("full-in-a-log");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        let started = event_line(
+            "session_started",
+            "2026-12-21T10:00:00Z",
+            r#""sessionId":"s","agentCommand":["agent"],"projectRoot":"/r","mode":"semi""#,
+        );
+        let entered = event_line(
+            "autonomy_changed",
+            "2026-12-21T10:01:00Z",
+            r#""from":"semi","to":"full","until":"session","declaredBy":"meltemi""#,
+        );
+        let left = |cause: &str| {
+            event_line(
+                "autonomy_changed",
+                "2026-12-21T10:02:00Z",
+                &format!(r#""from":"full","to":"semi","cause":"{cause}""#),
+            )
+        };
+        let write = |name: &str, lines: &[&str]| {
+            std::fs::write(dir.join(format!("{name}.jsonl")), lines.join("\n")).unwrap();
+        };
+        write("died", &[&started, &entered]);
+        write("ended", &[&started, &entered, &left("session_ended")]);
+        write("turn", &[&started, &entered, &left("turn_ended")]);
+        write("person", &[&started, &entered, &left("person")]);
+        write("never", &[&started]);
+        for (session, in_full) in [
+            ("died", true),
+            ("ended", true),
+            ("turn", false),
+            ("person", false),
+            ("never", false),
+        ] {
+            assert_eq!(ended_in_full(&data, "k", session), in_full, "{session}");
+        }
+        // And the record rebuilt from any of them goes back to semi.
+        for record in records_for_project(&data, "k") {
+            assert_eq!(
+                record.mode,
+                Some(meltemi_proto::AutonomyMode::Semi),
+                "{}",
+                record.session_id
+            );
+        }
         std::fs::remove_dir_all(&data).ok();
     }
 

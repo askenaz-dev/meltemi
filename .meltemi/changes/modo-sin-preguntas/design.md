@@ -86,8 +86,10 @@ protección que `cd x && …` deshace.
 ## D3 — Se activa con un acto explícito
 
 El modo se pide con `session/set-autonomy` y `mode: "full"`. La petición lleva dos
-campos nuevos: `until` (`turn` o `session`) y `acknowledged: true`. Sin el segundo,
-el daemon rehúsa. El daemon no puede saber que una persona leyó la advertencia; el
+campos nuevos: `until` (`turn` o `session`) y `acknowledged: true`. Sin cualquiera
+de los dos, el daemon rehúsa antes de tocar nada. Con otro modo, `until` se rehúsa:
+ninguno más termina solo, y un campo que se ignoraría es una promesa que no se
+cumple. El daemon no puede saber que una persona leyó la advertencia; el
 campo existe para que ningún cliente llegue al modo por descuido, y para que el
 registro diga qué cliente lo afirmó.
 
@@ -100,9 +102,15 @@ Lo que no puede activarlo:
 - **Ninguna herencia.** Una sesión que nace de otra (reanudación, bifurcación,
   traspaso, chat lateral, trabajador delegado) no lo recibe.
 
-Arrancar una sesión ya sin preguntas se permite, con la misma advertencia y el
-mismo campo. La persona que escribe «haz esto y no me preguntes» no debería tener
-que esperar a la primera pregunta para decirlo.
+Arrancar una sesión ya sin preguntas se permite, con la misma advertencia y los
+mismos campos. La persona que escribe «haz esto y no me preguntes» no debería tener
+que esperar a la primera pregunta para decirlo. La sesión queda registrada como
+arrancada sin modo y entrando en él acto seguido: así el registro de su arranque
+no guarda nada que una continuación pueda heredar, y la entrada dice hasta cuándo
+y quién lo declaró igual que cualquier otra.
+
+`worktree/dispatch` lo rehúsa siempre: una calle no arranca sin preguntas, lo pida
+quien lo pida.
 
 En la CLI, `--yes` hace de acto explícito cuando no hay terminal. Un guion que lo
 pasa lo escribió alguien; lo que no se admite es que el modo llegue sin que nadie
@@ -118,6 +126,16 @@ lo tienen.
 `until: "session"` dura hasta que la persona salga del modo o el proceso de la
 sesión termine o se pause.
 
+**Parar es dejar de conceder.** Cuando la persona interrumpe el turno o cancela la
+sesión, el modo termina en esa petición, no cuando el agente acaba de cerrar. Lo
+que el agente todavía pida de salida ya no lo concede el modo. Es la lectura
+estricta de «interrumpir también lo termina», y la única que no deja una ventana
+abierta entre el gesto de parar y el final real del turno.
+
+Pedir el modo otra vez con otro alcance cambia el alcance y nada más: el tramo
+sigue siendo el mismo, con su recuento y su modo de vuelta, y el registro anota la
+nueva declaración.
+
 La advertencia propone «este turno». La intención habitual es «haz esta tarea sin
 interrumpirme», y un modo que se apaga solo al acabarla no deja una sesión abierta
 de par en par durante horas.
@@ -130,7 +148,14 @@ preguntas que nadie mira.
 
 El modo es del tramo en que se activó. Al retomar una conversación, la sesión nueva
 arranca en el modo que regía antes de «Sin preguntas», y la conversación lo dice en
-una línea. Es la única excepción a «continuar conserva la autonomía»
+una línea. El daemon lo deja escrito en el registro de la sesión nueva, como un
+cambio de autonomía de causa `resumed`, para que las cuatro superficies lo lean del
+mismo sitio.
+
+El motor lo garantiza en su base, no en cada llamada: ninguna postura con la que se
+construye una sesión admite el modo, venga de un registro, de un archivo o de la
+sesión que continúa. El índice de sesiones guarda el modo al que se vuelve y nunca
+este; si una línea escrita a mano lo dijera, se lee como ninguno. Es la única excepción a «continuar conserva la autonomía»
 (`permisos-sin-ruido` D7). Quien retoma puede pedirlo otra vez, con la misma
 advertencia y la misma declaración: `conversacion-que-continua` deja elegir el modo
 al enviar, y este no es una excepción a esa regla, sino a la herencia.
@@ -166,6 +191,15 @@ Al salir del modo, por la causa que sea, el daemon escribe en el registro el cam
 de autonomía con un recuento de lo que el modo concedió: comandos, salidas a la red,
 rutas fuera del proyecto, archivos que gobiernan al agente, borrados y movimientos,
 y lo demás. Lo compone el daemon, así que las cuatro superficies dicen lo mismo.
+
+Cada petición se cuenta una vez, en la primera clase de esta lista en la que cabe:
+lo que gobierna, comandos, red, fuera del árbol, borrados y movimientos, lo demás.
+Así las clases suman el total. Se cuenta en el momento de escribir la decisión y
+con el registro tomado, de modo que el recuento es exactamente lo que el registro
+nombra como concedido por el modo antes de la salida.
+
+La causa de la salida es una de cuatro: la persona, el final del turno, el final de
+la sesión o la continuación de una conversación que terminó en el modo.
 
 La conversación lo muestra en una línea con acceso al registro filtrado por ese
 tramo. Los archivos que gobiernan se nombran uno a uno.

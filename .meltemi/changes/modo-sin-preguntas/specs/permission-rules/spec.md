@@ -182,7 +182,8 @@ preguntas NO SHALL ofrecerse nunca.
 
 El daemon SHALL poner una sesión en modo sin preguntas solo ante una petición
 que lo nombre, diga hasta cuándo y declare que la persona vio la advertencia.
-Una petición sin esa declaración SHALL rehusarse sin cambiar el modo. El modo NO
+Una petición sin esa declaración o sin su alcance SHALL rehusarse sin cambiar el
+modo, y una que dé alcance a otro modo SHALL rehusarse también. El modo NO
 SHALL leerse de ningún archivo de configuración, de proyecto, de configuración
 de la flota, de perfil ni de receta, y una sesión que nace de otra NO SHALL
 heredarlo. Un flujo con postura fija SHALL rehusarlo como rehúsa los demás
@@ -212,11 +213,18 @@ modos.
 - **THEN** la sesión SHALL arrancar en ese modo
 - **AND** su registro SHALL nombrar al cliente que lo declaró
 
+#### Scenario: Una calle no arranca sin preguntas
+
+- **WHEN** se pide despachar una calle en modo sin preguntas
+- **THEN** el daemon SHALL rehusar
+
 ### Requirement: Sin preguntas termina solo y rinde cuentas
 
 El modo sin preguntas SHALL durar lo que la petición dijo: hasta el final del
 turno o mientras viva la sesión. Al terminar el turno por cualquier causa, una
-sesión activada para un turno SHALL volver al modo que tenía. Al salir del modo,
+sesión activada para un turno SHALL volver al modo que tenía. WHEN la persona
+interrumpe el turno o cancela la sesión, el modo SHALL dejar de conceder desde
+esa petición, sin esperar a que el agente termine. Al salir del modo,
 el registro SHALL contener cuántas peticiones concedió y de qué clase: comandos,
 salidas a la red, rutas fuera del árbol, archivos que gobiernan al agente,
 borrados y movimientos, y las demás. Los archivos que gobiernan al agente SHALL
@@ -234,6 +242,7 @@ quedar nombrados.
 - **WHERE** una sesión corre sin preguntas hasta el final del turno
 - **WHEN** la persona interrumpe el turno
 - **THEN** la sesión SHALL volver al modo que tenía
+- **AND** lo que el agente pida mientras cierra ese turno NO SHALL concederlo el modo
 
 #### Scenario: El recuento nombra lo que gobierna
 
