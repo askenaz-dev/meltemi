@@ -19,7 +19,7 @@ sobre el texto vigente antes de archivar.
 - [x] 1.1 `AutonomyMode::Full` en el contrato (`full`), con `until` y `acknowledged`
   en `session/set-autonomy` y en el arranque; casos de conformidad; el comentario
   «no hay cuarto» se sustituye por la frontera nueva (design D1, D3)
-- [ ] 1.2 `Governance::decide` concede en `full` lo que llega al paso 5, con
+- [x] 1.2 `Governance::decide` concede en `full` lo que llega al paso 5, con
   procedencia `mode:full`; pruebas de la tabla entera, incluidas el `deny`, los
   archivos sellados, la pregunta del agente y la regla que decide antes (D1, D2)
 - [ ] 1.3 El daemon rehúsa `full` sin `acknowledged`, en un flujo de postura fija y
@@ -30,7 +30,7 @@ sobre el texto vigente antes de archivar.
   con e2e
 - [ ] 1.6 El tramo en el registro: entrada, salida con su causa y recuento por clase
   con los archivos que gobiernan nombrados (D8), con e2e
-- [ ] 1.7 El ofrecimiento de modo nunca propone `full` (D3), con prueba
+- [x] 1.7 El ofrecimiento de modo nunca propone `full` (D3), con prueba
 - [ ] 1.8 **Revisión independiente**: otra sesión ataca el motor sin ver este
   razonamiento. Busca cómo llegar a `full` sin el acto explícito, cómo conservarlo más
   allá de su alcance y cómo quitar un `deny` desde dentro. Cada hallazgo, con prueba

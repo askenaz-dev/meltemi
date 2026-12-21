@@ -3555,14 +3555,14 @@ async fn handle_session_set_autonomy(
     {
         return Err(full_is_not_in_force_yet(methods::SESSION_SET_AUTONOMY));
     }
-    let from = session.governance.set_mode(params.mode);
+    let changed = session.governance.set_mode(params.mode);
     let mut resolved = 0;
-    if from != params.mode {
+    if changed.from != changed.to {
         {
             let mut log = session.log.lock().await;
             let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
-                from,
-                to: params.mode,
+                from: changed.from,
+                to: changed.to,
                 until: None,
                 declared_by: None,
                 cause: None,

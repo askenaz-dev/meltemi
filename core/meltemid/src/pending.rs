@@ -653,6 +653,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_resolves_what_waits_but_not_a_question_nor_the_rules_file() {
+        // Scenario: Una pregunta del agente espera también sin preguntas
+        // Scenario: Sin preguntas no abre los archivos de reglas de Meltemi
+        let scratch = Scratch::new("pending-full");
+        let governance = governing(&scratch);
+        let queue = PendingQueue::default();
+        let (_id, push) = queue.register(new_request("git push")).await;
+        let mut question = new_request("which of the two?");
+        question.options.retain(|o| o.option_id == "allow");
+        let (question_id, _asked) = queue.register(question).await;
+        let mut rules = new_request("");
+        rules.facts = RequestFacts {
+            tool: Some("edit".into()),
+            path: Some(scratch.at(".meltemi/permissions.toml")),
+            ..RequestFacts::default()
+        };
+        let (rules_id, _sealed) = queue.register(rules).await;
+
+        governance
+            .enter_full(meltemi_proto::AutonomyUntil::Turn)
+            .expect("a person's session enters it");
+        assert_eq!(queue.settle("sess-1", &governance).await, 1);
+        let resolution = push.await.expect("resolved");
+        assert_eq!(resolution.decided_by, PermissionDecidedBy::Rule);
+        assert!(crate::governance::granted_by_full(resolution.rule.as_ref()));
+        let left: Vec<String> = queue
+            .snapshot()
+            .await
+            .into_iter()
+            .map(|entry| entry.request_id)
+            .collect();
+        assert_eq!(
+            left,
+            [question_id, rules_id],
+            "the mode does not answer for a person, nor write what is granted"
+        );
+    }
+
+    #[tokio::test]
     async fn decide_classifies_denial_from_the_chosen_option() {
         let queue = PendingQueue::default();
 
