@@ -919,6 +919,14 @@ fn take_remember(positionals: &mut Vec<&str>) -> Result<Option<PermissionRuleSco
     Ok(Some(scope))
 }
 
+/// A mode this binary can ask for by its name alone. `full` takes a declaration
+/// the daemon refuses to go without, and until this binary can show its
+/// warning and carry that declaration, the name is not one it accepts
+/// (modo-sin-preguntas D3).
+fn listed_mode(name: &str) -> Option<AutonomyMode> {
+    AutonomyMode::parse(name).filter(|mode| !mode.needs_declaration())
+}
+
 /// Reads `--mode`, refusing an unknown name **with the valid ones**.
 ///
 /// A mode that does not exist is never degraded into one that does: the whole
@@ -929,13 +937,13 @@ fn take_mode(positionals: &mut Vec<&str>) -> Result<Option<AutonomyMode>, String
     let Some(index) = positionals.iter().position(|token| *token == "--mode") else {
         return Ok(None);
     };
-    let valid = AutonomyMode::ALL
+    let valid = AutonomyMode::BY_LIST
         .iter()
         .map(|mode| mode.as_str())
         .collect::<Vec<_>>()
         .join(", ");
     match positionals.get(index + 1) {
-        Some(value) if !value.starts_with('-') => match AutonomyMode::parse(value) {
+        Some(value) if !value.starts_with('-') => match listed_mode(value) {
             Some(mode) => {
                 positionals.drain(index..=index + 1);
                 Ok(Some(mode))
@@ -1389,7 +1397,7 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
                 session: (*session).to_string(),
                 mode: None,
             }),
-            [session, name] => match AutonomyMode::parse(name) {
+            [session, name] => match listed_mode(name) {
                 Some(mode) => Action::Run(Command::Autonomy {
                     session: (*session).to_string(),
                     mode: Some(mode),

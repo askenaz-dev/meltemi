@@ -622,9 +622,10 @@ mod tests {
             panic!("autonomous grants a contained edit")
         };
         assert_eq!(by.tool.as_deref(), Some("mode:autonomous"));
-        // There are three modes, not four: one that skipped the proxy would have
-        // to be added here first, which is the point of pinning the count.
-        assert_eq!(AutonomyMode::ALL.len(), 3);
+        // The count is pinned so that a mode cannot arrive without somebody
+        // coming here to say what it does. The fourth came with the constitution
+        // amended in writing, and it does not skip the proxy either.
+        assert_eq!(AutonomyMode::ALL.len(), 4);
         assert_eq!(AutonomyMode::parse("bypass"), None);
         assert_eq!(AutonomyMode::parse("yolo"), None);
     }

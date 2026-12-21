@@ -210,7 +210,7 @@
         "offeredMode": {
           "type": "string",
           "enum": ["manual", "semi", "autonomous"],
-          "description": "The mode that would have granted this one and several the person already granted in this session. Offered, never applied on its own."
+          "description": "The mode that would have granted this one and several the person already granted in this session. Offered, never applied on its own. Never `full`: that one is asked for by a person and is not proposed to them."
         }
       }
     },
@@ -309,8 +309,18 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["manual", "semi", "autonomous"],
+          "enum": ["manual", "semi", "autonomous", "full"],
           "description": "The autonomy mode in force. Absent when the rules decide alone."
+        },
+        "until": {
+          "type": "string",
+          "enum": ["turn", "session"],
+          "description": "Until when `full` lasts. Present exactly while it is in force."
+        },
+        "returnsTo": {
+          "type": "string",
+          "enum": ["manual", "semi", "autonomous"],
+          "description": "The mode the session goes back to when `full` ends. Read it only beside `until`: absent there means the rules alone."
         },
         "rules": {
           "type": "array",

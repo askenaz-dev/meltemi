@@ -678,6 +678,8 @@ mod tests {
     #[test]
     fn the_rules_are_numbered_and_say_where_they_are_written() {
         let read = PermissionRulesResult {
+            until: None,
+            returns_to: None,
             mode: None,
             rules: vec![
                 meltemi_proto::ReachingRule {
@@ -697,6 +699,8 @@ mod tests {
         assert!(lines[2].starts_with("  2  allow") && lines[2].ends_with("permissions.toml"));
         assert!(lines[3].contains("meltemi forget"), "{said}");
         let none = PermissionRulesResult {
+            until: None,
+            returns_to: None,
             mode: Some(meltemi_proto::AutonomyMode::Semi),
             rules: vec![],
         };

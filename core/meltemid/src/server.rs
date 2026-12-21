@@ -3479,6 +3479,8 @@ async fn handle_permission_rules(
     };
     let result = PermissionRulesResult {
         mode: governance.mode(),
+        until: None,
+        returns_to: None,
         rules: rules
             .into_iter()
             .map(|rule| ReachingRule {
@@ -3522,6 +3524,14 @@ async fn handle_permission_forget(
         .expect("PermissionForgetResult serializes"))
 }
 
+/// The refusal of `full` while the contract names it and nothing here can put
+/// it in force with its account.
+pub(crate) fn full_is_not_in_force_yet(method: &str) -> RpcError {
+    RpcError::invalid_params(format!(
+        "{method}: `full` is not a mode this daemon puts in force yet"
+    ))
+}
+
 /// `session/set-autonomy`: change how much a live session decides on its own.
 ///
 /// What it grants from here on includes what is already waiting: the person has
@@ -3539,6 +3549,12 @@ async fn handle_session_set_autonomy(
             "session/set-autonomy: this flow carries rules of its own, and no mode changes them",
         ));
     }
+    if params
+        .mode
+        .is_some_and(meltemi_proto::AutonomyMode::needs_declaration)
+    {
+        return Err(full_is_not_in_force_yet(methods::SESSION_SET_AUTONOMY));
+    }
     let from = session.governance.set_mode(params.mode);
     let mut resolved = 0;
     if from != params.mode {
@@ -3547,6 +3563,10 @@ async fn handle_session_set_autonomy(
             let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
                 from,
                 to: params.mode,
+                until: None,
+                declared_by: None,
+                cause: None,
+                granted: None,
             });
             if let Err(error) =
                 crate::session_index::note_autonomy(log.path(), &params.session_id, params.mode)
@@ -3561,6 +3581,7 @@ async fn handle_session_set_autonomy(
     }
     Ok(serde_json::to_value(SessionSetAutonomyResult {
         mode: params.mode,
+        until: None,
         resolved,
     })
     .expect("SessionSetAutonomyResult serializes"))

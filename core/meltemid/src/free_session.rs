@@ -67,6 +67,12 @@ pub async fn handle_session_start(
             Some("Pass the absolute path to an existing repository root.".into()),
         ));
     }
+    if params
+        .mode
+        .is_some_and(meltemi_proto::AutonomyMode::needs_declaration)
+    {
+        return Err(crate::server::full_is_not_in_force_yet("session/start"));
+    }
     // An instruction is what a free session is made of, and there is no default
     // to fall back on: the contract refuses an empty one, and so does this.
     if params.instruction.trim().is_empty() {

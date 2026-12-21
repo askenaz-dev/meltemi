@@ -84,6 +84,8 @@ pub async fn execute(
                     project_root: cwd_or(project_root)?,
                     agent,
                     mode,
+                    until: None,
+                    acknowledged: false,
                     model,
                     effort,
                     detach: false,
@@ -2129,6 +2131,8 @@ async fn autonomy(
             &SessionSetAutonomyParams {
                 session_id: session.clone(),
                 mode,
+                until: None,
+                acknowledged: false,
             },
         )
         .await;
@@ -2146,6 +2150,10 @@ async fn autonomy(
             AutonomyMode::Autonomous => {
                 "autonomous (it edits, deletes and moves what can be restored; a command with no \
                  rule asks)"
+            }
+            AutonomyMode::Full => {
+                "full (it grants everything but what you denied in writing and Meltemi's own \
+                 rules files)"
             }
         },
     );

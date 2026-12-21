@@ -16,7 +16,7 @@ El requisito «Modos de autonomía como posturas por sesión» lo modifica tambi
 `herramientas-internas-del-agente`. El cambio que se archive segundo rehace su delta
 sobre el texto vigente antes de archivar.
 
-- [ ] 1.1 `AutonomyMode::Full` en el contrato (`full`), con `until` y `acknowledged`
+- [x] 1.1 `AutonomyMode::Full` en el contrato (`full`), con `until` y `acknowledged`
   en `session/set-autonomy` y en el arranque; casos de conformidad; el comentario
   «no hay cuarto» se sustituye por la frontera nueva (design D1, D3)
 - [ ] 1.2 `Governance::decide` concede en `full` lo que llega al paso 5, con

@@ -593,7 +593,12 @@ async fn serve_connection(
                     refresh_pending(&peer, updates).await;
                 }
                 Some(Command::SetAutonomy { session_id, mode }) => {
-                    let params = SessionSetAutonomyParams { session_id, mode };
+                    let params = SessionSetAutonomyParams {
+                        session_id,
+                        mode,
+                        until: None,
+                        acknowledged: false,
+                    };
                     let notice = match peer.request(methods::SESSION_SET_AUTONOMY, &params).await {
                         Ok(_) => text(Msg::AutonomyChanged, lang).to_string(),
                         Err(error) => error.to_string(),

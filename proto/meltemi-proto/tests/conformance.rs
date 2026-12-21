@@ -496,6 +496,8 @@ fn permission_rules_and_queue_conform() {
         "rulesResult",
         &PermissionRulesResult {
             mode: None,
+            until: None,
+            returns_to: None,
             rules: vec![
                 ReachingRule {
                     rule: PermissionRule {
@@ -565,21 +567,119 @@ fn permission_rules_and_queue_conform() {
 
 #[test]
 fn the_autonomy_of_a_live_session_conforms() {
-    for mode in AutonomyMode::ALL.into_iter().map(Some).chain([None]) {
+    for mode in AutonomyMode::BY_LIST.into_iter().map(Some).chain([None]) {
         assert_conforms(
             "session-autonomy",
             "params",
             &SessionSetAutonomyParams {
                 session_id: "sess-1".into(),
                 mode,
+                until: None,
+                acknowledged: false,
             },
         );
         assert_conforms(
             "session-autonomy",
             "result",
-            &SessionSetAutonomyResult { mode, resolved: 2 },
+            &SessionSetAutonomyResult {
+                mode,
+                until: None,
+                resolved: 2,
+            },
         );
     }
+}
+
+#[test]
+fn full_conforms_only_with_its_reach_and_its_declaration() {
+    // Scenario: Sin la declaración no se activa
+    for until in [AutonomyUntil::Turn, AutonomyUntil::Session] {
+        assert_conforms(
+            "session-autonomy",
+            "params",
+            &SessionSetAutonomyParams {
+                session_id: "sess-1".into(),
+                mode: Some(AutonomyMode::Full),
+                until: Some(until),
+                acknowledged: true,
+            },
+        );
+        assert_conforms(
+            "session-autonomy",
+            "result",
+            &SessionSetAutonomyResult {
+                mode: Some(AutonomyMode::Full),
+                until: Some(until),
+                resolved: 0,
+            },
+        );
+    }
+    for refused in [
+        json!({"sessionId": "sess-1", "mode": "full"}),
+        json!({"sessionId": "sess-1", "mode": "full", "until": "turn"}),
+        json!({"sessionId": "sess-1", "mode": "full", "acknowledged": true}),
+        json!({"sessionId": "sess-1", "mode": "full", "until": "turn", "acknowledged": false}),
+        json!({"sessionId": "sess-1", "mode": "full", "until": "forever", "acknowledged": true}),
+        // No other mode ends on its own.
+        json!({"sessionId": "sess-1", "mode": "semi", "until": "turn"}),
+        json!({"sessionId": "sess-1", "until": "session"}),
+    ] {
+        assert_rejected("session-autonomy", "params", &refused);
+    }
+    // The declaration alone asks for nothing.
+    assert_conforms(
+        "session-autonomy",
+        "params",
+        &SessionSetAutonomyParams {
+            session_id: "sess-1".into(),
+            mode: Some(AutonomyMode::Semi),
+            until: None,
+            acknowledged: true,
+        },
+    );
+    // The boundary is not how many modes there are: it is that none skips the
+    // proxy, and a name that is not a mode is still not one.
+    assert_eq!(AutonomyMode::ALL.len(), 4);
+    assert_eq!(AutonomyMode::parse("full"), Some(AutonomyMode::Full));
+    assert_eq!(AutonomyMode::parse("bypass"), None);
+    assert_eq!(AutonomyMode::BY_LIST.len(), 3);
+    assert!(!AutonomyMode::BY_LIST.contains(&AutonomyMode::Full));
+    assert_eq!(AutonomyMode::kept(Some(AutonomyMode::Full)), None);
+    assert_eq!(
+        AutonomyMode::kept(Some(AutonomyMode::Manual)),
+        Some(AutonomyMode::Manual)
+    );
+    assert_eq!(AutonomyUntil::parse("turn"), Some(AutonomyUntil::Turn));
+    assert_eq!(AutonomyUntil::parse("always"), None);
+}
+
+#[test]
+fn what_governs_a_session_says_when_full_ends() {
+    assert_conforms(
+        "permission",
+        "rulesResult",
+        &PermissionRulesResult {
+            mode: Some(AutonomyMode::Full),
+            until: Some(AutonomyUntil::Turn),
+            returns_to: Some(AutonomyMode::Semi),
+            rules: Vec::new(),
+        },
+    );
+    // A request never proposes the mode a person has to ask for.
+    assert_rejected(
+        "permission",
+        "pendingPermission",
+        &json!({
+            "requestId": "perm-1",
+            "sessionId": "sess-1",
+            "tool": "execute",
+            "summary": "npm test",
+            "options": [],
+            "waitingSeconds": 0,
+            "expired": false,
+            "offeredMode": "full"
+        }),
+    );
 }
 
 #[test]
@@ -1247,6 +1347,8 @@ fn session_start_conforms() {
             agent: Some("claude-code".into()),
             detach: false,
             mode: None,
+            until: None,
+            acknowledged: false,
             model: None,
             effort: None,
         },
@@ -1266,6 +1368,8 @@ fn session_start_conforms() {
             agent: None,
             detach: false,
             mode: None,
+            until: None,
+            acknowledged: false,
             model: None,
             effort: None,
         },
@@ -1284,6 +1388,8 @@ fn session_start_conforms() {
         agent: None,
         detach: true,
         mode: None,
+        until: None,
+        acknowledged: false,
         model: None,
         effort: None,
     };
@@ -1317,7 +1423,7 @@ fn session_start_conforms() {
     // omitted shape is byte-identical — which for a mode matters more than for
     // most flags, because `manual` is NOT what an omitted mode means: omitted
     // composes nothing, and manual takes grants back (modos-de-autonomia D3).
-    for mode in AutonomyMode::ALL {
+    for mode in AutonomyMode::BY_LIST {
         assert_conforms(
             "session-start",
             "params",
@@ -1328,6 +1434,25 @@ fn session_start_conforms() {
                 ..staying.clone()
             },
         );
+    }
+    // Scenario: Arrancar sin preguntas exige la misma declaración
+    assert_conforms(
+        "session-start",
+        "params",
+        &SessionStartParams {
+            mode: Some(AutonomyMode::Full),
+            until: Some(AutonomyUntil::Turn),
+            acknowledged: true,
+            ..staying.clone()
+        },
+    );
+    for refused in [
+        json!({"projectRoot": "/repos/fixture", "instruction": "go", "mode": "full"}),
+        json!({"projectRoot": "/repos/fixture", "instruction": "go", "mode": "full", "until": "session"}),
+        json!({"projectRoot": "/repos/fixture", "instruction": "go", "mode": "full", "acknowledged": true}),
+        json!({"projectRoot": "/repos/fixture", "instruction": "go", "mode": "semi", "until": "turn"}),
+    ] {
+        assert_rejected("session-start", "params", &refused);
     }
     assert_eq!(
         serde_json::to_value(SessionStartParams {
@@ -1740,10 +1865,52 @@ fn session_events_conform() {
         SessionEventKind::AutonomyChanged {
             from: None,
             to: Some(AutonomyMode::Semi),
+            until: None,
+            declared_by: None,
+            cause: None,
+            granted: None,
         },
         SessionEventKind::AutonomyChanged {
             from: Some(AutonomyMode::Semi),
             to: None,
+            until: None,
+            declared_by: None,
+            cause: None,
+            granted: None,
+        },
+        // Scenario: La entrada dice quién y hasta cuándo
+        SessionEventKind::AutonomyChanged {
+            from: Some(AutonomyMode::Semi),
+            to: Some(AutonomyMode::Full),
+            until: Some(AutonomyUntil::Turn),
+            declared_by: Some("meltemi-desktop".into()),
+            cause: None,
+            granted: None,
+        },
+        // Scenario: La salida dice por qué y cuánto
+        SessionEventKind::AutonomyChanged {
+            from: Some(AutonomyMode::Full),
+            to: Some(AutonomyMode::Semi),
+            until: None,
+            declared_by: None,
+            cause: Some(AutonomyExit::TurnEnded),
+            granted: Some(FullTally {
+                governing: 1,
+                commands: 2,
+                network: 0,
+                outside: 0,
+                removals: 0,
+                other: 3,
+                governing_files: vec![".claude/settings.json".into()],
+            }),
+        },
+        SessionEventKind::AutonomyChanged {
+            from: Some(AutonomyMode::Full),
+            to: None,
+            until: None,
+            declared_by: None,
+            cause: Some(AutonomyExit::Resumed),
+            granted: None,
         },
         SessionEventKind::LeadStarted {},
         SessionEventKind::LeadWorker {

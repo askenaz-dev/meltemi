@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/session-autonomy.schema.json",
   "title": "session/set-autonomy",
-  "description": "Request `session/set-autonomy` (client -> daemon): change how much a LIVE session decides on its own. It governs from the next request on, and the requests that are waiting and the new mode grants are resolved by it. What was granted before is not undone. It is Meltemi's own posture and no agent is told. Refused with SESSION_NOT_FOUND for a session that is not live.",
+  "description": "Request `session/set-autonomy` (client -> daemon): change how much a LIVE session decides on its own. It governs from the next request on, and the requests that are waiting and the new mode grants are resolved by it. What was granted before is not undone. It is Meltemi's own posture and no agent is told. Refused with SESSION_NOT_FOUND for a session that is not live. `full` is the one mode that takes a declaration: without `until` and `acknowledged: true` it is refused with INVALID_PARAMS and the session keeps its mode. It grants through the permission proxy, never around it: a written deny still denies, the files that say what is granted still ask, and a question the agent asks a person still waits for them.",
   "$defs": {
     "params": {
       "type": "object",
@@ -15,10 +15,29 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["manual", "semi", "autonomous"],
+          "enum": ["manual", "semi", "autonomous", "full"],
           "description": "The mode to put in force. Absent to let the rules decide alone."
+        },
+        "until": {
+          "type": "string",
+          "enum": ["turn", "session"],
+          "description": "Until when `full` lasts. `turn`: until the turn in flight ends, however it ends, or the next one when none is in flight; what is queued behind it runs under the mode the session had. `session`: until a person leaves the mode or the session's process ends. Required with `full` and refused with any other mode."
+        },
+        "acknowledged": {
+          "type": "boolean",
+          "description": "The client's declaration that a person saw what `full` does and asked for it in this request. Required, and true, with `full`. The log names the client that declared it."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "full" } }, "required": ["mode"] },
+          "then": {
+            "required": ["until", "acknowledged"],
+            "properties": { "acknowledged": { "const": true } }
+          },
+          "else": { "not": { "required": ["until"] } }
+        }
+      ]
     },
     "result": {
       "type": "object",
@@ -26,8 +45,13 @@
       "properties": {
         "mode": {
           "type": "string",
-          "enum": ["manual", "semi", "autonomous"],
+          "enum": ["manual", "semi", "autonomous", "full"],
           "description": "The mode now in force. Absent when the rules decide alone."
+        },
+        "until": {
+          "type": "string",
+          "enum": ["turn", "session"],
+          "description": "Until when it lasts. Present exactly when the mode is `full`."
         },
         "resolved": {
           "type": "integer",
