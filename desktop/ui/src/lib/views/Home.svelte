@@ -465,10 +465,11 @@
     try {
       const method = coordinating ? "lead/start" : METHOD[dispatched];
       const result = await request<{ sessionId?: string }>(method, paramsFor(dispatched));
+      // The declaration was made for that launch, and it is spent with it,
+      // however the daemon answered: the next one starts as every session does.
+      fullUntil = null;
       if (dispatched === "free" && result.sessionId) {
         text = "";
-        // Said for that launch, and spent with it.
-        fullUntil = null;
         void refreshSessions().catch(() => {});
         onOpenSession(result.sessionId);
         return;

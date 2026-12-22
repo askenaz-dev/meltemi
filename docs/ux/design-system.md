@@ -145,6 +145,40 @@ The autonomy of a session is always visible in its composer, says in words what
 each mode lets through, and is changed there. Raising it on the phone asks for a
 second tap; lowering it never does.
 
+### The mode that stops asking
+
+One mode grants what the others leave to a person, and it is the one thing in
+the shell that is said in `--danger` without being an error
+(`modo-sin-preguntas` D7). It is drawn so that nobody turns it on by reflex and
+nobody forgets that it is on.
+
+- **Offered apart.** It is the last entry of the autonomy list, under a rule,
+  and its name ends in an ellipsis: choosing it opens a warning and changes
+  nothing.
+- **The warning** (`FullModeDialog.svelte`) says in words what the agent will do
+  without asking and what stays the same, and lets the person choose until when:
+  this turn, which is the choice made, or the whole session. The focus starts on
+  Cancel. **Enter never turns the mode on**, wherever the focus is: it closes
+  the warning. A press in the first half second does not count. On the phone the
+  yes takes a second press on the same control, which then names the mode.
+- **Always in sight while it lasts**, with a symbol, the word and the reach:
+  the composer's chip (`--danger` on `--tint-danger`, the warning icon, "No
+  questions · this turn") with an edge of the same tone on the composer's frame;
+  the warning icon, with its name for a screen reader, on the session's row in
+  the sidebar and on its tab; a segment in the status bar that leads to the
+  session and is never dropped when the bar narrows; and "granted · no
+  questions" on every call it granted. The colour is never the only carrier.
+- **Nothing about it moves.** No pulse, no fade, no slide: a warning that
+  animates is read as decoration, and this one has to be read as a fact.
+- **Leaving is one gesture.** While the mode is on, the first entry of the list
+  is the way back to the mode the session had, and no entry of the list asks.
+- **The account.** When the mode ends, the conversation says in one line how
+  many calls it granted and of what kind, names the files that change what the
+  agent may do, and leads to where the stretch began.
+
+In the terminal the same mode is the glyph `△`, with the ASCII twin `/!\`, and
+its word.
+
 ## Entity identity
 
 Each agent shows an **initials avatar** whose tone is stable for its id: the

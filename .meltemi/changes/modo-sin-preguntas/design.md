@@ -268,6 +268,26 @@ hacer. Ver en el registro».
 **Al retomar**: «Esta conversación corría sin preguntas. Ahora está en "Edita
 solo".»
 
+**Lo que la implementación precisó en las pantallas.**
+
+- La advertencia lleva una línea más en «Lo que sigue igual»: «Las reglas y la
+  configuración de Meltemi siguen pidiéndote permiso.» Es la tercera de las cosas
+  que no pasan (P2) y quien active el modo va a encontrársela.
+- La línea del punto de restauración dice «Esta sesión no tiene punto de
+  restauración», no «esta carpeta»: una conversación continuada no toma uno
+  aunque la carpeta lo tenga de antes.
+- Enter cierra la advertencia siempre, también con el foco en «Activar sin
+  preguntas». Activar pide un clic, o la barra espaciadora sobre ese botón.
+- El lanzador ofrece el modo igual que el compositor de una sesión viva (P7). Su
+  advertencia no puede contar las reglas de denegación ni decir la hora del punto
+  de restauración, porque la sesión aún no existe: dice que el punto se toma al
+  arrancar si la carpeta es un repositorio con historia. La declaración vale para
+  ese arranque y se gasta con él.
+- El acceso al registro del tramo es «Ver el tramo», que lleva a la línea donde
+  empezó: desde ahí cada llamada concedida lo dice. El registro filtrado en un
+  panel propio llega con `paneles-a-un-gesto`.
+- Una sesión «variante» creada a partir de otra no copia el modo.
+
 **TUI**: la entrada en la lista de autonomía abre una confirmación cuya opción por
 defecto es cancelar.
 

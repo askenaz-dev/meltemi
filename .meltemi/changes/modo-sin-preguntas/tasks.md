@@ -65,7 +65,7 @@ para cualquier cambio que los toque.
 - [ ] 4.1 `docs/sesion-libre.md`, `docs/agentes.md`, la referencia de la CLI y sus
   pares en inglés: qué concede, qué no, que un `deny` de comando es un cinturón y no
   una garantía, y qué mirar en el recuento
-- [ ] 4.2 `docs/ux/design-system.md`: la señal del modo y su tono
+- [x] 4.2 `docs/ux/design-system.md`: la señal del modo y su tono
 - [ ] 4.3 Sesión real con Claude Code y, si está instalado, con Codex: la misma
   instrucción en «Autónomo» y sin preguntas, con las decisiones contadas; nota en
   `docs/qa/`

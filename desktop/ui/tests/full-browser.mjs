@@ -141,7 +141,7 @@ try {
   const dialog = () => root.querySelector("[role=alertdialog]");
   const started = () => calls.filter(({ method }) => method === "session/start").map(({ params }) => params);
 
-  // Scenario: Arrancar sin preguntas exige la misma declaración
+  // Scenario: El lanzador lo ofrece con la misma advertencia
   // A session can start in the mode, behind the same warning, and the launch
   // carries the declaration once.
   const launcher = () => [...root.querySelectorAll(".chip .face")].find((node) => seen(node) && words(node).startsWith("Autonomía"));
@@ -174,6 +174,10 @@ try {
   await until(() => started().length === 1, "The launch was not sent");
   assert(started()[0].mode === "full" && started()[0].until === "session" && started()[0].acknowledged === true,
     "The launch did not carry its declaration: " + JSON.stringify(started()[0]));
+  // Said for that launch, and spent with it.
+  button("Nueva sesión", root)?.click();
+  await until(() => !launcher() || words(launcher()).includes("Según tus reglas"),
+    "The launcher kept the mode for the next launch: " + words(launcher()));
 
   button("Corregir el redondeo", root).click();
   const chip = () => [...root.querySelectorAll(".chip .face")].find((node) => seen(node) && words(node).startsWith("Autonomía"));
