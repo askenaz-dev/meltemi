@@ -214,6 +214,12 @@ not yet been checked in a live manual run; verify its effective permission behav
 trusting it with changes. An agent that does not submit a permission request cannot be stopped
 by Meltemi's approval proxy at that point.
 
+The mode that [stops asking](sesion-libre.md#working-with-no-questions) answers the requests an
+agent sends. It does not turn off the agent's own safeguards, and it sees nothing an agent does
+without asking. Codex keeps its own sandbox: a command the sandbox refuses can come back as a
+request to run outside it, and the mode grants that request like any other. How the two combine has
+not been measured with a real session yet.
+
 ## Working with several agents on desktop
 
 Open a conversation and select **Add agent**. Each agent works in the same project folder

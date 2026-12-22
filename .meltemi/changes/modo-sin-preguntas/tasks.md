@@ -62,7 +62,7 @@ para cualquier cambio que los toque.
 
 ## 4. Documentación y prueba
 
-- [ ] 4.1 `docs/sesion-libre.md`, `docs/agentes.md`, la referencia de la CLI y sus
+- [x] 4.1 `docs/sesion-libre.md`, `docs/agentes.md`, la referencia de la CLI y sus
   pares en inglés: qué concede, qué no, que un `deny` de comando es un cinturón y no
   una garantía, y qué mirar en el recuento
 - [x] 4.2 `docs/ux/design-system.md`: la señal del modo y su tono

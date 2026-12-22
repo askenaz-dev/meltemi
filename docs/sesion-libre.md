@@ -88,19 +88,22 @@ first prompt rather than silently replaced. See [agent controls](agentes.md#mode
 ## How much a session decides on its own
 
 The autonomy of a session is separate from choosing Free, Propose or Explore. Choose it when you
-start (`--mode manual|semi|autonomous` in the CLI) and change it while the session is live: in the
-desktop composer, in the Android session view, with `m` in the interactive shell, or with
-`meltemi autonomy <session> manual|semi|autonomous|rules`.
+start (`--mode manual|semi|autonomous|full` in the CLI) and change it while the session is live: in
+the desktop composer, in the Android session view, with `m` in the interactive shell, or with
+`meltemi autonomy <session> manual|semi|autonomous|full|rules`.
 
-| What the agent asks | Asks everything (`manual`) | Your rules (no mode) | Edits on its own (`semi`) | Autonomous (`autonomous`) |
-|---|---|---|---|---|
-| Read or search in the project | asks | goes through | goes through | goes through |
-| Edit in the project | asks | asks | goes through | goes through |
-| Delete or move in the project, with a restore point | asks | asks | asks | goes through |
-| A command, the network or an MCP tool **with** a rule of yours | asks | goes through | goes through | goes through |
-| The same **without** a rule | asks | asks | asks | asks |
-| Anything outside the project, without a rule | asks | asks | asks | asks |
-| Files that govern the agent, without a rule that names them | asks | asks | asks | asks |
+| What the agent asks | Asks everything (`manual`) | Your rules (no mode) | Edits on its own (`semi`) | Autonomous (`autonomous`) | No questions (`full`) |
+|---|---|---|---|---|---|
+| Read or search in the project | asks | goes through | goes through | goes through | goes through |
+| Edit in the project | asks | asks | goes through | goes through | goes through |
+| Delete or move in the project, with a restore point | asks | asks | asks | goes through | goes through |
+| A command, the network or an MCP tool **with** a rule of yours | asks | goes through | goes through | goes through | goes through |
+| The same **without** a rule | asks | asks | asks | asks | goes through |
+| Anything outside the project, without a rule | asks | asks | asks | asks | goes through |
+| Files that govern the agent, without a rule that names them | asks | asks | asks | asks | goes through |
+| Meltemi's own rules, configuration and session records | asks | asks | asks | asks | asks |
+| A question the agent puts to you | waits | waits | waits | waits | waits |
+| Something you denied in writing | denied | denied | denied | denied | denied |
 
 - A written `deny` wins in every mode.
 - Inside the project means where the path really leads, after `..` and links. A path that cannot be
@@ -108,13 +111,49 @@ desktop composer, in the Android session view, with `m` in the interactive shell
 - **Files that govern the agent** are the ones that run later or change what it may do: `.git`,
   `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
   `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` and similar, and Meltemi's own constitution and
-  harness. No rule and no mode grants a change to Meltemi's `permissions.toml` and `config.toml`.
+  harness. No rule and no mode grants a change to Meltemi's `permissions.toml` and `config.toml`,
+  to the folder of your user configuration, or to the folder where the daemon keeps the logs of
+  your sessions.
 - Reading asks for files that usually hold secrets, such as `.env`, `.npmrc`, `*.pem` or SSH keys,
   when the agent names them, also with a pattern. A search over the tree can still pass through them. To be asked about
   every read, put `project-reads = "ask"` under `[permissions]` in your configuration or the
   project's; either one is enough.
 - A command can write anywhere, and Meltemi does not interpret the shell. That is why a command
-  always asks or needs a rule of its own.
+  asks, needs a rule of its own, or runs under `full`.
+
+### Working with no questions
+
+`full` is for a task you want done without being interrupted. For the stretch you choose, Meltemi
+answers the agent's requests in your place: commands, the network, files outside the project and
+the files that govern the agent all go through. Nothing is skipped: every call still reaches the
+permission proxy and is written to the session's log as granted by the mode.
+
+- **It is turned on by hand, behind a warning.** In the desktop and on Android it is the last entry
+  of the autonomy list, and choosing it only opens the warning. Enter never turns it on. On the
+  phone the yes takes a second press. In the CLI, `meltemi autonomy <session> full` prints the
+  warning and asks; only `y` is a yes. Where there is no terminal to ask in, it takes `--yes`, and
+  without it the command changes nothing and exits `17`.
+- **You choose until when.** `--until turn` (the default) ends it with the turn in flight, however
+  that turn ends; what is queued behind it runs in the mode the session had. `--until session`
+  lasts until you leave the mode or the session ends.
+- **It is never a default.** No configuration file, profile or recipe turns it on, a session that
+  continues a conversation starts without it, and a lane does not start in it.
+- **Stopping stops it.** When you interrupt the turn or cancel the session, the mode stops granting
+  at that moment. If you asked for the whole session, it is back for the next turn.
+- **What it still asks about.** Meltemi's rules and configuration files, the daemon's own records,
+  a path it cannot place, and a write of files that does not say which. And a question the agent
+  puts to you still waits for you.
+- **A written `deny` still denies.** A `deny` of a command is tried at the start of the line and of
+  each command chained in it. An alias, a variable or `sh -c` still gets round it: a `deny` is a
+  belt, not a guarantee.
+- **It keeps granting if you close the window.** The mode belongs to the session, not to the app.
+- **It gives an account.** When it ends, the conversation says how many calls it granted and of
+  what kind, and names the files that change what the agent may do: `.claude/settings.json`, a git
+  hook, an MCP configuration. Read that list: a file written there runs later, when nobody is
+  looking.
+
+The restore point undoes what changed inside the project. It does not undo what left it: a
+package published, a push, a file deleted elsewhere.
 
 ## Answer a permission request
 

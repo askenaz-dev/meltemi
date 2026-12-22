@@ -66,7 +66,10 @@ Autonomy covers the project's files. A command, the network and an MCP tool ask
 until a rule of yours allows them, and so does everything outside the project and
 every file that governs the agent, such as `.git/` or `.claude/`. The
 [table](sesion-libre.md#how-much-a-session-decides-on-its-own) says what each
-mode lets through.
+mode lets through. To stop being asked for one task, there is a mode for it,
+[no questions](sesion-libre.md#working-with-no-questions): you turn it on by
+hand, for a turn or for the session, and it tells you what it granted when it
+ends.
 
 ## The agent edited files without asking me
 

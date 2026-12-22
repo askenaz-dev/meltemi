@@ -211,6 +211,12 @@ en una ejecución manual en vivo; verifica sus permisos efectivos antes de confi
 Un agente que no envía una solicitud de permiso no puede ser detenido en ese punto por el
 proxy de aprobaciones de Meltemi.
 
+El modo que [deja de preguntar](sesion-libre.md#trabajar-sin-preguntas) contesta las peticiones que
+un agente envía. No apaga las salvaguardas del propio agente ni ve lo que un agente hace sin pedir
+permiso. Codex conserva su caja de arena: un comando que la caja rehúsa puede volver como una
+petición para ejecutarlo fuera de ella, y el modo concede esa petición como cualquier otra. Cómo se
+componen las dos cosas aún no se ha medido con una sesión real.
+
 ## Trabajar con varios agentes en el escritorio
 
 Abre una conversación y pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta
