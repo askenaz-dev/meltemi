@@ -23,8 +23,18 @@
   import { applicable, oneVersion } from "../update-rows";
   import { noticeOpen, updates } from "../updates";
   import type { ViewId } from "../registry";
+  import Icon from "./Icon.svelte";
 
-  let { onNavigate, onGate }: { onGate?: (name: string, artifact?: string) => void; onNavigate?: (view: ViewId) => void } = $props();
+  let { onNavigate, onGate, onOpenSession }: {
+    onGate?: (name: string, artifact?: string) => void;
+    onNavigate?: (view: ViewId) => void;
+    onOpenSession?: (sessionId: string) => void;
+  } = $props();
+
+  // The sessions that run with no questions, said for as long as there is one.
+  // It is the one figure of this bar that is a warning, and it leads to the
+  // session it speaks of (modo-sin-preguntas D7).
+  const unasked = $derived($sessions.filter((s) => s.mode === "full"));
 
   // Split in two, because they mean different things to the person reading:
   // one is the agent working, the other is the agent waiting on them. The old
@@ -114,6 +124,15 @@
         {$t("status.usage", { tokens: String($usageToday.total) })}
       </button>
     {/if}
+    {#if unasked.length > 0}
+      <button
+        class="seg full"
+        onclick={() => (unasked.length === 1 ? onOpenSession?.(unasked[0].sessionId) : go("sessions"))}
+      >
+        <Icon name="warning" size={12} />
+        {$t(unasked.length === 1 ? "status.full.one" : "status.full.many", { n: unasked.length })}
+      </button>
+    {/if}
     {#if working || waiting || idle}
       <button class="seg activity" onclick={() => go("sessions")}>
         {[working && $t("status.working", { n: working }), waiting && $t("status.waiting", { n: waiting }), idle && $t("status.idle", { n: idle })].filter(Boolean).join(" · ")}
@@ -172,6 +191,15 @@
   }
   .seg:hover {
     color: var(--text);
+  }
+  /* Never dropped when the bar narrows: it is the one thing here that warns. */
+  .seg.full,
+  .seg.full:hover {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    flex: none;
+    color: var(--danger);
   }
   .right { gap: var(--sp-3); }
   @container (max-width: 720px) {

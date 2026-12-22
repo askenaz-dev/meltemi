@@ -849,7 +849,16 @@
       {/if}
     </main>
 
-    <StatusBar onGate={openGate} onNavigate={navigate} />
+    <StatusBar
+      onGate={openGate}
+      onNavigate={navigate}
+      onOpenSession={(sessionId) =>
+        leaveEditor(() => {
+          editorContext = null;
+          reviewOpen = false;
+          openSessionTab(sessionId);
+        })}
+    />
   </div>
 </div>
 </div>

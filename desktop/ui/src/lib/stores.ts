@@ -14,6 +14,7 @@ import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
 import { decide, type Announced, type Moment } from "./attention";
 import { kindWord, type PermissionWord } from "./permission-words";
+import type { AutonomyUntil, Governing } from "./full-mode";
 import type { IdentityStatus } from "./identity";
 import type { MachineList, ProbeResult } from "./machines";
 export { isLive, LIVE_STATE } from "./session-state";
@@ -34,14 +35,18 @@ export type SessionState =
   | "interrupted";
 
 /**
- * How much a session decides on its own. Three, and no fourth: a mode that
- * skipped the permission proxy is refused in the contract's own normative
- * language, not left to a surface to decline (modos-de-autonomia design D6).
+ * How much a session decides on its own. No mode skips the permission proxy.
+ * `full` grants through it, for a stretch a person declares, and is the one a
+ * list never offers beside the others: it has a warning of its own
+ * (modo-sin-preguntas D1, D3).
  */
-export type AutonomyMode = "manual" | "semi" | "autonomous";
+export type AutonomyMode = "manual" | "semi" | "autonomous" | "full";
 
-/** The modes, in the order a person should read them: least to most. */
-export const AUTONOMY_MODES: AutonomyMode[] = ["manual", "semi", "autonomous"];
+/** A mode a list offers side by side, and a session can start or go back to. */
+export type ListedMode = Exclude<AutonomyMode, "full">;
+
+/** The modes of a list, in the order a person should read them: least to most. */
+export const AUTONOMY_MODES: ListedMode[] = ["manual", "semi", "autonomous"];
 
 export interface SessionInfo {
   sessionId: string;
@@ -119,8 +124,11 @@ export interface PendingPermission {
   offers?: PermissionRule[];
   /** Why there is none. */
   noRule?: string;
-  /** The mode that would have granted this one and several before it. */
-  offeredMode?: AutonomyMode;
+  /**
+   * The mode that would have granted this one and several before it. Never the
+   * one that stops asking: a person asks for that, and it is not proposed.
+   */
+  offeredMode?: ListedMode;
 }
 
 /** A rule that reaches a live session, and the file it is written in. */
@@ -486,14 +494,49 @@ export async function decidePending(
 }
 
 /** Changes how much a live session decides on its own; `null` is its rules alone. */
-export async function setAutonomy(sessionId: string, mode: AutonomyMode | null): Promise<void> {
+export async function setAutonomy(sessionId: string, mode: ListedMode | null): Promise<void> {
   await request("session/set-autonomy", mode ? { sessionId, mode } : { sessionId });
   await refreshSessions().catch(() => {});
 }
 
+/**
+ * Puts a live session in the mode that stops asking, until the turn or the
+ * session ends.
+ *
+ * The declaration travels with the request because whoever calls this has just
+ * shown the warning and been told yes: it is the one place that sends it, and a
+ * surface that has not asked must not call it (modo-sin-preguntas D3).
+ */
+export async function enterFull(sessionId: string, until: AutonomyUntil): Promise<void> {
+  await request("session/set-autonomy", { sessionId, mode: "full", until, acknowledged: true });
+  await refreshSessions().catch(() => {});
+}
+
+/** What governs a live session: its mode, its reach and the rules that reach it. */
+export interface SessionGoverning extends Governing {
+  rules: ReachingRule[];
+}
+
+/** What governs a live session now. */
+export async function sessionGoverning(sessionId: string): Promise<SessionGoverning> {
+  return await request<SessionGoverning>("permission/rules", { sessionId });
+}
+
 /** The rules that reach a live session. */
 export async function sessionRules(sessionId: string): Promise<ReachingRule[]> {
-  return (await request<{ rules: ReachingRule[] }>("permission/rules", { sessionId })).rules;
+  return (await sessionGoverning(sessionId)).rules;
+}
+
+/**
+ * When the restore point of a free session was taken, or `null` when it has
+ * none: what the warning of the mode that stops asking has to say.
+ */
+export async function restorePointOf(session: SessionInfo): Promise<string | null> {
+  const listed = await request<{ checkpoints?: { task: string; createdAt: string }[] }>(
+    "checkpoint/list",
+    { projectRoot: session.projectRoot, change: "free" },
+  );
+  return listed.checkpoints?.find((one) => one.task === session.sessionId)?.createdAt ?? null;
 }
 
 /** Takes back a rule made in a session. */

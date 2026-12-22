@@ -26,8 +26,10 @@
     refreshProjects,
     refreshSessions,
     scopedTo,
-    type AutonomyMode,
+    type ListedMode,
   } from "../stores";
+  import { reachWords, type AutonomyUntil } from "../full-mode";
+  import FullModeDialog from "../components/FullModeDialog.svelte";
   import { sendAct } from "../send-key";
   import { agentLabelOf, projectName } from "../tree";
   import { markFleetGreeted, uiState } from "../ui-state";
@@ -54,7 +56,7 @@
         there (primer-arranque-del-home design D2). */
     onOpenFleet?: () => void;
     /** The mode the caller asked for: Propose routes here with it chosen. */
-    participant?: { variant: boolean; agent: string; model?: string; effort?: string; mode?: AutonomyMode; installation?: string } | null;
+    participant?: { variant: boolean; agent: string; model?: string; effort?: string; mode?: ListedMode; installation?: string } | null;
     initialMode?: Mode;
     /** The project the caller named, e.g. the quick action of a nav node. */
     initialProject?: string | null;
@@ -134,8 +136,16 @@
    * it declares nothing, and the daemon then composes nothing, which is what
    * every session did before modes existed (modos-de-autonomia design D3).
    */
-  let autonomy: AutonomyMode | null = $state(untrack(() => participant?.mode ?? null));
+  let autonomy: ListedMode | null = $state(untrack(() => participant?.mode ?? null));
   let autonomyMenuOpen = $state(false);
+  /**
+   * Until when the session about to start runs with no questions, once the
+   * person said yes to its warning; `null` otherwise. It is of this launch and
+   * of nothing else: it is never a default, never kept, and it is gone as soon
+   * as the session is sent (modo-sin-preguntas D3).
+   */
+  let fullUntil: AutonomyUntil | null = $state(null);
+  let askingFull = $state(false);
   /**
    * The provider's own model name, or `null` for "the agent's own
    * configuration decides" — which is what every session did before this
@@ -406,6 +416,13 @@
     // Same discipline: declaring no mode is not declaring a mode. Only the free
     // session takes one — the authoring verbs carry their own rule posture.
     if (autonomy && mode === "free") params.mode = autonomy;
+    // The warning was shown and answered in this composer: the declaration
+    // travels with the one launch it was made for.
+    if (fullUntil && mode === "free") {
+      params.mode = "full";
+      params.until = fullUntil;
+      params.acknowledged = true;
+    }
     // Opaque, and only where a session takes one.
     if (model && mode === "free") params.model = model;
     if (effort && mode === "free") params.effort = effort;
@@ -450,6 +467,8 @@
       const result = await request<{ sessionId?: string }>(method, paramsFor(dispatched));
       if (dispatched === "free" && result.sessionId) {
         text = "";
+        // Said for that launch, and spent with it.
+        fullUntil = null;
         void refreshSessions().catch(() => {});
         onOpenSession(result.sessionId);
         return;
@@ -687,7 +706,9 @@
           <Icon name={running ? "refresh" : "send"} size={19}/>
         </button>
       </div>
-      {#if mode === "free" && autonomy}
+      {#if mode === "free" && fullUntil}
+        <p class="scopeHint unasked"><Icon name="warning" size={14} />{$t("mode.label")} · {reachWords(fullUntil, $t)}</p>
+      {:else if mode === "free" && autonomy}
         <p class="scopeHint">{$t("mode.label")} · {$t(("mode." + autonomy) as MessageKey)} — {$t(("mode." + autonomy + ".hint") as MessageKey)}</p>
       {/if}
       {#if expanded}
@@ -699,19 +720,24 @@
           <Chip
             bind:open={autonomyMenuOpen}
             label={$t("mode.label")}
-            value={autonomy ? $t(`mode.${autonomy}` as MessageKey) : $t("mode.none")}
-            title={autonomy
-              ? $t(`mode.${autonomy}.hint` as MessageKey)
-              : $t("mode.none.hint")}
-            tone="plain"
+            value={fullUntil
+              ? reachWords(fullUntil, $t)
+              : autonomy ? $t(`mode.${autonomy}` as MessageKey) : $t("mode.none")}
+            title={fullUntil
+              ? $t("mode.full.hint")
+              : autonomy
+                ? $t(`mode.${autonomy}.hint` as MessageKey)
+                : $t("mode.none.hint")}
+            tone={fullUntil ? "danger" : "plain"}
           >
             {#snippet menu(close)}
               {#each [AUTONOMY_MODES[0], null, ...AUTONOMY_MODES.slice(1)] as option (option ?? "none")}
                 <button
                   class="item"
-                  aria-current={autonomy === option ? "true" : undefined}
+                  aria-current={!fullUntil && autonomy === option ? "true" : undefined}
                   onclick={() => {
                     autonomy = option;
+                    fullUntil = null;
                     close();
                   }}
                 >
@@ -719,8 +745,33 @@
                   <span class="itemMeta">{option ? $t(`mode.${option}.hint` as MessageKey) : $t("mode.none.hint")}</span>
                 </button>
               {/each}
+              <!-- Apart from the others, and it changes nothing by being
+                   chosen: it opens its warning. -->
+              <button
+                class="item apart"
+                aria-current={fullUntil ? "true" : undefined}
+                aria-haspopup="dialog"
+                onclick={() => {
+                  close();
+                  askingFull = true;
+                }}
+              >
+                <span class="itemName unasked">{$t("mode.full.item")}</span>
+                <span class="itemMeta">{$t("mode.full.hint")}</span>
+              </button>
             {/snippet}
           </Chip>
+          {#if askingFull}
+            <FullModeDialog
+              denies={null}
+              restoredAt="pending"
+              onConfirm={(reach) => {
+                fullUntil = reach;
+                askingFull = false;
+              }}
+              onCancel={() => (askingFull = false)}
+            />
+          {/if}
 
         <!-- The provider's own model name. Searched and offered, never
              validated: what accepts or rejects it is the agent. Free text is
@@ -998,6 +1049,10 @@
   }
   .modelSearch { width: 100%; margin-bottom: var(--sp-1); }
   .scopeHint { margin: var(--sp-1) var(--sp-2); color: var(--warn); font-size: var(--fs-caption); }
+  /* About to start with no questions: said in the mode's tone, with its symbol. */
+  .scopeHint.unasked { display: flex; align-items: center; gap: var(--sp-1); color: var(--danger); }
+  .item.apart { border-top: 1px solid var(--hair); border-radius: 0; margin-top: var(--sp-1); }
+  .itemName.unasked { color: var(--danger); }
   .send { margin-left: auto; flex: none; }
   .warnLine {
     margin: 0;

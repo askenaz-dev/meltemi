@@ -26,6 +26,7 @@
     projectName as leafOf,
   } from "../tree";
   import Avatar from "./Avatar.svelte";
+  import FullMark from "./FullMark.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import Icon from "./Icon.svelte";
   import { setNavCollapsed, setNavOpenExpanded, setNavSplit, setNavWidth, uiState } from "../ui-state";
@@ -544,6 +545,7 @@
               <span class="agent"
                 >{row.label}</span
               >
+              {#if row.session?.mode === "full"}<FullMark />{/if}
               {#if current}
                 <!-- Shape and word, like every other state in this bar. -->
                 <span class="openMark">
@@ -669,6 +671,7 @@
                     {#if session.profile}
                       <span class="pill sub">{session.profile}</span>
                     {/if}
+                    {#if session.mode === "full"}<FullMark />{/if}
                     {#if openIds.has(session.sessionId)}
                       <!-- Shape AND word: a dot alone would be colour by
                            another name. -->

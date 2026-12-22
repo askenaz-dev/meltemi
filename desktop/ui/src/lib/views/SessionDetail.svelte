@@ -37,6 +37,7 @@
     type SystemLine,
   } from "../conversation";
   import { decidedWithoutAsking, eventDetail, ruleCovers, ruleReach, toolLabel } from "../event-words";
+  import { changeOf, changeWords, enters, leaves } from "../full-mode";
   import { inWords, kindWord } from "../permission-words";
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
@@ -259,10 +260,7 @@
         .filter((part) => part !== null)
         .join(" · ");
     }
-    if (type === "autonomy_changed") {
-      const to = (payload as { to?: string } | undefined)?.to ?? "none";
-      return word(`mode.${to}`) ?? to;
-    }
+    if (type === "autonomy_changed") return changeWords(changeOf(payload), $t, $locale).text;
     if (type === "error") {
       const key = sessionFailure(String((payload as { detail?: string })?.detail ?? text));
       if (key) return (session ? agentNameOf(session) : $t("conv.agent")) + " · " + $t(key);
@@ -400,6 +398,31 @@
       })),
     ),
   );
+
+  /**
+   * Where the stretch of the mode that stops asking began, for the line that
+   * closes it: the last time the session entered the mode before that line.
+   */
+  function stretchStart(exit: number): number | null {
+    let start: number | null = null;
+    for (const item of conversation) {
+      if (item.id === exit) return start;
+      if (item.kind === "system" && item.type === "autonomy_changed" && enters(changeOf(item.payload))) {
+        start = item.id;
+      }
+    }
+    return null;
+  }
+
+  /** Goes to where a stretch began: every call it granted says so from there. */
+  function seeStretch(exit: number): void {
+    const start = stretchStart(exit);
+    const line =
+      start === null ? null : content?.querySelector<HTMLElement>(`[data-event="${start}"]`);
+    if (!line) return;
+    line.scrollIntoView({ block: "start" });
+    line.focus({ preventScroll: true });
+  }
 
   // Walked in on from the composer, this session is younger than the last
   // `session/list` the shell asked for, so the header would render an id and
@@ -957,7 +980,11 @@
       {#if decided.denied !== null && !unasked}
         {decided.denied ? $t("conv.denied") : $t("conv.allowed")}
       {/if}
-      {#if unasked}
+      {#if unasked?.by === "mode" && unasked.mode === "full"}
+        <!-- Said on every call it granted, in the tone of the mode and with
+             its word: the stretch is read off the conversation. -->
+        <span class="byFull">{$t("conv.by.full")}</span>
+      {:else if unasked}
         {unasked.by === "read"
           ? $t("conv.by.read")
           : $t("conv.by.mode", { mode: word(`conv.by.mode.${unasked.mode}`) ?? unasked.mode })}
@@ -1286,6 +1313,38 @@
               {@render systemLine(line)}
             {/each}
           </details>
+        {:else if item.type === "autonomy_changed"}
+          {@const change = changeOf(item.payload)}
+          {@const said = changeWords(change, $t, $locale)}
+          <!-- Entering the mode that stops asking is said in its tone; leaving
+               it leaves the account the daemon composed, with the files that
+               govern the agent named and a way to where the stretch began. -->
+          <div
+            class="sysLine arrive"
+            class:tone-danger={enters(change)}
+            class:tone-info={!enters(change)}
+            class:account={said.left}
+            data-autonomy={enters(change) ? "entered" : leaves(change) ? "left" : "changed"}
+            data-event={item.id}
+            tabindex="-1"
+          >
+            <span class="sysText">
+              <span class="glyph" aria-hidden="true">{enters(change) ? "▲" : "◎"}</span>
+              <span class="kind">{$t("event.autonomy_changed")}</span>
+              <span class="text">{said.text}</span>
+            </span>
+            {#if said.files.length > 0}
+              <span class="governing">
+                {$t("full.files")}
+                {#each said.files as file (file)}<code>{file}</code>{/each}
+              </span>
+            {/if}
+            {#if said.left && stretchStart(item.id) !== null}
+              <button class="link" title={$t("full.see.hint")} onclick={() => seeStretch(item.id)}>
+                {$t("full.see")}
+              </button>
+            {/if}
+          </div>
         {:else}
           {@const style = EVENT_STYLE[item.type] ?? { glyph: "·", tone: "faint" }}
           <div class="sysLine arrive tone-{style.tone}">
@@ -1355,7 +1414,7 @@
 
   <!-- The persistent composer: the conversation is where the next instruction
        is written, not a round trip through a modal. -->
-  <div class="composer" class:busy={working}>
+  <div class="composer" class:busy={working} class:full={session?.mode === "full"}>
     <!-- Decorative to a screen reader: the state it signals is spoken by the
          status row below and by the badge in the header. -->
     {#if working}<span class="wind" aria-hidden="true"></span>{/if}
@@ -1401,7 +1460,7 @@
            deciding can see it. A mode that governs invisibly is a mode nobody
            can hold responsible (modos-de-autonomia design D7). -->
       {#if session && LIVE.includes(session.state)}
-        <AutonomyMenu {sessionId} mode={session.mode} />
+        <AutonomyMenu {sessionId} mode={session.mode} {session} />
       {:else if session?.mode}
         <span class="modeChip" title={$t(`mode.${session.mode}.hint` as MessageKey)}>
           {$t("mode.label")}: {$t(`mode.${session.mode}` as MessageKey)}
@@ -1563,7 +1622,9 @@
       variant, agent: variant ? session.profile ?? session.agentId ?? "" : "",
       model: variant ? choice("model", governed.model) : undefined,
       effort: variant ? choice("thought_level", governed.effort) : undefined,
-      mode: variant ? session.mode : undefined,
+      // A session that is born of another does not start with no questions:
+      // that mode is asked of each session, with its warning.
+      mode: variant && session.mode !== "full" ? session.mode : undefined,
       installation: variant ? installation : undefined,
     }} onOpenSession={followParticipant} />
   </dialog>
@@ -1858,6 +1919,29 @@
     border-color: var(--danger);
     color: var(--danger);
   }
+  .byFull {
+    color: var(--danger);
+  }
+  .sysLine.account {
+    flex-wrap: wrap;
+    color: var(--text);
+  }
+  .sysLine .governing {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: var(--sp-1);
+    align-items: baseline;
+  }
+  .sysLine .governing code {
+    font-family: var(--font-mono);
+    background: var(--surface-2);
+    border-radius: var(--radius-control);
+    padding: 0 var(--sp-1);
+  }
+  .sysLine[data-autonomy]:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
   /* Opens to the rule, and says so without a marker on every row. */
   .outcome summary {
     cursor: pointer;
@@ -2027,6 +2111,11 @@
   }
   .composer:focus-within {
     border-color: var(--accent);
+  }
+  /* The session runs with no questions: an edge of the mode's tone, still. The
+     chip inside says it in words; this only keeps it from being overlooked. */
+  .composer.full {
+    box-shadow: inset 3px 0 0 var(--danger);
   }
 
   .modeChip {

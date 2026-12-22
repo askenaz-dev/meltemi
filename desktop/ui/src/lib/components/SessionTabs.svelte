@@ -16,6 +16,7 @@
   import { agentLabelOf, projectName } from "../tree";
   import { NEW_SESSION_TAB, type SessionTab } from "../session-tabs";
   import { groupOf, type GroupState } from "../tab-groups";
+  import FullMark from "./FullMark.svelte";
   import StatusBadge from "./StatusBadge.svelte";
   import TabStrip, { type TabItem } from "./TabStrip.svelte";
 
@@ -147,6 +148,7 @@
     {#if info}
       <StatusBadge state={info.state} compact />
     {/if}
+    {#if info?.mode === "full"}<FullMark size={12} />{/if}
     {#if unreadOf(item.id) > 0}
       <span
         class="pill unread"
