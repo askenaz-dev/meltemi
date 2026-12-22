@@ -324,6 +324,22 @@ try {
   assert(put()[2].mode === "semi" && put()[2].until === undefined && !dialog(), "Going back asked something: " + JSON.stringify(put()[2]));
   await until(() => words(chip()).includes("Edita solo"), "The composer did not show the mode it went back to");
 
+  // Another client turns it on: nothing of that session's log reaches this
+  // one, only where the session stands — and that is enough to say it.
+  await emit("daemon:incoming", { method: "session/state", params: {
+    sessionId: SESSION, projectRoot: ROOT, state: "active", since: "2026-12-21T12:30:00Z",
+    pendingPermissions: 0, mode: "full" } });
+  await until(() => bar() && marks().length > 0, "A mode another client turned on was not shown");
+  // An older daemon says nothing of the mode, and nothing is taken for it.
+  await emit("daemon:incoming", { method: "session/state", params: {
+    sessionId: SESSION, projectRoot: ROOT, state: "active", since: "2026-12-21T12:30:01Z", pendingPermissions: 0 } });
+  await pause(60);
+  assert(bar(), "An affirmation that does not say the mode cleared it");
+  await emit("daemon:incoming", { method: "session/state", params: {
+    sessionId: SESSION, projectRoot: ROOT, state: "active", since: "2026-12-21T12:30:02Z",
+    pendingPermissions: 0, mode: null } });
+  await until(() => !bar() && marks().length === 0, "A mode that ended elsewhere stayed on screen");
+
   // Scenario: Retomar dice que ya no rige
   await logged("autonomy_changed", { from: "full", to: "semi", cause: "resumed" });
   await until(() => words(root).includes("Esta conversación corría sin preguntas. Ahora está en «Edita solo»."),

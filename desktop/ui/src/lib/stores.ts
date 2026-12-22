@@ -741,11 +741,16 @@ export function startIncomingRouter(
           void refreshSessions().catch(() => {});
           return;
         }
+        // The mode is part of where a session stands: another client may have
+        // put it in the one that stops asking, and this is what makes every
+        // surface say so at once. A daemon that does not send the field says
+        // nothing about it, and the row keeps what the list said.
+        const mode = "mode" in params ? ((params.mode as AutonomyMode | null) ?? undefined) : known[at].mode;
         // The affirmation says where the session stands and not whether it can be
         // resumed, which is only known once it ends: one fetch, at that moment.
         if (isLive(known[at].state) && !isLive(state)) void refreshSessions().catch(() => {});
         const patched = known.slice();
-        patched[at] = { ...patched[at], state };
+        patched[at] = { ...patched[at], state, mode };
         allSessions.set(patched);
         const root = get(activeProject);
         sessions.set(root ? scopedTo(root, patched) : patched);
