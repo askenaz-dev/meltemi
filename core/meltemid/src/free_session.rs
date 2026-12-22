@@ -320,7 +320,8 @@ pub async fn handle_session_start(
     // The caller's declared posture, or none at all, over the user's rules. What
     // a mode may delete depends on the restore point that was just taken.
     let governance = crate::governance::Governance::new(
-        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir))
+            .keeping(&state.data_dir),
         &project_root,
         rules,
         crate::governance::Posture {

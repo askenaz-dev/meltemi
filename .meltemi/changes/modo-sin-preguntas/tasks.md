@@ -14,7 +14,11 @@ antes de que ninguna superficie ofrezca el modo.
 
 El requisito «Modos de autonomía como posturas por sesión» lo modifica también
 `herramientas-internas-del-agente`. El cambio que se archive segundo rehace su delta
-sobre el texto vigente antes de archivar.
+sobre el texto vigente antes de archivar. La revisión independiente obligó a
+modificar tres requisitos más de `permission-rules`: «Motor de reglas y
+precedencia», «Un prefijo de comando no permite lo que se encadena tras él» y «Lo
+que gobierna al agente solo lo abre una regla que lo nombra». Vale la misma regla
+para cualquier cambio que los toque.
 
 - [x] 1.1 `AutonomyMode::Full` en el contrato (`full`), con `until` y `acknowledged`
   en `session/set-autonomy` y en el arranque; casos de conformidad; el comentario
@@ -31,7 +35,7 @@ sobre el texto vigente antes de archivar.
 - [x] 1.6 El tramo en el registro: entrada, salida con su causa y recuento por clase
   con los archivos que gobiernan nombrados (D8), con e2e
 - [x] 1.7 El ofrecimiento de modo nunca propone `full` (D3), con prueba
-- [ ] 1.8 **Revisión independiente**: otra sesión ataca el motor sin ver este
+- [x] 1.8 **Revisión independiente**: otra sesión ataca el motor sin ver este
   razonamiento. Busca cómo llegar a `full` sin el acto explícito, cómo conservarlo más
   allá de su alcance y cómo quitar un `deny` desde dentro. Cada hallazgo, con prueba
 

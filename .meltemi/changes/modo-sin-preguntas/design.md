@@ -51,8 +51,10 @@ necesita, y la denegación escrita no se aplicaría.
 
 **Lo denegado por escrito.** Es el paso 1 y ya funciona así en todos los modos. La
 advertencia dice cuántas reglas `deny` alcanzan a la sesión, para que la persona
-sepa qué red tiene debajo. Un `deny` de comando casa por prefijo y un comando
-encadenado lo esquiva: es un cinturón, no una garantía, y la documentación lo dirá.
+sepa qué red tiene debajo. Un `deny` de comando casa por prefijo, al principio de
+la línea y al principio de cada comando encadenado en ella. Lo que el texto no
+muestra —un alias, una variable, `sh -c`— lo sigue esquivando: es un cinturón, no
+una garantía, y la documentación lo dirá.
 
 **Los archivos que dicen qué se concede.** `permissions.toml` y `config.toml` de
 Meltemi, en el proyecto y en la carpeta de configuración del usuario. Son los
@@ -68,6 +70,19 @@ petición no es un permiso: la cola ya la distingue (`pending.rs:261`,
 
 **Los flujos con postura fija.** Explorar y la autoría del método rehúsan hoy
 cualquier modo (`server.rs:3539`). Siguen rehusando.
+
+**Lo que nadie puede saber.** Los pasos 1 y 2 se escribieron para modos en los
+que «no se puede saber» termina en una pregunta. Aquí terminaría en una concesión,
+así que el modo no contesta donde el motor no puede saber: una ruta que no se
+puede ubicar ni leyéndola como la leería una herramienta, y una escritura de
+archivos que no dice de cuáles. Las dos preguntan. Lo encontró la revisión
+independiente, y es la raíz de casi todo lo que encontró.
+
+**Los registros del daemon.** La enmienda dice que la renuncia «queda en el
+registro». Un registro que el agente puede reescribir con una edición concedida no
+responde de nada, así que la carpeta de datos del daemon —los registros de las
+sesiones y su índice— entra en la lista de lo sellado, igual que la carpeta de la
+configuración del usuario entera y no solo sus dos archivos.
 
 Todo lo demás pasa: comandos, red, herramientas MCP, rutas fuera del proyecto y
 las rutas que gobiernan al agente (`.git/hooks/`, `.claude/settings.json`).
@@ -131,6 +146,11 @@ sesión, el modo termina en esa petición, no cuando el agente acaba de cerrar. 
 que el agente todavía pida de salida ya no lo concede el modo. Es la lectura
 estricta de «interrumpir también lo termina», y la única que no deja una ventana
 abierta entre el gesto de parar y el final real del turno.
+
+Un modo pedido para toda la sesión no se gasta por interrumpir un turno: deja de
+conceder mientras ese turno se cierra y vuelve en el siguiente, que es el de la
+instrucción que la persona acaba de dar. Una sesión que ya terminó no entra en el
+modo: nadie quedaría para cerrarlo.
 
 Pedir el modo otra vez con otro alcance cambia el alcance y nada más: el tramo
 sigue siendo el mismo, con su recuento y su modo de vuelta, y el registro anota la
@@ -254,6 +274,43 @@ defecto es cancelar.
 **CLI**: `meltemi autonomy <sesión> full --until turn|session`. Con terminal,
 imprime la advertencia y pregunta. Sin terminal, exige `--yes`.
 
+## Lo que encontró la revisión independiente
+
+La tarea 1.8 pedía que otra sesión atacara el motor sin ver este razonamiento,
+con una prueba que fallara por cada hallazgo. Aguantaron el acto explícito, el
+final del modo en todos sus caminos, las preguntas del agente y el ofrecimiento.
+No aguantaron dos promesas, lo sellado y lo denegado, por una misma razón: el modo
+convertía en concesión cada caso en que el motor no podía saber.
+
+Once hallazgos, todos con prueba, todos cerrados:
+
+1. Los archivos sellados se escribían con una grafía que el árbol no ubica:
+   relativa, desde `~`, por el espacio de dispositivos (`\\.\C:\…`), por el recurso
+   administrativo del propio equipo, o como flujo (`::$DATA`).
+2. Un `deny` de ruta se levantaba con esas mismas grafías.
+3. Un archivo sellado nombrado en un argumento que el motor no lee pasaba.
+4. La carpeta de la configuración del usuario, y la que la contiene, se entregaban.
+5. Una herramienta de archivos que trae un verbo llamado `command` se leía como un
+   comando, y la carpeta que nombraba, como el sitio donde corre.
+6. El archivo de reglas del usuario se podía crear con otras mayúsculas cuando su
+   carpeta aún no existía.
+7. Interrumpir el turno no paraba un modo pedido para toda la sesión.
+8. El recuento podía perder una concesión que el registro atribuía al modo.
+9. Un archivo que gobierna, escrito con una grafía rara, se contaba como «fuera
+   del árbol» y no se nombraba.
+10. Un `deny` de la clase `execute` no alcanzaba un comando enviado con otra clase.
+11. Un registro de sesión que dijera `full` hacía que la lista de sesiones lo
+    mostrara para una sesión ya terminada. Solo se mostraba; no regía.
+
+Y dos mitigaciones de la familia que el diseño daba por aceptada, porque este
+modo es el que convierte el fallo en concesión: el registro de la propia sesión
+ya no se puede reescribir con una edición, y un `deny` de comando alcanza también
+al que va segundo en la línea.
+
+Al cerrarlos salió uno más, del mismo origen: el `deny` de una carpeta sobre una
+clase de archivos no alcanzaba a una herramienta sin clasificar que nombrara un
+archivo de ella. También está cerrado y probado.
+
 ## Lo que no se verificó
 
 - Que un turno en curso siga cuando se desconecta el último cliente. D6 solo afirma
@@ -263,6 +320,11 @@ imprime la advertencia y pregunta. Sin terminal, exige `--yes`.
   se midió.
 - El límite del turno en un agente que encadena turnos por dentro.
 - Que la advertencia se entienda. Se prueba con el mantenedor sobre la maqueta.
+- Las ramas de macOS y Linux de las grafías de ruta. Todo se ejecutó en Windows.
+- Lo que una herramienta sin clasificar hace con un archivo que no nombra. Como
+  con un comando, Meltemi no puede saberlo: la defensa sigue siendo el recuento.
+- Un cambio de modo entre dos tareas de `sdd/implement`. La revisión lo señaló sin
+  probarlo; una sesión terminada ya no entra en el modo, que es lo que lo cerraría.
 
 ## Riesgos
 

@@ -1234,7 +1234,7 @@ pub(crate) async fn dispatch_worktree(
     )
     .is_ok();
     let governance = crate::governance::Governance::new(
-        crate::tree::SessionTree::new(&worktree, Some(&state.config_dir)),
+        crate::tree::SessionTree::new(&worktree, Some(&state.config_dir)).keeping(&state.data_dir),
         &root,
         rules,
         crate::governance::Posture {
@@ -2262,7 +2262,8 @@ async fn handle_sdd_implement(
             sessions: state.sessions.clone(),
             // Declared per session at start; this flow declares no mode.
             governance: crate::governance::Governance::new(
-                crate::tree::SessionTree::new(&worktree, Some(&state.config_dir)),
+                crate::tree::SessionTree::new(&worktree, Some(&state.config_dir))
+                    .keeping(&state.data_dir),
                 &root,
                 rules.as_ref().clone(),
                 crate::governance::Posture {
@@ -2662,7 +2663,7 @@ async fn handle_session_direct(
                 // from this moment and not from the one in which the agent gets
                 // round to ending it (modo-sin-preguntas D4).
                 if let Some(governed) = state.sessions.governed(&params.session_id).await {
-                    crate::full_mode::end_of_turn(
+                    crate::full_mode::turn_stopped(
                         &governed.governance,
                         &governed.log,
                         &params.session_id,
@@ -2926,7 +2927,8 @@ async fn resume_with_instruction(
     );
 
     let governance = crate::governance::Governance::new(
-        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir))
+            .keeping(&state.data_dir),
         owner.as_deref().unwrap_or(&project_root),
         crate::permissions::load_rules(
             &state.config_dir,

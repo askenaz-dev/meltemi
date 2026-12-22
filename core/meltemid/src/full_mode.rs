@@ -80,7 +80,14 @@ pub async fn enter(
 ) -> Result<bool, RpcError> {
     let mut log = session.log.lock().await;
     let Some(entered) = session.governance.enter_full(until) else {
-        return Err(fixed_posture(meltemi_proto::methods::SESSION_SET_AUTONOMY));
+        let method = meltemi_proto::methods::SESSION_SET_AUTONOMY;
+        return Err(if session.governance.is_fixed() {
+            fixed_posture(method)
+        } else {
+            RpcError::invalid_params(format!(
+                "{method}: the session is over, and `full` is asked of one that is running"
+            ))
+        });
     };
     if entered.was_until == Some(until) {
         return Ok(false);
@@ -125,6 +132,26 @@ pub async fn set(session: &Governed, session_id: &str, mode: Option<AutonomyMode
 pub async fn end_of_turn(governance: &Governance, log: &Mutex<SessionLog>, session_id: &str) {
     let mut log = log.lock().await;
     let Some(ended) = governance.end_turn() else {
+        return;
+    };
+    let _ = log.append(SessionEventKind::AutonomyChanged {
+        from: ended.from,
+        to: ended.to,
+        until: None,
+        declared_by: None,
+        cause: Some(AutonomyExit::TurnEnded),
+        granted: ended.granted,
+    });
+    note(&log, session_id, ended.to, false);
+}
+
+/// A person asked the turn in flight to stop. A stretch declared for that turn
+/// ends at the request, and the log says what it granted; one declared for the
+/// session grants nothing more until the turn is over. Either way, what the
+/// agent still asks for on its way out is not the mode's to grant.
+pub async fn turn_stopped(governance: &Governance, log: &Mutex<SessionLog>, session_id: &str) {
+    let mut log = log.lock().await;
+    let Some(ended) = governance.stop_turn() else {
         return;
     };
     let _ = log.append(SessionEventKind::AutonomyChanged {

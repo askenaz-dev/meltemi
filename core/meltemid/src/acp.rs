@@ -573,7 +573,7 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                             if cancelled.load(Ordering::SeqCst) {
                                 crate::full_mode::end_of_session(&turn_governance, &log).await;
                             } else {
-                                crate::full_mode::end_of_turn(
+                                crate::full_mode::turn_stopped(
                                     &turn_governance,
                                     &log,
                                     &meltemi_session_id,
@@ -1232,36 +1232,41 @@ async fn passthrough_permission(
     // the same fact seen from the other side. Deny-by-default is meaningless
     // where there is no deny, so the answer has to come from a person
     // (preguntas-del-agente).
-    let decision = if can_be_refused(&options) {
-        state.governance.decide(&facts)
-    } else {
-        RuleDecision::Ask
-    };
-    let resolution = match decision {
-        RuleDecision::Allow(rule) => Resolution {
-            outcome: allow_outcome(&options),
-            decided_by: PermissionDecidedBy::Rule,
-            rule: Some(rule),
-            denied: false,
-        },
-        RuleDecision::Deny(rule) => Resolution {
-            outcome: deny_outcome(&options),
-            decided_by: PermissionDecidedBy::Rule,
-            rule: Some(rule),
-            denied: true,
-        },
-        RuleDecision::Ask => escalate(state, &facts, &tool_call, &options).await,
-    };
+    let resolution = loop {
+        let decision = if can_be_refused(&options) {
+            state.governance.decide(&facts)
+        } else {
+            RuleDecision::Ask
+        };
+        let resolution = match decision {
+            RuleDecision::Allow(rule) => Resolution {
+                outcome: allow_outcome(&options),
+                decided_by: PermissionDecidedBy::Rule,
+                rule: Some(rule),
+                denied: false,
+            },
+            RuleDecision::Deny(rule) => Resolution {
+                outcome: deny_outcome(&options),
+                decided_by: PermissionDecidedBy::Rule,
+                rule: Some(rule),
+                denied: true,
+            },
+            RuleDecision::Ask => escalate(state, &facts, &tool_call, &options).await,
+        };
 
-    if resolution.denied {
-        state.denials.fetch_add(1, Ordering::Relaxed);
-    }
-    {
         let mut log = state.log.lock().await;
-        // Counted where it is written, and under the same lock: the account of
-        // a stretch of `full` is what the log names as granted before its end.
-        if !resolution.denied && crate::governance::granted_by_full(resolution.rule.as_ref()) {
-            state.governance.count(&facts);
+        // A grant of `full` is good only while its stretch runs. It is counted
+        // and written under the lock the stretch ends under, so the account of
+        // a stretch is exactly what the log names as granted before its end —
+        // and one that gets here after the end was never the mode's: whatever
+        // governs now decides it again.
+        let granted = matches!(resolution.outcome, PermissionOutcome::Selected { .. });
+        if granted
+            && !resolution.denied
+            && crate::governance::granted_by_full(resolution.rule.as_ref())
+            && !state.governance.count(&facts)
+        {
+            continue;
         }
         let _ = log.append(SessionEventKind::PermissionDecided {
             // Recorded whether or not the mode intervened: a history that names
@@ -1272,6 +1277,10 @@ async fn passthrough_permission(
             denied: Some(resolution.denied),
             rule: resolution.rule.clone(),
         });
+        break resolution;
+    };
+    if resolution.denied {
+        state.denials.fetch_add(1, Ordering::Relaxed);
     }
     to_acp_outcome(resolution.outcome)
 }
@@ -1867,5 +1876,245 @@ mod tests {
         // No reject option offered: a deny rule cancels the turn instead.
         let allow_only = [option("y", PermissionOptionKind::AllowOnce)];
         assert_eq!(deny_outcome(&allow_only), PermissionOutcome::Cancelled);
+    }
+}
+
+/// The test of the independent review of modo-sin-preguntas (task 1.8) at the
+/// bridge that writes each decision down. It asserts a promise of the spec
+/// delta, failed against the bridge as it was first written, and holds now.
+#[cfg(test)]
+mod review {
+    use super::*;
+    use agent_client_protocol::schema::v1::{ToolCallUpdate, ToolCallUpdateFields, ToolKind};
+    use meltemi_proto::{AutonomyMode, AutonomyUntil, SessionEvent};
+
+    const SESSION: &str = "s-review";
+
+    /// The bridge of one session, with everything real but the agent.
+    struct Rig {
+        state: Arc<HandlerState>,
+        dir: PathBuf,
+        _attending: crate::clients::ClientGuard,
+    }
+
+    impl Rig {
+        async fn new(tag: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .join(format!("meltemi-acp-review-{}-{tag}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            let repo = dir.join("repo");
+            std::fs::create_dir_all(repo.join("src")).expect("a project");
+
+            // A client that is connected and answers no push.
+            #[cfg(windows)]
+            let endpoint = format!(r"\\.\pipe\meltemid-acp-review-{}-{tag}", std::process::id());
+            #[cfg(unix)]
+            let endpoint = dir.join("daemon.sock").display().to_string();
+            let mut listener = crate::transport::Listener::bind(&endpoint)
+                .await
+                .expect("bind");
+            tokio::spawn(async move {
+                let _held = listener.accept().await;
+                std::future::pending::<()>().await;
+            });
+            let (peer, mut incoming) =
+                Peer::start(crate::transport::connect(&endpoint).await.expect("connect"));
+            tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+
+            let clients = crate::clients::ClientRegistry::default();
+            let attending = clients.register();
+            let sessions = crate::session::SessionRegistry::default();
+            sessions
+                .register(SESSION, vec!["mock".into()], repo.display().to_string())
+                .await;
+            let log = Arc::new(Mutex::new(
+                SessionLog::create(&dir.join("data"), "proj", SESSION).expect("a log"),
+            ));
+            let governance = Governance::new(
+                crate::tree::SessionTree::new(&repo, None),
+                &repo,
+                crate::permissions::RuleSet::default(),
+                crate::governance::Posture::default(),
+            );
+            let state = Arc::new(HandlerState {
+                peer,
+                log,
+                session_id: SESSION.into(),
+                governance,
+                pending: PendingQueue::default(),
+                denials: Arc::new(AtomicU32::new(0)),
+                carried: Arc::new(AtomicU32::new(0)),
+                wait: WaitPolicy::Bounded(120),
+                no_client_grace: Duration::from_secs(120),
+                clients,
+                sessions,
+                cancel: Arc::new(Notify::new()),
+            });
+            Self {
+                state,
+                dir,
+                _attending: attending,
+            }
+        }
+
+        fn governed(&self) -> Governed {
+            Governed {
+                governance: Arc::clone(&self.state.governance),
+                log: self.state.log.clone(),
+            }
+        }
+
+        /// What the session's log holds, in the order it was written.
+        async fn written(&self) -> Vec<SessionEventKind> {
+            let path = self.state.log.lock().await.path().to_path_buf();
+            std::fs::read_to_string(path)
+                .expect("the log")
+                .lines()
+                .filter_map(|line| serde_json::from_str::<SessionEvent>(line).ok())
+                .map(|event| event.kind)
+                .collect()
+        }
+    }
+
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn to_run(command: &str) -> RequestPermissionRequest {
+        RequestPermissionRequest::new(
+            SessionId::new("agent-session"),
+            ToolCallUpdate::new(
+                "run-command",
+                ToolCallUpdateFields::new()
+                    .kind(ToolKind::Execute)
+                    .title(command.to_string())
+                    .raw_input(json!({ "command": command })),
+            ),
+            vec![
+                AcpPermissionOption::new("allow", "Allow", AcpPermissionOptionKind::AllowOnce),
+                AcpPermissionOption::new("reject", "Reject", AcpPermissionOptionKind::RejectOnce),
+            ],
+        )
+    }
+
+    /// permission-rules, "Sin preguntas termina solo y rinde cuentas":
+    ///
+    /// > Al salir del modo, el registro SHALL contener cuántas peticiones
+    /// > concedió y de qué clase
+    ///
+    /// and acp-session: "Cada decisión tomada dentro del tramo SHALL nombrar el
+    /// modo". The mode is read when the request is decided, and the grant is
+    /// counted and written when the bridge next holds the log. The stretch can
+    /// end in between — here a person declares `full` for the turn, which
+    /// resolves the command that was waiting, and the turn is stopped before
+    /// the bridge has written that down. Both are one request each, handled on
+    /// their own tasks; the order below is one the scheduler is free to pick,
+    /// and it is forced here by running the three on one thread.
+    ///
+    /// What the log then says: the stretch ended having granted nothing, and
+    /// after its end a command was granted by `mode:full`. The agent ran it.
+    #[tokio::test]
+    async fn the_account_holds_every_grant_the_log_attributes_to_the_mode() {
+        let rig = Rig::new("account-race").await;
+        let state = Arc::clone(&rig.state);
+        let bridge = tokio::spawn(async move {
+            let request = to_run("rm -rf build");
+            passthrough_permission(&state, &request).await
+        });
+        // No mode: the command waits for a person.
+        for _ in 0..400 {
+            if rig.state.pending.snapshot().await.len() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(rig.state.pending.snapshot().await.len(), 1, "it waits");
+
+        // `session/set-autonomy` with `full` for the turn: the door, and then
+        // what was waiting is resolved, as its handler does.
+        let entered =
+            crate::full_mode::enter(&rig.governed(), SESSION, AutonomyUntil::Turn, "review").await;
+        assert_eq!(entered.ok(), Some(true));
+        assert_eq!(
+            rig.state
+                .pending
+                .settle(SESSION, &rig.state.governance)
+                .await,
+            1,
+            "the mode grants what waited"
+        );
+        // `session/direct` with `interrupt`: the stretch for the turn ends now,
+        // as its handler does before anything else.
+        crate::full_mode::end_of_turn(&rig.state.governance, &rig.state.log, SESSION).await;
+
+        // (Added with the fix.) A grant that reaches the log after its stretch
+        // ended was never the mode's, so the request is decided again by what
+        // governs now — nothing — and waits for a person. An interruption drops
+        // what waits; this rig has none, so the test does it.
+        for _ in 0..400 {
+            if let Some(waiting) = rig.state.pending.snapshot().await.first() {
+                rig.state.pending.decide(&waiting.request_id, None).await;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let outcome = tokio::time::timeout(Duration::from_secs(10), bridge)
+            .await
+            .expect("the bridge answers")
+            .expect("and does not panic");
+        let ran = matches!(outcome, RequestPermissionOutcome::Selected(_));
+
+        let written = rig.written().await;
+        let left = written
+            .iter()
+            .position(|kind| {
+                matches!(
+                    kind,
+                    SessionEventKind::AutonomyChanged {
+                        from: Some(AutonomyMode::Full),
+                        cause: Some(_),
+                        ..
+                    }
+                )
+            })
+            .expect("the stretch ended, and the log says so");
+        let SessionEventKind::AutonomyChanged {
+            granted: Some(account),
+            ..
+        } = &written[left]
+        else {
+            panic!(
+                "the end of a stretch carries its account: {:?}",
+                written[left]
+            )
+        };
+        let by_the_mode = |kinds: &[SessionEventKind]| {
+            kinds
+                .iter()
+                .filter(|kind| {
+                    matches!(
+                        kind,
+                        SessionEventKind::PermissionDecided { rule, denied, .. }
+                            if crate::governance::granted_by_full(rule.as_ref())
+                                && *denied != Some(true)
+                    )
+                })
+                .count()
+        };
+        let inside = by_the_mode(&written[..left]);
+        let after = by_the_mode(&written[left..]);
+        assert_eq!(
+            (account.total() as usize, after),
+            (inside + after, 0),
+            "the account of the stretch says {} granted; the log attributes {} to \
+             `mode:full` before its end and {} after it (the agent was told it may run \
+             the command: {ran}):\n{written:#?}",
+            account.total(),
+            inside,
+            after
+        );
     }
 }

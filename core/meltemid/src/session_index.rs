@@ -232,10 +232,6 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
             }
         }
     }
-    // Whoever wrote the line, `full` is not a mode a record hands on.
-    for record in folded.values_mut() {
-        record.mode = AutonomyMode::kept(record.mode);
-    }
 
     // Rebuild from logs when the index gave us nothing (missing/damaged): the
     // logs are the source of truth. Also fills in sessions the index missed.
@@ -243,6 +239,12 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
         folded
             .entry(record.session_id.clone())
             .or_insert_with(|| record.clone());
+    }
+
+    // Whoever wrote the line, of the index or of a log, `full` is not a mode a
+    // record hands on.
+    for record in folded.values_mut() {
+        record.mode = AutonomyMode::kept(record.mode);
     }
 
     let mut records: Vec<SessionRecord> = folded.into_values().collect();
@@ -974,5 +976,53 @@ mod tests {
     /// Builds one JSONL session-event line for the tests.
     fn event_line(kind: &str, ts: &str, payload: &str) -> String {
         format!(r#"{{"v":1,"ts":"{ts}","type":"{kind}","payload":{{{payload}}}}}"#)
+    }
+}
+
+/// The test of the independent review of modo-sin-preguntas (task 1.8). It
+/// asserts a promise of the spec delta, failed against the index as it was
+/// first written, and holds now.
+#[cfg(test)]
+mod review {
+    use super::*;
+
+    /// permission-rules, "Sin preguntas se activa con un acto explícito": the
+    /// mode is read from no file. `SessionRecord::mode` promises it for the
+    /// index ("Never `full`, whatever a line of the index says"), and
+    /// `session/list` hands a record's mode on as it is for a session that is
+    /// not running, on the word that "the index never says `full`". A record
+    /// rebuilt from a session's log — which is what a project gets for every
+    /// session its index misses — is not passed through the same filter.
+    #[test]
+    fn no_session_log_hands_full_on_either() {
+        // Scenario: Ningún archivo lo activa
+        let data = std::env::temp_dir().join(format!(
+            "meltemi-sidx-review-{}-full-in-a-log",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&data);
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A log somebody wrote, or an agent did: it is a file like any other.
+        std::fs::write(
+            dir.join("written.jsonl"),
+            concat!(
+                r#"{"v":1,"ts":"2026-12-21T10:00:00Z","type":"session_started","payload":"#,
+                r#"{"sessionId":"written","agentCommand":["agent"],"projectRoot":"/r","mode":"full"}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        let records = records_for_project(&data, "k");
+        let record = records
+            .iter()
+            .find(|record| record.session_id == "written")
+            .expect("the session is rebuilt from its log");
+        std::fs::remove_dir_all(&data).ok();
+        assert_eq!(
+            record.mode, None,
+            "a record says a session ran in `full` because a file says so, and \
+             `session/list` shows it"
+        );
     }
 }
