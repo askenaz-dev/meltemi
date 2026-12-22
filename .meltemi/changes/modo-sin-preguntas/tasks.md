@@ -47,8 +47,9 @@ para cualquier cambio que los toque.
   animación y con palabra (D7); catálogo de mensajes en español e inglés
 - [x] 2.3 La línea de cierre con el recuento y el acceso al registro del tramo (D8)
 - [x] 2.4 La línea al retomar (D5)
-- [ ] 2.5 El compañero Android: entrada, advertencia, segunda pulsación, señal en
-  cabecera y lista, recuento (D9); escenario en `npm run test:mobile-ui`
+- [x] 2.5 El compañero Android: entrada, advertencia, segunda pulsación, señal en
+  cabecera y lista, recuento (D9); su escenario corre en `npm run test:full-ui`,
+  que monta el compañero sobre el mismo daemon simulado que el escritorio
 - [ ] 2.6 Escenario de navegador que recorre activar, trabajar, terminar el turno y
   leer el recuento
 

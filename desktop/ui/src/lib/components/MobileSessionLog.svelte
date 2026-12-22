@@ -3,7 +3,8 @@
   import { get } from "svelte/store";
   import { conn, request } from "../daemon";
   import { fold, type FoldEvent, type SystemLine } from "../conversation";
-  import { t } from "../i18n";
+  import { changeOf, changeWords, enters, leaves, type AutonomyChange } from "../full-mode";
+  import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
   import { sessionFailure } from "../session-failure";
   import { tailLog, type LogPage, type LogTail } from "../log-tail";
@@ -23,8 +24,16 @@
     item.kind === "human" || item.kind === "empty" ||
     (item.kind === "agent" && item.parts.some((part) =>
       part.kind === "tool" || (part.kind === "text" && part.text.trim() !== ""))) ||
-    (item.kind === "system" && ["error", "session_ended"].includes(item.type)),
+    (item.kind === "system" && ["error", "session_ended"].includes(item.type)) ||
+    // The mode that stops asking is said when it starts and when it ends, with
+    // the account of what it granted (modo-sin-preguntas D9).
+    (item.kind === "system" && item.type === "autonomy_changed" && aboutFull(changeOf(item.payload))),
   ));
+
+  /** Whether a change of autonomy is about the mode that stops asking. */
+  function aboutFull(change: AutonomyChange): boolean {
+    return enters(change) || leaves(change);
+  }
 
   /** How it ended or failed, in words; an unknown reason keeps its own. */
   function outcome({ type, text }: SystemLine): string {
@@ -120,6 +129,13 @@
         {/each}
       {:else if item.kind === "empty"}
         <p>{$t("mobile.session.emptyTurn")}</p>
+      {:else if item.kind === "system" && item.type === "autonomy_changed"}
+        {@const change = changeOf(item.payload)}
+        {@const said = changeWords(change, $t, $locale)}
+        <p class:np={enters(change)} data-autonomy={enters(change) ? "entered" : "left"}>{said.text}</p>
+        {#if said.files.length > 0}
+          <p>{$t("full.files")} {#each said.files as file (file)}<code>{file}</code> {/each}</p>
+        {/if}
       {:else if item.kind === "system"}
         <p>{outcome(item)}</p>
       {/if}
@@ -137,5 +153,6 @@
     overflow-wrap: anywhere;
   }
   article p { white-space: pre-wrap; }
+  .np { color: var(--danger); }
   button { min-height: var(--touch-min); }
 </style>
