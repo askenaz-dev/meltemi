@@ -50,7 +50,7 @@ para cualquier cambio que los toque.
 - [x] 2.5 El compañero Android: entrada, advertencia, segunda pulsación, señal en
   cabecera y lista, recuento (D9); su escenario corre en `npm run test:full-ui`,
   que monta el compañero sobre el mismo daemon simulado que el escritorio
-- [ ] 2.6 Escenario de navegador que recorre activar, trabajar, terminar el turno y
+- [x] 2.6 Escenario de navegador que recorre activar, trabajar, terminar el turno y
   leer el recuento
 
 ## 3. TUI y CLI

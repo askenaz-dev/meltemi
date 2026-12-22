@@ -16,6 +16,7 @@ const SCENARIOS = {
   permissions: "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation.",
   decisions: "Passed what a request shows, the fixed order, the keys, always with its file, a rule that was lost, the autonomy and its rules, the offer, and the same on the phone.",
   polish: "Passed a still permission queue, no piled notices, no protocol in the conversation, the sending keys, the sidebar's width and the update notice.",
+  full: "Passed the mode that stops asking: a session started in it, its warning, Enter and the first half second, the reach, the signal in three places, each grant, the account, the way back, and the two steps on the phone.",
 };
 const scenario = process.argv[2] ?? "forge";
 if (!SCENARIOS[scenario]) throw Error("Unknown scenario: " + scenario);
