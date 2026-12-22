@@ -20,7 +20,7 @@ use meltemi_proto::{
 };
 use serde_json::{Map, Value};
 
-pub use ask::Approver;
+pub use ask::{Approver, Asked};
 
 /// A key as the approver reads it, already translated from whatever the
 /// terminal sent.

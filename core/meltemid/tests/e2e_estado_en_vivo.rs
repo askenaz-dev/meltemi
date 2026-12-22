@@ -181,10 +181,11 @@ async fn a_connection_that_never_initialized_is_told_nothing() {
 
 // Scenario: La notificación no lleva contenido del proyecto
 #[tokio::test]
-async fn an_affirmation_carries_five_fields_and_no_sixth() {
+async fn an_affirmation_carries_six_fields_and_no_seventh() {
     // The privacy promise, read off the wire rather than trusted: whatever the
     // daemon knows about a session, this notification says only where it
-    // stands.
+    // stands. The autonomy mode is the sixth since modo-sin-preguntas: it is
+    // how the session stands, and nothing of the project.
     let endpoint = test_endpoint("fields");
     let listener = Listener::bind(&endpoint).await.expect("bind");
     let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
@@ -209,13 +210,18 @@ async fn an_affirmation_carries_five_fields_and_no_sixth() {
     assert_eq!(
         keys,
         [
+            "mode",
             "pendingPermissions",
             "projectRoot",
             "sessionId",
             "since",
             "state"
         ],
-        "five fields, and the agent's command line is not one of them: {affirmation:#?}"
+        "six fields, and the agent's command line is not one of them: {affirmation:#?}"
+    );
+    assert!(
+        affirmation["mode"].is_null(),
+        "and a session nothing governs yet is in no mode"
     );
     assert!(
         !serde_json::to_string(affirmation)

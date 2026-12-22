@@ -125,7 +125,7 @@ pub async fn run(endpoint: &str) -> io::Result<()> {
                         print!("");
                         let _ = std::io::Write::flush(&mut std::io::stdout());
                     }
-                    live.apply(update);
+                    apply_update(&mut state, &mut live, update, &cmd_tx);
                 }
             }
             _ = tick.tick(), if armed => {
@@ -134,6 +134,40 @@ pub async fn run(endpoint: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Applies what the connection actor pushed, and asks for what it leaves
+/// unknown.
+///
+/// The daemon affirms a session's mode to every connection, so a session
+/// another client put in the mode that stops asking is marked at once — but the
+/// affirmation says nothing of until when. Whenever the shell learns something
+/// of a session that runs with no questions and still holds no reach for it,
+/// it asks; until the answer comes, the header says the mode alone
+/// (modo-sin-preguntas D7).
+pub fn apply_update(
+    state: &mut ShellState,
+    live: &mut LiveData,
+    update: live::Update,
+    commands: &UnboundedSender<Command>,
+) {
+    let named = match &update {
+        live::Update::SessionState(affirmation) => Some(affirmation.session_id.clone()),
+        live::Update::AutonomyChanged { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    };
+    live.apply(update);
+    if let Some(row) = named.as_deref().and_then(|id| live.unread_reach(id)) {
+        let _ = commands.send(Command::Governing {
+            session_id: row.id.clone(),
+            project_root: row.project_root.clone(),
+        });
+    }
+    // An autonomy list opened before the daemon answered learns here that the
+    // session runs with no questions.
+    if let Some(back) = live.leaving_full() {
+        state.learn_back(back);
+    }
 }
 
 /// Applies an action across the navigation state and the live data, issuing
@@ -430,11 +464,33 @@ fn handle_action(
         Some(Effect::AllowInSession) => {
             approve_with_rule(live, commands, PermissionRuleScope::Session, lang);
         }
+        // What the list offers first is a live fact — whether the open
+        // session runs with no questions, and what it goes back to — so the
+        // loop says it. The daemon is asked again as well: the warning of
+        // that mode says what is true now, not what was when the detail
+        // opened.
+        Some(Effect::AutonomyOpened) => {
+            if let Some(back) = live.leaving_full() {
+                state.offer_back(back);
+            }
+            read_governing(live, commands);
+        }
         Some(Effect::SetAutonomy(mode)) => {
             if let Some(row) = live.selected_session() {
                 let _ = commands.send(Command::SetAutonomy {
                     session_id: row.id.clone(),
                     mode,
+                });
+            }
+        }
+        // `y` on the option of the warning that names the mode, and nothing
+        // else, arrives here.
+        Some(Effect::EnterFull(until)) => {
+            if let Some(row) = live.selected_session() {
+                let _ = commands.send(Command::EnterFull {
+                    session_id: row.id.clone(),
+                    project_root: row.project_root.clone(),
+                    until,
                 });
             }
         }
@@ -491,6 +547,18 @@ fn approve_with_rule(
     });
 }
 
+/// Asks the daemon what governs the selected session, when it is a live one:
+/// its mode with its reach, and what the warning of the mode that stops asking
+/// would say of it.
+fn read_governing(live: &LiveData, commands: &UnboundedSender<Command>) {
+    if let Some(row) = live.selected_session().filter(|row| !row.is_historical()) {
+        let _ = commands.send(Command::Governing {
+            session_id: row.id.clone(),
+            project_root: row.project_root.clone(),
+        });
+    }
+}
+
 fn inspect_session(live: &mut LiveData, commands: &tokio::sync::mpsc::UnboundedSender<Command>) {
     let selected = live.selected_session().map(|row| {
         (
@@ -522,6 +590,9 @@ fn inspect_session(live: &mut LiveData, commands: &tokio::sync::mpsc::UnboundedS
             }
             live.observed_live = Some(id);
             live.observe_session_log(None);
+            // A live session says how much it decides on its own, and until
+            // when if it runs with no questions: asked as its detail opens.
+            read_governing(live, commands);
         }
         None => live.observe_session_log(None),
     }
@@ -775,6 +846,352 @@ mod tests {
                 .is_some_and(|notice| notice.contains("sesión")),
             "the shell says why nothing happened: {:?}",
             live.notices
+        );
+    }
+
+    /// One live session, `s-1` in `/repo`, in this mode.
+    fn one_session(mode: Option<meltemi_proto::AutonomyMode>) -> LiveData {
+        let mut live = LiveData::new();
+        live.apply(Update::Sessions(vec![SessionRow {
+            started_at: String::new(),
+            ended_at: None,
+            mode,
+            model: None,
+            id: "s-1".into(),
+            agent: "mock".into(),
+            state: SessionState::Active,
+            project_root: "/repo".into(),
+            resumable: false,
+            agent_id: None,
+            profile: None,
+            title: None,
+        }]));
+        live
+    }
+
+    /// Presses a key the way the loop does: resolved in the current input
+    /// mode, then handled.
+    fn press(state: &mut ShellState, live: &mut LiveData, tx: &UnboundedSender<Command>, key: Key) {
+        let action = keymap::resolve(key, state.input_mode());
+        handle_action(state, live, action, Lang::Es, tx);
+    }
+
+    /// Opens the session's detail and its autonomy list, and puts the cursor
+    /// on the last entry: the mode that stops asking.
+    fn on_the_full_entry(
+        state: &mut ShellState,
+        live: &mut LiveData,
+        tx: &UnboundedSender<Command>,
+    ) {
+        press(state, live, tx, Key::Enter);
+        press(state, live, tx, Key::Char('m'));
+        for _ in 0..8 {
+            press(state, live, tx, Key::Down);
+        }
+    }
+
+    // Scenario: Enter cancela
+    #[test]
+    fn choosing_no_questions_and_pressing_enter_asks_nothing_of_the_daemon() {
+        let (tx, mut rx) = unbounded_channel::<Command>();
+        let mut state = ShellState::new();
+        let mut live = one_session(None);
+
+        on_the_full_entry(&mut state, &mut live, &tx);
+        // Opening the detail and the list only reads: what governs the
+        // session, for the header and for the warning.
+        let mut read = 0;
+        while let Ok(command) = rx.try_recv() {
+            match command {
+                Command::Governing {
+                    session_id,
+                    project_root,
+                } => {
+                    assert_eq!(
+                        (session_id.as_str(), project_root.as_str()),
+                        ("s-1", "/repo")
+                    );
+                    read += 1;
+                }
+                Command::WatchLead(_) => {}
+                other => panic!("opening the list must only read, got {other:?}"),
+            }
+        }
+        assert_eq!(read, 2, "once for the detail, once for the list");
+
+        // Choosing the mode opens its warning and sends nothing.
+        press(&mut state, &mut live, &tx, Key::Enter);
+        assert!(matches!(
+            state.top_overlay(),
+            Some(state::Overlay::FullWarning { armed: false, .. })
+        ));
+        assert!(rx.try_recv().is_err(), "choosing it changes nothing yet");
+
+        // Enter on the warning cancels: the session keeps its mode, because
+        // nothing was ever asked of the daemon.
+        press(&mut state, &mut live, &tx, Key::Enter);
+        assert!(state.top_overlay().is_none());
+        assert!(rx.try_recv().is_err(), "Enter sent a request");
+        assert_eq!(live.sessions[0].mode, None);
+
+        // And it cancels with the focus on the option that names the mode
+        // too: Enter never turns it on.
+        press(&mut state, &mut live, &tx, Key::Char('m'));
+        for _ in 0..8 {
+            press(&mut state, &mut live, &tx, Key::Down);
+        }
+        press(&mut state, &mut live, &tx, Key::Enter);
+        press(&mut state, &mut live, &tx, Key::Tab);
+        assert!(matches!(
+            state.top_overlay(),
+            Some(state::Overlay::FullWarning { armed: true, .. })
+        ));
+        while rx.try_recv().is_ok() {}
+        press(&mut state, &mut live, &tx, Key::Enter);
+        assert!(state.top_overlay().is_none());
+        assert!(rx.try_recv().is_err(), "Enter sent a request");
+    }
+
+    // Scenario: Enter cancela
+    #[test]
+    fn only_y_on_the_named_option_declares_the_mode_and_with_the_reach_chosen() {
+        for (reach, until) in [
+            (None, meltemi_proto::AutonomyUntil::Turn),
+            (Some(Key::Down), meltemi_proto::AutonomyUntil::Session),
+        ] {
+            let (tx, mut rx) = unbounded_channel::<Command>();
+            let mut state = ShellState::new();
+            let mut live = one_session(None);
+            on_the_full_entry(&mut state, &mut live, &tx);
+            press(&mut state, &mut live, &tx, Key::Enter);
+            while rx.try_recv().is_ok() {}
+
+            if let Some(key) = reach {
+                press(&mut state, &mut live, &tx, key);
+            }
+            // `y` before the focus is on the option that names the mode is
+            // nothing, and so is moving the focus.
+            press(&mut state, &mut live, &tx, Key::Char('y'));
+            press(&mut state, &mut live, &tx, Key::Tab);
+            assert!(rx.try_recv().is_err(), "nothing was said yet");
+            press(&mut state, &mut live, &tx, Key::Char('y'));
+            match rx.try_recv() {
+                Ok(Command::EnterFull {
+                    session_id,
+                    project_root,
+                    until: declared,
+                }) => {
+                    assert_eq!(session_id, "s-1");
+                    assert_eq!(project_root, "/repo");
+                    assert_eq!(declared, until);
+                }
+                other => panic!("the yes declares the mode, got {other:?}"),
+            }
+            assert!(rx.try_recv().is_err(), "and it is said once");
+        }
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn leaving_no_questions_is_the_first_entry_and_goes_out_at_once() {
+        use crate::full::Facts;
+        use crate::shell::live::Governing;
+        use meltemi_proto::{AutonomyMode, AutonomyUntil};
+
+        let (tx, mut rx) = unbounded_channel::<Command>();
+        let mut state = ShellState::new();
+        let mut live = one_session(Some(AutonomyMode::Full));
+        live.apply(Update::Governing(Governing {
+            session_id: "s-1".into(),
+            until: Some(AutonomyUntil::Session),
+            returns_to: Some(AutonomyMode::Semi),
+            facts: Facts::default(),
+        }));
+
+        press(&mut state, &mut live, &tx, Key::Enter);
+        press(&mut state, &mut live, &tx, Key::Char('m'));
+        assert_eq!(
+            state.top_overlay(),
+            Some(&state::Overlay::Autonomy {
+                selected: 0,
+                back: Some(Some(AutonomyMode::Semi)),
+            }),
+            "the way back is first, and under the cursor"
+        );
+        while rx.try_recv().is_ok() {}
+
+        // One gesture: Enter leaves, with no warning in between.
+        press(&mut state, &mut live, &tx, Key::Enter);
+        assert!(state.top_overlay().is_none());
+        match rx.try_recv() {
+            Ok(Command::SetAutonomy { session_id, mode }) => {
+                assert_eq!(session_id, "s-1");
+                assert_eq!(mode, Some(AutonomyMode::Semi));
+            }
+            other => panic!("leaving sets the mode it had before, got {other:?}"),
+        }
+
+        // A session whose reach nobody read is offered no way back to a mode
+        // nobody named: the list is the plain one, and any entry still leaves.
+        let mut state = ShellState::new();
+        let mut live = one_session(Some(AutonomyMode::Full));
+        press(&mut state, &mut live, &tx, Key::Enter);
+        press(&mut state, &mut live, &tx, Key::Char('m'));
+        assert_eq!(
+            state.top_overlay(),
+            Some(&state::Overlay::Autonomy {
+                selected: 0,
+                back: None,
+            })
+        );
+    }
+
+    /// What the daemon affirms of `s-1`: that it works, and its mode.
+    fn affirmed(mode: Option<meltemi_proto::AutonomyMode>) -> Update {
+        Update::SessionState(meltemi_proto::SessionStateParams {
+            session_id: "s-1".into(),
+            project_root: "/repo".into(),
+            state: SessionState::Active,
+            since: "2026-12-21T10:42:00Z".into(),
+            pending_permissions: 0,
+            mode,
+        })
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn a_session_affirmed_with_no_questions_is_asked_its_reach_once_and_only_while_unknown() {
+        use crate::full::Facts;
+        use crate::shell::live::Governing;
+        use meltemi_proto::{AutonomyMode, AutonomyUntil};
+
+        // A session this shell did not start, has not opened and does not
+        // watch: another client put it in the mode.
+        let (tx, mut rx) = unbounded_channel::<Command>();
+        let mut state = ShellState::new();
+        let mut live = one_session(None);
+
+        // Any other mode says all there is to say: nothing is asked.
+        apply_update(
+            &mut state,
+            &mut live,
+            affirmed(Some(AutonomyMode::Semi)),
+            &tx,
+        );
+        assert_eq!(live.sessions[0].mode, Some(AutonomyMode::Semi));
+        assert!(rx.try_recv().is_err());
+
+        // The mode that stops asking marks the row at once, and its reach —
+        // which the affirmation does not carry — is asked of the daemon, with
+        // the session's own project.
+        apply_update(
+            &mut state,
+            &mut live,
+            affirmed(Some(AutonomyMode::Full)),
+            &tx,
+        );
+        assert_eq!(live.sessions[0].mode, Some(AutonomyMode::Full));
+        assert_eq!(live.full_reach(&live.sessions[0]), None);
+        match rx.try_recv() {
+            Ok(Command::Governing {
+                session_id,
+                project_root,
+            }) => assert_eq!(
+                (session_id.as_str(), project_root.as_str()),
+                ("s-1", "/repo")
+            ),
+            other => panic!("the reach is read, got {other:?}"),
+        }
+        assert!(rx.try_recv().is_err(), "and nothing else is sent");
+
+        // Once it is known nothing more is asked, however often the session
+        // is affirmed while the stretch lasts.
+        apply_update(
+            &mut state,
+            &mut live,
+            Update::Governing(Governing {
+                session_id: "s-1".into(),
+                until: Some(AutonomyUntil::Turn),
+                returns_to: Some(AutonomyMode::Semi),
+                facts: Facts::default(),
+            }),
+            &tx,
+        );
+        assert_eq!(
+            live.full_reach(&live.sessions[0]),
+            Some(AutonomyUntil::Turn)
+        );
+        apply_update(
+            &mut state,
+            &mut live,
+            affirmed(Some(AutonomyMode::Full)),
+            &tx,
+        );
+        assert!(rx.try_recv().is_err());
+
+        // Affirmed out of the mode: the mark and the reach go, nothing is
+        // asked, and no account is made up for a session nobody watches.
+        apply_update(
+            &mut state,
+            &mut live,
+            affirmed(Some(AutonomyMode::Semi)),
+            &tx,
+        );
+        assert_eq!(live.sessions[0].mode, Some(AutonomyMode::Semi));
+        assert_eq!(live.full_reach(&live.sessions[0]), None);
+        assert!(rx.try_recv().is_err());
+        assert!(live.notices.is_empty() && live.transcript.is_empty());
+
+        // A stretch after that one has a reach of its own to read.
+        apply_update(
+            &mut state,
+            &mut live,
+            affirmed(Some(AutonomyMode::Full)),
+            &tx,
+        );
+        assert!(matches!(rx.try_recv(), Ok(Command::Governing { .. })));
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn a_list_opened_before_the_reach_was_read_learns_the_way_back_when_it_arrives() {
+        use crate::full::Facts;
+        use crate::shell::live::Governing;
+        use meltemi_proto::{AutonomyMode, AutonomyUntil};
+
+        let (tx, _rx) = unbounded_channel::<Command>();
+        let mut state = ShellState::new();
+        let mut live = one_session(Some(AutonomyMode::Full));
+        press(&mut state, &mut live, &tx, Key::Enter);
+        press(&mut state, &mut live, &tx, Key::Char('m'));
+        press(&mut state, &mut live, &tx, Key::Down);
+        assert_eq!(
+            state.top_overlay(),
+            Some(&state::Overlay::Autonomy {
+                selected: 1,
+                back: None,
+            }),
+            "nobody read what it goes back to yet"
+        );
+
+        apply_update(
+            &mut state,
+            &mut live,
+            Update::Governing(Governing {
+                session_id: "s-1".into(),
+                until: Some(AutonomyUntil::Session),
+                returns_to: Some(AutonomyMode::Manual),
+                facts: Facts::default(),
+            }),
+            &tx,
+        );
+        // The way back is first now, and the cursor is on the entry it was on.
+        assert_eq!(
+            state.top_overlay(),
+            Some(&state::Overlay::Autonomy {
+                selected: 2,
+                back: Some(Some(AutonomyMode::Manual)),
+            })
         );
     }
 

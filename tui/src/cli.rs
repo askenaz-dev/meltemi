@@ -9,7 +9,7 @@
 /// Subcommands reserved for the SDD authoring cycle. The cycle is now fully
 /// operative (comando-implement un-reserved `implement`), so nothing remains
 /// reserved; the list is kept for the grammar's forward-compatibility.
-use meltemi_proto::{AutonomyMode, PermissionRuleScope};
+use meltemi_proto::{AutonomyMode, AutonomyUntil, PermissionRuleScope};
 
 use crate::format::Format;
 
@@ -18,9 +18,10 @@ pub const RESERVED: &[&str] = &[];
 /// Every flag the grammar accepts, and no other: anything else that looks like
 /// a flag is refused before it can mean anything. A test pins the exact list,
 /// so adding a flag is a change someone reviews — and none of these grants a
-/// permission. `--mode` is a posture, not a grant: under it a user's deny
-/// prevails and whatever is irreversible still escalates (aprobador-en-el-cli
-/// design D8).
+/// permission on its own. `--mode` is a posture, not a grant: under it a user's
+/// deny prevails (aprobador-en-el-cli design D8). The one mode that stops
+/// asking is named in the command, and `--yes` only stands for the answer to
+/// its warning where no terminal can ask (modo-sin-preguntas D3).
 pub const FLAGS: &[&str] = &[
     "--",
     "--json",
@@ -95,9 +96,12 @@ SUBCOMMANDS:
                         command has no way to read.
                         `--mode manual|semi|autonomous` says how much the
                         session decides on its own; absent, your permission
-                        rules decide exactly as they always did. In every mode
-                        an explicit deny of yours prevails and anything
+                        rules decide exactly as they always did. In each of
+                        them an explicit deny of yours prevails and anything
                         irreversible escalates.
+                        `--mode full [--until turn|session] [--yes]` starts it
+                        with no questions, on the terms `autonomy` gives: it
+                        asks first, and without a terminal it takes `--yes`.
                         `--model` and `--effort` are the PROVIDER's own words,
                         never checked against a catalog of ours: each travels
                         as the launch flag the agent's entry declares, else by
@@ -186,8 +190,20 @@ SUBCOMMANDS:
                         change how much a live session decides on its own, from
                         its next request on; what was waiting and the new mode
                         grants goes through. `rules` is your rules alone
-    rules <session>     what governs a live session: its autonomy and every
-                        rule that reaches it, with its file
+    autonomy <session> full [--until turn|session] [--yes]
+                        no questions: the session grants everything but what you
+                        denied in writing, Meltemi's own rules and configuration
+                        files, and what the agent asks you. Every call stays in
+                        its log. It lasts until the turn ends (`--until turn`,
+                        the default) or for the whole session, and nothing
+                        inherits it. With a terminal it prints what it does and
+                        asks: only `y` is a yes, and Enter keeps the mode (exit
+                        13). Without one it takes `--yes`, and without that it
+                        changes nothing and exits 17. Any other mode leaves it
+                        at once, with what it granted
+    rules <session>     what governs a live session: its autonomy — until when,
+                        when it is `full` — and every rule that reaches it,
+                        with its file
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -273,7 +289,9 @@ PERMISSIONS:
     is decided elsewhere is withdrawn with its reason.
     Without a terminal every request is denied with the agent's rejection;
     to grant without a human, write a rule in .meltemi/permissions.toml or in
-    your global permissions.toml. No flag grants permissions.
+    your global permissions.toml. No flag grants a permission on its own. The
+    one way to stop being asked is the mode `full`, named in the command;
+    where no terminal can ask, `--yes` stands for the answer to its warning.
     A request that waits in the daemon's queue — one opened by the desktop
     surface or the interactive shell — can be decided from any other shell,
     a script or `ssh <pc>` with no terminal: `meltemi permissions` lists
@@ -309,6 +327,19 @@ pub fn reference() -> String {
     out
 }
 
+/// How the mode that stops asking was written on the command line
+/// (modo-sin-preguntas D3, D4). Naming the mode is not yet the yes it takes:
+/// that is a person's answer to its warning, or `--yes` where no terminal can
+/// ask — and which of the two it will be is decided where the command runs,
+/// because this grammar reads no terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FullAsk {
+    /// `--until`: the turn, when it was not written.
+    pub until: AutonomyUntil,
+    /// `--yes`: somebody wrote the answer into the command.
+    pub yes: bool,
+}
+
 /// An RPC-backed or local subcommand to run in scriptable mode.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
@@ -338,6 +369,8 @@ pub enum Command {
         /// How much the session decides on its own (`--mode`); `None` composes
         /// nothing, which is the behaviour that existed before the flag.
         mode: Option<AutonomyMode>,
+        /// How `full` was asked for; present exactly when `mode` is `full`.
+        full: Option<FullAsk>,
         /// The provider's model name (`--model`), carried and never read.
         model: Option<String>,
         /// The provider's effort level (`--effort`), on the same terms.
@@ -478,6 +511,8 @@ pub enum Command {
         session: String,
         /// `None` is the user's rules alone.
         mode: Option<AutonomyMode>,
+        /// How `full` was asked for; present exactly when `mode` is `full`.
+        full: Option<FullAsk>,
     },
     /// The rules that reach a live session (`permission/rules`).
     Rules { session: String },
@@ -604,9 +639,12 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
     let mut want_help = false;
     let mut want_version = false;
     let mut exec = false;
-    // `--check` and `--yes` are `update`'s alone; elsewhere they are refused
-    // rather than read as a word (a project root, an instruction).
-    let mut update_flag: Option<&str> = None;
+    // `--check` is `update`'s alone; elsewhere it is refused rather than read
+    // as a word (a project root, an instruction).
+    let mut check = false;
+    // `--yes` is the answer to a question written into the command: `update`'s
+    // and the one the mode `full` asks. It is never a word of its own.
+    let mut yes = false;
     let mut positionals: Vec<&str> = Vec::new();
     let mut end_of_flags = false;
 
@@ -656,10 +694,11 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             | "--hostname" => {
                 positionals.push(arg.as_str());
             }
-            "--check" | "--yes" => {
-                update_flag.get_or_insert(arg.as_str());
+            "--check" => {
+                check = true;
                 positionals.push(arg.as_str());
             }
+            "--yes" => yes = true,
             flag if flag.starts_with('-') && flag != "-" => {
                 // The format so far still decides how this error is rendered:
                 // `--json --bogus` must answer with a JSON error object.
@@ -703,14 +742,27 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
         };
     }
 
-    if let Some(flag) = update_flag
-        && positionals.first() != Some(&"update")
+    if check && positionals.first() != Some(&"update") {
+        return Plan {
+            action: Action::Usage(
+                "`--check` belongs to `meltemi update` alone, and nothing here grants a \
+                 permission; run `meltemi help`"
+                    .into(),
+            ),
+            format,
+            no_color,
+        };
+    }
+    // Refused before anything else reads the line: a `--yes` nobody asked a
+    // question for must not travel as though it had answered one.
+    if yes
+        && !matches!(
+            positionals.first(),
+            Some(&"update" | &"autonomy" | &"session")
+        )
     {
         return Plan {
-            action: Action::Usage(format!(
-                "`{flag}` belongs to `meltemi update` alone, and nothing here grants a \
-                 permission; run `meltemi help`"
-            )),
+            action: Action::Usage(YES_ANSWERS.into()),
             format,
             no_color,
         };
@@ -814,6 +866,7 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
                 exec,
                 agent,
                 mode,
+                yes,
                 model,
                 effort,
                 option,
@@ -919,12 +972,55 @@ fn take_remember(positionals: &mut Vec<&str>) -> Result<Option<PermissionRuleSco
     Ok(Some(scope))
 }
 
-/// A mode this binary can ask for by its name alone. `full` takes a declaration
-/// the daemon refuses to go without, and until this binary can show its
-/// warning and carry that declaration, the name is not one it accepts
-/// (modo-sin-preguntas D3).
-fn listed_mode(name: &str) -> Option<AutonomyMode> {
-    AutonomyMode::parse(name).filter(|mode| !mode.needs_declaration())
+/// What a `--yes` that answers nothing is told. It names the two questions the
+/// flag answers, so the refusal says where it would have meant something.
+const YES_ANSWERS: &str = "`--yes` answers a question written into the command: `meltemi update`'s, \
+     or the warning of the mode `full` (`autonomy <session> full`, `session --mode full`). It \
+     grants no permission on its own, and nothing here asks; run `meltemi help`";
+
+/// Reads `--until turn|session` out of a verb's words: until when `full`
+/// lasts. Only the verbs that can ask for that mode call this, so the
+/// `--until <timestamp>` of `usage` is never taken for it.
+fn take_reach(words: &mut Vec<&str>) -> Result<Option<AutonomyUntil>, String> {
+    let Some(index) = words.iter().position(|word| *word == "--until") else {
+        return Ok(None);
+    };
+    match words
+        .get(index + 1)
+        .and_then(|value| AutonomyUntil::parse(value))
+    {
+        Some(until) => {
+            words.drain(index..=index + 1);
+            Ok(Some(until))
+        }
+        None => Err("`--until` requires `turn` or `session`: until when `full` lasts".into()),
+    }
+}
+
+/// How `full` was asked for, from the mode, the reach and the `--yes` of one
+/// command line — or the usage error of a reach or a yes written beside a mode
+/// that takes neither. No other mode ends on its own, and the daemon would
+/// refuse the reach too; a flag that would be ignored is a promise not kept.
+fn full_ask(
+    mode: Option<AutonomyMode>,
+    until: Option<AutonomyUntil>,
+    yes: bool,
+) -> Result<Option<FullAsk>, String> {
+    if mode.is_some_and(AutonomyMode::needs_declaration) {
+        return Ok(Some(FullAsk {
+            until: until.unwrap_or(AutonomyUntil::Turn),
+            yes,
+        }));
+    }
+    if until.is_some() {
+        return Err(
+            "`--until` goes with the mode `full` alone: no other mode ends on its own".into(),
+        );
+    }
+    if yes {
+        return Err(YES_ANSWERS.into());
+    }
+    Ok(None)
 }
 
 /// Reads `--mode`, refusing an unknown name **with the valid ones**.
@@ -937,13 +1033,13 @@ fn take_mode(positionals: &mut Vec<&str>) -> Result<Option<AutonomyMode>, String
     let Some(index) = positionals.iter().position(|token| *token == "--mode") else {
         return Ok(None);
     };
-    let valid = AutonomyMode::BY_LIST
+    let valid = AutonomyMode::ALL
         .iter()
         .map(|mode| mode.as_str())
         .collect::<Vec<_>>()
         .join(", ");
     match positionals.get(index + 1) {
-        Some(value) if !value.starts_with('-') => match listed_mode(value) {
+        Some(value) if !value.starts_with('-') => match AutonomyMode::parse(value) {
             Some(mode) => {
                 positionals.drain(index..=index + 1);
                 Ok(Some(mode))
@@ -964,6 +1060,8 @@ struct Local {
     agent: Option<String>,
     /// `--mode`: only `session`.
     mode: Option<AutonomyMode>,
+    /// `--yes`: `update`, and the verbs that can ask for the mode `full`.
+    yes: bool,
     /// `--model`: only `session`.
     model: Option<String>,
     /// `--effort`: only `session`.
@@ -983,6 +1081,7 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
         exec,
         agent,
         mode,
+        yes,
         model,
         effort,
         option,
@@ -1112,36 +1211,42 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
         // `session`, not `start`: `stop` already means the daemon in this
         // grammar, and a `start` beside it would read as "start the daemon",
         // which is the opposite of what this does (design D9).
-        "session" => match rest {
-            [] => Action::Usage(
-                "`session` requires an instruction: meltemi session \"<instruction>\" \
-                 [project-root] [--agent <id|profile>]"
-                    .into(),
-            ),
-            [instruction] => Action::Run(Command::Session {
+        "session" => {
+            // The reach and the yes belong to `--mode full`, and are read
+            // before the words that are left are taken for a root.
+            let mut words = rest.to_vec();
+            let full = match take_reach(&mut words).and_then(|until| full_ask(mode, until, yes)) {
+                Ok(full) => full,
+                Err(message) => return Action::Usage(message),
+            };
+            let (instruction, project_root) = match words[..] {
+                [] => {
+                    return Action::Usage(
+                        "`session` requires an instruction: meltemi session \"<instruction>\" \
+                         [project-root] [--agent <id|profile>]"
+                            .into(),
+                    );
+                }
+                [instruction] => (instruction, None),
+                [instruction, root] => (instruction, Some(root.to_string())),
+                _ => {
+                    return Action::Usage(
+                        "`session` takes a quoted instruction and at most a project root".into(),
+                    );
+                }
+            };
+            Action::Run(Command::Session {
                 forge_profile,
                 forge_installation,
-                instruction: (*instruction).to_string(),
-                project_root: None,
+                instruction: instruction.to_string(),
+                project_root,
                 agent,
                 mode,
+                full,
                 model,
                 effort,
-            }),
-            [instruction, root] => Action::Run(Command::Session {
-                forge_profile,
-                forge_installation,
-                instruction: (*instruction).to_string(),
-                project_root: Some((*root).to_string()),
-                agent,
-                mode,
-                model,
-                effort,
-            }),
-            _ => Action::Usage(
-                "`session` takes a quoted instruction and at most a project root".into(),
-            ),
-        },
+            })
+        }
         "plan" => match rest {
             [change] => Action::Run(Command::Plan {
                 change: (*change).to_string(),
@@ -1392,25 +1497,40 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
                     .into(),
             ),
         },
-        "autonomy" => match rest {
-            [session, "rules"] => Action::Run(Command::Autonomy {
-                session: (*session).to_string(),
-                mode: None,
-            }),
-            [session, name] => match listed_mode(name) {
-                Some(mode) => Action::Run(Command::Autonomy {
-                    session: (*session).to_string(),
-                    mode: Some(mode),
+        "autonomy" => {
+            let mut words = rest.to_vec();
+            let until = match take_reach(&mut words) {
+                Ok(until) => until,
+                Err(message) => return Action::Usage(message),
+            };
+            let [session, name] = words[..] else {
+                return Action::Usage(
+                    "`autonomy` requires: meltemi autonomy <session> \
+                     manual|semi|autonomous|rules, or full [--until turn|session] [--yes]"
+                        .into(),
+                );
+            };
+            let mode = match name {
+                "rules" => None,
+                name => match AutonomyMode::parse(name) {
+                    Some(mode) => Some(mode),
+                    None => {
+                        return Action::Usage(format!(
+                            "`{name}` is not an autonomy; it is one of: manual, semi, \
+                             autonomous, full, rules"
+                        ));
+                    }
+                },
+            };
+            match full_ask(mode, until, yes) {
+                Ok(full) => Action::Run(Command::Autonomy {
+                    session: session.to_string(),
+                    mode,
+                    full,
                 }),
-                None => Action::Usage(format!(
-                    "`{name}` is not an autonomy; it is one of: manual, semi, autonomous, rules"
-                )),
-            },
-            _ => Action::Usage(
-                "`autonomy` requires: meltemi autonomy <session> manual|semi|autonomous|rules"
-                    .into(),
-            ),
-        },
+                Err(message) => Action::Usage(message),
+            }
+        }
         "rules" => match rest {
             [session] => Action::Run(Command::Rules {
                 session: (*session).to_string(),
@@ -1543,17 +1663,10 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             _ => Action::Usage("`tunnel` takes at most a `user@host` target".into()),
         },
         "update" => match rest {
-            [] => Action::Run(Command::Update {
-                check: false,
-                yes: false,
-            }),
-            ["--check"] => Action::Run(Command::Update {
+            [] => Action::Run(Command::Update { check: false, yes }),
+            ["--check"] if !yes => Action::Run(Command::Update {
                 check: true,
                 yes: false,
-            }),
-            ["--yes"] => Action::Run(Command::Update {
-                check: false,
-                yes: true,
             }),
             _ => Action::Usage(
                 "`update` takes `--check` (only look) or `--yes` (apply without asking), not both"
@@ -1742,6 +1855,7 @@ mod tests {
             Action::Run(Command::Autonomy {
                 session: "s-1".into(),
                 mode: Some(AutonomyMode::Semi),
+                full: None,
             })
         );
         assert_eq!(
@@ -1749,6 +1863,7 @@ mod tests {
             Action::Run(Command::Autonomy {
                 session: "s-1".into(),
                 mode: None,
+                full: None,
             })
         );
         assert_eq!(
@@ -1806,6 +1921,185 @@ mod tests {
                 other => panic!("{line:?} was taken as {other:?}"),
             }
         }
+    }
+
+    fn full(until: AutonomyUntil, yes: bool) -> Option<FullAsk> {
+        Some(FullAsk { until, yes })
+    }
+
+    #[test]
+    fn full_is_asked_for_by_its_name_with_its_reach_and_its_yes() {
+        // Scenario: full dice su alcance
+        // Scenario: full sin terminal exige --yes
+        // Scenario: full con terminal pregunta y no es el valor por defecto
+        //
+        // The grammar reads no terminal: it says how the mode was written, and
+        // where the command runs decides between asking and refusing. Written
+        // bare, it carries the turn and no yes.
+        let run = |line: &[&str]| plan_of(line, false).action;
+        assert_eq!(
+            run(&["autonomy", "s-1", "full"]),
+            Action::Run(Command::Autonomy {
+                session: "s-1".into(),
+                mode: Some(AutonomyMode::Full),
+                full: full(AutonomyUntil::Turn, false),
+            })
+        );
+        assert_eq!(
+            run(&["autonomy", "s-1", "full", "--until", "turn"]),
+            run(&["autonomy", "s-1", "full"]),
+            "the turn is the reach nobody has to write"
+        );
+        // The reach and the yes are read wherever they were written.
+        for line in [
+            &["autonomy", "s-1", "full", "--until", "session", "--yes"][..],
+            &["autonomy", "--yes", "s-1", "--until", "session", "full"][..],
+            &["--yes", "autonomy", "--until", "session", "s-1", "full"][..],
+        ] {
+            assert_eq!(
+                run(line),
+                Action::Run(Command::Autonomy {
+                    session: "s-1".into(),
+                    mode: Some(AutonomyMode::Full),
+                    full: full(AutonomyUntil::Session, true),
+                }),
+                "{line:?}"
+            );
+        }
+        // A reach or a yes beside a mode that takes neither is refused, never
+        // dropped: the daemon would refuse the reach too.
+        for (line, says) in [
+            (
+                &["autonomy", "s-1", "semi", "--until", "turn"][..],
+                "`full` alone",
+            ),
+            (
+                &["autonomy", "s-1", "rules", "--until", "session"][..],
+                "`full` alone",
+            ),
+            (
+                &["autonomy", "s-1", "full", "--until", "forever"][..],
+                "`turn` or `session`",
+            ),
+            (
+                &["autonomy", "s-1", "full", "--until"][..],
+                "`turn` or `session`",
+            ),
+            (&["autonomy", "s-1", "semi", "--yes"][..], "`--yes`"),
+            (&["autonomy", "s-1", "rules", "--yes"][..], "`--yes`"),
+            (&["autonomy", "s-1", "yolo", "--yes"][..], "full, rules"),
+        ] {
+            match run(line) {
+                Action::Usage(said) => assert!(said.contains(says), "{line:?}: {said}"),
+                other => panic!("{line:?} was taken as {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_session_is_started_with_no_questions_on_the_same_terms() {
+        // Scenario: full sin terminal exige --yes
+        // (the verb that starts a session applies the same rule to that mode)
+        let started = |line: &[&str]| match plan_of(line, false).action {
+            Action::Run(Command::Session {
+                mode,
+                full,
+                project_root,
+                instruction,
+                ..
+            }) => (mode, full, project_root, instruction),
+            other => panic!("{line:?} starts a session, got {other:?}"),
+        };
+        assert_eq!(
+            started(&["session", "do it", "--mode", "full"]),
+            (
+                Some(AutonomyMode::Full),
+                full(AutonomyUntil::Turn, false),
+                None,
+                "do it".to_string()
+            )
+        );
+        // The reach is not taken for a project root, wherever it is written.
+        for line in [
+            &[
+                "session", "do it", "/repo", "--mode", "full", "--until", "session", "--yes",
+            ][..],
+            &[
+                "session", "--until", "session", "do it", "--yes", "--mode", "full", "/repo",
+            ][..],
+        ] {
+            assert_eq!(
+                started(line),
+                (
+                    Some(AutonomyMode::Full),
+                    full(AutonomyUntil::Session, true),
+                    Some("/repo".to_string()),
+                    "do it".to_string()
+                ),
+                "{line:?}"
+            );
+        }
+        // A mode a list offers carries no declaration at all.
+        assert_eq!(
+            started(&["session", "do it", "--mode", "semi"]).1,
+            None,
+            "only `full` is declared"
+        );
+        for (line, says) in [
+            (&["session", "do it", "--until", "turn"][..], "`full` alone"),
+            (
+                &["session", "do it", "--mode", "semi", "--until", "turn"][..],
+                "`full` alone",
+            ),
+            (
+                &["session", "do it", "--mode", "semi", "--yes"][..],
+                "`--yes`",
+            ),
+            (
+                &["session", "do it", "--mode", "full", "--until", "always"][..],
+                "`turn` or `session`",
+            ),
+        ] {
+            match plan_of(line, false).action {
+                Action::Usage(said) => assert!(said.contains(says), "{line:?}: {said}"),
+                other => panic!("{line:?} was taken as {other:?}"),
+            }
+        }
+        // And the `--until` that `usage` has always taken is still its own.
+        assert_eq!(
+            plan_of(&["usage", "--until", "2026-07-01T00:00:00Z"], false).action,
+            Action::Run(Command::Usage {
+                project_root: Some(String::new()),
+                granularity: None,
+                since: None,
+                until: Some("2026-07-01T00:00:00Z".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn the_help_says_how_full_is_asked_for_and_what_refusing_it_exits_with() {
+        // Scenario: full sin terminal exige --yes
+        for said in [
+            "autonomy <session> full [--until turn|session] [--yes]",
+            "`--mode full [--until turn|session] [--yes]`",
+            "exits 17",
+            "No flag grants a permission on its own",
+        ] {
+            assert!(USAGE.contains(said), "the help says `{said}`");
+        }
+        // The code is in the taxonomy the reference is generated from, with
+        // the flag that would have answered.
+        let (_, unconfirmed) = crate::exit::EXIT_CODES
+            .iter()
+            .find(|(code, _)| *code == 17)
+            .expect("17 is in the taxonomy");
+        assert!(
+            unconfirmed.contains("`--yes`") && unconfirmed.contains("nothing was changed"),
+            "{unconfirmed}"
+        );
+        assert_eq!(crate::exit::ExitCode::Unconfirmed.code(), 17);
+        assert!(reference().contains("- `17` — unconfirmed"));
     }
 
     #[test]
@@ -2917,10 +3211,13 @@ mod tests {
                 // grant: the gesture it goes into is printed, and only `--exec`
                 // runs it (identidad-propia design D3).
                 "--hostname",
-                // `update` only: look without applying, and apply without the
-                // question. Neither grants a permission nor ends a session
-                // (actualizar-desde-el-cliente design D8).
+                // `update` only: look without applying. It grants nothing and
+                // ends no session (actualizar-desde-el-cliente design D8).
                 "--check",
+                // The answer to a question written into the command: `update`'s
+                // (apply without asking), and the warning of the mode `full`
+                // where no terminal can ask. Alone it grants nothing, and it is
+                // refused wherever nothing asks (modo-sin-preguntas D3).
                 "--yes",
             ]
         );
@@ -3023,6 +3320,7 @@ mod tests {
                 project_root: None,
                 agent: None,
                 mode: None,
+                full: None,
                 model: None,
                 effort: None,
             })
@@ -3036,6 +3334,7 @@ mod tests {
                 project_root: Some("/repo".into()),
                 agent: None,
                 mode: None,
+                full: None,
                 model: None,
                 effort: None,
             })
@@ -3104,6 +3403,7 @@ mod tests {
                 project_root: None,
                 agent: Some(agent.to_string()),
                 mode: None,
+                full: None,
                 model: None,
                 effort: None,
             })

@@ -205,6 +205,13 @@ La advertencia lo dice: el modo sigue concediendo aunque se cierre la ventana.
 
 Nada de esto se anima. El color no es el único portador: siempre hay palabra.
 
+**Se ve desde todas las superficies, la active quien la active.** Los eventos de
+una sesión solo llegan a quien la abrió o la observa, y la lista de sesiones se
+lee de vez en cuando: sin más, el escritorio no se enteraría de que el teléfono
+puso una sesión sin preguntas. Por eso el modo viaja en la notificación de estado
+(`session/state`), que llega a toda conexión, y un cambio de modo se afirma como
+una transición. La notificación sigue sin llevar nada del proyecto.
+
 ## D8 — Rinde cuentas
 
 Al salir del modo, por la causa que sea, el daemon escribe en el registro el cambio
@@ -292,7 +299,15 @@ solo".»
 defecto es cancelar.
 
 **CLI**: `meltemi autonomy <sesión> full --until turn|session`. Con terminal,
-imprime la advertencia y pregunta. Sin terminal, exige `--yes`.
+imprime la advertencia y pregunta: solo una `y` es un sí, y Enter conserva el modo
+(código `13`). Sin terminal, exige `--yes`; sin él rehúsa con el código `17`, que es
+nuevo, y no pide nada al daemon. La pregunta va por la salida de errores, como las
+demás del aprobador, para que la salida estándar quede para `--json`.
+
+En el shell interactivo la advertencia se abre sobre «Cancelar» y Enter la cierra.
+Activar pide ir a «Activar sin preguntas» con Tab y pulsar `y`: el mapa de teclas
+del shell no tiene barra espaciadora. La hora del punto de restauración se dice en
+UTC, porque el binario no lleva datos de zonas horarias.
 
 ## Lo que encontró la revisión independiente
 

@@ -6,7 +6,7 @@
 //! optional [`Effect`] for the event loop to perform. It is pure and fully
 //! unit-testable without a terminal or a daemon.
 
-use meltemi_proto::AutonomyMode;
+use meltemi_proto::{AutonomyMode, AutonomyUntil};
 
 use crate::shell::keymap::{Action, Direction, InputMode};
 
@@ -101,11 +101,37 @@ pub enum Overlay {
     },
     /// How much the open session decides on its own: the choices, with one under
     /// the cursor (permisos-sin-ruido D7).
+    ///
+    /// `back` is the mode the session goes back to while it runs with no
+    /// questions — `Some(None)` is the rules alone — and `None` when it does
+    /// not. With it the list opens on the way out, so that leaving the mode is
+    /// one gesture (modo-sin-preguntas D7).
     Autonomy {
         selected: usize,
+        back: Option<Option<AutonomyMode>>,
+    },
+    /// The warning of the mode that stops asking: the reach under choice, and
+    /// whether the focus is on the option that turns it on. It opens on
+    /// Cancel with the turn proposed, Enter only ever closes it, and nothing
+    /// changes while it is open (modo-sin-preguntas D3, D4).
+    FullWarning {
+        until: AutonomyUntil,
+        armed: bool,
     },
     /// First-run welcome, teaching the navigation model.
     Onboarding,
+}
+
+/// One entry of the autonomy list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutonomyChoice {
+    /// Leave the mode that stops asking for the one the session had before it
+    /// (`None` is the rules alone). Listed only while that mode is in force.
+    Back(Option<AutonomyMode>),
+    /// One of the modes a list offers side by side, or the rules alone.
+    Mode(Option<AutonomyMode>),
+    /// The mode that stops asking: apart from the others, behind its warning.
+    Full,
 }
 
 /// A side effect the event loop must perform after a transition.
@@ -140,8 +166,17 @@ pub enum Effect {
     /// Approve the selected permission and what its session rule covers, until
     /// the session ends.
     AllowInSession,
-    /// Change how much the open session decides on its own.
+    /// The autonomy list was opened. What it offers first, and what the
+    /// warning of the mode that stops asking will say, are live facts: the
+    /// loop tells the list and asks the daemon again.
+    AutonomyOpened,
+    /// Change how much the open session decides on its own, to a mode a list
+    /// offers or to the rules alone. Never asks: going down is immediate.
     SetAutonomy(Option<AutonomyMode>),
+    /// Put the mode that stops asking in force for the open session, until
+    /// this. Yielded by one gesture only: `y` on the option of its warning
+    /// that names the mode (modo-sin-preguntas D3).
+    EnterFull(AutonomyUntil),
     /// Deny the selected pending permission (reject option / cancel).
     DenyPermission,
     /// Approve the selected permission and persist the proposed rule.
@@ -292,6 +327,7 @@ impl ShellState {
             Some(Overlay::Input { .. }) => self.reduce_input(action),
             // Help and onboarding are passive overlays: Back closes them.
             Some(Overlay::Autonomy { .. }) => self.reduce_autonomy(action),
+            Some(Overlay::FullWarning { .. }) => self.reduce_full_warning(action),
             Some(Overlay::Help | Overlay::Onboarding) => self.reduce_passive(action),
             None => self.reduce_navigation(action),
         }
@@ -378,8 +414,11 @@ impl ShellState {
             Action::Local('m')
                 if self.view == View::Sessions && matches!(self.drill, Some(Drill::Session)) =>
             {
-                self.overlays.push(Overlay::Autonomy { selected: 0 });
-                None
+                self.overlays.push(Overlay::Autonomy {
+                    selected: 0,
+                    back: None,
+                });
+                Some(Effect::AutonomyOpened)
             }
             Action::Local('r') if self.view == View::Permissions => {
                 self.overlays.push(Overlay::Confirm {
@@ -773,13 +812,53 @@ impl ShellState {
         Some(AutonomyMode::Autonomous),
     ];
 
+    /// The entries of the autonomy list, in the order they are drawn: the way
+    /// out of the mode that stops asking when the session is in it, the modes
+    /// a list offers, and that mode last, apart from the others.
+    #[must_use]
+    pub fn autonomy_choices(back: Option<Option<AutonomyMode>>) -> Vec<AutonomyChoice> {
+        let mut choices: Vec<AutonomyChoice> = back.map(AutonomyChoice::Back).into_iter().collect();
+        choices.extend(Self::AUTONOMY.iter().copied().map(AutonomyChoice::Mode));
+        choices.push(AutonomyChoice::Full);
+        choices
+    }
+
+    /// Tells the autonomy list that the open session runs with no questions,
+    /// and what it goes back to (`None` is the rules alone): the way out
+    /// becomes its first entry, under the cursor. Said by the loop, which is
+    /// what knows the session; without it the list offers no way back to a
+    /// mode nobody named.
+    pub fn offer_back(&mut self, to: Option<AutonomyMode>) {
+        if let Some(Overlay::Autonomy { selected, back }) = self.overlays.last_mut() {
+            *back = Some(to);
+            *selected = 0;
+        }
+    }
+
+    /// The same, learned after the list opened — the daemon's answer can
+    /// arrive a moment later than the key. The way out is added at the top and
+    /// the cursor stays on the entry it was on: a list that changed what Enter
+    /// does under a hand already moving would be worse than a late entry.
+    pub fn learn_back(&mut self, to: Option<AutonomyMode>) {
+        if let Some(Overlay::Autonomy {
+            selected,
+            back: back @ None,
+        }) = self.overlays.last_mut()
+        {
+            *back = Some(to);
+            *selected += 1;
+        }
+    }
+
     fn reduce_autonomy(&mut self, action: Action) -> Option<Effect> {
-        let Some(Overlay::Autonomy { selected }) = self.overlays.last_mut() else {
+        let Some(Overlay::Autonomy { selected, back }) = self.overlays.last_mut() else {
             return None;
         };
+        let choices = Self::autonomy_choices(*back);
+        let last = choices.len() - 1;
         match action {
             Action::Move(Direction::Down) | Action::Local('j') => {
-                *selected = (*selected + 1).min(Self::AUTONOMY.len() - 1);
+                *selected = (*selected + 1).min(last);
                 None
             }
             Action::Move(Direction::Up) | Action::Local('k') => {
@@ -787,11 +866,70 @@ impl ShellState {
                 None
             }
             Action::DrillIn => {
-                let mode = Self::AUTONOMY[*selected];
+                let chosen = choices[(*selected).min(last)];
                 self.overlays.pop();
-                Some(Effect::SetAutonomy(mode))
+                match chosen {
+                    // Leaving the mode that stops asking, like changing among
+                    // the others, never asks: going down is immediate.
+                    AutonomyChoice::Back(mode) | AutonomyChoice::Mode(mode) => {
+                        Some(Effect::SetAutonomy(mode))
+                    }
+                    // Choosing it changes nothing yet: it opens its warning,
+                    // on Cancel and with the turn proposed.
+                    AutonomyChoice::Full => {
+                        self.overlays.push(Overlay::FullWarning {
+                            until: AutonomyUntil::Turn,
+                            armed: false,
+                        });
+                        None
+                    }
+                }
             }
             Action::Back => {
+                self.overlays.pop();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// The warning of the mode that stops asking. Enter — the key a hand
+    /// presses without reading — closes it and changes nothing, wherever the
+    /// focus is, as on the desktop. Turning the mode on takes two keys that are
+    /// neither: moving the focus to the option that names the mode, and `y`
+    /// on it. `y` alone confirms every other question of this shell, so alone
+    /// it does nothing here.
+    fn reduce_full_warning(&mut self, action: Action) -> Option<Effect> {
+        let Some(Overlay::FullWarning { until, armed }) = self.overlays.last_mut() else {
+            return None;
+        };
+        match action {
+            Action::Move(Direction::Down) | Action::Local('j') => {
+                *until = AutonomyUntil::Session;
+                None
+            }
+            Action::Move(Direction::Up) | Action::Local('k') => {
+                *until = AutonomyUntil::Turn;
+                None
+            }
+            Action::CycleFocus { .. } => {
+                *armed = !*armed;
+                None
+            }
+            Action::Move(Direction::Right) => {
+                *armed = true;
+                None
+            }
+            Action::Move(Direction::Left) => {
+                *armed = false;
+                None
+            }
+            Action::Local('y') if *armed => {
+                let until = *until;
+                self.overlays.pop();
+                Some(Effect::EnterFull(until))
+            }
+            Action::DrillIn | Action::Back | Action::Local('n') => {
                 self.overlays.pop();
                 None
             }
@@ -1105,7 +1243,8 @@ mod tests {
 
         press(&mut s, Key::Char('1'));
         press(&mut s, Key::Enter);
-        assert!(press(&mut s, Key::Char('m')).is_none());
+        // Opening the list asks the loop for what is true of the session now.
+        assert_eq!(press(&mut s, Key::Char('m')), Some(Effect::AutonomyOpened));
         assert!(matches!(s.top_overlay(), Some(Overlay::Autonomy { .. })));
         press(&mut s, Key::Down);
         press(&mut s, Key::Down);
@@ -1121,6 +1260,242 @@ mod tests {
         press(&mut s, Key::Char('m'));
         assert_eq!(press(&mut s, Key::Esc), None);
         assert!(s.top_overlay().is_none());
+    }
+
+    /// A shell drilled into a session, with its autonomy list open.
+    fn autonomy_list() -> ShellState {
+        let mut s = ShellState::new();
+        press(&mut s, Key::Enter);
+        assert_eq!(press(&mut s, Key::Char('m')), Some(Effect::AutonomyOpened));
+        s
+    }
+
+    /// The same, with the cursor on the last entry: the mode that stops asking.
+    fn on_the_full_entry() -> ShellState {
+        let mut s = autonomy_list();
+        for _ in 0..8 {
+            press(&mut s, Key::Down);
+        }
+        s
+    }
+
+    #[test]
+    fn the_list_offers_no_questions_last_and_choosing_it_changes_nothing_yet() {
+        // Scenario: Enter cancela
+        //
+        // The mode is the last entry, after the ones a list offers side by
+        // side, and it is not among them.
+        let choices = ShellState::autonomy_choices(None);
+        assert_eq!(choices.last(), Some(&AutonomyChoice::Full));
+        assert_eq!(choices.len(), ShellState::AUTONOMY.len() + 1);
+        assert!(
+            !ShellState::AUTONOMY.contains(&Some(AutonomyMode::Full)),
+            "it is never one of the modes a list offers side by side"
+        );
+
+        // Choosing it sends nothing: it opens the warning, on Cancel and with
+        // the turn proposed.
+        let mut s = on_the_full_entry();
+        assert_eq!(press(&mut s, Key::Enter), None);
+        assert_eq!(
+            s.top_overlay(),
+            Some(&Overlay::FullWarning {
+                until: AutonomyUntil::Turn,
+                armed: false,
+            })
+        );
+        // Enter there cancels: no effect, and the warning is gone.
+        assert_eq!(press(&mut s, Key::Enter), None);
+        assert!(s.top_overlay().is_none());
+        assert!(s.is_drilled(), "back in the session, as it was");
+    }
+
+    #[test]
+    fn every_way_out_of_the_warning_but_the_explicit_yes_keeps_the_mode() {
+        // Scenario: Enter cancela
+        for key in [
+            Key::Enter,
+            Key::Esc,
+            Key::Char('q'),
+            Key::Backspace,
+            Key::Char('n'),
+        ] {
+            let mut s = on_the_full_entry();
+            press(&mut s, Key::Enter);
+            assert_eq!(press(&mut s, key), None, "{key:?}");
+            assert!(s.top_overlay().is_none(), "{key:?} closes the warning");
+        }
+        // Enter closes it wherever the focus is: on the option that names the
+        // mode, too.
+        for focus in [Key::Tab, Key::BackTab, Key::Right] {
+            let mut s = on_the_full_entry();
+            press(&mut s, Key::Enter);
+            press(&mut s, focus);
+            assert!(matches!(
+                s.top_overlay(),
+                Some(Overlay::FullWarning { armed: true, .. })
+            ));
+            assert_eq!(press(&mut s, Key::Enter), None, "after {focus:?}");
+            assert!(s.top_overlay().is_none(), "Enter after {focus:?} closes it");
+        }
+        // Keys that mean something elsewhere mean nothing here: `y` confirms
+        // every other question of this shell, and alone it does not confirm
+        // this one.
+        for key in [
+            Key::Char('y'),
+            Key::Char('a'),
+            Key::Char('x'),
+            Key::Char('1'),
+        ] {
+            let mut s = on_the_full_entry();
+            press(&mut s, Key::Enter);
+            assert_eq!(press(&mut s, key), None, "{key:?}");
+            assert!(
+                matches!(
+                    s.top_overlay(),
+                    Some(Overlay::FullWarning { armed: false, .. })
+                ),
+                "{key:?} leaves the warning as it was"
+            );
+        }
+        // Choosing a reach is not saying yes: `y` still does nothing, and
+        // Enter still cancels.
+        let mut s = on_the_full_entry();
+        press(&mut s, Key::Enter);
+        press(&mut s, Key::Down);
+        assert_eq!(press(&mut s, Key::Char('y')), None);
+        assert_eq!(press(&mut s, Key::Enter), None);
+        assert!(s.top_overlay().is_none());
+        // And once the focus is back on Cancel, `y` is nothing again.
+        for (there, back) in [(Key::Tab, Key::Tab), (Key::Right, Key::Left)] {
+            let mut s = on_the_full_entry();
+            press(&mut s, Key::Enter);
+            press(&mut s, there);
+            press(&mut s, back);
+            assert_eq!(press(&mut s, Key::Char('y')), None);
+            assert!(matches!(
+                s.top_overlay(),
+                Some(Overlay::FullWarning { armed: false, .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn only_y_on_the_option_that_names_the_mode_declares_it_with_the_reach_chosen() {
+        // Scenario: Enter cancela
+        // (its other half: what does turn the mode on, and with which reach)
+        let mut s = on_the_full_entry();
+        press(&mut s, Key::Enter);
+        press(&mut s, Key::Tab);
+        assert_eq!(
+            press(&mut s, Key::Char('y')),
+            Some(Effect::EnterFull(AutonomyUntil::Turn)),
+            "the turn is the reach proposed"
+        );
+        assert!(s.top_overlay().is_none());
+
+        for (down, up) in [(Key::Down, Key::Up), (Key::Char('j'), Key::Char('k'))] {
+            let mut s = on_the_full_entry();
+            press(&mut s, Key::Enter);
+            press(&mut s, down);
+            press(&mut s, down);
+            press(&mut s, Key::Right);
+            assert_eq!(
+                press(&mut s, Key::Char('y')),
+                Some(Effect::EnterFull(AutonomyUntil::Session))
+            );
+            // Back to the turn, with the other key.
+            let mut s = on_the_full_entry();
+            press(&mut s, Key::Enter);
+            press(&mut s, down);
+            press(&mut s, up);
+            press(&mut s, Key::BackTab);
+            assert_eq!(
+                press(&mut s, Key::Char('y')),
+                Some(Effect::EnterFull(AutonomyUntil::Turn))
+            );
+        }
+    }
+
+    #[test]
+    fn leaving_no_questions_is_the_first_entry_and_never_asks() {
+        // Scenario: La cabecera lo dice sin color
+        // (its way out, design D7: one gesture, with no confirmation)
+        let mut s = autonomy_list();
+        // The loop says the session runs with no questions and goes back to
+        // `semi`: the way out is first, and under the cursor.
+        s.offer_back(Some(AutonomyMode::Semi));
+        assert_eq!(
+            s.top_overlay(),
+            Some(&Overlay::Autonomy {
+                selected: 0,
+                back: Some(Some(AutonomyMode::Semi)),
+            })
+        );
+        assert_eq!(
+            ShellState::autonomy_choices(Some(Some(AutonomyMode::Semi)))[0],
+            AutonomyChoice::Back(Some(AutonomyMode::Semi))
+        );
+        assert_eq!(
+            press(&mut s, Key::Enter),
+            Some(Effect::SetAutonomy(Some(AutonomyMode::Semi))),
+            "one gesture, and nothing to confirm"
+        );
+        assert!(s.top_overlay().is_none());
+
+        // Back to the rules alone is a way out like any other.
+        let mut s = autonomy_list();
+        s.offer_back(None);
+        assert_eq!(press(&mut s, Key::Enter), Some(Effect::SetAutonomy(None)));
+
+        // Any other entry leaves at once too, and the list is one longer.
+        let mut s = autonomy_list();
+        s.offer_back(Some(AutonomyMode::Semi));
+        press(&mut s, Key::Down);
+        assert_eq!(
+            press(&mut s, Key::Enter),
+            Some(Effect::SetAutonomy(Some(AutonomyMode::Manual)))
+        );
+        // The mode itself is still last: asked for again, it opens its warning
+        // again, which is how its reach is changed.
+        let mut s = autonomy_list();
+        s.offer_back(Some(AutonomyMode::Semi));
+        for _ in 0..8 {
+            press(&mut s, Key::Down);
+        }
+        assert_eq!(press(&mut s, Key::Enter), None);
+        assert!(matches!(s.top_overlay(), Some(Overlay::FullWarning { .. })));
+
+        // With no list open there is nothing to tell.
+        let mut s = ShellState::new();
+        s.offer_back(Some(AutonomyMode::Semi));
+        s.learn_back(Some(AutonomyMode::Semi));
+        assert!(s.top_overlay().is_none());
+    }
+
+    #[test]
+    fn a_way_out_learned_late_does_not_move_what_enter_does() {
+        // Scenario: La cabecera lo dice sin color
+        // (its way out, when the daemon answers after the list opened)
+        let mut s = autonomy_list();
+        press(&mut s, Key::Down);
+        press(&mut s, Key::Down);
+        // The cursor is on `semi`; the daemon now says the session runs with
+        // no questions. The way out appears first, and Enter still means semi.
+        s.learn_back(Some(AutonomyMode::Manual));
+        assert_eq!(
+            s.top_overlay(),
+            Some(&Overlay::Autonomy {
+                selected: 3,
+                back: Some(Some(AutonomyMode::Manual)),
+            })
+        );
+        // Said again, it changes nothing: the list already knows.
+        s.learn_back(None);
+        assert_eq!(
+            press(&mut s, Key::Enter),
+            Some(Effect::SetAutonomy(Some(AutonomyMode::Semi)))
+        );
     }
 
     #[test]

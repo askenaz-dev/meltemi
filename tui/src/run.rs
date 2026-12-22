@@ -18,8 +18,9 @@ use tokio::task::JoinHandle;
 use meltemi_client::bootstrap;
 use meltemi_client::rpc::Peer;
 use meltemi_proto::{
-    AutonomyMode, PermissionForgetParams, PermissionRuleScope, PermissionRulesParams,
-    PermissionRulesResult, SessionSetAutonomyParams, SessionSetAutonomyResult,
+    AutonomyMode, AutonomyUntil, PermissionForgetParams, PermissionRuleScope,
+    PermissionRulesParams, PermissionRulesResult, SessionSetAutonomyParams,
+    SessionSetAutonomyResult,
 };
 use meltemi_proto::{
     ChangeLandParams, ChangeLandResult, ChangeListParams, ChangeListResult, ChangeShowParams,
@@ -42,10 +43,11 @@ use meltemi_proto::{
     WorktreeDispatchParams, WorktreeDispatchResult,
 };
 
-use crate::approver::{Approver, clean};
-use crate::cli::Command;
+use crate::approver::{Approver, Asked, clean};
+use crate::cli::{Command, FullAsk};
 use crate::decide::{NotWaiting, Verdict};
 use crate::format::{Paint, paint};
+use crate::full;
 use crate::output::{CliError, Outcome};
 
 /// Executes an RPC-backed subcommand against the daemon at `endpoint`.
@@ -72,9 +74,23 @@ pub async fn execute(
             project_root,
             agent,
             mode,
+            full,
             model,
             effort,
         } => {
+            // The yes `full` takes comes before anything is asked of the
+            // daemon: a session nobody confirmed is not started and then
+            // taken back, it is never started.
+            let nothing = "no session was started";
+            let declared = match full {
+                None => None,
+                Some(ask) => {
+                    match declare(ask, &full::Facts::default(), &approver(), nothing).await? {
+                        Declared::Yes(until) => Some(until),
+                        Declared::No => return Ok(not_confirmed(nothing, None)),
+                    }
+                }
+            };
             session(
                 meltemi_proto::SessionStartParams {
                     forge_profile,
@@ -84,8 +100,8 @@ pub async fn execute(
                     project_root: cwd_or(project_root)?,
                     agent,
                     mode,
-                    until: None,
-                    acknowledged: false,
+                    until: declared,
+                    acknowledged: declared.is_some(),
                     model,
                     effort,
                     detach: false,
@@ -206,7 +222,11 @@ pub async fn execute(
             instruction,
             project_root,
         } => direct(session, instruction, project_root, endpoint).await,
-        Command::Autonomy { session, mode } => autonomy(session, mode, endpoint).await,
+        Command::Autonomy {
+            session,
+            mode,
+            full,
+        } => autonomy(session, mode, full, endpoint).await,
         Command::Rules { session } => rules(session, endpoint).await,
         Command::Forget { session, rule } => forget(session, rule, endpoint).await,
         Command::SetOption {
@@ -303,6 +323,77 @@ impl Background {
     }
 }
 
+/// The approver of the command running, or the one that refuses everything.
+fn approver() -> Approver {
+    APPROVAL
+        .try_with(Approver::clone)
+        .unwrap_or_else(|_| Approver::deny())
+}
+
+/// A person's answer to the warning of the mode `full`, or the `--yes` that
+/// stands for it where no terminal can ask (modo-sin-preguntas D3).
+enum Declared {
+    /// Yes: the request may carry the declaration, with this reach.
+    Yes(AutonomyUntil),
+    /// No, by any key that is not `y`: nothing is asked of the daemon.
+    No,
+}
+
+/// Gets the yes the mode `full` takes before it is asked of the daemon.
+///
+/// `--yes` is that yes, written by whoever wrote the command. Without it the
+/// warning is printed and a person answers, and only `y` turns the mode on.
+/// `kept` says what stays as it was, for the refusal.
+///
+/// # Errors
+///
+/// [`CliError::unconfirmed`] when there is no terminal to ask in and nobody
+/// wrote `--yes`: the mode never arrives without somebody having said so in
+/// this very command.
+async fn declare(
+    ask: FullAsk,
+    facts: &full::Facts,
+    approver: &Approver,
+    kept: &str,
+) -> Result<Declared, CliError> {
+    if ask.yes {
+        return Ok(Declared::Yes(ask.until));
+    }
+    let now = Some(crate::shell::pulse::now_secs());
+    let question = format!(
+        "{}\n  y turns it on   Enter or any other key keeps things as they are",
+        full::cli_warning(facts, ask.until, now)
+    );
+    match approver.ask_yes(&question).await {
+        Asked::Yes => Ok(Declared::Yes(ask.until)),
+        Asked::No | Asked::Stopped => Ok(Declared::No),
+        Asked::NoTerminal => Err(unconfirmed(kept)),
+    }
+}
+
+/// The refusal of `full` asked for where nobody can answer its warning and
+/// nobody wrote the answer: it names the flag, and says nothing changed.
+fn unconfirmed(kept: &str) -> CliError {
+    CliError::unconfirmed(format!(
+        "the mode `full` stops asking, and there is no terminal here to confirm it in: add \
+         `--yes` to say it was meant — {kept}"
+    ))
+}
+
+/// What a command answers when a person said no to the warning: nothing was
+/// asked of the daemon. `held` is the field every verb's exit follows (`13`),
+/// as when an update is not confirmed.
+fn not_confirmed(kept: &str, session: Option<&str>) -> Outcome {
+    let mut answer = json!({ "held": true });
+    if let Some(session) = session {
+        answer["sessionId"] = json!(session);
+    }
+    Outcome {
+        human: format!("not confirmed: {kept}"),
+        json: answer,
+    }
+}
+
 /// Connects (starting the daemon on demand), spawns the handler for
 /// daemon-initiated traffic — the command's approver — and performs the
 /// mandatory `initialize`.
@@ -311,9 +402,7 @@ async fn connect_and_init(endpoint: &str) -> Result<(Peer, Background), CliError
         .await
         .map_err(CliError::unreachable)?;
     let (peer, incoming) = Peer::start(stream);
-    let approver = APPROVAL
-        .try_with(Approver::clone)
-        .unwrap_or_else(|_| Approver::deny());
+    let approver = approver();
     let closing = Arc::new(Notify::new());
     let task = tokio::spawn({
         let peer = peer.clone();
@@ -426,13 +515,24 @@ async fn session(
     let response = peer.request(methods::SESSION_START, &params).await;
     background.finish(&peer).await;
 
-    let value = response.map_err(CliError::from_rpc)?;
+    let mut value = response.map_err(CliError::from_rpc)?;
     let result: meltemi_proto::SessionStartResult =
         serde_json::from_value(value.clone()).map_err(CliError::internal)?;
-    Ok(Outcome {
-        human: render_session(&result),
-        json: value,
-    })
+    let mut human = render_session(&result);
+    // A session started with no questions says so, and until when: the
+    // daemon's answer does not repeat what the request declared.
+    if let (Some(mode), Some(until), Some(answer)) =
+        (params.mode, params.until, value.as_object_mut())
+    {
+        human.push_str(&format!(
+            "\nautonomy: {} {}",
+            mode.as_str(),
+            full::cli_reach(until)
+        ));
+        answer.entry("mode").or_insert_with(|| json!(mode));
+        answer.entry("until").or_insert_with(|| json!(until));
+    }
+    Ok(Outcome { human, json: value })
 }
 
 /// Human rendering of a free session: the id first (it is what every other verb
@@ -2119,49 +2219,127 @@ fn render_harness(value: &serde_json::Value) -> String {
 }
 
 /// `autonomy`: change how much a live session decides on its own.
+///
+/// `full` is the one mode that takes a yes first. Where there is neither a
+/// terminal to ask in nor a `--yes`, it is refused here, before a connection
+/// exists: nothing is asked of the daemon for a mode nobody confirmed
+/// (modo-sin-preguntas D3).
 async fn autonomy(
     session: String,
     mode: Option<AutonomyMode>,
+    full: Option<FullAsk>,
     endpoint: &str,
 ) -> Result<Outcome, CliError> {
+    let approver = approver();
+    if full.is_some_and(|ask| !ask.yes) && !approver.can_ask() {
+        return Err(unconfirmed(&keeps_its_mode(&session)));
+    }
     let (peer, background) = connect_and_init(endpoint).await?;
-    let response = peer
+    let outcome = autonomy_on(&peer, &approver, &session, mode, full).await;
+    background.finish(&peer).await;
+    outcome
+}
+
+/// What stays as it was when `full` is not confirmed for a live session.
+fn keeps_its_mode(session: &str) -> String {
+    format!("session {} keeps its mode", clean(session))
+}
+
+async fn autonomy_on(
+    peer: &Peer,
+    approver: &Approver,
+    session: &str,
+    mode: Option<AutonomyMode>,
+    full: Option<FullAsk>,
+) -> Result<Outcome, CliError> {
+    let kept = keeps_its_mode(session);
+    let declared = match full {
+        None => None,
+        Some(ask) => {
+            // The warning is for a person: with `--yes` nothing is read for
+            // it. Without, what it says of this session is read first, which
+            // also refuses a session that is not there before anybody is
+            // asked about it.
+            let facts = if ask.yes {
+                full::Facts::default()
+            } else {
+                warning_facts(peer, session).await?
+            };
+            match declare(ask, &facts, approver, &kept).await? {
+                Declared::Yes(until) => Some(until),
+                Declared::No => return Ok(not_confirmed(&kept, Some(session))),
+            }
+        }
+    };
+    let value = peer
         .request(
             methods::SESSION_SET_AUTONOMY,
             &SessionSetAutonomyParams {
-                session_id: session.clone(),
+                session_id: session.to_string(),
                 mode,
-                until: None,
-                acknowledged: false,
+                until: declared,
+                acknowledged: declared.is_some(),
             },
         )
-        .await;
-    background.finish(&peer).await;
-    let value = response.map_err(CliError::contract)?;
+        .await
+        .map_err(CliError::contract)?;
     let done: SessionSetAutonomyResult =
         serde_json::from_value(value.clone()).map_err(CliError::internal)?;
-    let now = done.mode.map_or(
-        "rules (your rules decide; reading the project passes)",
-        |mode| match mode {
-            AutonomyMode::Manual => "manual (it asks about everything)",
-            AutonomyMode::Semi => {
-                "semi (it edits files of the project; a command with no rule asks)"
-            }
-            AutonomyMode::Autonomous => {
-                "autonomous (it edits, deletes and moves what can be restored; a command with no \
-                 rule asks)"
-            }
-            AutonomyMode::Full => {
-                "full (it grants everything but what you denied in writing and Meltemi's own \
-                 rules files)"
-            }
-        },
-    );
-    let mut human = format!("session {} is now {now}", clean(&session));
+    let now = match (done.mode, done.until) {
+        (None, _) => "rules (your rules decide; reading the project passes)".to_string(),
+        (Some(AutonomyMode::Manual), _) => "manual (it asks about everything)".to_string(),
+        (Some(AutonomyMode::Semi), _) => {
+            "semi (it edits files of the project; a command with no rule asks)".to_string()
+        }
+        (Some(AutonomyMode::Autonomous), _) => {
+            "autonomous (it edits, deletes and moves what can be restored; a command with no \
+             rule asks)"
+                .to_string()
+        }
+        // The reach comes from the daemon's answer, not from what was asked.
+        (Some(AutonomyMode::Full), until) => format!(
+            "full{} (it grants everything but what you denied in writing, Meltemi's own rules \
+             files and what the agent asks you)",
+            until.map_or_else(String::new, |until| format!(" {}", full::cli_reach(until)))
+        ),
+    };
+    let mut human = format!("session {} is now {now}", clean(session));
     if done.resolved > 0 {
         human.push_str(&format!(" · {} waiting resolved by it", done.resolved));
     }
     Ok(Outcome { human, json: value })
+}
+
+/// What the warning of `full` says of one live session: how many written
+/// denies reach it, and whether it has a restore point.
+///
+/// # Errors
+///
+/// The daemon's refusal when the session is not a live one.
+async fn warning_facts(peer: &Peer, session: &str) -> Result<full::Facts, CliError> {
+    let (_, read) = reaching(peer, session).await?;
+    // The restore point is filed under the session's project, which the list
+    // of sessions names. What cannot be found is left unsaid, never guessed.
+    let root = peer
+        .request(methods::SESSION_LIST, &SessionListParams::default())
+        .await
+        .ok()
+        .and_then(|value| serde_json::from_value::<SessionListResult>(value).ok())
+        .and_then(|listed| {
+            listed
+                .sessions
+                .into_iter()
+                .find(|one| one.session_id == session)
+        })
+        .map(|one| one.project_root);
+    let restore = match root {
+        Some(root) => full::restore_point(peer, &root, session).await,
+        None => full::RestorePoint::Unknown,
+    };
+    Ok(full::Facts {
+        denies: Some(full::denies_in(&read.rules)),
+        restore,
+    })
 }
 
 /// Reads the rules that reach a live session, numbered from one the way they

@@ -40,6 +40,11 @@ pub enum ExitCode {
     /// result, not an error, that a script can act on
     /// (actualizar-desde-el-cliente design D8).
     UpdatesAvailable = 16,
+    /// The mode that stops asking was asked for where no terminal can ask and
+    /// without `--yes`: refused, and nothing was changed. A code of its own,
+    /// because a script has to tell "nobody wrote the yes" from a daemon that
+    /// refused and from a person who answered no (modo-sin-preguntas D3).
+    Unconfirmed = 17,
 }
 
 impl ExitCode {
@@ -86,5 +91,10 @@ pub const EXIT_CODES: &[(i32, &str)] = &[
         16,
         "updates available — `update --check` found a newer version of an installed piece \
          (not an error)",
+    ),
+    (
+        17,
+        "unconfirmed — the mode `full` was asked for without a terminal to confirm it in and \
+         without `--yes`; nothing was changed",
     ),
 ];

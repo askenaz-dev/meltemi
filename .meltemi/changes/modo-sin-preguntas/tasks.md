@@ -55,9 +55,9 @@ para cualquier cambio que los toque.
 
 ## 3. TUI y CLI
 
-- [ ] 3.1 La entrada en la lista de autonomía del shell con su confirmación, la
+- [x] 3.1 La entrada en la lista de autonomía del shell con su confirmación, la
   cabecera con símbolo y gemelo ASCII, y el recuento (D7)
-- [ ] 3.2 `meltemi autonomy <sesión> full --until … [--yes]` y la misma regla en los
+- [x] 3.2 `meltemi autonomy <sesión> full --until … [--yes]` y la misma regla en los
   verbos de arranque; ayuda y códigos de salida (D3)
 
 ## 4. Documentación y prueba

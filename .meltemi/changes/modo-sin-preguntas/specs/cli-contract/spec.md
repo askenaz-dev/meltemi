@@ -2,6 +2,41 @@
 
 ## MODIFIED Requirements
 
+### Requirement: Taxonomía de códigos de salida
+El binario SHALL usar una taxonomía de códigos de salida estable: `0` éxito, `1`
+error interno inesperado, `2` error de uso, `10` daemon inalcanzable, `11` error
+de contrato, `12` operación rechazada por política, `13` operación cancelada,
+`14` validación con hallazgos, `15` turno del agente terminado sin decir ni
+hacer nada, `17` confirmación que nadie pudo dar. Todo subcomando MUST terminar
+con el código que corresponde a su desenlace.
+
+#### Scenario: Éxito termina en cero
+- **WHEN** un subcomando operativo completa su cometido sin error
+- **THEN** el binario SHALL terminar con el código `0`
+
+#### Scenario: Daemon inalcanzable
+- **WHEN** un subcomando respaldado por RPC no logra conectar ni arrancar el daemon
+- **THEN** el binario SHALL terminar con el código `10`
+
+#### Scenario: Respuesta de error del contrato
+- **WHERE** el daemon responde con un error JSON-RPC o rechaza la versión de protocolo
+- **THEN** el binario SHALL terminar con el código `11`
+
+#### Scenario: Validación con hallazgos distinguible
+- **WHEN** una validación concluye con diagnósticos
+- **THEN** el binario SHALL terminar con el código `14`
+- **AND** una validación limpia SHALL terminar con el código `0`
+
+#### Scenario: Turno vacío distinguible
+- **WHEN** un subcomando recibe una respuesta que declara vacío el turno que informa
+- **THEN** el binario SHALL terminar con el código `15`
+- **AND** el mismo subcomando con un turno que llevó trabajo SHALL terminar con el código `0`
+
+#### Scenario: Una confirmación que nadie pudo dar es distinguible
+- **WHEN** un subcomando necesita una confirmación, no hay terminal donde pedirla y nadie la escribió en la orden
+- **THEN** el binario SHALL terminar con el código `17` sin pedir nada al daemon
+- **AND** una confirmación que la persona negó en el terminal SHALL terminar con el código `13`
+
 ### Requirement: Verbos para las reglas y la autonomía de una sesión
 
 La gramática SHALL ofrecer `autonomy <sesión> manual|semi|autonomous|full|rules`,
@@ -13,8 +48,10 @@ decidir nada. La salida SHALL nombrar la regla creada y, si se guardó, su archi
 
 `autonomy <sesión> full` SHALL aceptar `--until turn|session`, con el turno por
 defecto. WHERE hay terminal, SHALL imprimir la advertencia y pedir una respuesta
-cuya opción por defecto es no. WHERE no la hay, SHALL exigir `--yes` y, sin él,
-SHALL rehusar con un código de salida propio y sin cambiar el modo. Los verbos
+cuya opción por defecto es no: solo una `y` es un sí. WHERE no la hay, SHALL
+exigir `--yes` y, sin él, SHALL rehusar con el código de salida `17`, sin pedir
+nada al daemon y sin cambiar el modo. El terminal es la entrada y la salida de
+errores estándar: la salida estándar queda para el resultado. Los verbos
 que arrancan una sesión SHALL aplicar la misma regla a ese modo. La salida SHALL
 decir el alcance.
 

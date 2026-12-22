@@ -12,7 +12,9 @@
 //! - leaving it, by any cause, writes down what it granted and names the files
 //!   that govern the agent;
 //! - nothing inherits it: not a session that continues the conversation, not a
-//!   lane, not a file.
+//!   lane, not a file;
+//! - every connected client is told of it and of its end, also one that
+//!   neither started the session nor watches it.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,7 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use meltemi_proto::{InitializeParams, PROTOCOL_VERSION, PeerInfo, methods};
-use meltemid::rpc::Peer;
+use meltemid::rpc::{Incoming, Peer};
 use meltemid::server::{DaemonState, serve_until_shutdown};
 use meltemid::transport::{Listener, connect};
 
@@ -32,6 +34,8 @@ const CLIENT: &str = "e2e-full";
 struct Bench {
     root: PathBuf,
     peer: Peer,
+    /// Where the daemon listens, for a test that needs a second client.
+    endpoint: String,
     daemon: tokio::task::JoinHandle<()>,
 }
 
@@ -94,7 +98,12 @@ impl Bench {
 
         let (peer, mut incoming) = Peer::start(connect(&endpoint).await.expect("connect"));
         tokio::spawn(async move { while incoming.recv().await.is_some() {} });
-        let bench = Self { root, peer, daemon };
+        let bench = Self {
+            root,
+            peer,
+            endpoint,
+            daemon,
+        };
         bench
             .ask(
                 methods::INITIALIZE,
@@ -757,5 +766,76 @@ async fn continuing_a_conversation_does_not_bring_full_back() {
         )
         .await;
     assert!(refusal.contains("does not start in it"), "{refusal}");
+    bench.end();
+}
+
+#[tokio::test]
+async fn every_client_is_told_of_the_mode_and_of_its_end() {
+    // Scenario: Otro cliente ve al instante una sesión sin preguntas
+    let bench = Bench::new("told", &[], None).await;
+    // A second client: it starts nothing, watches nothing, and only listens to
+    // where each session stands.
+    let (other, mut incoming) = Peer::start(connect(&bench.endpoint).await.expect("connect"));
+    let (said, mut stands) = mpsc::unbounded_channel::<Value>();
+    tokio::spawn(async move {
+        while let Some(message) = incoming.recv().await {
+            if let Incoming::Notification { method, params } = message
+                && method == methods::SESSION_STATE
+            {
+                let _ = said.send(params);
+            }
+        }
+    });
+    other
+        .request(
+            methods::INITIALIZE,
+            &serde_json::to_value(InitializeParams {
+                protocol_version: PROTOCOL_VERSION,
+                client: PeerInfo {
+                    name: "e2e-bystander".into(),
+                    version: "0".into(),
+                },
+            })
+            .expect("serialise"),
+        )
+        .await
+        .expect("the second client initializes");
+    // Waits until the second client is told that `session` is in `mode`.
+    async fn told(stands: &mut mpsc::UnboundedReceiver<Value>, session: &str, mode: Value) {
+        let wait = async {
+            while let Some(stand) = stands.recv().await {
+                if stand["sessionId"] == session && stand["mode"] == mode {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .unwrap_or_else(|_| panic!("nobody said that {session} is in {mode}"));
+    }
+
+    let session = bench
+        .start(&bench.work(&["npm test"], None), json!({ "mode": "semi" }))
+        .await;
+    bench.waiting(1).await;
+    told(&mut stands, &session, json!("semi")).await;
+    bench.full(&session, "turn").await;
+    told(&mut stands, &session, json!("full")).await;
+    // The turn ends, and with it the mode: said to everybody, too.
+    bench.parked(&session).await;
+    told(&mut stands, &session, json!("semi")).await;
+
+    // One that starts in it says so from the start, and leaving by hand as well.
+    let started = bench
+        .start(
+            &bench.work(&["npm run build"], None),
+            json!({ "mode": "full", "until": "session", "acknowledged": true }),
+        )
+        .await;
+    told(&mut stands, &started, json!("full")).await;
+    bench.parked(&started).await;
+    bench.set(&started, json!({})).await;
+    told(&mut stands, &started, Value::Null).await;
+    other.close();
     bench.end();
 }

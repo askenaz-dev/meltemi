@@ -387,6 +387,13 @@ impl Entry {
             state: self.state,
             since: self.state_since.clone(),
             pending_permissions: self.waiting,
+            // A session that is over is in no mode; one whose agent is not
+            // running yet has nothing governing it to ask.
+            mode: self
+                .governed
+                .as_ref()
+                .filter(|_| self.state != SessionState::Ended)
+                .and_then(|governed| governed.governance.mode()),
         }
     }
 }
@@ -472,8 +479,15 @@ impl SessionRegistry {
     /// Records what governs a session whose agent is about to run, so that a
     /// rule or a mode decided later reaches it.
     pub async fn govern(&self, session_id: &str, governed: Governed) {
+        // A session that starts in a mode says so to every client from here:
+        // its state does not change by being governed, and nothing else would
+        // tell them until its next transition.
+        let declared = governed.governance.mode().is_some();
         if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
             entry.governed = Some(governed);
+        }
+        if declared {
+            self.announce(session_id).await;
         }
     }
 
@@ -853,6 +867,14 @@ impl SessionRegistry {
         if let Some(affirmation) = affirmation {
             self.events.publish_state(affirmation);
         }
+    }
+
+    /// Affirms where a session stands to every connection, because something
+    /// that is part of it changed without its state changing: its autonomy.
+    /// A client that only reads the list now and then would otherwise show a
+    /// session as asking when it has stopped (modo-sin-preguntas D7).
+    pub async fn affirm(&self, session_id: &str) {
+        self.announce(session_id).await;
     }
 
     /// How one session stands, as the contract states it.

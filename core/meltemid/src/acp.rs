@@ -570,15 +570,18 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                             // Asked to stop: `full` stops granting now, and what
                             // the agent still asks for on its way out is not
                             // the mode's to grant (modo-sin-preguntas D4).
-                            if cancelled.load(Ordering::SeqCst) {
-                                crate::full_mode::end_of_session(&turn_governance, &log).await;
+                            let changed = if cancelled.load(Ordering::SeqCst) {
+                                crate::full_mode::end_of_session(&turn_governance, &log).await
                             } else {
                                 crate::full_mode::turn_stopped(
                                     &turn_governance,
                                     &log,
                                     &meltemi_session_id,
                                 )
-                                .await;
+                                .await
+                            };
+                            if changed {
+                                sessions.affirm(&meltemi_session_id).await;
                             }
                             let _ = connection
                                 .send_notification(CancelNotification::new(acp_session_id.clone()));
@@ -592,8 +595,11 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                     // The turn is over, whatever its answer was: `full` declared
                     // for it ends here, before the answer is read and before
                     // anything queued behind it is taken (modo-sin-preguntas D4).
-                    crate::full_mode::end_of_turn(&turn_governance, &log, &meltemi_session_id)
-                        .await;
+                    if crate::full_mode::end_of_turn(&turn_governance, &log, &meltemi_session_id)
+                        .await
+                    {
+                        sessions.affirm(&meltemi_session_id).await;
+                    }
                     let response = response?;
                     let status = map_stop_reason(response.stop_reason);
 

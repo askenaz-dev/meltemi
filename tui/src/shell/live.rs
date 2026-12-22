@@ -4,12 +4,15 @@
 //! (design D1, D5). Kept separate from the pure navigation [`ShellState`] so the
 //! reducer stays testable, and so rendering reads one coherent snapshot.
 
+use std::collections::HashMap;
+
 use meltemi_proto::{
-    FleetAgent, FleetAgentSource, PendingPermission, PermissionRule, PermissionRuleScope,
-    SessionInfo, SessionState,
+    AutonomyMode, AutonomyUntil, FleetAgent, FleetAgentSource, PendingPermission, PermissionRule,
+    PermissionRuleScope, SessionInfo, SessionState,
 };
 
 use crate::approver::offered_by;
+use crate::full::{Change, Facts};
 use crate::shell::pulse::Pulse;
 use crate::shell::render::ConnState;
 
@@ -157,6 +160,30 @@ impl From<SessionInfo> for SessionRow {
             ended_at: s.ended_at,
         }
     }
+}
+
+/// What the mode that stops asking takes to be shown and asked for, for one
+/// live session: its reach while it is in force, and what its warning says.
+///
+/// The mode itself is not here. The row has it, from the affirmation the
+/// daemon sends every connection whenever it changes; that affirmation does
+/// not say until when, and this is where the answer is kept. It is read from
+/// the daemon (`permission/rules`, and the project's restore points) when a
+/// session's detail or its autonomy list is opened and when a session is
+/// affirmed in the mode with no reach known, and it follows the session's own
+/// `autonomy_changed` events where those arrive (modo-sin-preguntas D7).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Governing {
+    /// The session this is about.
+    pub session_id: String,
+    /// Until when the mode that stops asking lasts; present exactly while it
+    /// is in force.
+    pub until: Option<AutonomyUntil>,
+    /// The mode it goes back to. Read only beside `until`, where absent means
+    /// the rules alone.
+    pub returns_to: Option<AutonomyMode>,
+    /// What stays the same under that mode, for its warning.
+    pub facts: Facts,
 }
 
 /// One known project from `project/list` (multiproyecto-suscripciones D2).
@@ -364,6 +391,16 @@ pub enum Update {
     },
     /// A persistent, labeled notice (e.g. a permission expiry).
     Notice(String),
+    /// What the daemon answered when asked about a live session for the mode
+    /// that stops asking: its reach, and what its warning says.
+    Governing(Governing),
+    /// A session's autonomy changed, as its own log records it. It arrives
+    /// only for the sessions this connection started or watches, and it says
+    /// the reach; the mode of every session comes with [`Update::SessionState`].
+    AutonomyChanged {
+        session_id: String,
+        change: Change,
+    },
     /// Where one session stands, as the daemon affirmed it.
     ///
     /// The whole state of that session, not a difference, so applying it twice
@@ -427,6 +464,10 @@ pub struct LiveData {
     /// set, transcript lines of any other session are dropped instead of
     /// interleaving two transcripts in one buffer.
     pub observed_live: Option<String>,
+    /// What was read of each live session for the mode that stops asking, by
+    /// session id. A session with no entry has a reach nobody read, and none
+    /// is shown for it.
+    pub governing: HashMap<String, Governing>,
     /// The spinner's frame and the instant the clocks count against, fixed by
     /// the event loop before each draw (senales-de-vida D5).
     pub pulse: Pulse,
@@ -469,8 +510,96 @@ impl LiveData {
             lead_return: None,
             worktree_setup: None,
             observed_live: None,
+            governing: HashMap::new(),
             pulse: Pulse::default(),
         }
+    }
+
+    /// What was read of this session, when the daemon was asked about it.
+    #[must_use]
+    pub fn governing_of(&self, session_id: &str) -> Option<&Governing> {
+        self.governing.get(session_id)
+    }
+
+    /// Until when the mode that stops asking lasts for this row: only for a
+    /// live session in that mode, and only once its reach is known.
+    #[must_use]
+    pub fn full_reach(&self, row: &SessionRow) -> Option<AutonomyUntil> {
+        if row.mode != Some(AutonomyMode::Full) || row.is_historical() {
+            return None;
+        }
+        self.governing_of(&row.id).and_then(|one| one.until)
+    }
+
+    /// The row of this session when it runs with no questions and nobody has
+    /// read until when: the one to ask the daemon about. The affirmation that
+    /// says the mode reaches every connection and says nothing of the reach,
+    /// so a session another client put in the mode arrives exactly like this.
+    #[must_use]
+    pub fn unread_reach(&self, session_id: &str) -> Option<&SessionRow> {
+        self.sessions
+            .iter()
+            .find(|row| row.id == session_id)
+            .filter(|row| row.mode == Some(AutonomyMode::Full) && !row.is_historical())
+            .filter(|row| self.full_reach(row).is_none())
+    }
+
+    /// What the selected session goes back to when it leaves the mode that
+    /// stops asking (`Some(None)` is the rules alone). `None` when it is not
+    /// in that mode, or when its reach was never read: a way back to a mode
+    /// nobody named is not offered.
+    #[must_use]
+    pub fn leaving_full(&self) -> Option<Option<AutonomyMode>> {
+        let row = self.selected_session()?;
+        self.full_reach(row)?;
+        self.governing_of(&row.id).map(|one| one.returns_to)
+    }
+
+    /// What the warning of the mode that stops asking says of the selected
+    /// session. What was never read stays unknown, and is left unsaid.
+    #[must_use]
+    pub fn warning_facts(&self) -> Facts {
+        self.selected_session()
+            .and_then(|row| self.governing_of(&row.id))
+            .map(|one| one.facts.clone())
+            .unwrap_or_default()
+    }
+
+    /// Applies a change of autonomy a session's log recorded: the reach
+    /// follows the stretch.
+    ///
+    /// The row is not touched. The mode is what the daemon affirms of the
+    /// session's state, to every connection; this event reaches only the ones
+    /// that started the session or watch it, and it is the one that says until
+    /// when.
+    fn autonomy_changed(&mut self, session_id: String, change: &Change) {
+        let stretch = if !change.enters() {
+            Some((None, None))
+        } else if change.from != Some(AutonomyMode::Full) {
+            Some((change.until, change.from))
+        } else {
+            // Asked for again with another reach it is the same stretch: what
+            // it goes back to is still what the daemon said the first time.
+            // When nobody read that, nothing is made up — the next reading
+            // says it.
+            self.governing_of(&session_id)
+                .filter(|one| one.until.is_some())
+                .map(|one| (change.until, one.returns_to))
+        };
+        let Some((until, returns_to)) = stretch else {
+            return;
+        };
+        let one = self
+            .governing
+            .entry(session_id.clone())
+            .or_insert_with(|| Governing {
+                session_id,
+                until: None,
+                returns_to: None,
+                facts: Facts::default(),
+            });
+        one.until = until;
+        one.returns_to = returns_to;
     }
 
     /// Scrolls the table horizontally (columns), offered instead of truncating.
@@ -517,7 +646,29 @@ impl LiveData {
                     .find(|row| row.id == affirmation.session_id)
                 {
                     row.state = affirmation.state;
+                    // How much it decides on its own is part of where it
+                    // stands, and it arrives here for every session — one this
+                    // surface neither started nor watches included. It is what
+                    // marks the row and the header the moment another client
+                    // puts a session in the mode that stops asking, and what
+                    // takes the mark off when that ends (modo-sin-preguntas
+                    // D7).
+                    row.mode = affirmation.mode;
                 }
+                // The reach is of a stretch: a session affirmed out of the
+                // mode has none left.
+                if affirmation.mode != Some(AutonomyMode::Full)
+                    && let Some(one) = self.governing.get_mut(&affirmation.session_id)
+                {
+                    one.until = None;
+                    one.returns_to = None;
+                }
+            }
+            Update::Governing(read) => {
+                self.governing.insert(read.session_id.clone(), read);
+            }
+            Update::AutonomyChanged { session_id, change } => {
+                self.autonomy_changed(session_id, &change);
             }
             Update::Fleet(snapshot) => self.fleet = Some(snapshot),
             Update::Harness(snapshot) => self.harness = Some(snapshot),
@@ -721,6 +872,7 @@ mod tests {
             state: SessionState::WaitingPermission,
             since: "2026-09-26T12:00:00Z".into(),
             pending_permissions: 1,
+            mode: None,
         }));
 
         assert_eq!(
@@ -742,8 +894,324 @@ mod tests {
             state: SessionState::Active,
             since: "2026-09-26T12:00:01Z".into(),
             pending_permissions: 0,
+            mode: None,
         }));
         assert_eq!(live.sessions.len(), 2, "no phantom row appeared");
+    }
+
+    fn governing(until: Option<AutonomyUntil>, returns_to: Option<AutonomyMode>) -> Governing {
+        Governing {
+            session_id: "s-1".into(),
+            until,
+            returns_to,
+            facts: Facts {
+                denies: Some(2),
+                restore: crate::full::RestorePoint::None,
+            },
+        }
+    }
+
+    fn change(value: serde_json::Value) -> Change {
+        Change::of(&value).expect("a change as the daemon writes it")
+    }
+
+    /// What the daemon affirms of a session: where it stands and its mode.
+    fn affirmed(id: &str, state: SessionState, mode: Option<AutonomyMode>) -> Update {
+        Update::SessionState(meltemi_proto::SessionStateParams {
+            session_id: id.into(),
+            project_root: "/repo".into(),
+            state,
+            since: "2026-12-21T10:42:00Z".into(),
+            pending_permissions: 0,
+            mode,
+        })
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn a_session_another_client_put_in_no_questions_is_marked_by_its_affirmation_and_unmarked_by_the_next()
+     {
+        // The gap this closes: the shell neither started `s-2` nor watches it,
+        // so none of its events arrive. What the daemon affirms of its state
+        // does, to every connection, and it carries the mode.
+        let mut live = LiveData::default();
+        live.apply(Update::Sessions(vec![
+            row("s-1", SessionState::Active),
+            row("s-2", SessionState::Active),
+        ]));
+        assert_eq!(
+            live.unread_reach("s-2"),
+            None,
+            "it asks, so nothing to read"
+        );
+
+        live.apply(affirmed(
+            "s-2",
+            SessionState::Active,
+            Some(AutonomyMode::Full),
+        ));
+        assert_eq!(live.sessions[1].mode, Some(AutonomyMode::Full));
+        assert_eq!(live.sessions[0].mode, None, "the other row is left alone");
+        // The affirmation says the mode and not until when: the reach is the
+        // one thing left to ask, and none is shown until it is read.
+        assert_eq!(live.full_reach(&live.sessions[1]), None);
+        assert_eq!(
+            live.unread_reach("s-2").map(|row| row.id.as_str()),
+            Some("s-2")
+        );
+        assert_eq!(live.unread_reach("s-1"), None);
+
+        // Read, it is known, and nothing is left to ask.
+        live.apply(Update::Governing(Governing {
+            session_id: "s-2".into(),
+            ..governing(Some(AutonomyUntil::Turn), Some(AutonomyMode::Semi))
+        }));
+        assert_eq!(
+            live.full_reach(&live.sessions[1]),
+            Some(AutonomyUntil::Turn)
+        );
+        assert_eq!(live.unread_reach("s-2"), None);
+
+        // Its turn ends on the other client's side: the next affirmation says
+        // the mode it went back to. The mark and the reach go with it, and no
+        // account is made up — the line with what it granted belongs to the
+        // session's own events, which never came here.
+        live.apply(affirmed(
+            "s-2",
+            SessionState::WaitingInstruction,
+            Some(AutonomyMode::Semi),
+        ));
+        assert_eq!(live.sessions[1].mode, Some(AutonomyMode::Semi));
+        assert_eq!(live.sessions[1].state, SessionState::WaitingInstruction);
+        assert_eq!(live.full_reach(&live.sessions[1]), None);
+        assert_eq!(live.unread_reach("s-2"), None);
+        assert_eq!(
+            live.governing_of("s-2")
+                .map(|one| (one.until, one.returns_to)),
+            Some((None, None)),
+            "nothing of the stretch is kept"
+        );
+        assert_eq!(
+            live.governing_of("s-2").map(|one| one.facts.denies),
+            Some(Some(2)),
+            "what was read for its warning is"
+        );
+        assert!(live.notices.is_empty() && live.transcript.is_empty());
+
+        // Back to the rules alone is said the same way, by a mode that is
+        // absent; and a session that is over is in no mode.
+        live.apply(affirmed(
+            "s-2",
+            SessionState::Active,
+            Some(AutonomyMode::Full),
+        ));
+        assert_eq!(live.sessions[1].mode, Some(AutonomyMode::Full));
+        live.apply(affirmed("s-2", SessionState::Ended, None));
+        assert_eq!(live.sessions[1].mode, None);
+        assert_eq!(live.unread_reach("s-2"), None);
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn what_the_daemon_says_governs_a_session_reaches_its_row_and_its_reach() {
+        let mut live = LiveData::default();
+        live.apply(Update::Sessions(vec![
+            row("s-1", SessionState::Active),
+            row("s-2", SessionState::Active),
+        ]));
+        assert_eq!(live.full_reach(&live.sessions[0]), None);
+        assert_eq!(live.leaving_full(), None);
+        assert_eq!(live.warning_facts(), Facts::default(), "nothing read yet");
+
+        // The mode comes with the affirmation, the reach with the reading.
+        live.apply(affirmed(
+            "s-1",
+            SessionState::Active,
+            Some(AutonomyMode::Full),
+        ));
+        live.apply(Update::Governing(governing(
+            Some(AutonomyUntil::Turn),
+            Some(AutonomyMode::Semi),
+        )));
+        assert_eq!(live.sessions[0].mode, Some(AutonomyMode::Full));
+        assert_eq!(live.sessions[1].mode, None, "the other row is left alone");
+        assert_eq!(
+            live.full_reach(&live.sessions[0]),
+            Some(AutonomyUntil::Turn)
+        );
+        assert_eq!(live.leaving_full(), Some(Some(AutonomyMode::Semi)));
+        assert_eq!(live.warning_facts().denies, Some(2));
+
+        // The reach is this session's: another row borrows nothing from it,
+        // and a session that is over has no reach whatever its record says.
+        live.selected = 1;
+        assert_eq!(live.leaving_full(), None);
+        assert_eq!(live.warning_facts(), Facts::default());
+        live.selected = 0;
+        live.sessions[0].state = SessionState::Ended;
+        assert_eq!(live.full_reach(&live.sessions[0]), None);
+        assert_eq!(live.leaving_full(), None);
+
+        // A reading does not move the row: the affirmation is what says the
+        // mode, and a reach read for a session that asks is not shown.
+        let mut live = LiveData::default();
+        live.apply(Update::Sessions(vec![row("s-1", SessionState::Active)]));
+        live.apply(Update::Governing(governing(
+            Some(AutonomyUntil::Session),
+            None,
+        )));
+        assert_eq!(live.sessions[0].mode, None);
+        assert_eq!(live.full_reach(&live.sessions[0]), None);
+    }
+
+    // Scenario: El recuento llega al terminar el turno
+    #[test]
+    fn the_end_of_a_stretch_takes_the_mode_and_the_reach_off_the_session() {
+        // A session whose detail is open: its events arrive beside what the
+        // daemon affirms of it, in whichever order.
+        let mut live = LiveData::default();
+        live.apply(Update::Sessions(vec![SessionRow {
+            mode: Some(AutonomyMode::Semi),
+            ..row("s-1", SessionState::Active)
+        }]));
+        live.apply(Update::Governing(governing(None, None)));
+
+        // Entering: the event says the reach and what it goes back to — the
+        // mode it had — and the affirmation says the mode.
+        live.apply(Update::AutonomyChanged {
+            session_id: "s-1".into(),
+            change: change(serde_json::json!({
+                "from": "semi", "to": "full", "until": "turn", "declaredBy": "meltemi"
+            })),
+        });
+        assert_eq!(
+            live.sessions[0].mode,
+            Some(AutonomyMode::Semi),
+            "an event moves no row"
+        );
+        live.apply(affirmed(
+            "s-1",
+            SessionState::Active,
+            Some(AutonomyMode::Full),
+        ));
+        assert_eq!(live.sessions[0].mode, Some(AutonomyMode::Full));
+        assert_eq!(
+            live.full_reach(&live.sessions[0]),
+            Some(AutonomyUntil::Turn)
+        );
+        assert_eq!(live.unread_reach("s-1"), None, "the event already said it");
+        assert_eq!(live.leaving_full(), Some(Some(AutonomyMode::Semi)));
+        assert_eq!(
+            live.warning_facts().denies,
+            Some(2),
+            "what was read of the session is kept"
+        );
+
+        // Asked for again with another reach: the same stretch, going back to
+        // the same mode.
+        live.apply(Update::AutonomyChanged {
+            session_id: "s-1".into(),
+            change: change(serde_json::json!({
+                "from": "full", "to": "full", "until": "session"
+            })),
+        });
+        assert_eq!(
+            live.full_reach(&live.sessions[0]),
+            Some(AutonomyUntil::Session)
+        );
+        assert_eq!(live.leaving_full(), Some(Some(AutonomyMode::Semi)));
+
+        // The turn ends: the row is back in its mode and no reach is left,
+        // whichever of the two arrives first.
+        let ended = || Update::AutonomyChanged {
+            session_id: "s-1".into(),
+            change: change(serde_json::json!({
+                "from": "full", "to": "semi", "cause": "turn_ended",
+                "granted": {
+                    "governing": 0, "commands": 1, "network": 0, "outside": 0, "removals": 0,
+                    "other": 0
+                }
+            })),
+        };
+        let back = || {
+            affirmed(
+                "s-1",
+                SessionState::WaitingInstruction,
+                Some(AutonomyMode::Semi),
+            )
+        };
+        for event_first in [true, false] {
+            let mut live = live.clone();
+            if event_first {
+                live.apply(ended());
+                assert_eq!(live.full_reach(&live.sessions[0]), None);
+                live.apply(back());
+            } else {
+                live.apply(back());
+                assert_eq!(live.full_reach(&live.sessions[0]), None);
+                live.apply(ended());
+            }
+            assert_eq!(live.sessions[0].mode, Some(AutonomyMode::Semi));
+            assert_eq!(live.full_reach(&live.sessions[0]), None);
+            assert_eq!(live.leaving_full(), None);
+            assert_eq!(live.unread_reach("s-1"), None);
+        }
+    }
+
+    #[test]
+    fn each_session_keeps_the_reach_of_its_own_stretch() {
+        let mut live = LiveData::default();
+        live.apply(Update::Sessions(vec![
+            SessionRow {
+                mode: Some(AutonomyMode::Full),
+                ..row("s-1", SessionState::Active)
+            },
+            SessionRow {
+                mode: Some(AutonomyMode::Full),
+                ..row("s-2", SessionState::Active)
+            },
+        ]));
+        live.apply(Update::Governing(governing(
+            Some(AutonomyUntil::Session),
+            None,
+        )));
+        live.apply(Update::AutonomyChanged {
+            session_id: "s-2".into(),
+            change: change(serde_json::json!({ "to": "full", "until": "turn" })),
+        });
+        // What is known of one is not moved by what is learned of the other.
+        assert_eq!(
+            live.full_reach(&live.sessions[0]),
+            Some(AutonomyUntil::Session)
+        );
+        assert_eq!(
+            live.full_reach(&live.sessions[1]),
+            Some(AutonomyUntil::Turn)
+        );
+        assert_eq!(live.warning_facts().denies, Some(2));
+        live.selected = 1;
+        assert_eq!(
+            live.warning_facts(),
+            Facts::default(),
+            "what was read for one warning is not said in another's"
+        );
+
+        // A stretch asked for again in a session nobody read says nothing of
+        // what it goes back to, so nothing is made up for it: the reach stays
+        // unread, which is what gets it asked.
+        let mut live = LiveData::default();
+        live.apply(Update::Sessions(vec![SessionRow {
+            mode: Some(AutonomyMode::Full),
+            ..row("s-1", SessionState::Active)
+        }]));
+        live.apply(Update::AutonomyChanged {
+            session_id: "s-1".into(),
+            change: change(serde_json::json!({
+                "from": "full", "to": "full", "until": "session"
+            })),
+        });
+        assert_eq!(live.leaving_full(), None);
+        assert!(live.unread_reach("s-1").is_some());
     }
 
     #[test]

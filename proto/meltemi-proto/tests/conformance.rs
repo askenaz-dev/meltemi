@@ -2088,6 +2088,7 @@ fn session_state_conforms() {
                 state,
                 since: "2026-09-26T12:00:00Z".into(),
                 pending_permissions: 0,
+                mode: None,
             },
         );
     }
@@ -2103,8 +2104,34 @@ fn session_state_conforms() {
             state: SessionState::WaitingPermission,
             since: "2026-09-26T12:00:05Z".into(),
             pending_permissions: 3,
+            mode: None,
         },
     );
+
+    // The mode is part of where a session stands, and it is always written:
+    // `null` says "its rules alone", which is not the same as not saying.
+    for mode in AutonomyMode::ALL.into_iter().map(Some).chain([None]) {
+        let affirmed = SessionStateParams {
+            session_id: "sess-3".into(),
+            project_root: "/repo".into(),
+            state: SessionState::Active,
+            since: "2026-12-21T12:00:00Z".into(),
+            pending_permissions: 0,
+            mode,
+        };
+        assert_conforms("session-state", "notificationParams", &affirmed);
+        assert_eq!(
+            serde_json::to_value(&affirmed).expect("serializes")["mode"],
+            mode.map_or(Value::Null, |mode| json!(mode.as_str())),
+        );
+    }
+    // And a daemon from before the field existed is still read.
+    let older: SessionStateParams = serde_json::from_value(json!({
+        "sessionId": "sess-4", "projectRoot": "/repo", "state": "active",
+        "since": "2026-12-21T12:00:00Z", "pendingPermissions": 0
+    }))
+    .expect("an affirmation without a mode");
+    assert_eq!(older.mode, None);
 
     // What the notification must NEVER be: an affirmation without the instant
     // it started, which is the one field a clock cannot invent, and one whose

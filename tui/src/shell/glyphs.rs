@@ -118,10 +118,20 @@ pub const GROUP: Glyph = Glyph {
     ascii: "-",
 };
 
+/// A session running in the mode that stops asking (modo-sin-preguntas D7).
+///
+/// A symbol of its own, shared with no state and no other mode: this is the
+/// one a person has to find at a glance in a header and in a list. Always
+/// beside its word, like every other symbol here.
+pub const FULL: Glyph = Glyph {
+    unicode: "△",
+    ascii: "/!\\",
+};
+
 /// Every glyph in the table, for the twin-invariant test and audits.
 pub const ALL: &[Glyph] = &[
     FOCUS, SELECT, PERMISSION, OK, ABSENT, ERROR, PENDING, STARTING, ACTIVE, WAITING, IDLE, ENDED,
-    GROUP,
+    GROUP, FULL,
 ];
 
 #[cfg(test)]
@@ -145,6 +155,24 @@ mod tests {
                 g.ascii
             );
         }
+    }
+
+    #[test]
+    fn no_questions_has_a_symbol_of_its_own_and_its_twin() {
+        // Scenario: La cabecera lo dice sin color
+        assert_eq!((FULL.unicode, FULL.ascii), ("△", r"/!\"));
+        assert!(
+            ALL.iter().any(|glyph| glyph.unicode == FULL.unicode),
+            "it is in the table the twin invariant walks"
+        );
+        // Shared with nothing: neither form is another symbol's.
+        let same = |form: fn(&Glyph) -> &'static str| {
+            ALL.iter()
+                .filter(|glyph| form(glyph) == form(&FULL))
+                .count()
+        };
+        assert_eq!(same(|glyph| glyph.unicode), 1);
+        assert_eq!(same(|glyph| glyph.ascii), 1);
     }
 
     #[test]

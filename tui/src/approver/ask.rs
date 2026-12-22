@@ -38,6 +38,21 @@ const STRIKES: u32 = 3;
 /// How long Ctrl+C waits for the daemon to take the request out of the queue.
 const STOP_WAIT: Duration = Duration::from_secs(5);
 
+/// What a person answered to a question whose answer is no unless they say
+/// otherwise ([`Approver::ask_yes`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Asked {
+    /// `y`, alone, once the question could be read.
+    Yes,
+    /// Anything else: Enter, `n`, Esc, a key nobody named, or keys that keep
+    /// arriving as if no person were reading.
+    No,
+    /// Ctrl+C: a no, and the command ends as cancelled.
+    Stopped,
+    /// There is no terminal to ask in, or it could not be read.
+    NoTerminal,
+}
+
 /// How a command answers the permission requests the daemon pushes to it.
 ///
 /// Cloning shares it: every connection of a command asks through the same
@@ -142,6 +157,86 @@ impl Approver {
     pub fn restore(&self) {
         if self.inner.terminal && self.inner.reading.load(Ordering::SeqCst) {
             let _ = ratatui::crossterm::terminal::disable_raw_mode();
+        }
+    }
+
+    /// Whether there is a terminal to ask a person in. Without one, whatever
+    /// takes a person's yes is refused instead of asked.
+    #[must_use]
+    pub fn can_ask(&self) -> bool {
+        self.inner.keys.is_some()
+    }
+
+    /// Asks a question of this command's own, whose answer is no unless the
+    /// person says otherwise: only `y`, pressed alone once the question could
+    /// be read, is a yes. Enter is a no like any other key, so a hand that
+    /// presses it without reading changes nothing (modo-sin-preguntas D3).
+    ///
+    /// The question waits on nothing the daemon says, and it takes its turn
+    /// with the permission questions: one at a time, through the same keys.
+    pub async fn ask_yes(&self, question: &str) -> Asked {
+        let Some(keys) = &self.inner.keys else {
+            return Asked::NoTerminal;
+        };
+        let mut slot = keys.lock().await;
+        match slot.as_mut() {
+            Some(source) => source.begin(),
+            None => return Asked::NoTerminal,
+        }
+        self.say(question);
+        let mut strikes = 0;
+        loop {
+            match self.read_alone(&mut slot).await {
+                Read::Key(Key::CtrlC) => {
+                    self.inner.stopped.store(true, Ordering::SeqCst);
+                    return Asked::Stopped;
+                }
+                Read::Key(Key::Char('y' | 'Y')) => return Asked::Yes,
+                // Pasted text is never an answer, not even a no.
+                Read::Key(Key::Paste) => self.say(PASTE),
+                Read::Key(_) | Read::Stopped => return Asked::No,
+                Read::Early => {
+                    strikes += 1;
+                    if strikes >= STRIKES {
+                        self.say(UNREAD);
+                        return Asked::No;
+                    }
+                    self.say(EARLY);
+                }
+                Read::Burst => self.say(BURST),
+                Read::Failed => {
+                    *slot = None;
+                    return Asked::NoTerminal;
+                }
+            }
+        }
+    }
+
+    /// Reads one key with no connection to watch, and brings the source back
+    /// out of raw mode before it returns.
+    async fn read_alone(&self, slot: &mut Option<Box<dyn KeySource>>) -> Read {
+        let Some(mut source) = slot.take() else {
+            return Read::Failed;
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        *lock(&self.inner.current) = Some(Arc::clone(&stop));
+        let arming = self.inner.arming;
+        let reading = Arc::clone(&self.inner.reading);
+        reading.store(true, Ordering::SeqCst);
+        let joined = tokio::task::spawn_blocking(move || {
+            let read = read_answer(source.as_mut(), &stop, &arming);
+            reading.store(false, Ordering::SeqCst);
+            (source, read)
+        })
+        .await;
+        *lock(&self.inner.current) = None;
+        match joined {
+            Ok((source, read)) => {
+                *slot = Some(source);
+                read
+            }
+            // A reader that panicked took the source with it.
+            Err(_) => Read::Failed,
         }
     }
 
@@ -763,6 +858,8 @@ const BURST: &str =
 const PASTE: &str = "  (a paste was ignored — press one key)";
 const UNATTENDED: &str = "  → denied: keys keep arriving before the question can be read, as if \
                           no person were reading it";
+const UNREAD: &str = "  → not confirmed: keys keep arriving before the question can be read, as \
+                      if no person were reading it";
 
 #[cfg(test)]
 mod tests {
@@ -933,6 +1030,87 @@ mod tests {
             .await
             .expect("the approver ends")
             .expect("the approver does not panic");
+    }
+
+    #[tokio::test]
+    async fn a_question_of_the_commands_own_is_a_no_unless_y_says_otherwise() {
+        // Scenario: full con terminal pregunta y no es el valor por defecto
+        //
+        // Enter is the key a hand presses without reading: it answers no, like
+        // every key that is not `y`.
+        for key in [
+            Key::Enter,
+            Key::Char('n'),
+            Key::Esc,
+            Key::Char('s'),
+            Key::Other,
+        ] {
+            let (approver, said, counts) = scripted([Scripted::Key(key)]);
+            assert!(approver.can_ask());
+            assert_eq!(approver.ask_yes("turn it on?").await, Asked::No, "{key:?}");
+            assert!(!approver.stopped());
+            assert_eq!(said.text(), "turn it on?\n", "the question is shown once");
+            assert_eq!((counts.entered(), counts.left()), (1, 1));
+        }
+        for key in [Key::Char('y'), Key::Char('Y')] {
+            let (approver, _said, counts) = scripted([Scripted::Key(key)]);
+            assert_eq!(approver.ask_yes("turn it on?").await, Asked::Yes, "{key:?}");
+            assert_eq!((counts.entered(), counts.left()), (1, 1));
+        }
+
+        // Ctrl+C is a no, and the command ends as cancelled.
+        let (approver, _said, counts) = scripted([Scripted::Key(Key::CtrlC)]);
+        assert_eq!(approver.ask_yes("turn it on?").await, Asked::Stopped);
+        assert!(approver.stopped());
+        assert_eq!(counts.entered(), counts.left());
+    }
+
+    #[tokio::test]
+    async fn a_yes_nobody_read_is_not_a_yes() {
+        // Scenario: full con terminal pregunta y no es el valor por defecto
+        //
+        // A `y` typed before the question could be read answers nothing, and
+        // so does one that arrives with other keys or inside a paste: the next
+        // key, alone, is the answer.
+        let (approver, said, counts) = scripted([
+            Scripted::Early(Key::Char('y')),
+            Scripted::Key(Key::Char('y')),
+            Scripted::Then(Key::Enter),
+            Scripted::Key(Key::Paste),
+            Scripted::Key(Key::Enter),
+        ]);
+        assert_eq!(approver.ask_yes("turn it on?").await, Asked::No);
+        let text = said.text();
+        assert!(text.contains("before the question could be read"), "{text}");
+        assert!(text.contains("arrived together"), "{text}");
+        assert!(text.contains("a paste was ignored"), "{text}");
+        assert_eq!(counts.entered(), counts.left());
+
+        // Keys that keep arriving before anything can be read are nobody
+        // reading: the answer is no.
+        let (approver, said, counts) = scripted([Scripted::Stream(Key::Char('y'))]);
+        assert_eq!(approver.ask_yes("turn it on?").await, Asked::No);
+        assert!(said.text().contains("not confirmed"), "{}", said.text());
+        assert_eq!(counts.entered(), counts.left());
+    }
+
+    #[tokio::test]
+    async fn without_a_terminal_nothing_is_asked_at_all() {
+        // Scenario: full sin terminal exige --yes
+        let said = Said::default();
+        let approver = Approver::denying(Box::new(said.clone()));
+        assert!(!approver.can_ask());
+        assert_eq!(approver.ask_yes("turn it on?").await, Asked::NoTerminal);
+        assert!(
+            said.text().is_empty(),
+            "a question nobody can answer is not shown"
+        );
+
+        // A terminal that stops answering is none: the script ran out.
+        let (approver, _said, counts) = scripted([]);
+        assert_eq!(approver.ask_yes("turn it on?").await, Asked::NoTerminal);
+        assert_eq!(approver.ask_yes("again?").await, Asked::NoTerminal);
+        assert_eq!(counts.entered(), counts.left());
     }
 
     #[tokio::test]
