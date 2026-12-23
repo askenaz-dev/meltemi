@@ -67,6 +67,17 @@ pub async fn handle_session_start(
             Some("Pass the absolute path to an existing repository root.".into()),
         ));
     }
+    // `full` is asked for with its reach and its declaration, or refused before
+    // anything exists. The session itself starts with no mode and enters it at
+    // once: the record of how it started is then one that nothing can inherit
+    // the mode from (modo-sin-preguntas D3, D5).
+    let full_until = crate::full_mode::declared_reach(
+        "session/start",
+        params.mode,
+        params.until,
+        params.acknowledged,
+    )?;
+    let mode = meltemi_proto::AutonomyMode::kept(params.mode);
     // An instruction is what a free session is made of, and there is no default
     // to fall back on: the contract refuses an empty one, and so does this.
     if params.instruction.trim().is_empty() {
@@ -179,7 +190,7 @@ pub async fn handle_session_start(
         .streaming(state.events.clone(), peer.connection_id(), &session_id);
     let _ = log.append(SessionEventKind::SessionStarted {
         resumed_from: None,
-        mode: params.mode,
+        mode,
         session_id: session_id.clone(),
         agent_command: agent_command.clone(),
         project_root: project_root.display().to_string(),
@@ -239,7 +250,7 @@ pub async fn handle_session_start(
             resumed_from: None,
             agent_id: resolved.agent_id.clone(),
             profile: resolved.profile.clone(),
-            mode: params.mode,
+            mode,
             model: resolved.model.clone(),
             effort: resolved.effort.clone(),
             source: Some(resolved.source),
@@ -309,15 +320,25 @@ pub async fn handle_session_start(
     // The caller's declared posture, or none at all, over the user's rules. What
     // a mode may delete depends on the restore point that was just taken.
     let governance = crate::governance::Governance::new(
-        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir))
+            .keeping(&state.data_dir),
         &project_root,
         rules,
         crate::governance::Posture {
-            mode: params.mode,
+            mode,
             restorable: checkpoint_ref.is_some(),
             reads_ask: config.project_reads_ask,
         },
     );
+    if let Some(until) = full_until {
+        let declared_by = state.clients.name_of(peer.connection_id());
+        let session = crate::session::Governed {
+            governance: Arc::clone(&governance),
+            log: log.clone(),
+        };
+        // A person's session has no posture of its own to refuse it with.
+        let _ = crate::full_mode::enter(&session, &session_id, until, &declared_by).await;
+    }
 
     // `@` references in the instruction are expanded against the repo and the
     // expansion audited, exactly as `propose` does with an idea.
@@ -360,7 +381,7 @@ pub async fn handle_session_start(
         let checkpoint_ref = checkpoint_ref.clone();
         let checkpoint_remedy = checkpoint_remedy.clone();
         let detach = params.detach;
-        let detach_mode = params.mode;
+        let detach_mode = mode;
         async move {
             let outcome = acp::run_session(SessionParams {
                 agent_command: agent_command.clone(),

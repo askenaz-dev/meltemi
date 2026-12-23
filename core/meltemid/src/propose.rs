@@ -216,7 +216,8 @@ pub async fn handle_propose(
     }
     // A proposal declares no mode: the user's rules, and a person for the rest.
     let governance = crate::governance::Governance::new(
-        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir)),
+        crate::tree::SessionTree::new(&project_root, Some(&state.config_dir))
+            .keeping(&state.data_dir),
         &project_root,
         rules,
         crate::governance::Posture {

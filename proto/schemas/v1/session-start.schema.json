@@ -18,6 +18,16 @@
       "type": "object",
       "required": ["projectRoot", "instruction"],
       "not": { "required": ["forgeProfile", "forgeInstallation"] },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "full" } }, "required": ["mode"] },
+          "then": {
+            "required": ["until", "acknowledged"],
+            "properties": { "acknowledged": { "const": true } }
+          },
+          "else": { "not": { "required": ["until"] } }
+        }
+      ],
       "properties": {
         "projectRoot": {
           "type": "string",
@@ -52,8 +62,17 @@
         },
         "mode": {
           "type": "string",
-          "enum": ["manual", "semi", "autonomous"],
-          "description": "How much this session decides on its own, as a posture over what the user's permission rules decided. `manual` asks about everything, including what those rules would have granted. `semi` grants edits contained in the session's own tree and asks about the rest. `autonomous` grants what survived the user's denies and the irreversible escalation. In EVERY mode a user's explicit deny prevails and anything irreversible or outside the tree escalates to a person (constitution §3). There is no mode that skips the permission proxy. Absent means no composition at all: the user's rules decide, exactly as before this field existed — `manual` is not today's behaviour, since it takes grants back."
+          "enum": ["manual", "semi", "autonomous", "full"],
+          "description": "How much this session decides on its own, as a posture over what the user's permission rules decided. `manual` asks about everything, including what those rules would have granted. `semi` grants edits contained in the session's own tree and asks about the rest. `autonomous` grants what survived the user's denies and the irreversible escalation. `full` grants everything that reaches the mode — commands, the network, what is outside the tree — because a person gave up being asked for this session with an explicit act (constitution §3, as amended); it takes `until` and `acknowledged`, and the session is recorded as starting with no mode and entering `full` at once, so that nothing that continues it finds the mode to inherit. In EVERY mode a user's explicit deny prevails, the files that say what is granted ask, and a question the agent asks a person waits for them; in every mode but `full`, anything irreversible or outside the tree escalates to a person. There is no mode that skips the permission proxy. Absent means no composition at all: the user's rules decide, exactly as before this field existed — `manual` is not today's behaviour, since it takes grants back."
+        },
+        "until": {
+          "type": "string",
+          "enum": ["turn", "session"],
+          "description": "Until when `full` lasts: the first turn, or the session. Required with `full` and refused with any other mode."
+        },
+        "acknowledged": {
+          "type": "boolean",
+          "description": "The client's declaration that a person saw what `full` does and asked for it in this request. Required, and true, with `full`."
         },
         "detach": {
           "type": "boolean",

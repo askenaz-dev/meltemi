@@ -607,7 +607,8 @@ async fn run_turn(
         sessions: state.sessions.clone(),
         // Authoring turns carry their own rule posture and declare no mode.
         governance: crate::governance::Governance::fixed(
-            crate::tree::SessionTree::new(project_root, Some(&state.config_dir)),
+            crate::tree::SessionTree::new(project_root, Some(&state.config_dir))
+                .keeping(&state.data_dir),
             rules,
         ),
         pending: state.pending.clone(),

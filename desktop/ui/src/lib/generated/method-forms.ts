@@ -374,8 +374,23 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
         "options": [
           "manual",
           "semi",
-          "autonomous"
+          "autonomous",
+          "full"
         ]
+      },
+      {
+        "name": "until",
+        "kind": "string",
+        "required": false,
+        "options": [
+          "turn",
+          "session"
+        ]
+      },
+      {
+        "name": "acknowledged",
+        "kind": "boolean",
+        "required": false
       }
     ]
   },
@@ -420,8 +435,23 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
         "options": [
           "manual",
           "semi",
-          "autonomous"
+          "autonomous",
+          "full"
         ]
+      },
+      {
+        "name": "until",
+        "kind": "string",
+        "required": false,
+        "options": [
+          "turn",
+          "session"
+        ]
+      },
+      {
+        "name": "acknowledged",
+        "kind": "boolean",
+        "required": false
       },
       {
         "name": "detach",

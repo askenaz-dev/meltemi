@@ -38,7 +38,17 @@ pub struct RequestFacts {
     /// The other paths it names. A call that touches two files is granted for
     /// both or for neither.
     pub more_paths: Vec<String>,
+    /// What else its arguments say, as text: not paths the engine knows to be
+    /// paths, and so never a reason to grant. They are read for one thing, which
+    /// is whether one of them names a file that says what is granted.
+    pub mentions: Vec<String>,
 }
+
+/// How many other texts of a call are kept, and how long each may be. Past
+/// either the call is not read further: nothing is granted for what was left
+/// out, and what is looked for is a name, which is short.
+const MOST_MENTIONS: usize = 128;
+const LONGEST_MENTION: usize = 8192;
 
 impl RequestFacts {
     /// Extracts the matchable facts from a forwarded ACP tool call value.
@@ -100,13 +110,36 @@ impl RequestFacts {
                 paths.push(said);
             }
         }
+        let mut mentions = Vec::new();
+        if let Some(input) = raw_input {
+            texts_of(input, 0, &mut mentions);
+        }
+        mentions.retain(|text| !paths.contains(text));
         let mut paths = paths.into_iter();
         Self {
             tool,
             command: raw_input.and_then(command_in),
             path: paths.next(),
             more_paths: paths.collect(),
+            mentions,
         }
+    }
+
+    /// Whether nobody said what kind of call it is: the protocol's `other`, no
+    /// kind at all, or a name that is not one of its kinds.
+    #[must_use]
+    pub fn is_unclassified(&self) -> bool {
+        self.tool
+            .as_deref()
+            .is_none_or(|tool| tool == "other" || !KINDS.contains(&tool))
+    }
+
+    /// Whether it acts on files by the kind it declares, whatever verb its
+    /// arguments bring: an editor that names its verb `command` still writes
+    /// the file it names.
+    #[must_use]
+    pub fn acts_on_files(&self) -> bool {
+        matches!(self.tool.as_deref(), Some("edit" | "delete" | "move"))
     }
 
     /// Every path the call names.
@@ -179,6 +212,57 @@ const PATH_ARGUMENTS: &[&str] = &[
     "destination",
 ];
 
+/// The arguments agents put what they write or say in. What a file is made to
+/// hold is not where the call acts: a page of documentation may name the rules
+/// file without anybody touching it.
+const CONTENT_ARGUMENTS: &[&str] = &[
+    "content",
+    "contents",
+    "text",
+    "new_text",
+    "old_text",
+    "new_string",
+    "old_string",
+    "new_str",
+    "old_str",
+    "new_source",
+    "code_edit",
+    "patch",
+    "diff",
+    "description",
+    "prompt",
+    "query",
+    "pattern",
+];
+
+/// Every text a call's arguments hold, at any depth, but for what it writes or
+/// says, up to a count and a depth no honest call reaches.
+fn texts_of(value: &Value, depth: usize, found: &mut Vec<String>) {
+    if depth > 8 || found.len() >= MOST_MENTIONS {
+        return;
+    }
+    match value {
+        Value::String(text) if !text.is_empty() && text.len() <= LONGEST_MENTION => {
+            if !found.contains(text) {
+                found.push(text.clone());
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                texts_of(item, depth + 1, found);
+            }
+        }
+        Value::Object(fields) => {
+            for (name, item) in fields {
+                if !CONTENT_ARGUMENTS.contains(&name.as_str()) {
+                    texts_of(item, depth + 1, found);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The command a call carries, however it spells it: text, a list of words, or a
 /// program beside its arguments. One in a shape nobody knows is still a command,
 /// and no rule will match its text.
@@ -223,9 +307,15 @@ pub struct Asked<'a> {
     /// Where each of its paths is, in the order of [`RequestFacts::paths`].
     /// `None` for one that could not be located.
     pub places: Vec<Option<Located>>,
+    /// For each path that could not be located, where a tool would find it
+    /// ([`SessionTree::guess`]). A reading and not a fact: it is a reason to
+    /// refuse and never one to grant, so nothing is contained for being here.
+    pub guessed: Vec<Option<Located>>,
     /// Whether one of its paths governs by its own name, and not only for what
     /// the folder holds.
     names_what_governs: bool,
+    /// Whether something else it says names a file that says what is granted.
+    mentions_what_is_sealed: bool,
     tree: &'a SessionTree,
 }
 
@@ -233,23 +323,66 @@ impl<'a> Asked<'a> {
     /// Locates everything the request names.
     #[must_use]
     pub fn new(facts: &'a RequestFacts, tree: &'a SessionTree) -> Self {
+        let places: Vec<Option<Located>> = facts.paths().map(|path| tree.locate(path)).collect();
+        let guessed = facts
+            .paths()
+            .zip(&places)
+            .map(|(path, place)| match place {
+                Some(_) => None,
+                None => tree.guess(path),
+            })
+            .collect();
         let mut asked = Self {
             facts,
-            places: facts.paths().map(|path| tree.locate(path)).collect(),
+            places,
+            guessed,
             names_what_governs: false,
+            mentions_what_is_sealed: false,
             tree,
         };
         asked.names_what_governs = asked.any(|place| place.governs);
         // What writes to a folder writes to everything in it. A command says
         // what it does in its own text: the folder it names is where it runs.
-        if !asked.only_reads() && facts.command.is_none() {
-            for place in asked.places.iter_mut().flatten() {
+        // A call that declares it acts on files is not a command for bringing a
+        // verb, and the folder it names is the one it takes.
+        if !asked.only_reads() && (facts.command.is_none() || facts.acts_on_files()) {
+            for place in asked
+                .places
+                .iter_mut()
+                .chain(asked.guessed.iter_mut())
+                .flatten()
+            {
                 let (governs, sealed) = tree.carries(place);
                 place.governs |= governs;
                 place.sealed |= sealed;
             }
         }
+        asked.mentions_what_is_sealed = !asked.only_reads()
+            && facts
+                .mentions
+                .iter()
+                .any(|text| tree.names_what_is_sealed(text));
         asked
+    }
+
+    /// Whether it writes, or may write, one of the files that say what is
+    /// granted: by a path it names, wherever a tool would find that path, or by
+    /// anything else it says.
+    #[must_use]
+    pub fn reaches_what_is_sealed(&self) -> bool {
+        !self.only_reads() && (self.any(|place| place.sealed) || self.mentions_what_is_sealed)
+    }
+
+    /// Whether every path it names is somewhere a tool would find it. One that
+    /// is not is a path nobody can say anything about: not that it is outside
+    /// what a person denied, not that it is not a file that says what is
+    /// granted.
+    #[must_use]
+    pub fn placed(&self) -> bool {
+        self.places
+            .iter()
+            .zip(&self.guessed)
+            .all(|(place, guess)| place.is_some() || guess.is_some())
     }
 
     /// Whether it only reads: the kinds whose effect is knowing something.
@@ -272,7 +405,7 @@ impl<'a> Asked<'a> {
     #[must_use]
     pub fn touches_what_governs(&self) -> bool {
         !self.only_reads()
-            && if self.writes_files() {
+            && if self.facts.acts_on_files() {
                 self.any(|place| place.governs)
             } else {
                 self.names_what_governs
@@ -290,9 +423,10 @@ impl<'a> Asked<'a> {
                 .all(|place| place.as_ref().is_some_and(|place| place.inside))
     }
 
-    /// Whether any path satisfies `fact`.
+    /// Whether any path satisfies `fact`, where it is or where a tool would
+    /// find it. Every caller asks this to refuse or to warn.
     pub fn any(&self, fact: impl Fn(&Located) -> bool) -> bool {
-        self.places.iter().flatten().any(fact)
+        self.places.iter().chain(&self.guessed).flatten().any(fact)
     }
 }
 
@@ -415,6 +549,16 @@ pub(crate) fn chains_another(rest: &str) -> bool {
     })
 }
 
+/// Where each command of a line begins: the line itself, and what follows every
+/// character that ends one command and starts another, without the blanks
+/// before it.
+fn links_of(command: &str) -> impl Iterator<Item = &str> {
+    command
+        .split([';', '&', '|', '`', '(', ')', '\n', '\r'])
+        .map(str::trim_start)
+        .filter(|link| !link.is_empty())
+}
+
 /// Whether a rule matches a request. Matchers are ANDed; an omitted matcher
 /// matches anything on that dimension (a rule with no matcher matches all).
 ///
@@ -429,16 +573,44 @@ pub fn rule_matches(rule: &PermissionRule, asked: &Asked<'_>) -> bool {
     let allows = matches!(rule.effect, PermissionRuleEffect::Allow);
     if let Some(tool) = &rule.tool
         && asked.facts.tool.as_deref() != Some(tool.as_str())
+        // A command is a command, whatever the call says it is: who denied
+        // commands denied this one. Not so a call that declares it acts on
+        // files and names its verb `command`: that one is what it says.
+        && !(!allows
+            && tool == "execute"
+            && asked.facts.command.is_some()
+            && !asked
+                .facts
+                .tool
+                .as_deref()
+                .is_some_and(|kind| FILE_KINDS.contains(&kind)))
+        // And who denied what is done to the files of a folder denied it to a
+        // tool nobody classified that names one of them: what such a tool does
+        // there is not known, and a `deny` only ever refuses more.
+        && !(!allows
+            && rule.path_prefix.is_some()
+            && FILE_KINDS.contains(&tool.as_str())
+            && asked.facts.is_unclassified())
     {
         return false;
     }
     if let Some(prefix) = &rule.command_prefix {
-        let Some(rest) = asked
-            .facts
-            .command
-            .as_deref()
-            .and_then(|command| command.strip_prefix(prefix.as_str()))
-        else {
+        let command = asked.facts.command.as_deref();
+        // A `deny` is tried where each command of the line begins: chained,
+        // piped or after a blank, it is still the command a person refused. It
+        // is not a reading of the shell, and it only ever refuses more.
+        if !allows {
+            let refused = command.is_some_and(|command| {
+                command.starts_with(prefix.as_str())
+                    || links_of(command).any(|link| link.starts_with(prefix.as_str()))
+            });
+            return refused
+                && rule
+                    .path_prefix
+                    .as_deref()
+                    .is_none_or(|prefix| deny_reaches_a_path(prefix, asked));
+        }
+        let Some(rest) = command.and_then(|command| command.strip_prefix(prefix.as_str())) else {
             return false;
         };
         // An allow by prefix allows that command, not another one chained,
@@ -526,12 +698,16 @@ fn deny_reaches_a_path(prefix: &str, asked: &Asked<'_>) -> bool {
             path.starts_with(&prefix)
         }
     };
-    asked.facts.paths().zip(&asked.places).any(|(text, place)| {
-        text.starts_with(prefix)
-            || begins(&asked.tree.as_written(text), &written)
-            || matches!((place, &resolved), (Some(place), Some(prefix))
-                    if begins(&place.real, &prefix.real))
-    })
+    asked
+        .facts
+        .paths()
+        .zip(asked.places.iter().zip(&asked.guessed))
+        .any(|(text, (place, guess))| {
+            text.starts_with(prefix)
+                || begins(&asked.tree.as_written(text), &written)
+                || matches!((place.as_ref().or(guess.as_ref()), &resolved),
+                    (Some(place), Some(prefix)) if begins(&place.real, &prefix.real))
+        })
 }
 
 /// A path as text, in one case where the file system ignores it.
@@ -748,6 +924,7 @@ mod tests {
             command: None,
             path: Some(path.into()),
             more_paths: vec![],
+            mentions: vec![],
         }
     }
 
@@ -781,6 +958,7 @@ mod tests {
             command: None,
             path: None,
             more_paths: vec![],
+            mentions: vec![],
         };
         assert_eq!(decide(&bounded, &no_path), RuleDecision::Ask);
     }
@@ -810,6 +988,7 @@ mod tests {
             command: cmd.map(Into::into),
             path: path.map(Into::into),
             more_paths: vec![],
+            mentions: vec![],
         }
     }
 
@@ -1261,6 +1440,7 @@ mod tests {
         // One path of two is enough to refuse.
         let both = RequestFacts {
             more_paths: vec![at("/repo/secrets/a")],
+            mentions: vec![],
             ..edit(&at("/repo/src/a"))
         };
         assert!(matches!(decide(&set, &both), RuleDecision::Deny(_)));

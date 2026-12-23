@@ -1922,6 +1922,14 @@ pub struct SessionStartParams {
     /// own rules would grant (modos-de-autonomia design D3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<AutonomyMode>,
+    /// Until when `full` lasts; required with it and refused without it, as in
+    /// `session/set-autonomy`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<AutonomyUntil>,
+    /// The client's declaration that a person saw what `full` does and asked
+    /// for it in this request; required with it (modo-sin-preguntas D3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acknowledged: bool,
     /// The provider's model name, VERBATIM and opaque.
     ///
     /// The core transports it and never reads it: a validated model name would
@@ -2208,10 +2216,13 @@ pub enum PermissionRuleScope {
 /// which is exactly what `manual` is for — and rules can only add
 /// (modos-de-autonomia design D1).
 ///
-/// There are three, and there is no fourth. A mode that skipped the permission
-/// proxy is refused in normative language rather than in a comment, so a future
-/// design has to repeal that in writing instead of quietly adding one more
-/// (design D6).
+/// There are four, and the boundary is not their number: NO mode skips the
+/// permission proxy. `full` grants *through* it — every call still arrives, is
+/// decided and is written down with the mode that granted it — and it never
+/// lifts a written deny, opens the files that say what is granted, or answers a
+/// question the agent asked a person. Constitution §3 was amended in writing to
+/// allow it, which is how a fifth would have to arrive too
+/// (modo-sin-preguntas D1, D2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AutonomyMode {
@@ -2225,12 +2236,21 @@ pub enum AutonomyMode {
     /// Autonomous is not ungoverned: §3 is what makes that a fact rather than a
     /// promise.
     Autonomous,
+    /// Grant everything that reaches the mode: commands, the network, what is
+    /// outside the tree and what governs the agent. The person gave up being
+    /// asked, for one turn or one session, with a declaration that is written
+    /// down. Never a default, never read from a file and never inherited
+    /// (modo-sin-preguntas D3).
+    Full,
 }
 
 impl AutonomyMode {
-    /// Every mode, for the surfaces that must offer all of them and the tests
-    /// that must walk all of them.
-    pub const ALL: [Self; 3] = [Self::Manual, Self::Semi, Self::Autonomous];
+    /// Every mode, for the tests that must walk all of them.
+    pub const ALL: [Self; 4] = [Self::Manual, Self::Semi, Self::Autonomous, Self::Full];
+
+    /// The modes a list offers side by side. `full` is not one of them: a
+    /// surface offers it apart, behind its warning.
+    pub const BY_LIST: [Self; 3] = [Self::Manual, Self::Semi, Self::Autonomous];
 
     /// The stable wire name.
     #[must_use]
@@ -2239,7 +2259,23 @@ impl AutonomyMode {
             Self::Manual => "manual",
             Self::Semi => "semi",
             Self::Autonomous => "autonomous",
+            Self::Full => "full",
         }
+    }
+
+    /// Whether putting it in force takes a declaration that a person saw what
+    /// it does, and until when it lasts.
+    #[must_use]
+    pub const fn needs_declaration(self) -> bool {
+        matches!(self, Self::Full)
+    }
+
+    /// The mode a continuation starts under: the one the session had, except
+    /// that `full` belongs to the stretch it was declared for and to nothing
+    /// that comes after it (modo-sin-preguntas D5).
+    #[must_use]
+    pub fn kept(mode: Option<Self>) -> Option<Self> {
+        mode.filter(|mode| !mode.needs_declaration())
     }
 
     /// Reads a mode by its wire name. `None` for anything else — a name that is
@@ -2248,6 +2284,81 @@ impl AutonomyMode {
     #[must_use]
     pub fn parse(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|mode| mode.as_str() == name)
+    }
+}
+
+/// How long `full` lasts (modo-sin-preguntas D4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyUntil {
+    /// Until the turn in flight ends, however it ends; with none in flight, the
+    /// next one. What is queued behind it runs without the mode.
+    Turn,
+    /// Until a person leaves the mode or the session's process ends.
+    Session,
+}
+
+impl AutonomyUntil {
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Turn => "turn",
+            Self::Session => "session",
+        }
+    }
+
+    /// Reads a reach by its wire name.
+    #[must_use]
+    pub fn parse(name: &str) -> Option<Self> {
+        [Self::Turn, Self::Session]
+            .into_iter()
+            .find(|until| until.as_str() == name)
+    }
+}
+
+/// Why a session left `full`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyExit {
+    /// A person changed the mode.
+    Person,
+    /// The turn it was declared for ended: finished, interrupted or failed.
+    TurnEnded,
+    /// The session's process ended or was paused.
+    SessionEnded,
+    /// The conversation was continued: the new session does not get it back.
+    Resumed,
+}
+
+/// What `full` granted in one stretch, by kind. Each request is counted once,
+/// under the first kind of this list it fits, so the kinds add up to the total
+/// (modo-sin-preguntas D8).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FullTally {
+    /// Writes of a file that runs later or changes what an agent may do.
+    pub governing: u32,
+    /// Commands.
+    pub commands: u32,
+    /// Calls that go out to the network.
+    pub network: u32,
+    /// Calls on a path outside the session's tree, or on one nobody located.
+    pub outside: u32,
+    /// Deletions and moves inside the tree.
+    pub removals: u32,
+    /// Everything else: reads, edits of the tree, tools nobody classified.
+    pub other: u32,
+    /// The files that govern, by name, each once.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub governing_files: Vec<String>,
+}
+
+impl FullTally {
+    /// How many requests the mode granted.
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.governing + self.commands + self.network + self.outside + self.removals + self.other
     }
 }
 
@@ -2458,6 +2569,13 @@ pub struct PermissionRulesResult {
     /// The autonomy mode in force; absent when the rules decide alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<AutonomyMode>,
+    /// Until when `full` lasts; present exactly while it is in force.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<AutonomyUntil>,
+    /// The mode the session goes back to when `full` ends. Read it only beside
+    /// `until`: absent there means the rules alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub returns_to: Option<AutonomyMode>,
     /// The rules: the session's first, then the project's, then the user's.
     pub rules: Vec<ReachingRule>,
 }
@@ -2489,6 +2607,17 @@ pub struct SessionSetAutonomyParams {
     /// The mode to put in force; absent to let the rules decide alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<AutonomyMode>,
+    /// Until when `full` lasts. Required with `full`, and refused with any
+    /// other mode: none of them ends on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<AutonomyUntil>,
+    /// The client's declaration that a person saw what `full` does and asked
+    /// for it in this request. Required with `full`. The daemon cannot know a
+    /// warning was read; the field is there so that no client arrives at the
+    /// mode by default, and so that the log names who declared it
+    /// (modo-sin-preguntas D3).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub acknowledged: bool,
 }
 
 /// Result of `session/set-autonomy`.
@@ -2498,6 +2627,9 @@ pub struct SessionSetAutonomyResult {
     /// The mode now in force; absent when the rules decide alone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<AutonomyMode>,
+    /// Until when it lasts, when it is `full`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<AutonomyUntil>,
     /// How many requests that were waiting the new mode resolved.
     pub resolved: u32,
 }
@@ -2624,7 +2756,8 @@ pub enum SessionEventKind {
         /// The rule.
         rule: PermissionRule,
     },
-    /// A person changed how much this session decides on its own.
+    /// How much this session decides on its own changed: a person changed it,
+    /// or a stretch of `full` reached its end.
     AutonomyChanged {
         /// The mode that was in force; absent when the rules decided alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2632,6 +2765,22 @@ pub enum SessionEventKind {
         /// The mode now in force; absent when the rules decide alone.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         to: Option<AutonomyMode>,
+        /// Until when it lasts; present when `to` is `full`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<AutonomyUntil>,
+        /// The client that declared a person asked for `full`, by the name it
+        /// gave when it connected; present when `to` is `full`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        declared_by: Option<String>,
+        /// Why the session left `full`; present when it did, which is when
+        /// `from` is `full` and `to` is not. Both `full` is the same stretch
+        /// asked for again with another reach.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<AutonomyExit>,
+        /// What `full` granted while it lasted; present when the session left
+        /// it and the stretch was its own.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        granted: Option<FullTally>,
     },
     /// MCP servers were injected into the session at creation. Only the server
     /// names are recorded — never resolved env values or credentialed URLs

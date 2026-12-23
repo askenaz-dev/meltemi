@@ -5,6 +5,8 @@
 
 > **§3 ratificado el 11 de diciembre de 2026 por Guillmar Ortiz** (continuidad-entre-dispositivos).
 
+> **§3 enmendado y ratificado el 21 de diciembre de 2026 por Guillmar Ortiz** (modo-sin-preguntas): la persona puede renunciar, para una sesión concreta, a la aprobación de lo irreversible.
+
 ## Principios
 
 ### 1. Spec-first, proporcional
@@ -14,7 +16,7 @@ Ninguna funcionalidad se implementa sin una propuesta de cambio aprobada (propos
 Meltemi ejecuta únicamente los binarios oficiales de los agentes, con la autenticación que cada agente gestiona. Prohibido: leer, almacenar o reutilizar credenciales de agentes; suplantar el tráfico o la identidad de otro cliente; empaquetar agentes de terceros sin permiso expreso de su licencia. Ante la duda, la respuesta es no.
 
 ### 3. Seguridad por defecto
-El daemon escucha en un socket local con permisos exclusivos del usuario. Los clientes remotos acceden al puente por SSH autenticado y cifrado. La ruta directa en la red local funciona sin cuenta Meltemi. El usuario puede habilitar un conector en su equipo para transportar un canal SSH mediante un relé de Meltemi. El conector inicia conexiones salientes y el equipo autoriza cada dispositivo expresamente. Sin cliente efectivo conectado se deniegan las peticiones según la gracia vigente. Los agentes operan en worktrees aislados. Las acciones con efectos externos irreversibles requieren aprobación explícita incluso en modo autónomo.
+El daemon escucha en un socket local con permisos exclusivos del usuario. Los clientes remotos acceden al puente por SSH autenticado y cifrado. La ruta directa en la red local funciona sin cuenta Meltemi. El usuario puede habilitar un conector en su equipo para transportar un canal SSH mediante un relé de Meltemi. El conector inicia conexiones salientes y el equipo autoriza cada dispositivo expresamente. Sin cliente efectivo conectado se deniegan las peticiones según la gracia vigente. Los agentes operan en worktrees aislados. Las acciones con efectos externos irreversibles requieren aprobación explícita incluso en modo autónomo. La persona puede renunciar a esa aprobación para una sesión concreta, con un acto explícito e informado que queda en el registro. La renuncia no es un valor por defecto, no se lee de ningún archivo, no se hereda y no levanta lo que la persona denegó por escrito ni protege menos los archivos que dicen qué se concede.
 
 ### 4. Paridad de núcleo
 Toda capacidad nueva del daemon debe ser consumible desde la TUI y la GUI por igual. Está prohibido añadir al daemon funcionalidad accesible desde una sola superficie.

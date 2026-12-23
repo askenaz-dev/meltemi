@@ -23,6 +23,7 @@ pub mod events;
 pub mod fleet;
 pub mod forge;
 pub mod free_session;
+pub mod full_mode;
 pub mod git;
 pub mod governance;
 pub mod harness;

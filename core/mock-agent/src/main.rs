@@ -12,6 +12,11 @@
 //! `PROPOSAL_PATH: <absolute path>`. When the permission is granted, the
 //! agent writes a marker into that file, standing in for a real agent
 //! filling in the proposal. Real agents ignore the marker line.
+//!
+//! A prompt may also carry `COMMAND: <text>` lines: for each, in order and
+//! before the write, the agent asks to run that command as a real agent's
+//! tool call would, and runs nothing. With commands and no path, the turn asks
+//! for the commands alone.
 
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, ConfigOptionUpdate, ContentBlock, ContentChunk, Cost,
@@ -567,6 +572,41 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
         ));
     }
 
+    // 1c. A request to run each `COMMAND:` of the prompt. Nothing is run: what
+    // is under test is who decides, and the answer is said in the transcript.
+    let commands = commands(prompt);
+    for command in &commands {
+        let request = RequestPermissionRequest::new(
+            session_id.clone(),
+            ToolCallUpdate::new(
+                "run-command",
+                ToolCallUpdateFields::new()
+                    .kind(ToolKind::Execute)
+                    .title(command.clone())
+                    .raw_input(serde_json::json!({ "command": command })),
+            ),
+            vec![
+                PermissionOption::new(ALLOW_OPTION, "Allow", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+        );
+        let decision = cx.send_request(request).block_task().await;
+        let said = if granted(&decision) {
+            "ran"
+        } else {
+            "did not run"
+        };
+        let _ = cx.send_notification(SessionNotification::new(
+            session_id.clone(),
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new(format!("{said} `{command}`")),
+            ))),
+        ));
+    }
+    if !commands.is_empty() && proposal_path(prompt).is_none() {
+        return;
+    }
+
     // 2. Ask the client for permission to write the file.
     // The path this write would touch rides with the request, because a real
     // agent's tool call carries it (`rawInput.path` or `locations[0].path`, ACP
@@ -880,6 +920,21 @@ fn granted(
         },
         Err(_) => false,
     }
+}
+
+/// The `COMMAND:` lines of the prompt, in order.
+fn commands(prompt: &PromptRequest) -> Vec<String> {
+    let mut commands = Vec::new();
+    for block in &prompt.prompt {
+        if let ContentBlock::Text(text) = block {
+            for line in text.text.lines() {
+                if let Some(rest) = line.strip_prefix("COMMAND:") {
+                    commands.push(rest.trim().to_string());
+                }
+            }
+        }
+    }
+    commands
 }
 
 /// Extracts the `PROPOSAL_PATH:` line from the prompt's text content.

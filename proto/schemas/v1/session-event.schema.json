@@ -229,7 +229,7 @@
                 "mode": {
                   "type": "string",
                   "enum": ["manual", "semi", "autonomous"],
-                  "description": "How much this session was told it may decide on its own. Absent means no mode was declared, which is NOT the same as `manual` — an absent mode composes nothing, while manual takes back what the user's own rules would grant."
+                  "description": "How much this session was told it may decide on its own. Absent means no mode was declared, which is NOT the same as `manual` — an absent mode composes nothing, while manual takes back what the user's own rules would grant. Never `full`: a session started in it is recorded as starting with none and entering it in the `autonomy_changed` that follows, which is what says until when and who declared it."
                 },
                 "sessionId": { "type": "string", "minLength": 1 },
                 "resumedFrom": { "type": "string", "minLength": 1, "description": "The session continued by this launch, if any." },
@@ -327,7 +327,7 @@
                 },
                 "mode": {
                   "type": "string",
-                  "enum": ["manual", "semi", "autonomous"],
+                  "enum": ["manual", "semi", "autonomous", "full"],
                   "description": "The autonomy mode in force when this was decided, recorded even where the mode changed nothing: a history that names it only where it intervened cannot be read backwards to say what the session was allowed to do. Absent means no mode was declared."
                 },
                 "decidedBy": {
@@ -394,13 +394,46 @@
               "properties": {
                 "from": {
                   "type": "string",
-                  "enum": ["manual", "semi", "autonomous"],
+                  "enum": ["manual", "semi", "autonomous", "full"],
                   "description": "The mode that was in force. Absent when the rules decided alone."
                 },
                 "to": {
                   "type": "string",
-                  "enum": ["manual", "semi", "autonomous"],
-                  "description": "The mode now in force. Absent when the rules decide alone."
+                  "enum": ["manual", "semi", "autonomous", "full"],
+                  "description": "The mode now in force. Absent when the rules decide alone. When a stretch of `full` ends on its own, the mode the session had before it."
+                },
+                "until": {
+                  "type": "string",
+                  "enum": ["turn", "session"],
+                  "description": "Until when `full` lasts. Present when `to` is `full`."
+                },
+                "declaredBy": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The client that declared a person asked for `full`, by the name it gave when it connected. Present when `to` is `full`."
+                },
+                "cause": {
+                  "type": "string",
+                  "enum": ["person", "turn_ended", "session_ended", "resumed"],
+                  "description": "Why the session left `full`; present when it did, which is when `from` is `full` and `to` is not. (Both `full` is the same stretch asked for again with another reach.) person: somebody changed the mode. turn_ended: the turn it was declared for finished, was interrupted or failed. session_ended: the session's process ended or was paused. resumed: this session continues one that ended in `full`, and does not get it back."
+                },
+                "granted": {
+                  "type": "object",
+                  "description": "What `full` granted while it lasted, composed by the daemon so that every surface says the same. Each request is counted once, under the first of these kinds it fits, in this order, so the kinds add up to the total. Present when the session left `full` and the stretch was its own: not when it only continues a conversation that ended in it.",
+                  "required": ["governing", "commands", "network", "outside", "removals", "other"],
+                  "properties": {
+                    "governing": { "type": "integer", "minimum": 0, "description": "Writes of a file that runs later or changes what an agent may do." },
+                    "commands": { "type": "integer", "minimum": 0, "description": "Commands." },
+                    "network": { "type": "integer", "minimum": 0, "description": "Calls that go out to the network." },
+                    "outside": { "type": "integer", "minimum": 0, "description": "Calls on a path outside the session's tree, or on one nobody located." },
+                    "removals": { "type": "integer", "minimum": 0, "description": "Deletions and moves inside the tree." },
+                    "other": { "type": "integer", "minimum": 0, "description": "Everything else: reads, edits of the tree, tools nobody classified." },
+                    "governingFiles": {
+                      "type": "array",
+                      "items": { "type": "string", "minLength": 1 },
+                      "description": "The files that govern, by name, each once: relative to the project when inside it."
+                    }
+                  }
                 }
               }
             }

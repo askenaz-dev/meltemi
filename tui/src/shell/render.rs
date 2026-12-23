@@ -1809,6 +1809,10 @@ pub(crate) fn mode_label(
         Some(AutonomyMode::Autonomous) => {
             (glyphs::ACTIVE, if es { "autónoma" } else { "autonomous" })
         }
+        Some(AutonomyMode::Full) => (
+            glyphs::ACTIVE,
+            if es { "sin preguntas" } else { "no questions" },
+        ),
     }
 }
 
@@ -1827,6 +1831,12 @@ fn mode_hint(mode: Option<meltemi_proto::AutonomyMode>, lang: Lang) -> &'static 
         }
         (Some(AutonomyMode::Autonomous), Lang::En) => {
             "also deleting and moving what can be restored; a command with no rule asks"
+        }
+        (Some(AutonomyMode::Full), Lang::Es) => {
+            "todo salvo lo que denegaste por escrito y las reglas de Meltemi"
+        }
+        (Some(AutonomyMode::Full), Lang::En) => {
+            "everything but what you denied in writing and Meltemi's rules"
         }
     }
 }
