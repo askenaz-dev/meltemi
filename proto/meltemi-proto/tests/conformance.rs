@@ -1115,6 +1115,7 @@ fn session_direct_conforms() {
             status: None,
             denied_permissions: 0,
             empty_turn: false,
+            conversation_id: None,
         },
     );
     // Resumed: a terminated resumable session was resumed with the instruction.
@@ -1129,6 +1130,7 @@ fn session_direct_conforms() {
             status: Some(TurnStatus::Completed),
             denied_permissions: 2,
             empty_turn: false,
+            conversation_id: None,
         },
     );
 }
@@ -2642,6 +2644,68 @@ mod conversacion_que_continua {
             "watchParams",
             &json!({ "conversationId": "sess-1" }),
         );
+    }
+
+    // Scenario: Continuar desacoplado responde con el tramo
+    // Scenario: Instrucción tras un arranque fallido lo reintenta
+    #[test]
+    fn directing_a_conversation_says_what_happened_and_in_which_conversation() {
+        // Answered as soon as the new stretch exists: its id, the
+        // conversation's, and no status, because the turn has not happened.
+        let detached = SessionDirectResult {
+            disposition: DirectDisposition::Resumed,
+            session_id: "sess-3".into(),
+            resumed_from: Some("sess-2".into()),
+            queue_position: None,
+            status: None,
+            denied_permissions: 0,
+            empty_turn: false,
+            conversation_id: Some("sess-1".into()),
+        };
+        assert_conforms("session-direct", "result", &detached);
+        let encoded = serde_json::to_value(&detached).unwrap();
+        assert_eq!(encoded["conversationId"], "sess-1");
+        assert!(encoded.get("status").is_none(), "{encoded}");
+
+        // A retry is its own answer, never a resumption.
+        let retried = SessionDirectResult {
+            disposition: DirectDisposition::Retried,
+            status: Some(TurnStatus::Completed),
+            ..detached.clone()
+        };
+        assert_conforms("session-direct", "result", &retried);
+        assert_eq!(
+            serde_json::to_value(&retried).unwrap()["disposition"],
+            "retried"
+        );
+        // Queued in the stretch somebody else opened: the same conversation.
+        assert_conforms(
+            "session-direct",
+            "result",
+            &SessionDirectResult {
+                disposition: DirectDisposition::Queued,
+                resumed_from: None,
+                queue_position: Some(1),
+                ..detached.clone()
+            },
+        );
+
+        // Without the conversation, the answer is byte for byte what a daemon
+        // built before the field sent, and that answer is still read.
+        let before = json!({
+            "disposition": "resumed", "sessionId": "sess-3", "resumedFrom": "sess-2",
+            "deniedPermissions": 0
+        });
+        let older: SessionDirectResult = serde_json::from_value(before.clone()).expect("older");
+        assert_eq!(older.conversation_id, None);
+        assert_eq!(serde_json::to_value(&older).unwrap(), before);
+
+        let mut unnamed = encoded.clone();
+        unnamed["conversationId"] = json!("");
+        assert_rejected("session-direct", "result", &unnamed);
+        let mut unknown = encoded;
+        unknown["disposition"] = json!("forked");
+        assert_rejected("session-direct", "result", &unknown);
     }
 
     #[test]

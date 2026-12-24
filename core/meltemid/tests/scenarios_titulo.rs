@@ -98,8 +98,11 @@ fn the_paths_without_a_user_sentence_take_no_title() {
 #[test]
 fn a_resumed_session_keeps_the_name_of_the_conversation_it_continues() {
     let server = read("core/meltemid/src/server.rs");
+    // The function that opens the next stretch of a conversation: what
+    // `resume_with_instruction` became when a paused conversation could also
+    // be retried (conversacion-que-continua 2.5).
     let resume = server
-        .split("fn resume_with_instruction")
+        .split("fn open_stretch")
         .nth(1)
         .expect("the resume path");
 

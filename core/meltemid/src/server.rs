@@ -2675,6 +2675,13 @@ async fn handle_session_direct(
             "session/direct: the instruction is empty",
         ));
     }
+    // Any stretch of a conversation names the conversation: the instruction
+    // goes to the one that is alive, when one is (conversacion-que-continua
+    // D2, D4).
+    let mut params = params;
+    if let Some(live) = crate::conversation::live_stretch(state, &params).await {
+        params.session_id = live;
+    }
 
     // Active branch: enqueue as the next turn of the live session. The enqueue
     // records the instruction before it becomes visible to the draining loop
@@ -2725,6 +2732,7 @@ async fn handle_session_direct(
                     status: None,
                     denied_permissions: 0,
                     empty_turn: false,
+                    conversation_id: state.sessions.conversation_of(&params.session_id).await,
                 };
                 return Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"));
             }
@@ -2753,29 +2761,10 @@ async fn handle_session_direct(
             }
         }
     }
-    // Ended (or a directable session that just stopped accepting turns): resume
-    // if the record says it can, otherwise refuse honestly.
-
-    let Some(record) = find_session_record(
-        &state.data_dir,
-        params.project_root.as_deref(),
-        &params.session_id,
-    ) else {
-        return Err(not_directable(
-            &params.session_id,
-            format!("no session `{}` is active or resumable", params.session_id),
-        ));
-    };
-    if !record.resumable() {
-        return Err(not_directable(
-            &params.session_id,
-            format!(
-                "session `{}` has ended and its agent does not support resuming",
-                params.session_id
-            ),
-        ));
-    }
-    resume_with_instruction(state, peer, &record, &params.instruction, params.detach).await
+    // Paused (or a stretch that just stopped accepting turns): the
+    // conversation opens its next stretch, by the continuation the daemon
+    // declares for it, or refuses honestly (conversacion-que-continua D4, D5).
+    crate::conversation::continue_with(state, peer, &params).await
 }
 
 /// Finds a session's metadata record by id, within one project when a root is
@@ -2801,7 +2790,7 @@ fn find_session_record(
 }
 
 /// A `SESSION_NOT_FOUND` refusal with the standing remedy (list the sessions).
-fn not_directable(_session_id: &str, detail: String) -> RpcError {
+pub(crate) fn not_directable(_session_id: &str, detail: String) -> RpcError {
     RpcError::application(
         error_codes::SESSION_NOT_FOUND,
         "session not directable",
@@ -2811,18 +2800,49 @@ fn not_directable(_session_id: &str, detail: String) -> RpcError {
     )
 }
 
-/// Resumes a terminated-but-resumable session with `instruction` as its prompt,
-/// as a new session linked to the original (`resumed_from`). Mirrors `propose`'s
-/// session setup and shares the finalizer, so the resumed session is itself
-/// resumable and directable.
-async fn resume_with_instruction(
+/// What the next stretch of a paused conversation is opened with
+/// (conversacion-que-continua design D4, D5). The conversation decided all of
+/// it; this is what opens the stretch.
+pub(crate) struct NextStretch<'a> {
+    /// The conversation it is a stretch of.
+    pub conversation_id: &'a str,
+    /// Who opened the conversation: a stretch does not change it.
+    pub opened_by: Option<meltemi_proto::OpenedBy>,
+    /// The stretch it continues: the last of the conversation.
+    pub previous: &'a crate::session_index::SessionRecord,
+    /// How it continues it.
+    pub continuity: meltemi_proto::Continuity,
+    /// The session of the agent to load. `None` opens a new one.
+    pub load_session_id: Option<String>,
+    /// The instruction that opens it, as the person wrote it.
+    pub instruction: &'a str,
+    /// Whether the caller is staying: answer when the stretch exists.
+    pub detach: bool,
+    /// Held until the stretch exists and takes instructions, so that a
+    /// conversation is opened one stretch at a time.
+    pub opening: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// Opens the next stretch of a paused conversation with `instruction` as its
+/// prompt: a new session linked to the one it continues (`resumed_from`), in
+/// the same conversation. Mirrors `propose`'s session setup and shares the
+/// finalizer, so the new stretch is itself directable and continuable.
+pub(crate) async fn open_stretch(
     state: &Arc<DaemonState>,
     peer: &Peer,
-    record: &crate::session_index::SessionRecord,
-    instruction: &str,
-    detach: bool,
+    next: NextStretch<'_>,
 ) -> Result<Value, RpcError> {
     use meltemi_proto::{DirectDisposition, SessionDirectResult, SessionState};
+    let NextStretch {
+        conversation_id,
+        opened_by,
+        previous: record,
+        continuity,
+        load_session_id,
+        instruction,
+        detach,
+        opening,
+    } = next;
 
     let project_root = std::path::PathBuf::from(&record.project_root);
     let agent_command = record.agent_command.clone();
@@ -2866,9 +2886,14 @@ async fn resume_with_instruction(
             || resolved.agent_id != record.agent_id
             || !matches!(&resolved.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
         {
-            return Err(RpcError::invalid_params(
-                "the original launch account or agent command is unavailable",
-            ));
+            // Refused before any environment reaches an agent, naming what
+            // is missing: it is not continued under another configuration.
+            return Err(RpcError::invalid_params(format!(
+                "the original launch account or agent command is unavailable: the \
+                 configuration `{name}` this conversation ran under is no longer in the fleet, \
+                 or no longer launches the same agent command, and it is not continued under \
+                 another one"
+            )));
         }
         // Do not inherit a newly edited profile default on an existing thread.
         // Native ACP agents restore their own options through session/load.
@@ -2881,22 +2906,6 @@ async fn resume_with_instruction(
         env = launch.env;
     }
     let session_id = uuid::Uuid::new_v4().to_string();
-    // The new session is one more stretch of the conversation it continues
-    // (conversacion-que-continua D2).
-    let conversation = crate::conversation::find(
-        &state.data_dir,
-        Some(&record.project_root),
-        &record.session_id,
-    );
-    // Opened by whoever opened the conversation: a stretch does not change it.
-    let opened_by = conversation
-        .as_ref()
-        .and_then(|(_, conversation)| conversation.opened_by())
-        .or(record.stretch.opened_by);
-    let conversation_id = conversation.map_or_else(
-        || record.session_id.clone(),
-        |(_, conversation)| conversation.id,
-    );
     let reg = state
         .sessions
         .register(
@@ -2907,13 +2916,13 @@ async fn resume_with_instruction(
         .await;
     state
         .sessions
-        .set_conversation(&session_id, &conversation_id)
+        .set_conversation(&session_id, conversation_id)
         .await;
     let mut log =
         crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
             .map_err(RpcError::internal)?
             .streaming(state.events.clone(), peer.connection_id(), &session_id)
-            .in_conversation(&conversation_id);
+            .in_conversation(conversation_id);
     // The conversation continues under the posture it had: a session told to
     // ask about everything does not stop asking by being continued
     // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch
@@ -2928,11 +2937,7 @@ async fn resume_with_instruction(
         project_root: record.project_root.clone(),
         // The same conversation continues, so it keeps its name (design D5).
         title: record.title.clone(),
-        stretch: meltemi_proto::Stretch::continuing(
-            &conversation_id,
-            meltemi_proto::Continuity::Resumed,
-            opened_by,
-        ),
+        stretch: meltemi_proto::Stretch::continuing(conversation_id, continuity, opened_by),
     });
     if crate::session_index::ended_in_full(&state.data_dir, &project_key, &record.session_id) {
         // Said in the log, so that every surface can say it: this conversation
@@ -2954,6 +2959,9 @@ async fn resume_with_instruction(
     // Accepted is on the record before the agent is launched
     // (conversacion-que-continua D6).
     state.sessions.opened_with(&session_id, instruction).await;
+    // The stretch exists and takes instructions: whoever was waiting to
+    // continue this conversation now finds it alive, and queues in it.
+    drop(opening);
     state
         .sessions
         .set_state(&session_id, SessionState::Active)
@@ -2987,8 +2995,8 @@ async fn resume_with_instruction(
             // than deriving a second one from the continuation (design D5).
             title: record.title.clone(),
             stretch: crate::session_index::StretchFacts {
-                conversation_id: Some(conversation_id.clone()),
-                continuity: Some(meltemi_proto::Continuity::Resumed),
+                conversation_id: Some(conversation_id.to_string()),
+                continuity: Some(continuity),
                 opened_by,
                 ..crate::session_index::StretchFacts::default()
             },
@@ -3013,96 +3021,155 @@ async fn resume_with_instruction(
     );
 
     let edit_scope = state.edits.enter(&project_root, &session_id, log.clone());
-    let outcome = crate::acp::run_session(crate::acp::SessionParams {
-        agent_command: agent_command.clone(),
-        project_root: project_root.clone(),
-        prompt: instruction.to_string(),
-        meltemi_session_id: session_id.clone(),
-        peer: peer.clone(),
-        log: log.clone(),
-        cancel: reg.cancel,
-        cancelled: reg.cancelled,
-        in_flight: reg.in_flight,
-        // A resumed session IS the conversation continuing — but only for a
-        // caller who is staying. This branch runs the turn INSIDE the request,
-        // so parking it for a caller that is waiting would hang the very call
-        // that asked (sesion-que-espera design D2).
-        idle_timeout: if detach {
-            config.idle_timeout()
-        } else {
-            std::time::Duration::ZERO
-        },
-        max_idle_sessions: config.max_idle_sessions(),
-        wait: config.interactive_wait(),
-        no_client_grace: config.no_client_grace(),
-        clients: state.clients.clone(),
-        sessions: state.sessions.clone(),
-        governance,
-        pending: state.pending.clone(),
-        // The heart of resume: load the agent's prior session instead of a new
-        // one (only honored if the agent re-announces load support).
-        forge,
-        load_session_id: record.agent_session_id.clone(),
-        // A managed load adds its locked Diagrams destination in the ACP projection.
-        mcp_servers: Vec::new(),
-        env,
-        // The resumed session is itself directable.
-        instruction_queue,
-        edit_scope: Some(edit_scope.handle()),
-        // A resume carries no levers: it continues what already governed.
-        announced_levers: crate::lever_options::AnnouncedLevers::default(),
-        lever_wait: crate::lever_options::LEVER_WAIT,
-    })
-    .await;
-
-    let ctx = crate::session_finalize::SessionContext {
-        mode,
-        data_dir: &state.data_dir,
-        sessions: &state.sessions,
-        log: &log,
-        project_key: &project_key,
-        session_id: &session_id,
-        agent_command: &agent_command,
-        project_root: &record.project_root,
-        level: record.level,
-        started_at: &started_at,
-        resumed_from: Some(record.session_id.clone()),
-        agent_id: record.agent_id.clone(),
-        profile: record.profile.clone(),
-        source: record.source,
-        model: launch_model,
-        effort: launch_effort,
+    // How the answer names what happened: the agent remembers only when its
+    // own session was loaded.
+    let disposition = match continuity {
+        meltemi_proto::Continuity::Resumed => DirectDisposition::Resumed,
+        meltemi_proto::Continuity::Retried | meltemi_proto::Continuity::HandedOff => {
+            DirectDisposition::Retried
+        }
     };
-    match outcome {
-        Ok(crate::acp::SessionRun::Ran(session_outcome)) => {
-            let fin = crate::session_finalize::finalize_ok(&ctx, session_outcome).await;
-            let result = SessionDirectResult {
-                disposition: DirectDisposition::Resumed,
-                session_id: session_id.clone(),
+    let previous_id = record.session_id.clone();
+
+    // Everything the run needs, OWNED, so the same block can be awaited here or
+    // handed to a task: the stretch already exists — registered, logged, its
+    // `session_started` published — which is what makes answering early
+    // truthful (conversacion-que-continua D4).
+    let run = {
+        let state = Arc::clone(state);
+        let peer = peer.clone();
+        let record = record.clone();
+        let session_id = session_id.clone();
+        let conversation_id = conversation_id.to_string();
+        let prompt = instruction.to_string();
+        async move {
+            let outcome = crate::acp::run_session(crate::acp::SessionParams {
+                agent_command: agent_command.clone(),
+                project_root: project_root.clone(),
+                prompt,
+                meltemi_session_id: session_id.clone(),
+                peer: peer.clone(),
+                log: log.clone(),
+                cancel: reg.cancel,
+                cancelled: reg.cancelled,
+                in_flight: reg.in_flight,
+                // A continued conversation waits for its next instruction only
+                // for a caller who is staying. One that awaits the result asked
+                // for a turn, and parking on its behalf would hang the very
+                // call that asked (sesion-que-espera design D2).
+                idle_timeout: if detach {
+                    config.idle_timeout()
+                } else {
+                    std::time::Duration::ZERO
+                },
+                max_idle_sessions: config.max_idle_sessions(),
+                wait: config.interactive_wait(),
+                no_client_grace: config.no_client_grace(),
+                clients: state.clients.clone(),
+                sessions: state.sessions.clone(),
+                governance,
+                pending: state.pending.clone(),
+                // The heart of resume: load the agent's prior session instead of
+                // a new one (only honored if the agent re-announces load
+                // support). A retry has none to load, and opens a new one.
+                forge,
+                load_session_id,
+                // A managed load adds its locked Diagrams destination in the ACP projection.
+                mcp_servers: Vec::new(),
+                env,
+                // The new stretch is itself directable.
+                instruction_queue,
+                edit_scope: Some(edit_scope.handle()),
+                // A resume carries no levers: it continues what already governed.
+                announced_levers: crate::lever_options::AnnouncedLevers::default(),
+                lever_wait: crate::lever_options::LEVER_WAIT,
+            })
+            .await;
+
+            let ctx = crate::session_finalize::SessionContext {
+                mode,
+                data_dir: &state.data_dir,
+                sessions: &state.sessions,
+                log: &log,
+                project_key: &project_key,
+                session_id: &session_id,
+                agent_command: &agent_command,
+                project_root: &record.project_root,
+                level: record.level,
+                started_at: &started_at,
                 resumed_from: Some(record.session_id.clone()),
-                queue_position: None,
-                status: Some(fin.status),
-                denied_permissions: fin.denied_permissions,
-                empty_turn: fin.empty_turn,
+                agent_id: record.agent_id.clone(),
+                profile: record.profile.clone(),
+                source: record.source,
+                model: launch_model,
+                effort: launch_effort,
             };
-            Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"))
+            match outcome {
+                Ok(crate::acp::SessionRun::Ran(session_outcome)) => {
+                    let fin = crate::session_finalize::finalize_ok(&ctx, session_outcome).await;
+                    let result = SessionDirectResult {
+                        disposition,
+                        session_id: session_id.clone(),
+                        resumed_from: Some(record.session_id.clone()),
+                        queue_position: None,
+                        status: Some(fin.status),
+                        denied_permissions: fin.denied_permissions,
+                        empty_turn: fin.empty_turn,
+                        conversation_id: Some(conversation_id),
+                    };
+                    Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"))
+                }
+                Ok(crate::acp::SessionRun::LeverRefused(refusal)) => {
+                    crate::session_finalize::finalize_refused(&ctx).await;
+                    Err(crate::lever_options::refused_error(refusal))
+                }
+                Err(e) => {
+                    crate::session_finalize::finalize_err(
+                        &ctx,
+                        "agent_session_failed",
+                        e.to_string(),
+                    )
+                    .await;
+                    Err(RpcError::application(
+                        error_codes::AGENT_SPAWN_FAILED,
+                        "resume failed",
+                        "agent_session_failed",
+                        e.to_string(),
+                        Some("Check that the agent still runs and supports session load.".into()),
+                    ))
+                }
+            }
         }
-        Ok(crate::acp::SessionRun::LeverRefused(refusal)) => {
-            crate::session_finalize::finalize_refused(&ctx).await;
-            Err(crate::lever_options::refused_error(refusal))
-        }
-        Err(e) => {
-            crate::session_finalize::finalize_err(&ctx, "agent_session_failed", e.to_string())
-                .await;
-            Err(RpcError::application(
-                error_codes::AGENT_SPAWN_FAILED,
-                "resume failed",
-                "agent_session_failed",
-                e.to_string(),
-                Some("Check that the agent still runs and supports session load.".into()),
-            ))
-        }
+    };
+
+    if !detach {
+        // Attached: the caller asked for the outcome of the turn, and waits.
+        return run.await;
     }
+
+    // Detached: the stretch runs on its own task and reports through the event
+    // stream. The answer carries no `status`, because the turn has not
+    // happened: what became of the stretch is in its log.
+    tokio::spawn(async move {
+        match run.await {
+            Ok(_) => {}
+            Err(error) if error.code == error_codes::CONFIG_OPTION_NOT_ANNOUNCED => {
+                tracing::info!(%error, "a continued conversation refused a lever when it opened");
+            }
+            Err(error) => tracing::warn!(?error, "a continued conversation ended with an error"),
+        }
+    });
+    let result = SessionDirectResult {
+        disposition,
+        session_id,
+        resumed_from: Some(previous_id),
+        queue_position: None,
+        status: None,
+        denied_permissions: 0,
+        empty_turn: false,
+        conversation_id: Some(conversation_id.to_string()),
+    };
+    Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"))
 }
 
 /// A `SUBSCRIPTION_REFUSED` (2005) with its remedy: not-linkable is a

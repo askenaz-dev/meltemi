@@ -2078,6 +2078,10 @@ pub enum DirectDisposition {
     /// The session was terminated but resumable: it was resumed with the
     /// instruction as the prompt, as a new session linked to the original.
     Resumed,
+    /// The conversation was paused and no stretch of it had opened a session
+    /// of the agent: a new stretch started it again, as the first time, with
+    /// the instruction as its prompt (conversacion-que-continua design D5).
+    Retried,
 }
 
 /// Result of `session/direct`. A non-existent or non-resumable session is a
@@ -2108,6 +2112,11 @@ pub struct SessionDirectResult {
     /// status stays what the agent reported: this is measured beside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub empty_turn: bool,
+    /// The conversation the instruction landed in, whichever of its stretches
+    /// named it (conversacion-que-continua design D4). Absent only from a
+    /// daemon built before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
 }
 
 /// Hint about the nature of a permission option (mirrors ACP).

@@ -807,6 +807,7 @@ mod tests {
                     status: None,
                     denied_permissions: 0,
                     empty_turn: false,
+                    conversation_id: None,
                 })
                 .expect("result serializes"),
                 Lang::Es,

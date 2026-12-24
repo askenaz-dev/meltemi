@@ -1287,8 +1287,15 @@ pub(super) fn direct_notice(value: &Value, lang: Lang) -> String {
         DirectDisposition::Relayed => {
             format!("{} — {}", text(Msg::DirectRelayed, lang), result.session_id)
         }
-        DirectDisposition::Resumed => {
-            let mut notice = format!("{} — {}", text(Msg::DirectResumed, lang), result.session_id);
+        // A retry is told apart from a resumption: the agent does not remember
+        // what it never opened (conversacion-que-continua D5).
+        DirectDisposition::Resumed | DirectDisposition::Retried => {
+            let said = if result.disposition == DirectDisposition::Retried {
+                Msg::DirectRetried
+            } else {
+                Msg::DirectResumed
+            };
+            let mut notice = format!("{} — {}", text(said, lang), result.session_id);
             if result.denied_permissions > 0 {
                 notice.push_str(&format!(" ({} denegado/s)", result.denied_permissions));
             }
@@ -1472,6 +1479,7 @@ mod tests {
             status: None,
             denied_permissions: 0,
             empty_turn: false,
+            conversation_id: None,
         })
         .expect("serializes");
         let notice = direct_notice(&queued, Lang::Es);
@@ -1494,6 +1502,7 @@ mod tests {
             status: Some(TurnStatus::Completed),
             denied_permissions: 0,
             empty_turn: false,
+            conversation_id: None,
         })
         .expect("serializes");
         let notice = direct_notice(&resumed, Lang::En);

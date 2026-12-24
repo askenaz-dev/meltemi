@@ -520,6 +520,12 @@ pub struct SessionRegistry {
     /// Defaulted for tests, which publish into a hub nobody listens to and are
     /// right not to care. The daemon wires the shared one at construction.
     events: crate::events::EventHub,
+    /// Whose turn it is to open the next stretch of each conversation. Two
+    /// instructions that reach a paused conversation at once must not launch
+    /// two processes that load the same session of the agent: the second waits
+    /// here, finds the stretch the first opened, and queues in it
+    /// (conversacion-que-continua design D4).
+    openings: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 
 impl SessionRegistry {
@@ -530,7 +536,22 @@ impl SessionRegistry {
         Self {
             inner: Arc::default(),
             events,
+            openings: Arc::default(),
         }
+    }
+
+    /// Waits for the turn to open the next stretch of a conversation, and
+    /// holds it until the guard is dropped: once the stretch is registered and
+    /// takes instructions.
+    pub async fn opening(&self, conversation_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = {
+            let mut openings = self
+                .openings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Arc::clone(openings.entry(conversation_id.to_string()).or_default())
+        };
+        turn.lock_owned().await
     }
 
     /// Registers a new session in the `Starting` state, returning the cancel

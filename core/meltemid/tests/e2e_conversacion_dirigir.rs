@@ -1,0 +1,534 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! End-to-end tests of `session/direct` on a conversation
+//! (conversacion-que-continua design D4, D5): any stretch names it, it is
+//! opened one stretch at a time, the answer arrives when the stretch exists if
+//! the caller is staying, a start that never opened the agent's session is
+//! retried, and a failed attempt does not degrade what the next one does.
+//!
+//! An ephemeral daemon and the scripted agent, against temporary fixtures.
+
+mod conversacion_support;
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use conversacion_support::{
+    Client, Daemon, fixture, fixture_with_profile, mock_command, of_type, said, write_config,
+};
+use meltemi_proto::methods;
+
+/// Starts a session, waits for its one turn and answers its id.
+async fn first_stretch(client: &Client, root: &Path, instruction: &str) -> String {
+    let started = client
+        .ok(
+            methods::SESSION_START,
+            json!({ "projectRoot": root, "instruction": instruction }),
+        )
+        .await;
+    assert_eq!(started["status"], "completed", "{started:#}");
+    started["sessionId"].as_str().expect("an id").to_string()
+}
+
+/// Directs a conversation by one of its stretches and waits for the turn.
+async fn direct(client: &Client, root: &Path, session_id: &str, instruction: &str) -> Value {
+    client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": session_id, "instruction": instruction, "projectRoot": root }),
+        )
+        .await
+}
+
+/// The texts of the prompts a stretch sent, in order.
+async fn prompts(client: &Client, root: &Path, session_id: &str) -> Vec<String> {
+    of_type(&client.log(root, session_id).await, "prompt_sent")
+        .into_iter()
+        .map(|event| {
+            event["payload"]["text"]
+                .as_str()
+                .expect("a text")
+                .to_string()
+        })
+        .collect()
+}
+
+/// A file a `--refuse-…-if` switch of the scripted agent looks for.
+fn marker(tag: &str) -> PathBuf {
+    std::env::temp_dir().join(format!(
+        "meltemi-e2e-conv-direct-{}-{tag}",
+        std::process::id()
+    ))
+}
+
+// Scenario: El id de un tramo antiguo alcanza al último
+// Scenario: Instrucción a una sesión reanudable la reanuda
+#[tokio::test]
+async fn the_id_of_an_old_stretch_continues_from_the_last() {
+    let root = fixture("direct-old", &["--load-session", "--echo-load"]);
+    let daemon = Daemon::spawn("direct-old").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+
+    let first = first_stretch(&client, &root, "look around").await;
+    let second = direct(&client, &root, &first, "second").await;
+    assert_eq!(second["disposition"], "resumed", "{second:#}");
+    assert_eq!(second["conversationId"], first.as_str(), "{second:#}");
+    let second = second["sessionId"].as_str().expect("an id").to_string();
+    let third = direct(&client, &root, &second, "third").await;
+    let third = third["sessionId"].as_str().expect("an id").to_string();
+
+    // Named by its FIRST stretch, the conversation continues after the third.
+    let fourth = direct(&client, &root, &first, "fourth").await;
+    assert_eq!(fourth["disposition"], "resumed", "{fourth:#}");
+    assert_eq!(fourth["conversationId"], first.as_str());
+    assert_eq!(
+        fourth["resumedFrom"],
+        third.as_str(),
+        "no branch grows from the first: {fourth:#}"
+    );
+    let fourth = fourth["sessionId"].as_str().expect("an id").to_string();
+    let entry = client.conversation(&root, &first).await;
+    assert_eq!(entry["stretches"], 4, "{entry:#}");
+    assert_eq!(entry["sessionId"], fourth.as_str());
+    // The agent was asked to load its session: it remembers.
+    assert!(
+        said(&client.log(&root, &fourth).await).contains("loaded session mock-session"),
+        "the stretch loaded the agent's session"
+    );
+    assert_eq!(prompts(&client, &root, &fourth).await, ["fourth"]);
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Continuar desacoplado responde con el tramo
+// Scenario: Sin pedirlo, continuar espera al turno
+#[tokio::test]
+async fn a_caller_that_is_staying_is_answered_when_the_stretch_exists() {
+    let root = fixture(
+        "direct-detach",
+        &["--load-session", "--turn-delay-ms", "1500"],
+    );
+    let daemon = Daemon::spawn("direct-detach").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    let first = first_stretch(&client, &root, "look around").await;
+
+    // Staying: the answer comes before the agent answers the turn.
+    let asked = Instant::now();
+    let answer = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({
+                "sessionId": first, "instruction": "carry on", "projectRoot": root,
+                "detach": true
+            }),
+        )
+        .await;
+    assert!(
+        asked.elapsed() < Duration::from_millis(1200),
+        "it did not wait for a turn of a second and a half: {:?}",
+        asked.elapsed()
+    );
+    assert_eq!(answer["disposition"], "resumed", "{answer:#}");
+    assert_eq!(answer["conversationId"], first.as_str());
+    assert!(
+        answer["status"].is_null(),
+        "the turn has not happened: {answer:#}"
+    );
+    let stretch = answer["sessionId"]
+        .as_str()
+        .expect("the new stretch")
+        .to_string();
+    assert_ne!(stretch, first);
+    // The stretch exists: it is listed, alive, and its turn is still open.
+    let entry = client.conversation(&root, &first).await;
+    assert_eq!(entry["sessionId"], stretch.as_str(), "{entry:#}");
+    assert_ne!(entry["state"], "paused", "{entry:#}");
+    // And it stays alive after its turn, waiting for the next instruction.
+    client
+        .until_state(&root, &stretch, "waiting_instruction")
+        .await;
+    client
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": stretch }));
+    client.until_paused(&root, &first).await;
+
+    // Not staying: the answer is the outcome of the turn.
+    let asked = Instant::now();
+    let answer = direct(&client, &root, &first, "once more").await;
+    assert!(
+        asked.elapsed() >= Duration::from_millis(1400),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(answer["status"], "completed", "{answer:#}");
+    assert_eq!(answer["conversationId"], first.as_str());
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Dos instrucciones a la vez abren un solo tramo
+#[tokio::test]
+async fn two_clients_directing_a_paused_conversation_at_once_open_one_stretch() {
+    let root = fixture("direct-two", &["--load-session", "--turn-delay-ms", "400"]);
+    let daemon = Daemon::spawn("direct-two").await;
+    let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
+    let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
+    let first = first_stretch(&one, &root, "look around").await;
+    let before = one.sessions(&root).await.len();
+
+    let send = |client: Client, text: &'static str| {
+        let root = root.clone();
+        let first = first.clone();
+        async move {
+            client
+                .ok(
+                    methods::SESSION_DIRECT,
+                    json!({
+                        "sessionId": first, "instruction": text, "projectRoot": root,
+                        "detach": true
+                    }),
+                )
+                .await
+        }
+    };
+    let (a, b) = tokio::join!(
+        send(one.clone(), "from one"),
+        send(other.clone(), "from other")
+    );
+
+    // One opened the stretch; the other found it alive and queued in it.
+    let mut dispositions = [
+        a["disposition"].as_str().expect("a disposition"),
+        b["disposition"].as_str().expect("a disposition"),
+    ];
+    dispositions.sort_unstable();
+    assert_eq!(dispositions, ["queued", "resumed"], "{a:#} {b:#}");
+    assert_eq!(a["sessionId"], b["sessionId"], "one stretch: {a:#} {b:#}");
+    assert_eq!(a["conversationId"], first.as_str());
+    assert_eq!(b["conversationId"], first.as_str());
+    let stretch = a["sessionId"].as_str().expect("the stretch").to_string();
+    assert_eq!(
+        one.sessions(&root).await.len(),
+        before + 1,
+        "exactly one stretch was opened"
+    );
+
+    // Both instructions are turns of that stretch: the one that opened it
+    // first, the one that queued after.
+    let opener = if a["disposition"] == "resumed" {
+        "from one"
+    } else {
+        "from other"
+    };
+    let queued = if opener == "from one" {
+        "from other"
+    } else {
+        "from one"
+    };
+    let events = one
+        .until_logged(&root, &stretch, "both prompts", |e| {
+            e["type"] == "prompt_sent" && e["payload"]["text"] == queued
+        })
+        .await;
+    let sent: Vec<&str> = of_type(&events, "prompt_sent")
+        .into_iter()
+        .map(|e| e["payload"]["text"].as_str().expect("a text"))
+        .collect();
+    assert_eq!(sent, [opener, queued], "{events:#?}");
+    // One process loaded the agent's session, once.
+    assert_eq!(of_type(&events, "agent_session_opened").len(), 1);
+    assert_eq!(of_type(&events, "agent_process").len(), 1);
+
+    one.until_state(&root, &stretch, "waiting_instruction")
+        .await;
+    one.peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": stretch }));
+    one.until_paused(&root, &first).await;
+    one.close();
+    other.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn an_instruction_named_by_an_old_stretch_reaches_the_one_that_is_alive() {
+    let root = fixture("direct-live", &["--load-session"]);
+    let daemon = Daemon::spawn("direct-live").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    let first = first_stretch(&client, &root, "look around").await;
+    let alive = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({
+                "sessionId": first, "instruction": "carry on", "projectRoot": root,
+                "detach": true
+            }),
+        )
+        .await;
+    let stretch = alive["sessionId"]
+        .as_str()
+        .expect("the live stretch")
+        .to_string();
+    client
+        .until_state(&root, &stretch, "waiting_instruction")
+        .await;
+
+    // Named by the stretch that ended, the instruction is the next turn of the
+    // one that is alive: nothing new is opened.
+    let queued = direct(&client, &root, &first, "and this").await;
+    assert_eq!(queued["disposition"], "queued", "{queued:#}");
+    assert_eq!(queued["sessionId"], stretch.as_str());
+    assert_eq!(queued["conversationId"], first.as_str());
+    client
+        .until_logged(&root, &stretch, "the second prompt", |e| {
+            e["type"] == "prompt_sent" && e["payload"]["text"] == "and this"
+        })
+        .await;
+    assert_eq!(client.sessions(&root).await.len(), 2);
+
+    client
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": stretch }));
+    client.until_paused(&root, &first).await;
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Instrucción tras un arranque fallido lo reintenta
+#[tokio::test]
+async fn an_instruction_after_a_start_that_failed_starts_again() {
+    let refuse = marker("retry");
+    std::fs::write(&refuse, "refuse").expect("the marker");
+    let root = fixture(
+        "direct-retry",
+        &[
+            "--load-session",
+            "--refuse-open-if",
+            &refuse.display().to_string(),
+        ],
+    );
+    let daemon = Daemon::spawn("direct-retry").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    client
+        .call(
+            methods::SESSION_START,
+            json!({ "projectRoot": root, "instruction": "the one that never left" }),
+        )
+        .await
+        .expect_err("the agent refuses to open a session");
+    let sessions = client.sessions(&root).await;
+    let first = sessions[0]["sessionId"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    assert_eq!(
+        client.conversation(&root, &first).await["pause"]["continuation"],
+        "retry"
+    );
+
+    // Whatever was wrong is put right, and the person writes again.
+    std::fs::remove_file(&refuse).expect("the marker goes");
+    let retried = direct(&client, &root, &first, "try with this").await;
+    assert_eq!(retried["disposition"], "retried", "{retried:#}");
+    assert_eq!(retried["status"], "completed", "{retried:#}");
+    assert_eq!(retried["conversationId"], first.as_str());
+    assert_eq!(retried["resumedFrom"], first.as_str());
+    let stretch = retried["sessionId"]
+        .as_str()
+        .expect("the new stretch")
+        .to_string();
+
+    // A new stretch of the same conversation, with the same agent.
+    let events = client.log(&root, &stretch).await;
+    let opening = &of_type(&events, "session_started")[0]["payload"];
+    assert_eq!(opening["continuity"], "retried", "{opening:#}");
+    assert_eq!(opening["conversationId"], first.as_str());
+    assert_eq!(opening["openedBy"], "person");
+    assert_eq!(
+        client.session(&root, &stretch).await["agentCommand"],
+        sessions[0]["agentCommand"],
+        "the same agent, launched the same way"
+    );
+    // It sent the new instruction, and nothing of what had not left before.
+    assert_eq!(prompts(&client, &root, &stretch).await, ["try with this"]);
+    // The agent opened a session this time, so from now on it is resumed.
+    assert_eq!(
+        client.conversation(&root, &first).await["pause"]["continuation"],
+        "resume"
+    );
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Un arranque fallido no degrada la continuación
+#[tokio::test]
+async fn an_attempt_to_resume_that_fails_does_not_degrade_the_next_one() {
+    let refuse = marker("degrade");
+    let root = fixture(
+        "direct-degrade",
+        &[
+            "--load-session",
+            "--echo-load",
+            "--refuse-load-if",
+            &refuse.display().to_string(),
+        ],
+    );
+    let daemon = Daemon::spawn("direct-degrade").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    let first = first_stretch(&client, &root, "look around").await;
+
+    // The agent refuses to load its session, this once.
+    std::fs::write(&refuse, "refuse").expect("the marker");
+    let failed = client
+        .call(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "carry on", "projectRoot": root }),
+        )
+        .await
+        .expect_err("the load is refused");
+    assert_eq!(failed.code, 2002, "{failed:?}");
+    let entry = client.conversation(&root, &first).await;
+    assert_eq!(entry["stretches"], 2, "the attempt is a stretch: {entry:#}");
+    assert_eq!(entry["pause"]["reason"], "start_failed", "{entry:#}");
+    assert_eq!(entry["pause"]["phase"], "open");
+    assert_eq!(entry["pause"]["cause"]["kind"], "session_not_found");
+    // What an instruction does is still to resume: the failed attempt opened
+    // nothing, and the stretch before it did.
+    assert_eq!(entry["pause"]["continuation"], "resume", "{entry:#}");
+    let attempt = entry["sessionId"]
+        .as_str()
+        .expect("the attempt")
+        .to_string();
+    assert_eq!(
+        entry["pause"]["unsent"], 1,
+        "what it was opened with did not leave"
+    );
+
+    std::fs::remove_file(&refuse).expect("the marker goes");
+    let resumed = direct(&client, &root, &first, "carry on, then").await;
+    assert_eq!(resumed["disposition"], "resumed", "{resumed:#}");
+    assert_eq!(
+        resumed["resumedFrom"],
+        attempt.as_str(),
+        "it continues the last stretch"
+    );
+    let stretch = resumed["sessionId"].as_str().expect("the new stretch");
+    assert!(
+        said(&client.log(&root, stretch).await).contains("loaded session mock-session"),
+        "and loads the session the first stretch opened"
+    );
+    assert_eq!(prompts(&client, &root, stretch).await, ["carry on, then"]);
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Sesión no dirigible rehúsa con remedio
+// Scenario: Una sesión de un flujo del método no se reintenta
+#[tokio::test]
+async fn what_cannot_be_continued_is_refused_with_where_to_go() {
+    let root = fixture("direct-refused", &[]);
+    let daemon = Daemon::spawn("direct-refused").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+
+    // A session nobody knows.
+    let unknown = client
+        .call(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": "no-such-session", "instruction": "hello", "projectRoot": root }),
+        )
+        .await
+        .expect_err("nobody knows it");
+    assert_eq!(unknown.code, meltemi_proto::error_codes::SESSION_NOT_FOUND);
+    let data = unknown.data.expect("a diagnosis");
+    assert!(
+        data["remedy"]
+            .as_str()
+            .is_some_and(|r| r.contains("sessions")),
+        "the remedy points at the listing: {data:#}"
+    );
+
+    // A session a flow of the method opened, whose agent does not load: it is
+    // continued from its flow, and is neither retried nor handed off.
+    let proposed = client
+        .ok(
+            methods::PROPOSE,
+            json!({ "idea": "a flow opens this one", "projectRoot": root }),
+        )
+        .await;
+    assert_eq!(proposed["status"], "completed", "{proposed:#}");
+    let sessions = client.sessions(&root).await;
+    let flow = sessions[0]["sessionId"].as_str().expect("an id");
+    let refused = client
+        .call(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": flow, "instruction": "carry on", "projectRoot": root }),
+        )
+        .await
+        .expect_err("a flow's session is not continued by an instruction");
+    let data = refused.data.expect("a diagnosis");
+    assert!(
+        data["detail"]
+            .as_str()
+            .is_some_and(|d| d.contains("continued from its flow")),
+        "{data:#}"
+    );
+    assert_eq!(client.sessions(&root).await.len(), 1, "nothing was opened");
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Una configuración que ya no existe detiene la continuación
+#[tokio::test]
+async fn a_configuration_that_is_gone_stops_the_continuation_and_is_named() {
+    let root = fixture_with_profile("direct-config", &["--load-session"], &[]);
+    let daemon = Daemon::spawn("direct-config").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    let started = client
+        .ok(
+            methods::SESSION_START,
+            json!({ "projectRoot": root, "instruction": "look around", "agent": "work" }),
+        )
+        .await;
+    let first = started["sessionId"].as_str().expect("an id").to_string();
+    assert_eq!(client.session(&root, &first).await["profile"], "work");
+
+    // The configuration leaves the fleet.
+    write_config(
+        &root,
+        &format!(
+            "[agent]\ncommand = [{}]\n",
+            mock_command(&["--load-session"])
+        ),
+    );
+    let refused = client
+        .call(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "carry on", "projectRoot": root }),
+        )
+        .await
+        .expect_err("its configuration is gone");
+    assert!(
+        format!("{refused:?}").contains("`work`"),
+        "the refusal names the configuration that is missing: {refused:?}"
+    );
+    // Nothing was launched, and it was not continued under another one.
+    assert_eq!(client.sessions(&root).await.len(), 1);
+    assert_eq!(client.conversation(&root, &first).await["stretches"], 1);
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}

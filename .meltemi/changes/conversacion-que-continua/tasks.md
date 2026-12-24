@@ -38,7 +38,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   cada motivo y cada continuación
 - [x] 2.4 `conversation/log` y `conversation/watch` (D2), con e2e de paginación entre
   tramos y de seguir un tramo que nace después
-- [ ] 2.5 `session/direct` sobre la conversación: cualquier id de tramo, un solo tramo
+- [x] 2.5 `session/direct` sobre la conversación: cualquier id de tramo, un solo tramo
   vivo, respuesta al existir el tramo, `retried`, y el intento fallido que no degrada
   (D4, D5); e2e de dos clientes a la vez
 

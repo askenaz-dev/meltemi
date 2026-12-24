@@ -23,13 +23,13 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use meltemi_proto::{
-    Continuation, ConversationInfo, ConversationListParams, ConversationListResult,
+    Continuation, Continuity, ConversationInfo, ConversationListParams, ConversationListResult,
     ConversationLogParams, ConversationLogResult, ConversationPause, ConversationState,
-    ConversationWatchParams, ConversationWatchResult, FailurePhase, OpenedBy, PauseReason,
-    SessionStateParams, StretchStart,
+    ConversationWatchParams, ConversationWatchResult, DirectDisposition, FailurePhase, OpenedBy,
+    PauseReason, SessionDirectParams, SessionDirectResult, SessionStateParams, StretchStart,
 };
 
-use crate::rpc::RpcError;
+use crate::rpc::{Peer, RpcError};
 use crate::server::DaemonState;
 use crate::session_index::{self, SessionRecord};
 
@@ -371,6 +371,168 @@ fn entry(
         pending_permissions: alive.map_or(0, |(_, standing)| standing.pending_permissions),
         pause,
     }
+}
+
+/// How long an instruction waits for a stretch that is ending to be gone
+/// before it opens the next one. A stretch that ends closes its agent's
+/// process first, and that takes a moment.
+const ENDING_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The stretch of the conversation `params` names that is alive, when the
+/// session it names is not that stretch itself: an instruction addressed to
+/// any stretch reaches the one that can take it (design D2).
+pub async fn live_stretch(
+    state: &Arc<DaemonState>,
+    params: &SessionDirectParams,
+) -> Option<String> {
+    if state.sessions.is_running(&params.session_id).await {
+        return None;
+    }
+    let (_, conversation) = find(
+        &state.data_dir,
+        params.project_root.as_deref(),
+        &params.session_id,
+    )?;
+    state.sessions.live_stretch_of(&conversation.id).await
+}
+
+/// `session/direct` on a paused conversation: opens its next stretch with the
+/// instruction as its prompt, by the continuation the daemon declares for it
+/// (design D4, D5).
+///
+/// One stretch at a time. An instruction that arrives while another is opening
+/// the conversation waits its turn, finds the stretch alive, and queues in it:
+/// two processes never load the same session of the agent. And the stretch it
+/// continues is always the last, whichever stretch named the conversation: no
+/// branch grows from an old one.
+///
+/// # Errors
+///
+/// A conversation nobody knows; one that is continued from its flow; one
+/// whose configuration no longer launches the same agent; a lever the agent
+/// refuses; and the failure of the agent itself, when the caller waits for it.
+pub async fn continue_with(
+    state: &Arc<DaemonState>,
+    peer: &Peer,
+    params: &SessionDirectParams,
+) -> Result<Value, RpcError> {
+    let located = || {
+        find(
+            &state.data_dir,
+            params.project_root.as_deref(),
+            &params.session_id,
+        )
+    };
+    let nobody = || {
+        crate::server::not_directable(
+            &params.session_id,
+            format!("no session `{}` is active or resumable", params.session_id),
+        )
+    };
+    let Some((_, known)) = located() else {
+        return Err(nobody());
+    };
+    let opening = state.sessions.opening(&known.id).await;
+
+    // Whoever had the turn may have opened the very stretch this instruction
+    // was going to open. Then it is one more instruction of that stretch.
+    let deadline = tokio::time::Instant::now() + ENDING_GRACE;
+    while let Some(live) = state.sessions.live_stretch_of(&known.id).await {
+        let Some((queue, log)) = state.sessions.direct_target(&live).await else {
+            return Err(RpcError::application(
+                meltemi_proto::error_codes::SESSION_NOT_FOUND,
+                "session does not accept direction",
+                "session_not_directable",
+                format!(
+                    "session `{live}` is active but does not accept direction; only \
+                     interactive sessions can be steered"
+                ),
+                Some("Wait for this session to finish, or steer an interactive one.".into()),
+            ));
+        };
+        if let Some(position) = queue.enqueue(params.instruction.clone(), &log).await {
+            let result = SessionDirectResult {
+                disposition: DirectDisposition::Queued,
+                session_id: live,
+                resumed_from: None,
+                queue_position: Some(position as u32),
+                status: None,
+                denied_permissions: 0,
+                empty_turn: false,
+                conversation_id: Some(known.id),
+            };
+            return Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"));
+        }
+        // Alive and no longer taking instructions: it is ending. The next
+        // stretch waits for it to be gone, so that its process is.
+        if tokio::time::Instant::now() >= deadline {
+            return Err(RpcError::application(
+                meltemi_proto::error_codes::SESSION_NOT_FOUND,
+                "the conversation is still pausing",
+                "session_not_directable",
+                format!("session `{live}` is ending and has not left yet"),
+                Some("Send the instruction again in a moment.".into()),
+            ));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+
+    // Read again, now that nothing of it is alive: a stretch that was ending
+    // has written how it ended, and what an instruction does depends on it.
+    let Some((_, conversation)) = located() else {
+        return Err(nobody());
+    };
+    let last = conversation.last();
+    let (continuity, load_session_id) = match conversation.continuation() {
+        Continuation::Resume => (
+            Continuity::Resumed,
+            conversation
+                .last_opened()
+                .and_then(|stretch| stretch.agent_session_id.clone()),
+        ),
+        Continuation::Retry => (Continuity::Retried, None),
+        Continuation::Handoff | Continuation::None => {
+            return Err(not_continued(&conversation, &params.session_id));
+        }
+    };
+    crate::server::open_stretch(
+        state,
+        peer,
+        crate::server::NextStretch {
+            conversation_id: &conversation.id,
+            opened_by: conversation.opened_by(),
+            previous: last,
+            continuity,
+            load_session_id,
+            instruction: &params.instruction,
+            detach: params.detach,
+            opening,
+        },
+    )
+    .await
+}
+
+/// The refusal for a conversation an instruction does nothing to, saying
+/// where it is continued from.
+fn not_continued(conversation: &Conversation, named: &str) -> RpcError {
+    if conversation.opened_by() == Some(OpenedBy::Flow) {
+        return RpcError::application(
+            meltemi_proto::error_codes::SESSION_NOT_FOUND,
+            "session not directable",
+            "session_not_found",
+            format!(
+                "session `{named}` was opened by a flow of the method and its agent does not \
+                 load its session: it is continued from its flow"
+            ),
+            Some(
+                "Run its flow again (`propose`, `plan`, `implement`) to continue the work.".into(),
+            ),
+        );
+    }
+    crate::server::not_directable(
+        named,
+        format!("session `{named}` has ended and its agent does not support resuming"),
+    )
 }
 
 /// How many lines `conversation/log` returns when the caller names no limit:
