@@ -1,0 +1,193 @@
+# Design — paneles-a-un-gesto
+
+Maqueta: `docs/ux/mockups/meltemi-completo.html`, pantallas «Sesión» y «Panel
+lateral».
+
+## Decisiones del mantenedor
+
+Aprobadas por el mantenedor el 2026-12-24, con las recomendaciones de la tabla: pidió
+implementar «todos los features y las mejoras visuales que nos faltan», sin detenerse
+en cada pregunta.
+
+| | Pregunta | Recomendación |
+|---|---|---|
+| P1 | ¿Este panel sustituye a `panel-dividido`, que se retira? | **Sí**. Cubre lo que aquella buscaba (conversación y diff a la vez) sin convertir la ventana en un gestor de paneles |
+| P2 | Tu captura trae «Browser». ¿Meltemi lleva un navegador dentro? | **No**. La webview no carga contenido remoto; un enlace se abre en tu navegador |
+| P3 | ¿El panel nace cerrado? | **Sí**. A 900 px de ancho le quita sitio a la conversación; se abre con un gesto y cada conversación recuerda el suyo (D1) |
+| P4 | ¿Qué muestra «Cambios»? | **Lo que cambió en la carpeta desde que empezó la sesión**, no todo lo que está sin confirmar (D3) |
+| P5 | ¿«Tareas» sustituye a la franja del coordinador? | **Sí**. Devuelve esa altura a la conversación (D6) |
+
+## D1 — Un panel de la sesión, que nace cerrado
+
+La pantalla de sesión pasa de una columna a dos cuando la persona lo pide: la
+conversación a la izquierda, con su compositor, y el **panel lateral** a la derecha.
+El panel no es del armazón: cada conversación tiene el suyo, con sus pestañas.
+
+- **Medidas.** La conversación conserva 420 px como mínimo. El panel mide entre 320
+  px y el 60 % del área, con 420 px por defecto. Su borde se arrastra y se mueve con
+  el teclado, como el de la barra lateral (`Sidebar.svelte:376-392`). El ancho se
+  recuerda para toda la aplicación.
+- **Cuando no cabe.** Si el área no da para 420 + 320 px, el panel se abre **encima**
+  de la conversación, con «Volver a la conversación» y Esc. Con la ventana en su
+  mínimo de 900 px y la barra lateral desplegada, ese es el caso. No se pliega la
+  barra lateral por su cuenta: nada cambia sin un gesto.
+- **Lo que se recuerda.** Qué pestañas tenía abiertas cada conversación y cuál
+  estaba al frente, en el estado de la interfaz, para las 50 conversaciones más
+  recientes.
+- **El compositor no se parte.** Sigue debajo de la conversación, con su ancho. La
+  pregunta de un permiso sigue ahí.
+
+`escritorio-compacto` rechazó «un inspector lateral permanente» porque a 900 × 600
+quita ancho a la conversación (`escritorio-compacto/design.md:19`). Este no es
+permanente: nace cerrado.
+
+**Alternativa descartada**: `panel-dividido`, dos paneles que alojan pestañas
+enteras. Obliga a decidir qué panel recibe las teclas, a mover pestañas entre
+paneles y a dos compositores a la vista. Lo pedido es más pequeño.
+
+## D2 — El menú «+»
+
+Un botón «+» con el nombre accesible «Abrir en el panel». Está en dos sitios: al
+final de la cabecera de la sesión, cuando el panel está cerrado, y al final de la
+tira de pestañas del panel, cuando está abierto. Abre un menú (`role="menu"`, el
+mismo patrón que `Chip.svelte`), que se recorre con flechas y se cierra con Esc.
+
+| Entrada | Acorde | Qué abre |
+|---|---|---|
+| Cambios | Ctrl+Mayús+D | Lo que la sesión cambió |
+| Archivos | Ctrl+Mayús+F | El árbol del proyecto y un lector |
+| Terminal | Ctrl+` | `terminal-en-el-panel` |
+| Registro | Ctrl+Mayús+L | El registro de la sesión |
+| — | | |
+| Chat lateral | Ctrl+; | `chat-lateral` |
+| Tareas | | Trabajadores y cola |
+| Sesión | | Con qué corre: `sesion-a-medida` |
+
+- Los cuatro acordes de la captura se conservan tal cual. En macOS, Cmd en lugar de
+  Ctrl. Ninguno choca con los que hay (`App.svelte:577-650`).
+- Un acorde abre su pestaña y le da el foco. Pulsado con el foco ya en ella, lo
+  devuelve al compositor. No cierra: cerrar es la X de la pestaña o Supr sobre ella.
+- «Mostrar u ocultar el panel»: Ctrl+Alt+B.
+- Una entrada cuya capacidad no existe en esa instalación no se dibuja.
+- Otro cambio puede abrir en el panel una pestaña propia que no está en el menú,
+  porque solo tiene sentido en un momento: es el caso de «Informe», de
+  `conversacion-que-continua`.
+- Las mismas acciones están en el menú «Ver» y en la paleta.
+- Los dígitos que cambian de vista no actúan con el foco dentro del panel, igual que
+  no actúan dentro de un campo.
+
+## D3 — Cambios
+
+**Una capacidad nueva del daemon.** `session/changes` devuelve los archivos que
+cambiaron en el árbol de la sesión desde su punto de restauración: ruta, clase
+(añadido, modificado, borrado, renombrado), líneas añadidas y quitadas, y si es
+binario. `session/diff` devuelve el diff de un archivo, con un tope y la marca de
+que se truncó. El daemon ya toma ese punto antes del primer turno de una sesión
+libre, como una referencia técnica bajo `refs/meltemi/checkpoints/`
+(`free_session.rs:258-317`); aquí se compara contra él.
+
+- **Qué incluye.** Todo lo que cambió en la carpeta desde ese punto, lo haya hecho
+  el agente o la persona. No se pueden separar, y la pestaña lo dice.
+- **Sin punto de restauración.** En una carpeta que no es un repositorio, la pestaña
+  lista los archivos que el agente tocó según el registro, sin diff, y dice por qué.
+- **Cuándo se actualiza.** Al terminar una herramienta que edita, borra o mueve, y
+  con su botón. No hay vigilancia del disco.
+- **Qué se puede hacer.** Ver el diff, abrir el archivo en el editor de la persona,
+  mencionarlo en el compositor y copiar su ruta. No se prepara ni se confirma.
+- **Varios tramos.** Cuando la conversación tiene tramos anteriores con su punto, un
+  selector ofrece compararla desde cualquiera de ellos.
+
+**Paridad.** TUI: una vista de cambios dentro de la sesión, con el lector de diff del
+tablero de carrera. CLI: `meltemi changes <sesión> [--diff [ruta]] [--json]`.
+Android: una hoja «Cambios» con el lector que ya existe (`MobileReviewDiff.svelte`).
+
+**Alternativa descartada**: mostrar el estado de git (todo lo que está sin
+confirmar). Mezcla el trabajo que la persona tenía a medias antes de empezar con lo
+que hizo la sesión.
+
+## D4 — Archivos
+
+El árbol es el que ya pinta el Editor (`repo/map`) y el lector usa la lectura que
+ya existe en el escritorio (`tree_read`, acotada a la raíz del proyecto), en modo de
+solo lectura. Buscar usa `tree_search`. Una ruta de la conversación se abre aquí.
+«Abrir en el Editor» y «Abrir con…» llevan a editar.
+
+Es solo cliente: no nace deber de paridad. El teléfono no la tiene.
+
+## D5 — Registro
+
+La pestaña muestra el mismo registro que hoy sustituye a la conversación. El
+conmutador «Conversación / Registro» sale de la cabecera. En una ventana estrecha,
+donde el panel tapa la conversación, el resultado es el de hoy.
+
+## D6 — Tareas
+
+Lista lo que la sesión tiene corriendo además de su turno:
+
+- Los **trabajadores** que lanzó un coordinador (`lead/list`, `lead/status`), con
+  estado, agente, rama, «Abrir» y «Detener». Es el contenido de `LeadPanel.svelte`,
+  que deja de ser una franja sobre la conversación.
+- Los **participantes** de un trabajo con varios agentes.
+- La **cola** de mensajes que esperan turno, con «Quitar».
+
+La cabecera de la sesión muestra la cuenta («3 tareas») como acceso a la pestaña.
+Vacía, dice «Esta sesión no tiene nada corriendo aparte de su turno».
+
+## D7 — La cabecera en una fila
+
+Queda: avatar, título, estado, agente y configuración, fecha, y a la derecha buscar
+en la conversación, la cuenta de tareas y «+». Añadir participante, variante, el
+perfil de Forge y los detalles pasan a la pestaña «Sesión». Copiar todo y las marcas
+de tiempo pasan al menú de la conversación. Es lo que ya pide «La pantalla de
+sesión conserva sus medidas».
+
+## D8 — El teléfono
+
+`Mobile.svelte` no tiene sitio para dos columnas. La sesión abierta gana un «+» en
+su cabecera con «Cambios», «Registro» y «Tareas», cada una como hoja a pantalla
+completa con «Volver». «Archivos» y «Terminal» no están en el teléfono.
+
+## Pantallas
+
+**Menú «+»**: las entradas y acordes de la tabla de D2.
+
+**Cambios**: «7 archivos · +182 −40 · desde las 10:42» · «Actualizar» · filas «M
+src/cart/total.ts +12 −3» · al abrir una, su diff con «Abrir en el editor» y
+«Mencionar». Nota fija: «Incluye lo que tú cambiaste en la carpeta desde entonces».
+Vacía: «Esta sesión no ha cambiado ningún archivo». Sin punto: «Esta carpeta no
+tiene punto de restauración. Se listan los archivos que el agente tocó, según el
+registro».
+
+**Archivos**: campo «Buscar en el proyecto» · árbol · lector con la ruta y «Abrir en
+el Editor».
+
+**Tareas**: «2 trabajadores · 1 mensaje en cola» y sus filas.
+
+**Panel encima**: «Volver a la conversación».
+
+## Lo que no se verificó
+
+- Que el punto de restauración de una sesión libre incluya los archivos sin
+  seguimiento, de modo que un archivo nuevo aparezca como añadido. Es la primera
+  tarea.
+- El coste de comparar contra el punto en un repositorio grande. Se mide antes de
+  fijar los topes.
+- Qué punto existe en una sesión que corre en el carril de una change. Allí el diff
+  es el de `worktree/diff`; el diseño supone que `session/changes` puede delegar en
+  él.
+
+## Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| El panel deja la conversación demasiado estrecha | Mínimo de 420 px; si no cabe, se abre encima |
+| Los acordes chocan con los de un método de entrada o del sistema | Están también en el menú y en la paleta; se documentan y se pueden cambiar en una propuesta futura de atajos |
+| «Cambios» se lee como «lo que hizo el agente» | La nota fija dice que incluye lo de la persona |
+| Un diff enorme congela la pestaña | Tope en el daemon y marca de truncado; `diff-que-se-deja-leer` trae la guarda completa |
+| El teléfono queda sin la franja del coordinador | La hoja «Tareas» la sustituye en la misma entrega |
+
+## Entregas
+
+1. El panel, su menú y las pestañas Registro y Archivos, que no tocan el daemon.
+2. `session/changes` y `session/diff`, con CLI y TUI. 3. La pestaña Cambios en
+escritorio y teléfono. 4. Tareas y la cabecera en una fila. 5. Documentación.
