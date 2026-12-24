@@ -936,8 +936,9 @@ async fn a_continued_conversation_is_compared_from_the_point_of_the_stretch_that
 
     let started = free_session(&peer, &root, "docs/plan.md").await;
     let first = started["sessionId"].as_str().expect("a session id");
-    // The session ended; directing it resumes it as a new session, and a
-    // continuation takes no point of its own.
+    // The session ended; directing it opens the next stretch of the
+    // conversation, which takes a restore point of its own, as opening does
+    // (conversacion-que-continua D8).
     let resumed = request(
         &peer,
         methods::SESSION_DIRECT,
@@ -949,29 +950,37 @@ async fn a_continued_conversation_is_compared_from_the_point_of_the_stretch_that
     assert_ne!(first, second);
     std::fs::write(root.join("src/total.txt"), "one\ntwo\nthree\nfour\n").unwrap();
 
+    // Each stretch is compared from the point it took: the first from the
+    // first's, the second from its own.
+    let from_first = changes(&peer, first).await;
     let result = changes(&peer, second).await;
-    let point = result.point.clone().expect("the conversation has a point");
+    let first_point = from_first
+        .point
+        .clone()
+        .expect("the first stretch has a point");
+    let point = result
+        .point
+        .clone()
+        .expect("the second stretch has a point");
+    assert_eq!(first_point.session_id.as_deref(), Some(first));
+    assert_eq!(
+        first_point.git_ref.as_deref(),
+        started["checkpointRef"].as_str()
+    );
     assert_eq!(
         point.session_id.as_deref(),
-        Some(first),
+        Some(second),
         "it says which stretch took the point"
     );
-    assert_eq!(point.git_ref.as_deref(), started["checkpointRef"].as_str());
-    assert_eq!(
-        listed(&result),
-        listed(&changes(&peer, first).await),
-        "and both stretches read the same folder from it"
-    );
+    assert_ne!(point.git_ref, first_point.git_ref, "a point of its own");
+    // What changed after the second point is in both.
     assert!(result.files.iter().any(|f| f.path == "src/total.txt"));
+    assert!(from_first.files.iter().any(|f| f.path == "src/total.txt"));
 
     // A point that no longer exists is said, not guessed around.
     git(
         &root,
-        &[
-            "update-ref",
-            "-d",
-            started["checkpointRef"].as_str().unwrap(),
-        ],
+        &["update-ref", "-d", point.git_ref.as_deref().unwrap()],
     );
     let gone = changes(&peer, second).await;
     assert!(gone.point.is_none() && gone.files.is_empty());
