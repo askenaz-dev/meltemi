@@ -78,7 +78,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 6. Cierre
 
-- [ ] 6.1 Escenario de navegador: un error se va a los 10 s y queda en la bandeja;
+- [x] 6.1 Escenario de navegador: un error se va a los 10 s y queda en la bandeja;
   doce permisos fuera de la vista son un aviso; el aviso no cubre el compositor
 - [ ] 6.2 Recorrido con teclado y con lector de pantalla en Windows y macOS
 - [ ] 6.3 `docs/ux/design-system.md` («Signal priority», «Elevation and density»),

@@ -7842,6 +7842,71 @@ fn an_ending_session_is_read_once_more() {
     );
 }
 
+// Scenario: Un aviso no mueve la vista
+// Scenario: El error también se va
+// Scenario: El aviso que se fue sigue en la bandeja
+// Scenario: Doce permisos fuera de la vista son un aviso
+// Scenario: Abajo a la derecha no tapa el compositor
+// Scenario: El aviso no quita el foco
+// Scenario: Un turno que termina fuera de la vista avisa
+// Scenario: Un turno que termina a la vista no avisa
+// Scenario: Ir a responder deja el foco en la pregunta
+// Scenario: Cambiar la esquina rige en el siguiente aviso
+#[test]
+fn the_notices_are_driven_on_the_real_shell() {
+    // `npm run test:notices-ui` drives the real desktop over a fake daemon and
+    // measures what a reading of the sources cannot: where a notice sits, what
+    // it moves, where the focus is and when it leaves. Here it is checked that
+    // the scenario is still offered and that each witness is still there.
+    let package = read("desktop/ui/package.json");
+    assert!(
+        package.contains("\"test:notices-ui\": \"node scripts/forge-browser-smoke.mjs notices\""),
+        "the scenario of the notices can be run"
+    );
+    let browser = read("desktop/ui/tests/notices-browser.mjs");
+    for witness in [
+        // an error leaves at ten seconds and waits in the tray
+        "A failed action raised no notice",
+        "A notice moved the view",
+        "A notice that left moved the view",
+        "A notice took the focus from who was writing",
+        "The notice covered the composer",
+        "The notices take room from the view",
+        "The error left before its ten seconds",
+        "The error stayed past its ten seconds",
+        "The status bar did not count the error nobody saw",
+        "The tray did not keep the error as unseen",
+        "Opening the tray did not leave the count at zero",
+        "A confirmation outlived its six seconds",
+        // twelve permissions out of view are one notice
+        "Twelve permissions out of view piled",
+        "The notice did not carry its count",
+        "A notice offered to decide a permission",
+        "A permission of the session in view left a notice",
+        "The notice covered the composer that grew",
+        "The notice covered the options of a permission that waits",
+        // the finished turn, the counter and the ways to what a notice names
+        "A turn that finished out of view left no notice",
+        "A turn that finished in view left a notice",
+        "The fourth notice was not counted",
+        "The tray did not open the session a notice names",
+        "Going to answer did not leave the focus on the question",
+        "Following a notice decided a permission",
+        // the pause and the settings
+        "A notice left under the pointer that held it",
+        "Leaving the notice resumed its clock instead of restarting it",
+        "The test notice did not appear in the corner just chosen",
+        "The popup was not handed the test notice in the chosen corner",
+        "A life of twenty seconds ended at ten",
+        "A notice left although its life was switched off",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
 // Scenario: La ventana emergente no roba el foco
 // Scenario: Se cierra sola
 // Scenario: Pulsarla trae la sesión
