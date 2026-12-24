@@ -47,6 +47,20 @@ pub struct CustomAgent {
     pub command: Vec<String>,
 }
 
+/// Which file declares a launch profile (flota-en-arbol design D8). It decides
+/// what a surface may do to it: only a profile of the managed store is renamed
+/// or removed from one; the others are changed in the file that holds them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProfileOrigin {
+    /// The daemon-owned store, written by `subscription/link`.
+    Managed,
+    /// The user's own `config.toml`, written by hand.
+    #[default]
+    User,
+    /// A project's `.meltemi/config.toml`, which travels with the repository.
+    Project,
+}
+
 /// A launch profile (`[[fleet.profile]]`, flota-multiproveedor): a catalog
 /// agent run under a selected authentication context. The `env` overlay
 /// redirects which account the official binary authenticates as (e.g.
@@ -61,6 +75,9 @@ pub struct FleetProfile {
     /// Shown, never used as a path; absent means the profile is called by its
     /// identifier, which is what every profile written before this key is.
     pub label: Option<String>,
+    /// The file that declares it. A later file overriding an earlier one by
+    /// name takes the profile, and its origin, whole.
+    pub origin: ProfileOrigin,
     /// The catalog id of the underlying agent to launch.
     pub agent: String,
     /// Environment overlay applied to the binary's subprocess (`${VAR}`
@@ -531,7 +548,7 @@ impl Config {
         // before the user's config means the merge-by-name below lets anything
         // written by hand win over a homonymous link.
         if let Some(raw) = read_config_file(&crate::subscriptions::store_path(config_dir)) {
-            config.apply(raw);
+            config.apply_from(raw, ProfileOrigin::Managed);
         }
         if let Some(raw) = read_config_file(&config_dir.join("config.toml")) {
             config.apply_identity(raw.identity_ref());
@@ -552,7 +569,7 @@ impl Config {
                         .to_string(),
                 );
             }
-            config.apply(raw);
+            config.apply_from(raw, ProfileOrigin::Project);
         }
         config.apply_env();
         config
@@ -611,7 +628,14 @@ impl Config {
         });
     }
 
+    /// Applies a file the user wrote by hand: their own `config.toml`.
     fn apply(&mut self, raw: RawConfig) {
+        self.apply_from(raw, ProfileOrigin::User);
+    }
+
+    /// Applies one file over what is already loaded. `origin` says which file
+    /// it is, for the launch profiles it declares.
+    fn apply_from(&mut self, raw: RawConfig, origin: ProfileOrigin) {
         if let Some(spec) = raw.permissions.wait
             && let Some(policy) = parse_wait(spec, "wait", &mut self.permission_diagnostics)
         {
@@ -780,6 +804,7 @@ impl Config {
             let profile = FleetProfile {
                 name: raw.name,
                 label,
+                origin,
                 agent: raw.agent,
                 env: raw.env.into_iter().collect(),
                 // An empty string is not a choice: it would travel to the agent
@@ -1045,6 +1070,61 @@ env = { PROVIDER_CONTEXT_DIR = 'C:/ctx/manual' }
             "{:?}",
             config.fleet_diagnostics
         );
+    }
+
+    #[test]
+    fn each_profile_remembers_the_file_that_declares_it() {
+        // Scenario: La que declara un proyecto no se confunde con la del usuario
+        let dir = std::env::temp_dir().join(format!("meltemi-cfg-origin-{}", std::process::id()));
+        let project = dir.join("repo");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(project.join(".meltemi")).unwrap();
+        std::fs::write(
+            crate::subscriptions::store_path(&dir),
+            "[[fleet.profile]]\nname = \"linked\"\nagent = \"provider-a\"\n\n\
+             [[fleet.profile]]\nname = \"shadowed\"\nagent = \"provider-a\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            "[[fleet.profile]]\nname = \"mine\"\nagent = \"provider-a\"\n\n\
+             [[fleet.profile]]\nname = \"shadowed\"\nagent = \"provider-b\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".meltemi").join("config.toml"),
+            "[[fleet.profile]]\nname = \"team\"\nlabel = \"Equipo B\"\nagent = \"provider-a\"\n",
+        )
+        .unwrap();
+
+        let origin_of = |config: &Config, name: &str| {
+            config
+                .fleet_profiles
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| p.origin)
+        };
+        let with_project = Config::load(&dir, Some(&project));
+        assert_eq!(
+            origin_of(&with_project, "linked"),
+            Some(ProfileOrigin::Managed)
+        );
+        assert_eq!(origin_of(&with_project, "mine"), Some(ProfileOrigin::User));
+        assert_eq!(
+            origin_of(&with_project, "team"),
+            Some(ProfileOrigin::Project)
+        );
+        // The hand-written homonym wins whole: it is the user's now.
+        assert_eq!(
+            origin_of(&with_project, "shadowed"),
+            Some(ProfileOrigin::User)
+        );
+
+        // Without the project its profile is simply not there.
+        let without = Config::load(&dir, None);
+        assert_eq!(origin_of(&without, "team"), None);
+        assert_eq!(origin_of(&without, "linked"), Some(ProfileOrigin::Managed));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

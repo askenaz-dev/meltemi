@@ -293,6 +293,9 @@ export const REGISTRY: RegistryEntry[] = [
   R("subscription/unlink", "palette.m.subscription.unlink", {
     template: { name: "" },
   }),
+  R("subscription/rename", "palette.m.subscription.rename", {
+    template: { name: "", label: "" },
+  }),
   R("project/register", "palette.m.project.register", {
     template: { root: "" },
   }),

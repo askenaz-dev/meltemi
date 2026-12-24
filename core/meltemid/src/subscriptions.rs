@@ -254,6 +254,7 @@ fn parse(contents: &str) -> Vec<FleetProfile> {
                 // A stored name this version would refuse is dropped, not
                 // repaired: the profile keeps working under its identifier.
                 label: p.label.and_then(|label| clean_label(&label).ok()),
+                origin: crate::config::ProfileOrigin::Managed,
                 name: p.name,
                 agent: p.agent,
                 env: p.env.into_iter().collect(),
@@ -362,6 +363,35 @@ pub fn remove(config_dir: &Path, name: &str) -> std::io::Result<Option<FleetProf
     let removed = profiles.remove(index);
     write(config_dir, &profiles)?;
     Ok(Some(removed))
+}
+
+/// Why a link could not be renamed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RenameError {
+    /// The store holds no link by that identifier.
+    NotLinked,
+    /// The free name cannot be stored.
+    InvalidLabel(LabelError),
+    /// The updated store could not be written.
+    Storage(String),
+}
+
+/// Changes the free name of a link, and nothing else (flota-en-arbol design
+/// D4): the identifier, the agent and the context directory its env names are
+/// written back exactly as they were. Session records cite the identifier and
+/// the provider's CLI signed in to that directory, so neither may move.
+/// Returns the profile as it is stored now.
+pub fn rename(config_dir: &Path, name: &str, label: &str) -> Result<FleetProfile, RenameError> {
+    let label = clean_label(label).map_err(RenameError::InvalidLabel)?;
+    let mut profiles = load(config_dir);
+    let Some(profile) = profiles.iter_mut().find(|p| p.name == name) else {
+        return Err(RenameError::NotLinked);
+    };
+    // A name equal to the identifier is not written twice.
+    profile.label = Some(label).filter(|label| label != name);
+    let renamed = profile.clone();
+    write(config_dir, &profiles).map_err(|error| RenameError::Storage(error.to_string()))?;
+    Ok(renamed)
 }
 
 fn write(config_dir: &Path, profiles: &[FleetProfile]) -> std::io::Result<()> {
@@ -608,5 +638,47 @@ mod tests {
             assert!(!is_reserved_device(fine), "{fine}");
             assert!(is_valid_id(fine), "{fine}");
         }
+    }
+
+    #[test]
+    fn renaming_changes_the_name_and_nothing_else() {
+        // Scenario: Renombrar conserva el identificador y la carpeta
+        let d = dir("rename");
+        add(&d, labelled("trabajo", "Trabajo")).unwrap();
+        add(&d, profile("other")).unwrap();
+        let before = load(&d);
+
+        let renamed = rename(&d, "trabajo", "  Cliente A ").unwrap();
+        assert_eq!(renamed.name, "trabajo");
+        assert_eq!(renamed.label.as_deref(), Some("Cliente A"));
+        let after = load(&d);
+        assert_eq!(after.len(), 2);
+        assert_eq!(after[0].name, before[0].name, "the identifier stays");
+        assert_eq!(after[0].agent, before[0].agent);
+        assert_eq!(after[0].env, before[0].env, "the context path is untouched");
+        assert_eq!(after[0].display_name(), "Cliente A");
+        assert_eq!(
+            after[1], before[1],
+            "the other link is written back as it was"
+        );
+
+        // Renamed to its own identifier, it is called by it and stores no key.
+        let plain = rename(&d, "trabajo", "trabajo").unwrap();
+        assert_eq!(plain.label, None);
+        assert_eq!(load(&d)[0].display_name(), "trabajo");
+
+        // What cannot be a name changes nothing, and neither does a stranger.
+        let stored = std::fs::read_to_string(store_path(&d)).unwrap();
+        assert_eq!(
+            rename(&d, "trabajo", " "),
+            Err(RenameError::InvalidLabel(LabelError::Empty))
+        );
+        assert_eq!(
+            rename(&d, "trabajo", "dos\nlíneas"),
+            Err(RenameError::InvalidLabel(LabelError::Invalid))
+        );
+        assert_eq!(rename(&d, "ghost", "Fantasma"), Err(RenameError::NotLinked));
+        assert_eq!(std::fs::read_to_string(store_path(&d)).unwrap(), stored);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

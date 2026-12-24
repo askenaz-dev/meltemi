@@ -661,6 +661,157 @@ async fn the_identifier_is_asked_without_creating_anything() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+#[tokio::test]
+async fn renaming_changes_the_name_and_leaves_the_identifier_and_the_folder() {
+    // Scenario: Renombrar conserva el identificador y la carpeta
+    // Scenario: Una escrita a mano no se renombra desde una superficie
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping: git not on PATH");
+        return;
+    }
+    let root = fixture("rename");
+    let (endpoint, base, daemon) =
+        spawn_daemon("rename", &root.join(".meltemi/registry.toml")).await;
+
+    // A profile written by hand, with a name of its own.
+    let config_path = base.join("config").join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap();
+    config.push_str(
+        "\n[[fleet.profile]]\nname = \"manual\"\nlabel = \"Equipo B\"\nagent = \"provider-a\"\nenv = { MELTEMI_MOCK_MARKER = 'C:/ctx/manual' }\n",
+    );
+    std::fs::write(&config_path, &config).unwrap();
+
+    let peer = init_client(&endpoint).await;
+    let linked = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-a", "label": "Trabajo" }),
+        )
+        .await
+        .expect("link ok");
+    assert_eq!(linked["profile"], "trabajo");
+    let ctx = PathBuf::from(linked["gesture"]["value"].as_str().unwrap());
+    // "The provider" signs in: the TEST writes the file, the daemon never does.
+    std::fs::write(ctx.join("auth.json"), "{\"the-provider\": \"wrote-this\"}").unwrap();
+    let env_line = store(&base)
+        .lines()
+        .find(|line| line.contains("MELTEMI_MOCK_MARKER"))
+        .expect("the store names the context")
+        .to_string();
+
+    let renamed = peer
+        .request(
+            methods::SUBSCRIPTION_RENAME,
+            &json!({ "name": "trabajo", "label": "Cliente A" }),
+        )
+        .await
+        .expect("rename ok");
+    assert_eq!(
+        renamed["profile"], "trabajo",
+        "the identifier does not change"
+    );
+    assert_eq!(renamed["agent"], "provider-a");
+    assert_eq!(renamed["label"], "Cliente A");
+
+    // The directory is where it was, with what the provider kept in it, and
+    // there is no directory by the new name.
+    assert!(ctx.is_dir());
+    assert_eq!(
+        std::fs::read_to_string(ctx.join("auth.json")).unwrap(),
+        "{\"the-provider\": \"wrote-this\"}"
+    );
+    assert!(!ctx.with_file_name("cliente-a").exists());
+    let after = store(&base);
+    assert!(after.contains("name = \"trabajo\"") && after.contains("label = \"Cliente A\""));
+    assert!(
+        after.contains(&env_line),
+        "the context the profile points at is written back as it was"
+    );
+
+    // A session that names the identifier still resolves, under that context.
+    let dispatched = peer
+        .request(
+            methods::WORKTREE_DISPATCH,
+            &json!({
+                "projectRoot": root.display().to_string(),
+                "change": "dark-mode",
+                "task": "1.1",
+                "agent": "trabajo",
+            }),
+        )
+        .await
+        .expect("the renamed configuration still runs by its identifier");
+    assert_eq!(dispatched["resolution"]["profile"], "trabajo");
+    let worktree = PathBuf::from(dispatched["worktree"].as_str().unwrap());
+    let artifact = std::fs::read_to_string(worktree.join("task-1-1.md")).unwrap();
+    assert!(artifact.contains(&format!("marker={}", ctx.display())));
+
+    // The new name follows the rules of any name.
+    peer.request(
+        methods::SUBSCRIPTION_LINK,
+        &json!({ "agent": "provider-a", "label": "Personal" }),
+    )
+    .await
+    .expect("a second configuration");
+    for (label, why) in [
+        (
+            "personal",
+            "another configuration of the agent is called that",
+        ),
+        ("equipo b", "so is the hand-written one"),
+        ("  ", "a blank is not a name"),
+        ("dos\nlíneas", "a line break is not part of a name"),
+    ] {
+        let refused = peer
+            .request(
+                methods::SUBSCRIPTION_RENAME,
+                &json!({ "name": "trabajo", "label": label }),
+            )
+            .await
+            .expect_err(why);
+        assert_eq!(refused.code, 2005, "{label:?}: {refused}");
+    }
+    // Its own name in another case is the same configuration, not a clash.
+    let recased = peer
+        .request(
+            methods::SUBSCRIPTION_RENAME,
+            &json!({ "name": "trabajo", "label": "CLIENTE A" }),
+        )
+        .await
+        .expect("a configuration may change the case of its own name");
+    assert_eq!(recased["label"], "CLIENTE A");
+
+    // A profile written by hand is renamed in its file, and the remedy says
+    // which. Nothing of it is written anywhere.
+    let manual = peer
+        .request(
+            methods::SUBSCRIPTION_RENAME,
+            &json!({ "name": "manual", "label": "Otro" }),
+        )
+        .await
+        .expect_err("hand-written refuses");
+    assert_eq!(manual.code, 2005, "{manual}");
+    let remedy = manual.data.as_ref().unwrap()["remedy"].as_str().unwrap();
+    assert!(remedy.contains("config.toml"), "{remedy}");
+    assert_eq!(std::fs::read_to_string(&config_path).unwrap(), config);
+    assert!(!store(&base).contains("manual"));
+
+    // And an identifier nobody has says so.
+    let unknown = peer
+        .request(
+            methods::SUBSCRIPTION_RENAME,
+            &json!({ "name": "ghost", "label": "Fantasma" }),
+        )
+        .await
+        .expect_err("unknown refuses");
+    assert_eq!(unknown.code, 2005);
+
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The founding example, end to end: two subscriptions of one provider and
 /// three of another, linked by gesture, racing with distinct contexts, each
 /// session recording which subscription ran it.

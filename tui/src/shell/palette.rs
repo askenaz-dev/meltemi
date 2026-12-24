@@ -268,6 +268,13 @@ pub const ENTRIES: &[Entry] = &[
         desc_en: "link a subscription: link <agent> <name>",
     },
     Entry {
+        name: "rename",
+        reserved: true,
+        methods: &[m::SUBSCRIPTION_RENAME],
+        desc_es: "cambiar el nombre de una configuracion: rename <id> <nombre>",
+        desc_en: "rename a configuration: rename <id> <name>",
+    },
+    Entry {
         name: "projects register",
         reserved: false,
         methods: &[m::PROJECT_REGISTER],

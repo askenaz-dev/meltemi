@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/subscription.schema.json",
-  "title": "subscription/link & subscription/unlink",
-  "description": "Linking a named subscription of a catalog agent (vincular-suscripciones): the daemon writes a launch profile whose env pins the provider's auth-context variable to a fresh, empty directory, and answers with the composed login gesture it never runs — the official binary authenticates itself, and Meltemi neither reads nor deletes what it stores (fair play). Unlinking removes the profile from the daemon-owned store only; hand-written profiles refuse with a remedy, and the context directory is always left behind, named.",
+  "title": "subscription/link & subscription/unlink & subscription/rename",
+  "description": "Linking a named subscription of a catalog agent (vincular-suscripciones): the daemon writes a launch profile whose env pins the provider's auth-context variable to a fresh, empty directory, and answers with the composed login gesture it never runs — the official binary authenticates itself, and Meltemi neither reads nor deletes what it stores (fair play). Unlinking removes the profile from the daemon-owned store only; hand-written profiles refuse with a remedy, and the context directory is always left behind, named. Renaming changes the free name a surface shows and nothing else: the identifier and the context directory stay where they are.",
   "$defs": {
     "linkParams": {
       "type": "object",
@@ -80,6 +80,37 @@
       "required": ["name"],
       "properties": {
         "name": { "type": "string", "minLength": 1 }
+      }
+    },
+    "renameParams": {
+      "type": "object",
+      "required": ["name", "label"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The identifier of the subscription to rename. It does not change."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\p{Cc}]*$",
+          "description": "The new free name, under the rules of linkParams.label."
+        }
+      }
+    },
+    "renameResult": {
+      "type": "object",
+      "required": ["profile", "agent", "label"],
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The identifier, unchanged: renaming never moves a subscription or its context directory."
+        },
+        "agent": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 }
       }
     },
     "unlinkResult": {

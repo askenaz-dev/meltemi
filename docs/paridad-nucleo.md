@@ -59,6 +59,7 @@ future change — never a silent omission.
 | `project/list` | `projects` | `projects` | registry + project switcher |
 | `subscription/link` | `link` | `link` (captura verbatim) | registry + ficha de Flota |
 | `subscription/unlink` | `unlink` | `unlink` | registry + ficha de Flota |
+| `subscription/rename` | — | `rename` (reservado) | registry |
 | `project/register` | `projects register <path>` | `projects register` (ruta tecleada) | registry |
 | `project/forget` | `projects forget <path>` | `projects forget` (ruta tecleada) | registry |
 | `analytics/usage` | `usage` | `usage` | registry + Usage view |

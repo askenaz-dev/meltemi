@@ -513,6 +513,7 @@ async fn dispatch_request(
         methods::PROJECT_REGISTER => crate::projects::handle_project_register(params, state).await,
         methods::SUBSCRIPTION_LINK => handle_subscription_link(params, state).await,
         methods::SUBSCRIPTION_UNLINK => handle_subscription_unlink(params, state).await,
+        methods::SUBSCRIPTION_RENAME => handle_subscription_rename(params, state).await,
         methods::PROJECT_FORGET => crate::projects::handle_project_forget(params, state).await,
         methods::ANALYTICS_USAGE => crate::analytics::handle_analytics_usage(params, state),
         methods::IDENTITY_STATUS => handle_identity_status(state).await,
@@ -3322,6 +3323,96 @@ async fn handle_subscription_unlink(
                 ))
             }
         }
+    }
+}
+
+/// `subscription/rename`: give a linked subscription another free name
+/// (flota-en-arbol design D4). The name changes and nothing else does: session
+/// records cite the identifier, and the provider's CLI signed in to the
+/// directory that identifier names, so neither moves. Only the daemon-owned
+/// store is written; a profile declared by hand refuses with the file it is
+/// changed in.
+async fn handle_subscription_rename(
+    params: Value,
+    state: &Arc<DaemonState>,
+) -> Result<Value, RpcError> {
+    use crate::config::ProfileOrigin;
+    use crate::subscriptions::{LabelError, RenameError};
+    use meltemi_proto::{SubscriptionRenameParams, SubscriptionRenameResult};
+
+    let params: SubscriptionRenameParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("subscription/rename: {e}")))?;
+
+    let _store = state.subscription_store.lock().await;
+    let config = crate::config::Config::load(&state.config_dir, None);
+    // The profile every other part of the daemon resolves under that name: a
+    // hand-written homonym of a link is the user's, and so is its name.
+    let Some(current) = config.fleet_profiles.iter().find(|p| p.name == params.name) else {
+        return Err(subscription_refused(
+            format!("no configuration named `{}`", params.name),
+            "List the fleet with `meltemi fleet` to see the configurations and their identifiers.",
+        ));
+    };
+    if current.origin != ProfileOrigin::Managed {
+        return Err(subscription_refused(
+            format!(
+                "`{}` lives in hand-written configuration, not in the linked store",
+                params.name
+            ),
+            &format!(
+                "Change its `label` in {} ([[fleet.profile]]); rename only changes configurations created from Meltemi.",
+                state.config_dir.join("config.toml").display()
+            ),
+        ));
+    }
+
+    let refuse_label = |error: LabelError| match error {
+        LabelError::Empty => subscription_refused(
+            "the configuration has no name".into(),
+            "Give it a name: 1 to 60 characters on a single line.",
+        ),
+        LabelError::TooLong => subscription_refused(
+            format!(
+                "the name is longer than {} characters",
+                crate::subscriptions::LABEL_MAX_CHARS
+            ),
+            "Use a shorter name.",
+        ),
+        LabelError::Invalid => subscription_refused(
+            "the name holds a line break or another control character".into(),
+            "Write the name on a single line.",
+        ),
+    };
+    let label = crate::subscriptions::clean_label(&params.label).map_err(refuse_label)?;
+    if config.fleet_profiles.iter().any(|p| {
+        p.name != current.name
+            && p.agent == current.agent
+            && same_visible_name(p.display_name(), &label)
+    }) {
+        return Err(subscription_refused(
+            format!(
+                "`{}` already has a configuration called `{label}`",
+                current.agent
+            ),
+            "Choose a different name, or rename the other one.",
+        ));
+    }
+
+    match crate::subscriptions::rename(&state.config_dir, &params.name, &label) {
+        Ok(renamed) => {
+            let result = SubscriptionRenameResult {
+                label: renamed.display_name().to_string(),
+                profile: renamed.name,
+                agent: renamed.agent,
+            };
+            Ok(serde_json::to_value(result).expect("SubscriptionRenameResult serializes"))
+        }
+        Err(RenameError::InvalidLabel(error)) => Err(refuse_label(error)),
+        Err(RenameError::NotLinked) => Err(subscription_refused(
+            format!("no configuration named `{}`", params.name),
+            "List the fleet with `meltemi fleet` to see the configurations and their identifiers.",
+        )),
+        Err(RenameError::Storage(error)) => Err(RpcError::internal(error)),
     }
 }
 

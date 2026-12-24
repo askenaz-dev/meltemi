@@ -229,6 +229,9 @@ pub mod methods {
     /// Request: unlink a linked subscription. Removes the profile from the
     /// daemon-owned store only; the auth-context directory is never deleted.
     pub const SUBSCRIPTION_UNLINK: &str = "subscription/unlink";
+    /// Request: change the free name of a linked subscription. The identifier
+    /// and the context directory do not change (flota-en-arbol design D4).
+    pub const SUBSCRIPTION_RENAME: &str = "subscription/rename";
 }
 
 /// Application error codes, outside the JSON-RPC reserved range and grouped
@@ -1314,6 +1317,31 @@ pub struct SubscriptionUnlinkResult {
     pub profile: String,
     /// The context directory left behind, untouched.
     pub context_dir: String,
+}
+
+/// Params of `subscription/rename`: give a linked subscription another free
+/// name. Only a subscription of the daemon-owned store is renamed; one written
+/// by hand refuses with the file to change it in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionRenameParams {
+    /// The identifier of the subscription: its profile name, which stays.
+    pub name: String,
+    /// The new free name: 1 to 60 characters on one line.
+    pub label: String,
+}
+
+/// Result of `subscription/rename`. The identifier is the one that was asked
+/// for: renaming never moves a subscription or its context directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionRenameResult {
+    /// The identifier, unchanged.
+    pub profile: String,
+    /// The underlying catalog agent the profile launches.
+    pub agent: String,
+    /// The name a surface shows from now on.
+    pub label: String,
 }
 
 /// Which layer of an entry a detection result describes: the provider's own

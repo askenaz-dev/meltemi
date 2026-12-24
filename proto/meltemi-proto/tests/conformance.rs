@@ -4216,6 +4216,55 @@ fn linking_holds_between_a_client_and_a_daemon_of_different_ages() {
     );
 }
 
+/// Renaming changes the name a surface shows and nothing else (flota-en-arbol
+/// design D4): the answer carries the identifier that was asked for.
+// Scenario: Renombrar conserva el identificador y la carpeta
+#[test]
+fn subscription_rename_conforms() {
+    assert_eq!(methods::SUBSCRIPTION_RENAME, "subscription/rename");
+    assert_conforms(
+        "subscription",
+        "renameParams",
+        &SubscriptionRenameParams {
+            name: "trabajo".into(),
+            label: "Cliente «A»".into(),
+        },
+    );
+    assert_conforms(
+        "subscription",
+        "renameResult",
+        &SubscriptionRenameResult {
+            profile: "trabajo".into(),
+            agent: "provider-a".into(),
+            label: "Cliente «A»".into(),
+        },
+    );
+    // The new name follows the rules of a free name, by schema.
+    for bad in ["", "dos\nlíneas", &"x".repeat(61)] {
+        assert_rejected(
+            "subscription",
+            "renameParams",
+            &json!({ "name": "trabajo", "label": bad }),
+        );
+    }
+    // Both halves are required: a rename without a name is not a rename.
+    assert_rejected(
+        "subscription",
+        "renameParams",
+        &json!({ "name": "trabajo" }),
+    );
+    assert_rejected(
+        "subscription",
+        "renameParams",
+        &json!({ "label": "Cliente A" }),
+    );
+    assert_rejected(
+        "subscription",
+        "renameResult",
+        &json!({ "profile": "trabajo", "agent": "provider-a" }),
+    );
+}
+
 #[test]
 fn change_workspace_conforms() {
     // The default ask: no branch, no unique — the shape every caller sends.

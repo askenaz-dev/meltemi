@@ -1177,6 +1177,8 @@ const es = {
     "vincular una suscripción: crea el perfil y compone el gesto de login",
   "palette.m.subscription.unlink":
     "desvincular una suscripción; el contexto de autenticación queda intacto",
+  "palette.m.subscription.rename":
+    "cambiar el nombre de una configuración; su identificador y su carpeta no cambian",
   "palette.m.project.register": "dar de alta un directorio como proyecto (valida la ruta)",
   "palette.m.project.forget": "quitar un proyecto del listado; no borra nada del disco",
   "palette.m.analytics.usage":
@@ -2426,6 +2428,8 @@ const en: Record<MessageKey, string> = {
     "link a subscription: creates the profile and composes the login gesture",
   "palette.m.subscription.unlink":
     "unlink a subscription; the auth context is left intact",
+  "palette.m.subscription.rename":
+    "rename a configuration; its identifier and its folder do not change",
   "palette.m.project.register": "register a directory as a project (the path is validated)",
   "palette.m.project.forget": "drop a project from the listing; nothing on disk is deleted",
   "palette.m.analytics.usage":
