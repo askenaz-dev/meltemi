@@ -81,7 +81,10 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 6.1 Escenario de navegador: un error se va a los 10 s y queda en la bandeja;
   doce permisos fuera de la vista son un aviso; el aviso no cubre el compositor
 - [ ] 6.2 Recorrido con teclado y con lector de pantalla en Windows y macOS
-- [ ] 6.3 `docs/ux/design-system.md` («Signal priority», «Elevation and density»),
+  - Sin hacer: necesita una persona con un lector de pantalla, y una máquina con macOS.
+- [x] 6.3 `docs/ux/design-system.md` («Signal priority», «Elevation and density»),
   `docs/faq.md`, la guía del escritorio y sus pares en inglés
 - [ ] 6.4 Prueba con una sesión real en segundo plano y nota en `docs/qa/`
+  - Sin hacer: necesita un agente real y una persona delante.
 - [ ] 6.5 `docs/plan-de-cambios.md` y archivo del cambio
+  - Sin hacer: es del cierre del cambio, cuando las tareas abiertas estén resueltas.

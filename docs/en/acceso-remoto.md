@@ -226,6 +226,11 @@ editor. It exists in the product source, but the published release does not dist
 The [build guide](../../mobile/README.md) describes building it for developers. No iOS distribution
 is published.
 
+While it is open, the companion shows its notices at the top of the screen and they leave by
+themselves: a turn that finished, a session that waits, a permission that timed out. Tapping one
+opens its session. You choose how long they stay in its settings. It sends no system
+notifications.
+
 The phone uses its own SSH client to reach `meltemi bridge`. The app generates its own key and
 shows the public part for you to add to the server's `authorized_keys`. Revoke access by removing
 that line. The private key is encrypted in app storage; the system keystore protects the material

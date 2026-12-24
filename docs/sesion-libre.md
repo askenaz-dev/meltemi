@@ -210,6 +210,52 @@ decided requests are withdrawn. In a script or pipe, unresolved requests are den
 waiting for input. Configure explicit permission rules in the project's
 `.meltemi/permissions.toml` or your user configuration when unattended work needs them.
 
+## Notices
+
+Notices float in a corner of the desktop window, outside the view. One that arrives or leaves
+moves nothing, and none sits over the composer or over a question that waits. Each one leaves by
+itself. It says what it is with an icon and a word, and it never takes the focus from what you are
+writing.
+
+- **What raises one.** A session you are not looking at that waits for your decision, a turn that
+  finished, a session that ended or stopped on its own, a permission that timed out, a new
+  version, and the result of something you just did. The session in front raises none for its own
+  question or its own turn. However many permissions a session asks for, it has one notice, with
+  the count.
+- **How long it stays.** Ten seconds, or fifteen, or twenty, or until you close it. A confirmation
+  such as "Copied" always takes six. Resting the pointer or the focus on a notice stops every
+  clock, and leaving restarts them.
+- **Where it leads.** A notice that names a session opens it, on its question when one waits. No
+  notice allows or rejects a permission. That is decided where you can see what you approve.
+- **What left is kept.** The status bar has a tray, **Notices**, with the last fifty of this run.
+  A failure, a permission that was lost and something that still waits stay counted there as
+  unseen until you open the tray or the session they name. Open it with `b` or from the palette.
+  Closing the app empties it.
+- **With Meltemi behind another window.** A small window of Meltemi's own appears in the same
+  corner of the screen and lives as long. It does not take the focus from the application you are
+  using. Following it brings Meltemi to the front on the session that waits. It names the agent and
+  the project, never the session's title, the instruction or the answer. It closes when you come
+  back.
+
+Choose the corner, the life, what raises a notice and how Meltemi speaks outside its window in
+**Settings › Notices**. **Try a notice** shows one with what you chose. You can use the system's
+notification instead of Meltemi's window. Then your system decides the corner and the duration,
+and selecting the notification does not open the session. On Linux under Wayland an application
+cannot place a window of its own, so Meltemi uses the system's notification there.
+
+In the terminal UI a notice takes the alert line for ten seconds and then waits in a list. `b` or
+the palette's `notices` opens it, and the footer counts the ones you have not seen. To change that
+life, set it in seconds in your user `config.toml`. With `0` a notice stays on the line until you
+open the list:
+
+```toml
+[notices]
+life-seconds = 20
+```
+
+The Android companion shows the same notices at the top of the screen. You choose how long they
+stay in its settings.
+
 ## Continue with a change
 
 The desktop composer also offers **Propose** and **Explore**:
