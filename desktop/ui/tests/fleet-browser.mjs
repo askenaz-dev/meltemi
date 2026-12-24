@@ -53,7 +53,7 @@ let agents = [
   ...absent.slice(0, 3),
   codex,
   ...absent.slice(3),
-  profile("trabajo", "Trabajo", "claude-code", "managed"),
+  profile("trabajo", "Trabajo", "claude-code", "managed", { model: "opus", effort: "high" }),
   profile("equipo-b", "equipo-b", "claude-code", "user"),
   profile("personal", "Personal", "codex-cli", "managed"),
   profile("fantasma", "fantasma", "un-agente-que-no-existe", "user"),
@@ -71,6 +71,11 @@ mockIPC((command, args) => {
   calls.push({ method, params });
   if (method === "fleet/list") return { registryVersion: "2026-10-28", agents };
   if (method === "subscription/link") return link(params);
+  if (method === "subscription/rename") return rename(params);
+  if (method === "subscription/unlink") {
+    agents = agents.filter((row) => row.id !== params.name);
+    return { profile: params.name, contextDir: "C:\\data\\subscriptions\\" + params.name };
+  }
   if (method === "harness/effective") return { rules: [] };
   return {};
 }, { shouldMockEvents: true });
@@ -107,6 +112,19 @@ function link({ agent, label, contextVar, dryRun }) {
   agents = [...agents, profile(id, name, agent, "managed")];
   return answer;
 }
+/** `subscription/rename`: the name changes, the identifier does not. */
+function rename({ name, label }) {
+  const next = (label ?? "").trim();
+  const current = agents.find((row) => row.id === name);
+  if (!next) refuse("label_empty", "label", "the configuration has no name");
+  if (agents.some((row) => row !== current && row.underlyingAgent === current.underlyingAgent
+    && row.displayName.toLowerCase() === next.toLowerCase())) {
+    refuse("label_taken", "label", "the agent already has a configuration called that");
+  }
+  agents = agents.map((row) => (row === current ? { ...row, displayName: next } : row));
+  return { profile: name, agent: current.underlyingAgent, label: next };
+}
+const sent = (method) => calls.filter((call) => call.method === method).map(({ params }) => params);
 const links = () => calls.filter(({ method }) => method === "subscription/link").map(({ params }) => params);
 
 const root = document.getElementById("session");
@@ -238,10 +256,10 @@ try {
   // --- the panel of an agent: a sentence, its layers, and paths that read whole ---
   const panel = () => root.querySelector("aside");
   const lines = (selector) => [...panel().querySelectorAll(selector)].map((node) => node.textContent.replace(/\s+/g, " ").trim());
-  const open = async (name) => {
-    row(name).focus();
+  const open = async (name, label = name, node = row(name)) => {
+    node.focus();
     key(document.activeElement, "Enter");
-    await until(() => panel()?.getAttribute("aria-label") === name, "The panel of " + name + " did not open");
+    await until(() => panel()?.getAttribute("aria-label") === label, "The panel of " + name + " did not open: " + panel()?.getAttribute("aria-label"));
   };
   const close = async () => {
     key(document.activeElement, "Escape");
@@ -406,6 +424,94 @@ try {
   await until(() => !dialog(), "Escape did not close the form");
   await until(() => focused() === "Codex CLI", "Cancelling did not give the keyboard back to the agent's row");
   assert(!row("Cliente"), "A cancelled form created something");
+
+  // --- the panel of a configuration: what it has, what it inherits ---------------
+  const within = (label) => [...panel().querySelectorAll("button")].find((node) => node.textContent.trim() === label);
+  await open("Cuenta del trabajo", "Cuenta del trabajo · configuración de Claude Code");
+  assert(JSON.stringify(lines("section h3")) === JSON.stringify(["Acceso", "Harness", "Valores por defecto"]),
+    "The panel is not access, harness and defaults, in that order: " + lines("section h3"));
+  assert(panel().textContent.includes("Cuenta. El CLI inicia sesión en una carpeta propia de esta configuración."),
+    "The panel does not say how the configuration signs in");
+  assert(panel().textContent.includes("Usa el harness de Claude Code."), "A new configuration does not say whose harness it uses");
+  assert(panel().textContent.includes("No tiene valores propios: cada sesión elige los suyos."),
+    "A new configuration does not say that it has no defaults of its own");
+  assert(panel().querySelectorAll('.command button[aria-label="Copiar el comando"]').length === 2
+    && panel().textContent.includes("claude login"), "The panel of what was just created lost its sign-in command");
+  const detail = panel().querySelector("details.tech");
+  assert(!detail.open, "The technical detail of a configuration was not born folded");
+  detail.querySelector("summary").click();
+  await until(() => detail.open, "The technical detail did not open");
+  assert(JSON.stringify(lines("details.tech dd")) === JSON.stringify(["cuenta-del-trabajo", "CLAUDE_CONFIG_DIR", "Creada en Meltemi"]),
+    "The technical detail is not the identifier, the variable and the origin: " + lines("details.tech dd"));
+
+  // Renamed: the name changes, the identifier does not.
+  within("Cambiar nombre").click();
+  const renameField = () => panel().querySelector("#fleet-rename-name");
+  await until(() => document.activeElement === renameField(), "Renaming did not take the keyboard to the name");
+  assert(renameField().value === "Cuenta del trabajo", "Renaming did not start from the name it has");
+  write(renameField(), "  ");
+  renameField().form.requestSubmit();
+  await until(() => panel().querySelector("#fleet-rename-error")?.textContent.trim() === "Escribe un nombre.",
+    "A blank name was not refused beside the field");
+  assert(sent("subscription/rename").length === 0, "A blank name was sent to the daemon");
+  write(renameField(), "trabajo");
+  renameField().form.requestSubmit();
+  await until(() => panel().querySelector("#fleet-rename-error")?.textContent.trim() === "Claude Code ya tiene una configuración llamada «trabajo».",
+    "A name the agent already has was not refused beside the field: " + panel().querySelector("#fleet-rename-error")?.textContent);
+  assert(renameField().value === "trabajo" && renameField().getAttribute("aria-invalid") === "true", "The refused name was lost or left unmarked");
+  write(renameField(), "Cliente A");
+  renameField().form.requestSubmit();
+  await until(() => row("Cliente A") && !row("Cuenta del trabajo"), "The new name did not reach the tree");
+  assert(JSON.stringify(sent("subscription/rename").at(-1)) === JSON.stringify({ name: "cuenta-del-trabajo", label: "Cliente A" }),
+    "Renaming did not name the configuration by its identifier: " + JSON.stringify(sent("subscription/rename").at(-1)));
+  await until(() => panel()?.getAttribute("aria-label") === "Cliente A · configuración de Claude Code", "The panel did not follow the new name");
+  assert(lines("details.tech dd")[0] === "cuenta-del-trabajo", "Renaming changed the identifier");
+  assert(get(notices).some((notice) => notice.text === "Ahora se llama «Cliente A»"), "Renaming was not announced");
+  assert(!renameField(), "The form stayed open after renaming");
+
+  // Removed: asked first, with what is NOT deleted said in the question.
+  within("Quitar").click();
+  const confirm = () => document.querySelector('[role="alertdialog"]');
+  await until(() => confirm(), "Removing did not ask first");
+  assert(confirm().querySelector("h2").textContent === "Quitar «Cliente A»"
+    && confirm().textContent.includes("La carpeta con la sesión del CLI no se borra"),
+    "The question does not say that the folder of the CLI's session is kept");
+  assert(document.activeElement.textContent.trim() === "Cancelar", "The safe answer does not have the keyboard");
+  document.activeElement.click();
+  await until(() => !confirm(), "Cancelling did not close the question");
+  assert(sent("subscription/unlink").length === 0 && row("Cliente A"), "A cancelled removal removed something");
+  within("Quitar").click();
+  await until(() => confirm(), "Removing did not ask again");
+  [...confirm().querySelectorAll("button")].find((node) => node.textContent.trim() === "Quitar").click();
+  await until(() => !row("Cliente A") && !panel(), "The removed configuration stayed in the fleet");
+  assert(JSON.stringify(sent("subscription/unlink")) === JSON.stringify([{ name: "cuenta-del-trabajo" }]), "The removal did not name the identifier");
+  assert(get(notices).some((notice) => notice.text === "Configuración «Cliente A» quitada. Su carpeta queda en C:\\data\\subscriptions\\cuenta-del-trabajo"),
+    "The notice does not name the folder that was left: " + get(notices).map((notice) => notice.text).join(" | "));
+  await until(() => focused() === "Claude Code", "The keyboard was left on a row that no longer exists");
+
+  // One with defaults of its own shows them; one written by hand names its file.
+  await open("Trabajo", "Trabajo · configuración de Claude Code");
+  assert(JSON.stringify(lines("section dl dt, section dl dd")) === JSON.stringify(["Modelo", "opus", "Esfuerzo", "high"]),
+    "The defaults a configuration declares are not shown: " + lines("section dl dt, section dl dd"));
+  assert(within("Cambiar nombre") && within("Quitar"), "A configuration created in Meltemi cannot be renamed or removed");
+  assert(!panel().querySelector(".command"), "A sign-in command was invented for a configuration that was not created in this run");
+  await close();
+  await open("equipo-b", "equipo-b · configuración de Claude Code");
+  assert(!within("Cambiar nombre") && !within("Quitar"), "A hand-written configuration offers to be renamed or removed");
+  assert(panel().querySelector(".notOurs").textContent.trim() === "Está escrita a mano en tu config.toml. Se cambia y se quita en ese archivo.",
+    "A hand-written configuration does not name the file it is changed in");
+  panel().querySelector("details.tech summary").click();
+  assert(lines("details.tech dd").at(-1) === "Escrita a mano en tu config.toml", "The origin of a hand-written configuration is not said");
+  await close();
+
+  // The default is the CLI's own folder: nothing to rename, nothing to remove.
+  await open("Predeterminada", "Predeterminada · configuración de Claude Code", rowsNow()[1]);
+  assert(!within("Cambiar nombre") && !within("Quitar") && !panel().querySelector(".notOurs"),
+    "The default configuration offers to be renamed or removed");
+  assert(panel().textContent.includes("la que usa cuando no se le indica otra"), "The default does not say which folder it is");
+  within("Ver el harness de Claude Code").click();
+  await until(() => panel()?.getAttribute("aria-label") === "Claude Code", "The harness link did not lead to the agent");
+  await close();
 
   // --- what was folded is how the tree comes back -------------------------------
   row("Claude Code").focus();

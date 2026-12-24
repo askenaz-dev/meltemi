@@ -37,15 +37,18 @@
     buildFleetTree,
     fleetRows,
     foldKey,
+    isManageable,
     isReady,
     levelState,
     type ConfigNode,
     type FleetRow,
   } from "../fleet-tree";
   import { handlingOf, pathPieces } from "../fleet-detail";
+  import { missingField, readRefusal, type FormRefusal } from "../fleet-form";
   import { focusAfter, moveFor, visibleRows, type GridMove } from "../treegrid";
   import { setFleetFold, uiState } from "../ui-state";
   import Avatar from "../components/Avatar.svelte";
+  import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Drawer from "../components/Drawer.svelte";
   import FleetConfigDialog, { type CreatedConfig } from "../components/FleetConfigDialog.svelte";
   import EmptyState from "../components/EmptyState.svelte";
@@ -73,18 +76,18 @@
   let grid: HTMLElement | undefined = $state();
 
   const selectedRow = $derived(rows.find((row) => row.key === selectedKey) ?? null);
-  /**
-   * The catalog row the detail panel describes: the agent's, a profile's, or —
-   * for the default configuration, which is the agent under another light —
-   * the agent's again.
-   */
-  const selected: FleetAgent | null = $derived.by(() => {
+  /** What the detail panel describes: an agent, or one of its configurations. */
+  const panelNode = $derived.by(() => {
     const node = selectedRow?.node;
-    if (node?.kind === "agent") return node.agent;
-    if (node?.kind === "config") return node.profile ?? node.owner;
-    return null;
+    return node?.kind === "agent" || node?.kind === "config" ? node : null;
   });
-  const selectedId = $derived(selected?.id ?? null);
+  /** The agent whose harness the panel lists; a configuration points at it. */
+  const selectedId = $derived(panelNode?.kind === "agent" ? panelNode.agent.id : null);
+
+  /** The name a configuration is shown by. */
+  function configName(node: ConfigNode): string {
+    return node.isDefault ? $t("fleet.config.default") : (node.name ?? node.id);
+  }
 
   /** Moves the keyboard to a row, which makes it the tree's tab stop. */
   async function focusRow(key: string) {
@@ -213,7 +216,7 @@
    * its state — in words, so the relation never rests on the indent (D1).
    */
   function configLabel(node: ConfigNode): string {
-    const name = node.isDefault ? $t("fleet.config.default") : (node.name ?? node.id);
+    const name = configName(node);
     const state = configState(node);
     return node.owner
       ? $t("fleet.config.a11y", { name, agent: node.ownerName, state })
@@ -344,27 +347,119 @@
     await focusRow(key);
   }
 
-  /** Unlinks the selected profile row. The context directory is deliberately
-      left behind (credentials are the provider's, not ours to destroy), and
-      the notice names it so the human can decide. */
-  async function unlinkSubscription() {
-    if (!selected) return;
+  /** The name being written in the panel of a configuration, while it is renamed. */
+  let renaming: { id: string; label: string } | null = $state(null);
+  let renameRefusal: FormRefusal | null = $state(null);
+  let renameField: HTMLInputElement | undefined = $state();
+  /** The configuration the person asked to remove, until they confirm or cancel. */
+  let removing: ConfigNode | null = $state(null);
+
+  $effect(() => {
+    // Another row, another panel: a name half written belongs to the one left.
+    void selectedKey;
+    renaming = null;
+    renameRefusal = null;
+  });
+
+  async function startRenaming(node: ConfigNode) {
+    renaming = { id: node.id, label: configName(node) };
+    renameRefusal = null;
+    await tick();
+    renameField?.focus();
+    renameField?.select();
+  }
+
+  /** A refusal of a rename in this interface's words, or the daemon's. */
+  function renameWords(told: FormRefusal, node: ConfigNode): string {
+    if (told.reason) {
+      return $t(("fleet.refused." + told.reason) as never, {
+        agent: node.ownerName,
+        name: renaming?.label.trim() ?? "",
+      });
+    }
+    return told.field ? told.detail : $t("fleet.rename.failed", { detail: told.detail });
+  }
+
+  /**
+   * Gives a configuration another name (design D4). The name changes and
+   * nothing else: its identifier, and the folder its CLI signed in to, stay.
+   */
+  async function rename(node: ConfigNode) {
+    if (!renaming) return;
+    const label = renaming.label;
+    const missing = missingField({ label, contextVar: "", needsVar: false });
+    if (missing) {
+      renameRefusal = missing;
+      renameField?.focus();
+      return;
+    }
     try {
-      const result = await request<{ profile: string; contextDir: string }>(
-        "subscription/unlink",
-        { name: selected.id },
-      );
-      pushNotice($t("fleet.unlink.done", { dir: result.contextDir }), "info");
-      selectedKey = null;
+      const result = await request<{ profile: string; label: string }>("subscription/rename", {
+        name: node.id,
+        label,
+      });
+      renaming = null;
+      renameRefusal = null;
+      pushNotice($t("fleet.config.renamed", { name: result.label }), "info");
       await refreshFleet();
+      void focusRow(`config:${result.profile}`);
     } catch (raw) {
-      const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
-      const detail = e?.detail ? `: ${e.detail}` : "";
-      const remedy = e?.remedy ? ` — ${e.remedy}` : "";
-      pushNotice(`${e?.message ?? String(raw)}${detail}${remedy}`, "danger");
+      renameRefusal = readRefusal(raw);
+      renameField?.focus();
     }
   }
 
+  /**
+   * Removes a configuration, once confirmed. The folder its CLI signed in to
+   * is deliberately left behind — what the provider keeps there is not ours to
+   * destroy — and the notice names it so the person can decide.
+   */
+  async function remove(node: ConfigNode) {
+    removing = null;
+    try {
+      const result = await request<{ profile: string; contextDir: string }>(
+        "subscription/unlink",
+        { name: node.id },
+      );
+      logins.update(({ [node.id]: _gone, ...rest }) => rest);
+      pushNotice(
+        $t("fleet.config.removed", { name: configName(node), dir: result.contextDir }),
+        "info",
+      );
+      selectedKey = null;
+      await refreshFleet();
+      // Its row is gone: the keyboard goes to the agent it hung from.
+      if (node.owner) void focusRow(`agent:${node.owner.id}`);
+    } catch (raw) {
+      const told = readRefusal(raw);
+      pushNotice(
+        told.reason
+          ? $t(("fleet.refused." + told.reason) as never, { agent: node.ownerName, name: configName(node) })
+          : $t("fleet.remove.failed", { detail: told.detail }),
+        "danger",
+      );
+    }
+  }
+
+  /** Opens the panel of another row from inside a panel. */
+  function goTo(key: string) {
+    panelTakesFocus = true;
+    selectedKey = key;
+    focusKey = key;
+  }
+
+  /** Where a configuration was declared, in words. */
+  function originWords(node: ConfigNode): string | null {
+    if (node.isDefault) return $t("fleet.config.origin.default");
+    return node.origin ? $t(("fleet.config.origin." + node.origin) as never) : null;
+  }
+
+  /** The variables a configuration sets: its own, or the one its agent declares. */
+  function variablesOf(node: ConfigNode): string[] {
+    if (node.isDefault) return [];
+    if (node.profile?.contextVars?.length) return node.profile.contextVars;
+    return node.owner?.authContextVar ? [node.owner.authContextVar] : [];
+  }
 </script>
 
 <!-- A path that reads whole and breaks only after one of its separators: each
@@ -468,6 +563,165 @@
       {/if}
     {/each}
   </details>
+{/snippet}
+
+<!-- The panel of a configuration (design D8): how it signs in, the harness it
+     runs under and its defaults, in that order — each saying where it inherits
+     from when it has nothing of its own — and its technical detail, folded.
+     Only what Meltemi created is renamed and removed here; anything else names
+     the file it is changed in. -->
+{#snippet configPanel(node: ConfigNode)}
+  {@const name = configName(node)}
+  {@const login = node.profile ? $logins[node.id] : undefined}
+  {@const variables = variablesOf(node)}
+  {@const origin = originWords(node)}
+  <div class="head">
+    <div>
+      <p class="dname">{name}</p>
+      <p class="small faint">
+        {#if node.owner}
+          {$t("fleet.config.of", { agent: node.ownerName })}
+        {:else if node.ownerName}
+          {$t("fleet.config.orphan", { agent: node.ownerName })}
+        {:else}
+          {$t("fleet.config.orphan.unknown")}
+        {/if}
+      </p>
+    </div>
+  </div>
+
+  {#if isManageable(node)}
+    {#if renaming?.id === node.id}
+      <form
+        class="rename"
+        novalidate
+        onsubmit={(event) => {
+          event.preventDefault();
+          void rename(node);
+        }}
+      >
+        <label for="fleet-rename-name">{$t("fleet.new.name")}</label>
+        <input
+          id="fleet-rename-name"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          bind:this={renameField}
+          bind:value={renaming.label}
+          oninput={() => (renameRefusal = null)}
+          onkeydown={(event) => {
+            // Escape leaves the name as it was, and the panel open.
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              event.preventDefault();
+              renaming = null;
+            }
+          }}
+          aria-invalid={renameRefusal?.field === "label" ? "true" : undefined}
+          aria-describedby={renameRefusal ? "fleet-rename-error fleet-rename-help" : "fleet-rename-help"}
+        />
+        {#if renameRefusal}
+          <p class="error" id="fleet-rename-error">
+            <Icon name="warning" size={13} />
+            <span>{renameWords(renameRefusal, node)}</span>
+          </p>
+        {/if}
+        <p class="hint" id="fleet-rename-help">{$t("fleet.config.rename.help")}</p>
+        <div class="formActions">
+          <button type="button" onclick={() => (renaming = null)}>{$t("common.cancel")}</button>
+          <button type="submit">{$t("common.save")}</button>
+        </div>
+      </form>
+    {:else}
+      <button onclick={() => void startRenaming(node)}>{$t("fleet.config.rename")}</button>
+    {/if}
+  {/if}
+
+  <section>
+    <h3>{$t("fleet.config.access")}</h3>
+    <p class="hint">{$t(node.isDefault ? "fleet.config.access.default" : "fleet.config.access.own")}</p>
+    {#if login}
+      <!-- The command to sign in, as the daemon composed it when it created
+           the configuration: shown, copyable, the person's to run. -->
+      <p class="hint">
+        {$t(login.manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", { profile: name })}
+      </p>
+      <div class="command">
+        <code>{login.powershell}</code>
+        <button class="ghost" aria-label={$t("fleet.copyCommand")}
+          onclick={() => void copyCommand(login.powershell)}>
+          <Icon name="copy" size={13} />
+        </button>
+      </div>
+      <div class="command">
+        <code>{login.posix}</code>
+        <button class="ghost" aria-label={$t("fleet.copyCommand")}
+          onclick={() => void copyCommand(login.posix)}>
+          <Icon name="copy" size={13} />
+        </button>
+      </div>
+    {/if}
+  </section>
+
+  {#if node.owner}
+    {@const owner = node.owner}
+    <section>
+      <h3>{$t("harness.title")}</h3>
+      <p class="hint">{$t("fleet.config.harness.inherits", { agent: node.ownerName })}</p>
+      <button class="link" onclick={() => goTo(`agent:${owner.id}`)}>
+        {$t("fleet.config.harness.see", { agent: node.ownerName })}
+      </button>
+    </section>
+  {/if}
+
+  <section>
+    <h3>{$t("fleet.config.defaults")}</h3>
+    {#if node.profile?.model || node.profile?.effort}
+      <dl>
+        {#if node.profile.model}
+          <dt>{$t("fleet.config.model")}</dt>
+          <dd class="mono">{node.profile.model}</dd>
+        {/if}
+        {#if node.profile.effort}
+          <dt>{$t("fleet.config.effort")}</dt>
+          <dd class="mono">{node.profile.effort}</dd>
+        {/if}
+      </dl>
+    {:else}
+      <p class="hint">{$t("fleet.config.defaults.none")}</p>
+    {/if}
+  </section>
+
+  <details class="tech">
+    <summary>{$t("fleet.tech")}</summary>
+    <dl>
+      <dt>{$t("fleet.id")}</dt>
+      <dd class="mono">{node.id}</dd>
+      {#if variables.length > 0}
+        <dt>{$t("fleet.config.variable")}</dt>
+        <dd class="mono">{variables.join(", ")}</dd>
+      {/if}
+      {#if origin}
+        <dt>{$t("fleet.col.source")}</dt>
+        <dd>{origin}</dd>
+      {/if}
+    </dl>
+  </details>
+
+  {#if isManageable(node)}
+    <button class="destructive" onclick={() => (removing = node)}>{$t("fleet.config.remove")}</button>
+  {:else if node.profile}
+    <!-- Not Meltemi's to rename or remove: the panel names the file instead. -->
+    <p class="hint notOurs">
+      {$t(
+        node.origin === "user"
+          ? "fleet.config.notOurs.user"
+          : node.origin === "project"
+            ? "fleet.config.notOurs.project"
+            : "fleet.config.notOurs.other",
+      )}
+    </p>
+  {/if}
 {/snippet}
 
 <div class="wrap">
@@ -651,135 +905,20 @@
     {/if}
   </div>
 
-  {#if selected}
-    <Drawer label={selected.displayName} takeFocus={panelTakesFocus} onClose={closePanel}>
-      {#if selected.source !== "profile"}
-        {@render agentPanel(selected)}
+  {#if panelNode}
+    <Drawer
+      label={panelNode.kind === "agent"
+        ? panelNode.agent.displayName
+        : panelNode.owner
+          ? `${configName(panelNode)} · ${$t("fleet.config.of", { agent: panelNode.ownerName })}`
+          : configName(panelNode)}
+      takeFocus={panelTakesFocus}
+      onClose={closePanel}
+    >
+      {#if panelNode.kind === "config"}
+        {@render configPanel(panelNode)}
       {:else}
-        <div class="head">
-          <Avatar id={selected.id} name={selected.displayName} size={32} />
-          <div>
-            <p class="dname">{selected.displayName}</p>
-            {#if selected.detected}
-              <p class="ok small">● {$t("fleet.detected")}</p>
-            {:else}
-              <p class="faint small">■ {$t("fleet.notDetected")}</p>
-            {/if}
-          </div>
-        </div>
-
-        {#if selected.installState && selected.installState !== "ready"}
-          <p class="state">
-            <span class="pill warn">{$t(("fleet.state." + selected.installState) as never)}</span>
-          </p>
-          {#if selected.remedy}
-            <p class="hint">{selected.remedy}</p>
-          {/if}
-          {#if selected.remedyCommand}
-            <div class="command">
-              <code>{selected.remedyCommand}</code>
-              <button
-                class="ghost"
-                aria-label={$t("fleet.copyCommand")}
-                onclick={() => void copyCommand(selected.remedyCommand!)}
-              >
-                <Icon name="copy" size={13} />
-              </button>
-            </div>
-          {/if}
-        {/if}
-        <dl>
-          <dt>{$t("fleet.mcp")}</dt>
-          <dd>{selected.mcpSupport ? $t("common.yes") : $t("common.no")}</dd>
-          <dt>{$t("fleet.col.source")}</dt>
-          <dd>{$t(("fleet.source." + selected.source) as never)}</dd>
-          {#if selected.underlyingAgent}
-            <dt>{$t("fleet.underlyingLabel")}</dt>
-            <dd class="mono">{selected.underlyingAgent}</dd>
-          {/if}
-          <dt>{$t("fleet.binary")}</dt>
-          <dd class="mono break">{selected.binaryPath ?? "—"}</dd>
-          <dt>{$t("fleet.id")}</dt>
-          <dd class="mono">{selected.id}</dd>
-        </dl>
-
-        <!-- Two-layer entries: which layer is missing, and the exact command.
-             The command is data — shown, copyable, never executed. -->
-        {#if selected.layers && selected.layers.length > 1}
-          <div class="layers">
-            <span class="layersTitle">{$t("fleet.layers")}</span>
-            {#each selected.layers as layer (layer.kind + layer.bin)}
-              <div class="layer">
-                <span class="pill" class:ok={layer.detected && !layer.evidenceOnly}>
-                  {$t(("fleet.layer." + layer.kind) as never)}
-                </span>
-                <code class="lbin">{layer.bin}</code>
-                {#if layer.detected && layer.evidenceOnly}
-                  <span class="warnText">! {$t("fleet.layer.shimOnly")}</span>
-                {:else if layer.detected}
-                  <span class="ok">▸ {$t("fleet.layer.found")}</span>
-                {:else}
-                  <span class="faint">■ {$t("fleet.layer.missing")}</span>
-                {/if}
-                <!-- Where the find came from, when it came with Meltemi: a binary
-                     the user never installed should say so, and a missing one
-                     should say it is ours to ship (adaptadores-propios-acp D8). -->
-                {#if layer.source === "bundled"}
-                  <span class="faint">· {$t("fleet.layer.bundled")}</span>
-                {:else if layer.bundled && !layer.detected}
-                  <span class="faint">· {$t("fleet.layer.bundledMissing")}</span>
-                {/if}
-              </div>
-            {/each}
-          </div>
-        {/if}
-
-
-
-        {#if selected.legalNote}
-          <p class="legal">
-            <span class="pill" class:warn={selected.legalStatus === "grey"}>
-              {$t(("fleet.legal." + (selected.legalStatus ?? "tolerated")) as never)}
-            </span>
-            {selected.legalNote}
-          </p>
-        {/if}
-
-        {#if selected.source === "profile"}
-          {@const login = $logins[selected.id]}
-          {#if login}
-            <!-- The command to sign in, as the daemon composed it when it created
-                 the configuration: shown, copyable, the person's to run. -->
-            <div class="linkBox">
-              <p class="hint">
-                {$t(login.manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", {
-                  profile: selected.displayName,
-                })}
-              </p>
-              <div class="command">
-                <code>{login.powershell}</code>
-                <button class="ghost" aria-label={$t("fleet.copyCommand")}
-                  onclick={() => void copyCommand(login.powershell)}>
-                  <Icon name="copy" size={13} />
-                </button>
-              </div>
-              <div class="command">
-                <code>{login.posix}</code>
-                <button class="ghost" aria-label={$t("fleet.copyCommand")}
-                  onclick={() => void copyCommand(login.posix)}>
-                  <Icon name="copy" size={13} />
-                </button>
-              </div>
-            </div>
-          {/if}
-          <div class="linkBox">
-            <button onclick={() => void unlinkSubscription()}>
-              {$t("fleet.unlink.action")}
-            </button>
-            <p class="hint">{$t("fleet.unlink.keeps")}</p>
-          </div>
-        {/if}
-      {/if}
+      {@render agentPanel(panelNode.agent)}
 
       <!-- The harness this agent runs under, read only, with the layer each
            piece comes from and what does NOT apply and why. A panel that only
@@ -832,9 +971,21 @@
         <Icon name="refresh" size={14} />
         {$t("fleet.refresh")}
       </button>
+      {/if}
     </Drawer>
   {/if}
 </div>
+
+{#if removing}
+  {@const node = removing}
+  <ConfirmDialog
+    title={$t("fleet.config.remove.title", { name: configName(node) })}
+    message={$t("fleet.config.remove.message")}
+    confirmLabel={$t("fleet.config.remove")}
+    onConfirm={() => void remove(node)}
+    onCancel={() => (removing = null)}
+  />
+{/if}
 
 {#if adding}
   <FleetConfigDialog agent={adding.agent} onCreated={created} onCancel={cancelAdding} />
@@ -961,11 +1112,6 @@
   .faint {
     color: var(--text-faint);
   }
-  .summary {
-    margin: var(--sp-2) var(--cell-pad);
-    font-size: var(--fs-caption);
-    color: var(--text-faint);
-  }
   .head {
     display: flex;
     gap: var(--sp-2);
@@ -992,9 +1138,6 @@
   dd {
     margin: 0;
   }
-  .break {
-    overflow-wrap: anywhere;
-  }
   .hint {
     margin: 0;
     font-size: var(--fs-caption);
@@ -1003,6 +1146,48 @@
   .how {
     margin: 0;
     font-size: var(--fs-dense);
+  }
+  section {
+    display: grid;
+    gap: var(--sp-1);
+    justify-items: start;
+  }
+  section h3 {
+    margin: 0;
+    font-size: var(--fs-dense);
+    font-weight: 600;
+  }
+  section > :not(h3):not(button) {
+    justify-self: stretch;
+  }
+  form.rename {
+    display: grid;
+    gap: var(--sp-1);
+  }
+  form.rename label {
+    font-size: var(--fs-caption);
+    color: var(--text-muted);
+  }
+  form.rename input[aria-invalid="true"] {
+    border-color: var(--danger);
+  }
+  .formActions {
+    display: flex;
+    justify-content: flex-end;
+    gap: var(--sp-2);
+  }
+  /* A symbol and a sentence: the colour is never the only carrier. */
+  .error {
+    margin: 0;
+    display: flex;
+    gap: var(--sp-1);
+    align-items: flex-start;
+    font-size: var(--fs-caption);
+    color: var(--danger);
+  }
+  .error :global(svg) {
+    flex: none;
+    margin-top: 2px;
   }
   ul.layers {
     margin: 0;
@@ -1058,27 +1243,6 @@
     display: grid;
     gap: var(--sp-1);
   }
-  .layersTitle {
-    font-size: var(--fs-caption);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    color: var(--text-faint);
-  }
-  .layer {
-    display: flex;
-    align-items: center;
-    gap: var(--sp-2);
-    font-size: var(--fs-caption);
-  }
-  .lbin {
-    font-family: var(--font-mono);
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .warnText {
-    color: var(--warn);
-  }
   .state,
   .legal {
     margin: 0;
@@ -1102,10 +1266,5 @@
     font-family: var(--font-mono);
     font-size: var(--fs-caption);
     overflow-wrap: anywhere;
-  }
-  .linkBox {
-    display: grid;
-    gap: var(--sp-1);
-    margin-block: var(--sp-2);
   }
 </style>

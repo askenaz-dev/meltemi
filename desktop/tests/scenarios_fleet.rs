@@ -479,7 +479,7 @@ fn a_configuration_is_added_from_its_agent_with_a_free_name() {
         "a creation is announced, listed without reloading, and focused: {created}"
     );
     assert!(
-        fleet.contains("{@const login = $logins[selected.id]}")
+        fleet.contains("{@const login = node.profile ? $logins[node.id] : undefined}")
             && fleet.contains("copyCommand(login.powershell)")
             && fleet.contains("copyCommand(login.posix)"),
         "the sign-in command is one gesture from copied, in both shells"
@@ -655,6 +655,165 @@ fn the_panel_of_an_agent_says_how_it_is_handled_and_folds_the_technical_detail()
         "The remedy and its command are not in sight without unfolding anything",
         "The legal note was folded away",
         "An agent that speaks ACP on its own is not said so",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// ---- the panel of a configuration --------------------------------------------
+
+// Scenario: La predeterminada va primero y no se quita
+// Scenario: Quitar dice lo que no borra
+// Scenario: Una escrita a mano señala su archivo
+// Scenario: Una configuración recién creada dice qué hereda
+#[test]
+fn the_panel_of_a_configuration_says_what_it_has_and_what_it_inherits() {
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    let panel = snippet(&fleet, "{#snippet configPanel(node: ConfigNode)}");
+
+    // Access, harness and defaults, in that order, then the technical detail.
+    let order: Vec<usize> = [
+        "<h3>{$t(\"fleet.config.access\")}</h3>",
+        "<h3>{$t(\"harness.title\")}</h3>",
+        "<h3>{$t(\"fleet.config.defaults\")}</h3>",
+        "<details class=\"tech\">",
+    ]
+    .iter()
+    .map(|section| {
+        panel
+            .find(section)
+            .unwrap_or_else(|| panic!("the panel lost `{section}`"))
+    })
+    .collect();
+    assert!(
+        order.windows(2).all(|pair| pair[0] < pair[1]),
+        "the sections are in the order the design gives them"
+    );
+    // A section with nothing of its own says where it inherits from.
+    assert!(
+        panel.contains("{$t(\"fleet.config.harness.inherits\", { agent: node.ownerName })}")
+            && panel.contains("{$t(\"fleet.config.defaults.none\")}"),
+        "a configuration without its own harness or defaults says so"
+    );
+    let detail = panel
+        .split("<details class=\"tech\">")
+        .nth(1)
+        .expect("the technical detail");
+    for inside in [
+        "<dd class=\"mono\">{node.id}</dd>",
+        "{variables.join(\", \")}",
+        "<dd>{origin}</dd>",
+    ] {
+        assert!(
+            detail.contains(inside),
+            "the technical detail lost `{inside}`"
+        );
+    }
+
+    // Renaming and removing are offered by ONE condition, the tested one, and
+    // what Meltemi did not create names its file instead.
+    assert_eq!(
+        panel.matches("{#if isManageable(node)}").count(),
+        2,
+        "renaming and removing are gated on what Meltemi created"
+    );
+    let (ours, not_ours) = panel
+        .rsplit_once("{:else if node.profile}")
+        .expect("a configuration Meltemi did not create has its own branch");
+    assert!(
+        ours.contains("{$t(\"fleet.config.rename\")}")
+            && ours.contains("{$t(\"fleet.config.remove\")}"),
+        "a configuration created in Meltemi can be renamed and removed"
+    );
+    assert!(
+        not_ours.contains("fleet.config.notOurs.user")
+            && not_ours.contains("fleet.config.notOurs.project")
+            && !not_ours.contains("fleet.config.rename")
+            && !not_ours.contains("fleet.config.remove"),
+        "one that Meltemi did not create is not offered either, and is told where it lives"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for file in [
+        "\"fleet.config.notOurs.user\": \"Está escrita a mano en tu config.toml.",
+        "\"fleet.config.notOurs.user\": \"It is written by hand in your config.toml.",
+        "\"fleet.config.notOurs.project\": \"La declara este proyecto en .meltemi/config.toml.",
+        "\"fleet.config.notOurs.project\": \"This project declares it in .meltemi/config.toml.",
+    ] {
+        assert!(
+            messages.contains(file),
+            "the file is no longer named: {file}"
+        );
+    }
+
+    // Removing asks first, says what it does NOT delete, and re-reads the
+    // catalog; the notice names the folder left behind.
+    assert!(
+        fleet.contains("onclick={() => (removing = node)}")
+            && fleet.contains("message={$t(\"fleet.config.remove.message\")}")
+            && fleet.contains("onConfirm={() => void remove(node)}"),
+        "removing goes through the confirmation"
+    );
+    let remove = fleet
+        .split("async function remove(node: ConfigNode) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }\n").next())
+        .expect("the removal is in one place");
+    assert!(
+        remove.contains("\"subscription/unlink\"")
+            && remove.contains("{ name: node.id }")
+            && remove.contains("dir: result.contextDir")
+            && remove.contains("await refreshFleet();"),
+        "the removal goes through the contract, by identifier, and refreshes: {remove}"
+    );
+    for said in [
+        "La carpeta con la sesión del CLI no se borra.",
+        "The folder with the CLI's session is not deleted.",
+        "Su carpeta queda en {dir}",
+        "Its folder stays at {dir}",
+    ] {
+        assert!(
+            messages.contains(said),
+            "the catalog no longer says: {said}"
+        );
+    }
+
+    // Renaming names the configuration by its identifier and sends the name.
+    let rename = fleet
+        .split("async function rename(node: ConfigNode) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }\n").next())
+        .expect("the rename is in one place");
+    assert!(
+        rename.contains("\"subscription/rename\"")
+            && rename.contains("name: node.id,")
+            && rename.contains("renameRefusal = readRefusal(raw);"),
+        "the rename goes through the contract, and its refusal is read as data: {rename}"
+    );
+
+    assert_cases(
+        "fleet-tree.test.ts",
+        "../src/lib/fleet-tree.ts",
+        &["only what Meltemi created is renamed and removed from a surface"],
+    );
+    let browser = read("desktop/ui/tests/fleet-browser.mjs");
+    for witness in [
+        "The panel is not access, harness and defaults, in that order",
+        "A new configuration does not say whose harness it uses",
+        "A new configuration does not say that it has no defaults of its own",
+        "The technical detail is not the identifier, the variable and the origin",
+        "Renaming changed the identifier",
+        "A name the agent already has was not refused beside the field",
+        "Removing did not ask first",
+        "The question does not say that the folder of the CLI's session is kept",
+        "A cancelled removal removed something",
+        "The removed configuration stayed in the fleet",
+        "The notice does not name the folder that was left",
+        "A hand-written configuration offers to be renamed or removed",
+        "A hand-written configuration does not name the file it is changed in",
+        "The default configuration offers to be renamed or removed",
     ] {
         assert!(
             browser.contains(witness),

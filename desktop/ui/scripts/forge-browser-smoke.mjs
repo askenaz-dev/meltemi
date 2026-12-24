@@ -16,7 +16,7 @@ const SCENARIOS = {
   permissions: "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation.",
   decisions: "Passed what a request shows, the fixed order, the keys, always with its file, a rule that was lost, the autonomy and its rules, the offer, and the same on the phone.",
   polish: "Passed a still permission queue, no piled notices, no protocol in the conversation, the sending keys, the sidebar's width and the update notice.",
-  fleet: "Passed the fleet as a tree: its roles and its one tab stop, the keys, what was folded, the panel of an agent with paths that break at their separators, and a new configuration with its identifier and its refusals.",
+  fleet: "Passed the fleet as a tree: its roles and its one tab stop, the keys, what was folded, the panel of an agent with paths that break at their separators, a new configuration with its identifier and its refusals, and its panel: renamed, removed, or pointing at its file.",
   full: "Passed the mode that stops asking: a session started in it, its warning, Enter and the first half second, the reach, the signal in three places, each grant, the account, the way back, and the two steps on the phone.",
 };
 const scenario = process.argv[2] ?? "forge";

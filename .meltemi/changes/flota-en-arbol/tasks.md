@@ -42,7 +42,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 2.5 Panel de un agente: la frase, las capas, el nivel y «Detalle técnico» con
   rutas que se cortan en sus separadores; el remedio y la nota legal fuera del
   pliegue (D7). Prueba de navegador a 268 px con una ruta de Windows
-- [ ] 2.6 Panel de una configuración con sus secciones (D8), «Cambiar nombre» y
+- [x] 2.6 Panel de una configuración con sus secciones (D8), «Cambiar nombre» y
   «Quitar» con confirmación; una que no creó Meltemi nombra su archivo
 - [ ] 2.7 Una sola palabra (D2): Flota, compositor, sesiones, consumo, carrera y
   Ajustes, en español y en inglés. Prueba en `desktop/tests/scenarios_shell.rs` que
