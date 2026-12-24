@@ -6,17 +6,17 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
 
 ## 1. La regla
 
-- [ ] 1.1 `scripts/rerun-unacquired.mjs`: `unacquired(job, annotations)` con
+- [x] 1.1 `scripts/rerun-unacquired.mjs`: `unacquired(job, annotations)` con
   las tres pruebas de design D2, sin tocar la red — escenarios «Un trabajo que
   ejecutó un paso no se relanza» y «Sin la declaración de la plataforma no se
   relanza»
-- [ ] 1.2 `decide(run, jobs, annotations, policy)` con las condiciones de
+- [x] 1.2 `decide(run, jobs, annotations, policy)` con las condiciones de
   design D3 y el cupo de D4; devuelve la acción y su razón — escenarios «Un
   trabajo sin máquina se relanza», «Un fallo real junto a un trabajo sin máquina
   no se relanza», «Una ejecución cancelada no se relanza», «Otra rama u otro
   repositorio no se relanzan», «El máximo agotado se declara» y «Un
   relanzamiento hecho por una persona cuenta»
-- [ ] 1.3 `scripts/rerun-unacquired.test.mjs` con las respuestas reales del
+- [x] 1.3 `scripts/rerun-unacquired.test.mjs` con las respuestas reales del
   2026-12-23 como fixtures (design, «Cómo describe la API un trabajo que
   ninguna máquina tomó») y una por cada rama de la decisión; `ci.yml` la corre
   junto a la de `automatic-release.mjs`; gate: `node --test`
