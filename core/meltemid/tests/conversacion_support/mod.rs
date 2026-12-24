@@ -416,6 +416,15 @@ impl Client {
     }
 }
 
+/// A session's log as it stands on disk, decoded: for a daemon that is gone.
+pub fn read_log(path: &Path) -> Vec<Value> {
+    std::fs::read_to_string(path)
+        .unwrap_or_else(|error| panic!("no log at {}: {error}", path.display()))
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect()
+}
+
 /// The events of a type, in order.
 pub fn of_type<'a>(events: &'a [Value], kind: &str) -> Vec<&'a Value> {
     events
