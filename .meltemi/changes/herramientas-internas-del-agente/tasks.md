@@ -6,16 +6,19 @@ El 5 no se abre hasta cerrar el 4: hasta entonces nada deja de preguntar.
 
 ## 1. Medir antes de prometer
 
-- [ ] 1.1 Con el CLI real de Claude, anotando su versión: qué herramientas piden
+Nota de la medida: `docs/qa/2026-12-24-herramientas-internas-medida.md`.
+
+- [x] 1.1 Con el CLI real de Claude, anotando su versión: qué herramientas piden
   permiso sin nombrar comando ni ruta. Para cada candidata, la petición tal como
   llega al proxy y lo que el proceso toca mientras corre (archivos, procesos,
   conexiones). Tabla en `docs/qa/`; solo entra en la lista la que cumple D1 entera
   (design D1, D6)
-- [ ] 1.2 Un servidor MCP de prueba declara una herramienta llamada `ToolSearch`,
+- [x] 1.2 Un servidor MCP de prueba declara una herramienta llamada `ToolSearch`,
   y un subagente usa la del CLI: con qué nombre llega cada una al gancho. Si la de
   MCP llega con el nombre a secas, el cambio vuelve a diseño (D2, D5)
 - [ ] 1.3 Con el CLI real de Codex: ninguna herramienta interna llega como
-  aprobación. En la misma nota (D6)
+  aprobación. En la misma nota (D6). **No corrido el 2026-12-24**: el CLI de Codex
+  instalado es el 0.77.0 y el adaptador admite desde el 0.156.1; la nota lo dice
 
 ## 2. Motor y contrato
 
