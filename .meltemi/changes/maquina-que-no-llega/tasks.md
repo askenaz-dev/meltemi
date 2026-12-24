@@ -1,9 +1,8 @@
 # Tasks — maquina-que-no-llega
 
 Vía completa. Un commit atómico por tarea, con referencia
-`(maquina-que-no-llega N.M)` y sin trailers de co-autoría. Nada de esto se
-implementa hasta que el mantenedor apruebe la propuesta y responda sus cuatro
-decisiones.
+`(maquina-que-no-llega N.M)` y sin trailers de co-autoría. El mantenedor
+aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
 
 ## 1. La regla
 

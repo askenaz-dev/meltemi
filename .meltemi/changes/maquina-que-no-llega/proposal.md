@@ -5,7 +5,8 @@
 > permiso de escritura, y eso enmienda un control estructural escrito. Nace del
 > 2026-12-23: el merge del motor de `modo-sin-preguntas` (`6ddc161`) no se
 > publicó porque GitHub no le dio máquina de macOS a su CI en cuatro intentos.
-> Esta change es **solo diseño** hasta que el mantenedor la apruebe.
+> **Aprobada por el mantenedor el 2026-12-23**, con las cuatro decisiones
+> recomendadas al final de este documento.
 
 ## Why
 
@@ -124,11 +125,11 @@ volverían a proponer.
 
 ## Decisiones del mantenedor
 
-1. **El cupo y el plazo**: diez relanzamientos en unas ocho horas (lo
-   recomendado), o menos, o más.
-2. **Build incluido o no**: lo recomendado es incluirlo, para que el commit de
-   `main` no quede con una marca roja que no significa nada.
-3. **Las pull requests del propio repositorio**: lo recomendado es dejarlas
-   fuera de esta change.
-4. **Qué pasa al agotar el cupo**: lo recomendado es solo el fallo visible del
-   flujo, sin abrir issues ni avisar a ningún servicio.
+Tomadas el 2026-12-23, las cuatro como se recomendaba:
+
+1. **El cupo y el plazo**: diez relanzamientos en unas ocho horas.
+2. **Build incluido**, para que el commit de `main` no quede con una marca
+   roja que no significa nada.
+3. **Las pull requests del propio repositorio quedan fuera** de esta change.
+4. **Al agotar el cupo, solo el fallo visible del flujo**, sin abrir issues ni
+   avisar a ningún servicio.
