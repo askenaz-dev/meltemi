@@ -624,3 +624,72 @@ fn the_companion_keeps_still_and_says_what_waits() {
         4
     );
 }
+
+// Scenario: La petición dice el nombre de la configuración
+// Scenario: El compañero no gestiona la flota
+#[test]
+fn the_companion_names_the_configuration_and_manages_none() {
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    // The header of a session and each permission request say the agent and
+    // the NAME of its configuration, through the function the desktop uses:
+    // the name the daemon resolved when listing, and the identifier when the
+    // configuration is gone (flota-en-arbol design D10).
+    assert!(
+        mobile
+            .contains("import { agentLabelOf, agentNameOf, configurationOf } from \"./lib/tree\";"),
+        "the companion names a configuration with the shared function"
+    );
+    for shown in [
+        "{agentLabelOf(openedSession)}{openedSession.profile ? ` · ${configurationOf(openedSession)}` : \"\"}",
+        "{session?.profile ? ` · ${configurationOf(session)}` : \"\"}",
+    ] {
+        assert!(
+            mobile.contains(shown),
+            "the companion no longer shows the name of the configuration: {shown}"
+        );
+    }
+    for bare in ["${openedSession.profile}", "${session.profile}"] {
+        assert!(
+            !mobile.contains(bare),
+            "the companion shows the identifier where the name goes: {bare}"
+        );
+    }
+    assert!(
+        read("desktop/ui/src/lib/tree.ts")
+            .contains("return session.profileLabel ?? session.profile ?? null;"),
+        "and that function falls back on the identifier"
+    );
+    let browser = read("desktop/ui/tests/mobile-browser.mjs");
+    for witness in [
+        "The session header does not name the configuration by its name.",
+        "The permission request does not say the name of the configuration",
+        "A configuration that is gone did not leave its identifier",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+
+    // It manages none: no destination of the fleet, no form of a configuration,
+    // and not one of the three methods that create, rename or remove one.
+    let nav = read("desktop/ui/src/lib/mobile-nav.ts");
+    assert_eq!(
+        nav.matches("{ id: \"").count(),
+        4,
+        "the companion keeps its four destinations"
+    );
+    assert!(!nav.contains("fleet"), "none of them is the fleet");
+    for forbidden in [
+        "subscription/link",
+        "subscription/rename",
+        "subscription/unlink",
+        "views/Fleet.svelte",
+        "FleetConfigDialog",
+    ] {
+        assert!(
+            !mobile.contains(forbidden),
+            "the companion reaches `{forbidden}`: it must not create, rename or remove a configuration"
+        );
+    }
+}

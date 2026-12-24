@@ -58,7 +58,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
   antes de confirmar y gana `rename`; el rehúso se dice por su motivo (D5, D9)
 - [x] 3.3 CLI: `link` con nombre libre, `--id` y `--dry-run`; `rename`; `fleet`
   agrupado; ayuda y referencia regenerada. Pruebas de gramática y de salida
-- [ ] 3.4 Android: `Mobile.svelte` muestra el nombre de la configuración en la
+- [x] 3.4 Android: `Mobile.svelte` muestra el nombre de la configuración en la
   cabecera de la sesión y en cada permiso (D10). Prueba en
   `desktop/tests/scenarios_mobile.rs`; la prueba de los cuatro destinos sigue verde
 - [ ] 3.5 Matriz de paridad (`docs/paridad-nucleo.md`) con `subscription/rename` y la

@@ -23,7 +23,7 @@
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
   import PermissionAsk from "./lib/components/PermissionAsk.svelte";
-  import { agentLabelOf, agentNameOf } from "./lib/tree";
+  import { agentLabelOf, agentNameOf, configurationOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
   import {
@@ -669,7 +669,7 @@
             <span class="unasked"><FullMark size={16} />{$t("mode.full")}</span>
           {/if}
           <p class="hint detail">
-            {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${openedSession.profile}` : ""} · {openedSession.projectRoot}
+            {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${configurationOf(openedSession)}` : ""} · {openedSession.projectRoot}
           </p>
           {#if sessionPermission}
             {@const requestId = sessionPermission.requestId}
@@ -741,7 +741,7 @@
               <li>
                 <p class="hint detail">
                   {session?.title || waiting.sessionId} · {session?.projectRoot || $t("mobile.permissions.unknown")} ·
-                  {session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${session.profile}` : ""}
+                  {session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${configurationOf(session)}` : ""}
                 </p>
                 {#if waiting.expired}
                   <span class="name">{waiting.summary}</span>
