@@ -141,6 +141,40 @@ lo termina.» · «Cerrar» · «Cancelar».
 - Que ConPTY termine todo el árbol de procesos al cerrar. El crate
   `core/meltemi-process` ya lo resuelve para los agentes y se reutiliza.
 
+## Lo que la implementación precisó
+
+Donde el diseño no decía cómo, o la medida dijo otra cosa, se hizo lo más
+cercano a su intención. La medida completa está en
+`docs/research/terminal-en-el-panel-medida.md`.
+
+**Las dependencias (D3)**
+
+- Versiones fijadas: `portable-pty =0.9.0`, `@xterm/xterm 6.0.0` y
+  `@xterm/addon-fit 0.11.0`, las últimas estables el 2026-12-24. Las tres son MIT
+  y los dos paquetes de npm no tienen dependencias. `cargo deny` y `npm audit`
+  pasan sin ninguna excepción nueva.
+- `@xterm/xterm` 6 es una versión mayor; D3 no fijaba ninguna.
+- `portable-pty` se declara en `desktop/Cargo.toml` y no en el espacio de
+  trabajo: solo el escritorio lanza el shell, y así ningún otro crate lo toma
+  con un `workspace = true`.
+- D3 lo llamaba «mantenido». Su última versión es de febrero de 2025: estable y
+  poco publicado. La mitigación de la tabla de riesgos se mantiene.
+- El prototipo se midió en Windows. Lo de macOS y Linux está leído en el código
+  del crate, no medido.
+
+**Lo que la medida añadió**
+
+- ConPTY pregunta por el cursor al arrancar y no deja salir nada hasta que la
+  terminal responde. El emulador responde solo; el escritorio pasa esa respuesta
+  al shell como cualquier otra tecla.
+- Cerrar la pseudoconsola no basta para terminar el shell si nadie respondió.
+  El cierre termina primero el árbol con `meltemi-process` y después suelta la
+  pseudoconsola.
+- `portable-pty` carga una `conpty.dll` por nombre, lo que incluye la carpeta
+  actual del proceso, que puede ser la de un proyecto clonado. Antes del primer
+  pseudoterminal, el escritorio quita la carpeta actual del orden de búsqueda de
+  bibliotecas.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

@@ -5,7 +5,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
 
 ## 1. Medir y decidir
 
-- [ ] 1.1 **Medir antes de prometer**: `portable-pty` y `xterm.js` con sus versiones
+- [x] 1.1 **Medir antes de prometer**: `portable-pty` y `xterm.js` con sus versiones
   actuales contra `cargo-deny`, la auditoría de licencias y la de avisos; un prototipo
   desechable que abra un shell en Windows, macOS y Linux. Nota en `docs/research/`
 - [ ] 1.2 Retirar la enmienda de rumbo de `abrir-con-lo-tuyo` (su propuesta conserva

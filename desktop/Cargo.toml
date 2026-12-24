@@ -31,6 +31,11 @@ ignore.workspace = true
 meltemi-client.workspace = true
 meltemi-remote.workspace = true
 meltemi-proto.workspace = true
+# The person's own terminal in the side panel (terminal-en-el-panel design D3):
+# a pseudoterminal on the three platforms, ConPTY on Windows. WezTerm's PTY
+# crate, MIT; declared here and not in the workspace because only this crate
+# may launch the shell, and the daemon must never link it (design D2).
+portable-pty = "=0.9.0"
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
