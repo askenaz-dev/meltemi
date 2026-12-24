@@ -1935,10 +1935,11 @@ fn several_sessions_stay_open_as_tabs_and_none_replaces_another() {
     // reaches it through `adoptComposerTab` when there is no composer tab to
     // turn into the session (sesiones-en-la-barra design D4). And the status
     // bar, whose segment for a session that runs with no questions leads to
-    // that session (modo-sin-preguntas D7).
+    // that session (modo-sin-preguntas D7). And a notice, from the corner or
+    // from its tray, which leads to the session it names (avisos-que-se-van D7).
     assert_eq!(
         app.matches("openSessionTab(").count(),
-        7,
+        8,
         "every way into a session goes through one door"
     );
     for door in [
@@ -4581,13 +4582,115 @@ fn every_notice_has_a_life_and_the_person_chooses_it() {
         !component.contains("setTimeout"),
         "no notice clock lives in a component that unmounts"
     );
+    // One hand on the region holds every notice of it: the handlers are the
+    // region's, not each card's, and the pointer and the focus both count.
+    let region = component
+        .split("class=\"notices\"")
+        .nth(1)
+        .and_then(|rest| rest.split("{#each shown as notice").next())
+        .expect("the region opens before its notices");
+    for handler in [
+        "onpointerenter=",
+        "onpointerleave=",
+        "onfocusin=",
+        "onfocusout=",
+    ] {
+        assert!(region.contains(handler), "the region listens to {handler}");
+    }
     assert!(
-        component.contains("onmouseenter={holdNotices}")
-            && component.contains("onmouseleave={releaseNotices}")
-            && component.contains("onfocusin={holdNotices}")
-            && component.contains("onfocusout={releaseNotices}"),
+        component.contains("if (want) holdNotices();")
+            && component.contains("else releaseNotices();"),
         "pointer AND focus hold every notice open: a keyboard reader is a reader"
     );
+}
+
+// Scenario: Un aviso no mueve la vista
+// Scenario: Abajo a la derecha no tapa el compositor
+// Scenario: El cuarto aviso se cuenta
+// Scenario: El aviso no quita el foco
+#[test]
+fn the_notices_float_in_a_corner_and_cover_nothing_one_writes_in() {
+    let component = read("desktop/ui/src/lib/components/Notices.svelte");
+    let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/Notices.svelte"));
+    let region = block(&css[css.find(".notices {").expect("the region is styled")..]);
+    assert!(
+        region.contains("position: fixed") && region.contains("right:"),
+        "the region floats over a corner, outside the document's flow: {region}"
+    );
+    assert!(
+        region.contains("width: min(360px, calc(100vw - 2 * var(--sp-4)))"),
+        "360 px at most, and never wider than the window leaves: {region}"
+    );
+    assert!(
+        css.contains("@media (max-width: 600px)"),
+        "a narrow window gives it the width there is"
+    );
+    // Mounted outside the shell, so it takes no height from the column.
+    let app = app();
+    let shell = app
+        .split("<div class=\"shell\">")
+        .nth(1)
+        .and_then(|rest| rest.split("<Notices ").next())
+        .expect("the shell comes before the notices");
+    assert!(
+        shell.contains("<StatusBar") && !main_region(&app).contains("<Notices"),
+        "the notices are mounted after the shell, never inside the column or the view"
+    );
+    assert_eq!(app.matches("<Notices ").count(), 1, "and only once");
+
+    // Where it sits is a rule, executed by `notice-place.test.ts`; the
+    // component measures the composer and the questions and obeys.
+    let place = read("desktop/ui/tests/notice-place.test.ts");
+    for case in [
+        "in the bottom corner the region ends above the composer, never over it",
+        "a view with no composer anchors the region to the status bar",
+        "in the top corner the region hangs under the top bar and stops at what it would cover",
+        "a question listed in the view is stepped over, and the nearest free room is taken",
+        "with no room left the region is not shown at all",
+    ] {
+        assert!(place.contains(case), "the executed case is missing: {case}");
+    }
+    assert!(
+        component.contains("avoid = \".composer, .ask\"")
+            && component.contains("placeRegion(corner, frame(), found.bands, GAP)"),
+        "what it never covers is the composer and a question that waits"
+    );
+
+    // Three at most; the rest is a count that opens the tray.
+    let module = read("desktop/ui/src/lib/notices.ts");
+    assert!(module.contains("export const VISIBLE_NOTICES = 3;"));
+    assert!(
+        component.contains("ordered.slice(0, VISIBLE_NOTICES)")
+            && component.contains("<button class=\"more\" onclick={openTray}>"),
+        "the fourth notice is counted in a control that opens the tray"
+    );
+
+    // It never takes the focus: nothing in it asks for it.
+    assert!(
+        !component.contains(".focus(") && !component.contains("autofocus"),
+        "a notice arrives without touching the focus"
+    );
+    // Its consequence is said with an icon and a word, and a failure or
+    // something lost interrupts a screen reader.
+    assert!(
+        component.contains("aria-live=\"polite\"")
+            && component.contains("role={ALERT.has(notice.kind) ? \"alert\" : undefined}")
+            && component.contains("$t((\"notices.kind.\" + notice.kind) as MessageKey)")
+            && component.contains("<Icon name={ICON[notice.kind]}"),
+        "the class is an icon and a word, never the colour alone"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for kind in [
+        "waiting", "turn", "failed", "expired", "update", "info", "warn", "danger",
+    ] {
+        assert_eq!(
+            messages
+                .matches(&format!("\"notices.kind.{kind}\""))
+                .count(),
+            2,
+            "both languages say the class `{kind}` in a word"
+        );
+    }
 }
 
 // Scenario: El cajón parte la ruta larga en vez de desplazarla

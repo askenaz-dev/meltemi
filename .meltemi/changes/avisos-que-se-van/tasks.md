@@ -8,7 +8,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 1.1 `notices.ts`: todo aviso tiene vida, con la clase y la sesión como clave de
   renovación; la confirmación conserva sus 6 s; la pausa alcanza a todos los visibles
   (design D1, D2, D5), con pruebas unitarias de cada plazo
-- [ ] 1.2 `Notices.svelte` sale del flujo: región flotante en la esquina elegida, por
+- [x] 1.2 `Notices.svelte` sale del flujo: región flotante en la esquina elegida, por
   encima del compositor, tres visibles y el contador (D3); prueba de que nada cambia
   de posición y de que no cubre el compositor ni un permiso en espera
 - [ ] 1.3 La bandeja de avisos en la barra de estado: tope de 50, vistos y no vistos,

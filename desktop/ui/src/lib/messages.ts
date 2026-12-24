@@ -280,7 +280,7 @@ const es = {
   "banner.retrying": "reintentando con backoff…",
 
   "notices.title": "Avisos",
-  "notices.dismiss": "Descartar",
+  "notices.dismiss": "Cerrar aviso",
 
   "confirm.title": "Confirmación",
 
@@ -1002,9 +1002,18 @@ const es = {
   "banner.copied": "diagnóstico copiado",
   "banner.copyFailed": "no se pudo copiar",
 
-  "notices.more": "+{n} anteriores",
-  "notices.collapse": "ver menos",
-  "notices.dismissAll": "Descartar todos",
+  "notices.more": "+{n} más",
+  "notices.kind.waiting": "Te espera",
+  "notices.kind.turn": "Turno terminado",
+  "notices.kind.failed": "Se detuvo",
+  "notices.kind.expired": "Venció",
+  "notices.kind.update": "Versión nueva",
+  "notices.kind.info": "Aviso",
+  "notices.kind.warn": "Atención",
+  "notices.kind.danger": "Error",
+  "notices.go.answer": "Ir a responder",
+  "notices.go.open": "Abrir",
+  "notices.go.see": "Ver",
 
   "editor.guard.message": "Hay cambios sin guardar en: {files}. Si sales ahora se descartan.",
   "editor.guard.tab": "El archivo {file} tiene cambios sin guardar.",
@@ -1530,7 +1539,7 @@ const en: Record<MessageKey, string> = {
   "banner.retrying": "retrying with backoff…",
 
   "notices.title": "Notices",
-  "notices.dismiss": "Dismiss",
+  "notices.dismiss": "Close notice",
 
   "confirm.title": "Confirmation",
 
@@ -2252,9 +2261,18 @@ const en: Record<MessageKey, string> = {
   "banner.copied": "diagnostics copied",
   "banner.copyFailed": "could not copy",
 
-  "notices.more": "+{n} earlier",
-  "notices.collapse": "show less",
-  "notices.dismissAll": "Dismiss all",
+  "notices.more": "+{n} more",
+  "notices.kind.waiting": "Waiting on you",
+  "notices.kind.turn": "Turn finished",
+  "notices.kind.failed": "Stopped",
+  "notices.kind.expired": "Timed out",
+  "notices.kind.update": "New version",
+  "notices.kind.info": "Note",
+  "notices.kind.warn": "Warning",
+  "notices.kind.danger": "Error",
+  "notices.go.answer": "Go and answer",
+  "notices.go.open": "Open",
+  "notices.go.see": "View",
 
   "editor.guard.message": "There are unsaved changes in: {files}. Leaving now discards them.",
   "editor.guard.tab": "The file {file} has unsaved changes.",

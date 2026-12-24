@@ -26,6 +26,7 @@
     startIncomingRouter,
   } from "./lib/stores";
   import { loadUiState, setLastView, uiState } from "./lib/ui-state";
+  import type { NoticeTarget } from "./lib/notices";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -53,7 +54,7 @@
   import StatusBar from "./lib/components/StatusBar.svelte";
   import Notices from "./lib/components/Notices.svelte";
   import UpdateNotice from "./lib/components/UpdateNotice.svelte";
-  import { checkUpdates, flow, updates, checking, updateOnExit } from "./lib/updates";
+  import { checkUpdates, flow, noticeOpen, updates, checking, updateOnExit } from "./lib/updates";
   import { CHECK_EVERY_MS } from "./lib/update-rows";
   import Palette from "./lib/components/Palette.svelte";
   import ProjectSwitcher from "./lib/components/ProjectSwitcher.svelte";
@@ -337,6 +338,33 @@
   }
 
   let permissionTarget: { sessionId: string; requestId?: string } | undefined = $state();
+
+  let mainColumn: HTMLElement | undefined = $state();
+
+  /**
+   * The room between the top bar and the status bar: where the notices may
+   * float. Measured when they ask, because the daemon banner comes and goes.
+   */
+  function noticeFrame() {
+    const bar = mainColumn?.querySelector(":scope > header")?.getBoundingClientRect();
+    const foot = mainColumn?.querySelector(":scope > footer")?.getBoundingClientRect();
+    return { top: bar?.bottom ?? 0, bottom: foot?.top ?? window.innerHeight };
+  }
+
+  /** A notice leads to what it names, and decides nothing (avisos-que-se-van D7). */
+  function goToNotice(target: NoticeTarget) {
+    if (target.type === "session") {
+      leaveEditor(() => {
+        editorContext = null;
+        reviewOpen = false;
+        openSessionTab(target.sessionId);
+      });
+    } else if (target.type === "gate") {
+      void openGate(target.change, target.artifact);
+    } else {
+      noticeOpen.set(true);
+    }
+  }
 
   function navigate(target: ViewId, permission?: { sessionId: string; requestId?: string }) {
     // `home` is a door, not a view: what it opens is the composer tab.
@@ -680,7 +708,7 @@
     <ProjectSwitcher onClose={() => (switcherOpen = false)} />
   {/if}
 
-  <div class="main">
+  <div class="main" bind:this={mainColumn}>
     <!-- Signal 1: the daemon being unreachable outranks everything. -->
     {#if $conn.state === "unreachable"}
       <div class="banner" role="alert">
@@ -717,8 +745,6 @@
         </button>
       {/if}
     </TopBar>
-
-    <Notices />
 
     <main>
       {#if showSessions || openSessions.length > 0}
@@ -882,6 +908,10 @@
   />
 {/if}
 
+<!-- Outside the shell, like every floating surface: a notice that arrives or
+     leaves takes no height from the column and moves nothing in it. -->
+<Notices frame={noticeFrame} onGo={goToNotice} />
+
 <UpdateNotice />
 
 {#if onboardingOpen}
@@ -927,9 +957,9 @@
   .main {
     flex: 1;
     min-width: 0;
-    /* A column of bars whose count varies (the daemon banner and the notices
-       are conditional): every bar keeps its natural height and the routed
-       view takes the remainder. A fixed grid row template cannot express
+    /* A column of bars whose count varies (the daemon banner is conditional;
+       the notices float and are not in it): every bar keeps its natural
+       height and the routed view takes the remainder. A fixed grid row template cannot express
        that — when a conditional bar is absent, auto-placement shifts the
        view out of its 1fr track and the shell stops filling the window. */
     display: flex;

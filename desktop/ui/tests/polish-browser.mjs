@@ -148,7 +148,7 @@ try {
   assert(!said().includes("agent_thought_chunk") && !said().includes("sessionUpdate"),
     "The conversation showed the protocol");
   assert(!said().includes("el agente envió"), "A fragment with nothing in it drew a line");
-  assert(!root.querySelector(".notices"), "A permission left a notice");
+  assert(!root.querySelector(".notices .notice"), "A permission left a notice");
 
   // The card may arrive now, in the middle of a decision.
   root.querySelector("footer .newer").click();
@@ -177,7 +177,7 @@ try {
     await emit("daemon:incoming", { method: "permission/request", params: { sessionId: SESSION } });
   }
   await pause(80);
-  assert(!root.querySelector(".notices"), "Twelve permissions piled notices");
+  assert(!root.querySelector(".notices .notice"), "Twelve permissions piled notices");
 
   // --- deciding works at once, and says nothing --------------------------------
   button("Permitir una vez", root.querySelector(".ask")).click();
@@ -185,7 +185,7 @@ try {
   await emit("daemon:incoming", { method: "permission/changed", params: { pending: [] } });
   await emit("daemon:incoming", { method: "session/state", params: { sessionId: SESSION, state: "active" } });
   await until(() => !root.querySelector(".ask .answers button"), "The decided question stayed");
-  assert(!root.querySelector(".notices"), "A decision left a notice");
+  assert(!root.querySelector(".notices .notice"), "A decision left a notice");
 
   // --- Enter behind a turn in flight queues ------------------------------------
   const field = [...root.querySelectorAll("textarea")].find((node) => node.offsetParent);
