@@ -1688,10 +1688,14 @@ fn the_rule_that_reruns_is_proven_by_its_own_tests() {
     // The rule is a script, and its proof is that script's own tests under
     // Node's runner, as with the release script. This test holds the link: CI
     // runs them, each scenario still has its test there, and the proofs the
-    // rule asks for are still in the code. «La publicación sigue al
-    // relanzamiento que termina en verde» is left out on purpose: whether
-    // GitHub starts the release after such a re-run is seen only when it
-    // happens (maquina-que-no-llega D8, task 4.3).
+    // rule asks for are still in the code.
+    //
+    // Scenario: La publicación sigue al relanzamiento que termina en verde
+    // That one no test can prove: whether GitHub starts the release after a
+    // re-run made by the workflow ends green is seen only when it happens. It
+    // happened on 2026-12-24 and is written down with its hours; the Node test
+    // of the same name proves the half that is code, and this test holds the
+    // note in place (maquina-que-no-llega D8, task 4.3).
     let root = repo_root();
     let ci = read(&root, ".github/workflows/ci.yml");
     assert!(
@@ -1720,6 +1724,17 @@ fn the_rule_that_reruns_is_proven_by_its_own_tests() {
             "the scenario «{scenario}» has its test in scripts/rerun-unacquired.test.mjs"
         );
     }
+    assert!(tests.contains(
+        "// Scenario: La publicación sigue al relanzamiento que termina en verde\ntest("
+    ));
+    let seen = read(
+        &root,
+        "docs/qa/2026-12-24-maquina-que-no-llega-primer-caso.md",
+    );
+    assert!(
+        seen.contains("Arrancó sola") && seen.contains("`v0.2.62`"),
+        "the note of the first real case says that the release followed by itself"
+    );
     let script = read(&root, "scripts/rerun-unacquired.mjs");
     for proof in [
         // The three things a job must show to count as never taken.
