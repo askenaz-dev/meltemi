@@ -3120,11 +3120,10 @@ async fn handle_subscription_link(
 
     // Persist the profile. A taken name refuses; the store never overwrites.
     let profile = crate::config::FleetProfile {
-        model: None,
-        effort: None,
         name: params.name.clone(),
         agent: params.agent.clone(),
         env: vec![(var.clone(), value.clone())],
+        ..Default::default()
     };
     match crate::subscriptions::add(&state.config_dir, profile) {
         Ok(()) => {}
@@ -3141,6 +3140,12 @@ async fn handle_subscription_link(
             return Err(subscription_refused(
                 format!("`{}` is not a valid link name", params.name),
                 "Use kebab-case: lowercase letters, digits and single hyphens.",
+            ));
+        }
+        Err(crate::subscriptions::AddError::InvalidLabel(_)) => {
+            return Err(subscription_refused(
+                "the name of the configuration cannot be stored".into(),
+                "Use 1 to 60 characters on a single line.",
             ));
         }
     }

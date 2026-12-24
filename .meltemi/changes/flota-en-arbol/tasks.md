@@ -5,7 +5,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 
 ## 1. Contrato y daemon
 
-- [ ] 1.1 `label` opcional en `[[fleet.profile]]` y en el almacén gestionado, escrito
+- [x] 1.1 `label` opcional en `[[fleet.profile]]` y en el almacén gestionado, escrito
   con el serializador de TOML (design D4). Pruebas: comillas, barra inversa y emoji
   sobreviven a la recarga; un salto de línea se rehúsa; un perfil sin `label` se
   llama como su identificador

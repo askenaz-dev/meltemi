@@ -51,10 +51,16 @@ pub struct CustomAgent {
 /// agent run under a selected authentication context. The `env` overlay
 /// redirects which account the official binary authenticates as (e.g.
 /// `HOME`/`XDG_CONFIG_HOME`) — Meltemi never reads the credential itself (§2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FleetProfile {
-    /// Profile name, selectable per session.
+    /// Profile name, selectable per session. It is the identifier: session
+    /// records cite it and it names the directory the provider's CLI signed in
+    /// to, so it never changes once a profile exists.
     pub name: String,
+    /// The free name a person gave it (`label`, flota-en-arbol design D4).
+    /// Shown, never used as a path; absent means the profile is called by its
+    /// identifier, which is what every profile written before this key is.
+    pub label: Option<String>,
     /// The catalog id of the underlying agent to launch.
     pub agent: String,
     /// Environment overlay applied to the binary's subprocess (`${VAR}`
@@ -69,6 +75,15 @@ pub struct FleetProfile {
     pub model: Option<String>,
     /// The effort this profile runs by default, on the same terms.
     pub effort: Option<String>,
+}
+
+impl FleetProfile {
+    /// The name a surface shows: the free name, or the identifier when the
+    /// profile declares none.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// One MCP server the user declared once, to inject into compatible agents
@@ -422,6 +437,9 @@ struct RawFleet {
 #[derive(Debug, Deserialize)]
 struct RawFleetProfile {
     name: String,
+    /// The free name shown for the profile; the identifier stays `name`.
+    #[serde(default)]
+    label: Option<String>,
     agent: String,
     #[serde(default)]
     env: std::collections::BTreeMap<String, String>,
@@ -744,8 +762,24 @@ impl Config {
             if refused {
                 continue;
             }
+            // A free name the store would refuse is dropped and said, never
+            // repaired: the profile keeps resolving under its identifier.
+            let label = match raw.label.as_deref().map(crate::subscriptions::clean_label) {
+                Some(Ok(label)) => Some(label),
+                Some(Err(_)) => {
+                    self.fleet_diagnostics.push(format!(
+                        "fleet profile `{}` declares a `label` that is empty, longer than {} \
+                         characters or holds a control character; it is shown by its name instead",
+                        raw.name,
+                        crate::subscriptions::LABEL_MAX_CHARS
+                    ));
+                    None
+                }
+                None => None,
+            };
             let profile = FleetProfile {
                 name: raw.name,
+                label,
                 agent: raw.agent,
                 env: raw.env.into_iter().collect(),
                 // An empty string is not a choice: it would travel to the agent
@@ -976,6 +1010,41 @@ env = { PROVIDER_CONTEXT_DIR = 'C:/ctx/manual' }
         assert_eq!(work[0].agent, "provider-b", "the hand-written profile wins");
         assert_eq!(work[0].env[0].1, "C:/ctx/manual");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hand_written_profile_may_declare_its_free_name() {
+        // Scenario: Un cliente anterior sigue vinculando con el identificador
+        // (the reading half: a profile without `label` is called by its name).
+        let mut config = Config::default();
+        config.apply(
+            toml::from_str(
+                "[[fleet.profile]]\nname = \"team-b\"\nlabel = \"Equipo \\\"B\\\" 🚀\"\nagent = \"provider-a\"\n\n\
+                 [[fleet.profile]]\nname = \"plain\"\nagent = \"provider-a\"\n\n\
+                 [[fleet.profile]]\nname = \"broken\"\nlabel = \"two\\nlines\"\nagent = \"provider-a\"\n",
+            )
+            .unwrap(),
+        );
+        let by_name = |name: &str| {
+            config
+                .fleet_profiles
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap_or_else(|| panic!("{name} is kept"))
+        };
+        assert_eq!(by_name("team-b").display_name(), "Equipo \"B\" 🚀");
+        assert_eq!(by_name("plain").label, None);
+        assert_eq!(by_name("plain").display_name(), "plain");
+        // A line break is refused as a name, and the profile is not lost for it.
+        assert_eq!(by_name("broken").display_name(), "broken");
+        assert!(
+            config
+                .fleet_diagnostics
+                .iter()
+                .any(|d| d.contains("`broken`") && d.contains("label")),
+            "{:?}",
+            config.fleet_diagnostics
+        );
     }
 
     #[test]
