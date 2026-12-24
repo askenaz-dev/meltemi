@@ -1241,7 +1241,10 @@ pub(crate) async fn dispatch_worktree(
             mode,
             restorable,
             reads_ask: config.project_reads_ask,
-            ..Default::default()
+            internals: crate::governance::Internals {
+                own_adapter: resolved.own_adapter,
+                ..Default::default()
+            },
         },
     );
 
@@ -2270,6 +2273,10 @@ async fn handle_sdd_implement(
                 crate::governance::Posture {
                     restorable,
                     reads_ask: config.project_reads_ask,
+                    internals: crate::governance::Internals {
+                        own_adapter: resolved.own_adapter,
+                        ..Default::default()
+                    },
                     ..Default::default()
                 },
             ),
@@ -2824,12 +2831,18 @@ async fn resume_with_instruction(
     let mut env = Vec::new();
     let mut launch_model = None;
     let mut launch_effort = None;
+    // Whose adapter pilots it is read from the catalog again, and only for the
+    // command that is about to run: a record says what a session was started
+    // with, and it is a file.
+    let mut own_adapter = false;
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let bundled_dir = crate::fleet::bundled_dir();
     if let Some(name) = record.profile.as_ref().or(record.agent_id.as_ref()) {
         let mut resolved = crate::levels::resolve_session_agent(
             &config,
             Some(name),
-            &std::env::var_os("PATH").unwrap_or_default(),
-            crate::fleet::bundled_dir().as_deref(),
+            &path_var,
+            bundled_dir.as_deref(),
         )?;
         if resolved.profile != record.profile
             || resolved.agent_id != record.agent_id
@@ -2839,6 +2852,26 @@ async fn resume_with_instruction(
                 "the original launch account or agent command is unavailable",
             ));
         }
+        // And it is asked the way the session first came to its agent. One
+        // that ran what the project configures carries that id in its record
+        // also when a command was pinned beside it, and looking the id up by
+        // name would find the entry and not the command.
+        own_adapter = match record.source {
+            Some(
+                meltemi_proto::FleetResolutionSource::Profile
+                | meltemi_proto::FleetResolutionSource::Catalog,
+            ) => resolved.own_adapter,
+            _ => crate::levels::resolve_session_agent(
+                &config,
+                None,
+                &path_var,
+                bundled_dir.as_deref(),
+            )
+            .is_ok_and(|configured| {
+                configured.own_adapter
+                    && matches!(&configured.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
+            }),
+        };
         // Do not inherit a newly edited profile default on an existing thread.
         // Native ACP agents restore their own options through session/load.
         resolved.model = record.model.clone();
@@ -2943,7 +2976,10 @@ async fn resume_with_instruction(
             // No restore point is taken for the continuation.
             restorable: false,
             reads_ask: config.project_reads_ask,
-            ..Default::default()
+            internals: crate::governance::Internals {
+                own_adapter,
+                ..Default::default()
+            },
         },
     );
 

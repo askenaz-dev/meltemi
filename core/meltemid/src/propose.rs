@@ -222,6 +222,10 @@ pub async fn handle_propose(
         rules,
         crate::governance::Posture {
             reads_ask: config.project_reads_ask,
+            internals: crate::governance::Internals {
+                own_adapter: resolved.own_adapter,
+                ..Default::default()
+            },
             ..Default::default()
         },
     );

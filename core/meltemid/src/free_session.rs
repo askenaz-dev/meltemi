@@ -328,7 +328,10 @@ pub async fn handle_session_start(
             mode,
             restorable: checkpoint_ref.is_some(),
             reads_ask: config.project_reads_ask,
-            ..Default::default()
+            internals: crate::governance::Internals {
+                own_adapter: resolved.own_adapter,
+                ..Default::default()
+            },
         },
     );
     if let Some(until) = full_until {
@@ -651,6 +654,7 @@ mod tests {
             profile: None,
             agent_id: None,
             levers: None,
+            own_adapter: false,
         };
         let argv = vec!["/opt/bin/mock-agent".to_string(), "--acp".to_string()];
         assert_eq!(agent_label(&resolved, &argv), "mock-agent");

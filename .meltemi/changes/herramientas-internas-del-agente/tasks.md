@@ -22,7 +22,7 @@ El 5 no se abre hasta cerrar el 4: hasta entonces nada deja de preguntar.
 - [x] 2.1 Los hechos de la petición leen la marca `_meta.meltemi.internal`, y
   `decide` la concede en su paso, con procedencia `internal` (D3, D4). Pruebas de la
   tabla entera de D4 en `core/meltemid/tests/governance.rs`
-- [ ] 2.2 La sesión sabe por el catálogo si su piloto es un adaptador de Meltemi;
+- [x] 2.2 La sesión sabe por el catálogo si su piloto es un adaptador de Meltemi;
   la marca de cualquier otro agente pregunta (D2). e2e con el agente simulado
   marcándose a sí mismo
 - [ ] 2.3 `[permissions] internal-tools = "ask"`, en el archivo del usuario o en el

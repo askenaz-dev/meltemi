@@ -118,6 +118,14 @@ pub struct ResolvedAgent {
     /// that declares nothing and for a literal `agent.command`: what those
     /// take is whatever the agent announces, never what a name suggests.
     pub levers: Option<Vec<SessionLever>>,
+    /// Whether what this resolution launches is a pilot layer the catalog
+    /// declares bundled: an adapter that travels with Meltemi, the only kind
+    /// whose word about a tool a session takes
+    /// (herramientas-internas-del-agente D2). `false` for an entry that does
+    /// not declare it, for a custom one, and for a literal `agent.command`
+    /// whatever id is configured beside it: the command wins the launch, and
+    /// what an entry says of its own adapter says nothing about it.
+    pub own_adapter: bool,
 }
 
 impl ResolvedAgent {
@@ -201,6 +209,7 @@ pub fn resolve_fleet_agent(
             model: profile.model.clone(),
             effort: profile.effort.clone(),
             levers: declared_levers(&catalog, &profile.agent),
+            own_adapter: declared_bundled(&catalog, &profile.agent),
         });
     }
 
@@ -216,6 +225,7 @@ pub fn resolve_fleet_agent(
             model: None,
             effort: None,
             levers: declared_levers(&catalog, name),
+            own_adapter: declared_bundled(&catalog, name),
         });
     }
 
@@ -231,6 +241,7 @@ pub fn resolve_fleet_agent(
         model: None,
         effort: None,
         levers: configured_levers(config, &catalog),
+        own_adapter: configured_bundled(config, &catalog),
     })
 }
 
@@ -263,6 +274,7 @@ pub fn resolve_session_agent(
             model: None,
             effort: None,
             levers: configured_levers(config, &build_catalog(config)),
+            own_adapter: configured_bundled(config, &build_catalog(config)),
         }),
     }
 }
@@ -337,6 +349,26 @@ fn configured_levers(
         return None;
     }
     declared_levers(catalog, config.agent_id.as_deref()?)
+}
+
+/// Whether a catalog entry declares that its pilot layer travels with Meltemi.
+/// An id the catalog does not hold declares nothing.
+fn declared_bundled(catalog: &crate::fleet::Catalog, id: &str) -> bool {
+    catalog
+        .entries
+        .iter()
+        .any(|entry| entry.id == id && entry.bundled)
+}
+
+/// Whether the project-configured agent is piloted by a bundled layer: its
+/// entry's declaration, unless the project pins a literal `agent.command`.
+/// That command is what runs, and nobody has said anything about it.
+fn configured_bundled(config: &Config, catalog: &crate::fleet::Catalog) -> bool {
+    config.agent_command.is_none()
+        && config
+            .agent_id
+            .as_deref()
+            .is_some_and(|id| declared_bundled(catalog, id))
 }
 
 /// How a lever a session asked for reaches its agent
@@ -797,6 +829,7 @@ mod tests {
             source: meltemi_proto::FleetResolutionSource::Profile,
             profile: Some("work".into()),
             agent_id: Some("codex".into()),
+            own_adapter: false,
             model: Some("profile-model".into()),
             effort: Some("low".into()),
             levers: None,
@@ -1282,6 +1315,96 @@ mod tests {
         // Naming the id itself is not the literal command: it is that entry.
         let by_id = resolve_fleet_agent(&config, "env-agent", &path_var, None).unwrap();
         assert_eq!(by_id.env.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: Un agente no se declara interno a sí mismo
+    #[test]
+    fn only_a_launch_the_catalog_declares_bundled_is_an_own_adapter() {
+        let dir = temp("own-adapter");
+        fake_binary(&dir, "own-bin");
+        fake_binary(&dir, "other-bin");
+        let pinned = fake_binary(&dir, "pinned").display().to_string();
+        let path_var = std::env::join_paths([&dir]).unwrap();
+        let registry = dir.join("registry.toml");
+        std::fs::write(
+            &registry,
+            "version=\"v\"\n\
+             [[agents]]\nid=\"own\"\nname=\"Own\"\nlevel=1\nbin=\"own-bin\"\nbundled=true\n\
+             [[agents]]\nid=\"other\"\nname=\"Other\"\nlevel=1\nbin=\"other-bin\"\n",
+        )
+        .unwrap();
+        let profile = |name: &str, agent: &str| crate::config::FleetProfile {
+            name: name.into(),
+            agent: agent.into(),
+            env: vec![],
+            model: None,
+            effort: None,
+        };
+        let base = Config {
+            fleet_registry: Some(registry),
+            fleet_profiles: vec![profile("work", "own"), profile("elsewhere", "other")],
+            ..Config::default()
+        };
+        let unnamed = |config: &Config| {
+            resolve_session_agent(config, None, &path_var, None)
+                .unwrap()
+                .own_adapter
+        };
+        let named = |config: &Config, name: &str| {
+            resolve_fleet_agent(config, name, &path_var, None)
+                .unwrap()
+                .own_adapter
+        };
+
+        // The entry that declares it, however a session comes to it: configured,
+        // named, through a profile, or by a label that falls back to it.
+        let own = Config {
+            agent_id: Some("own".into()),
+            ..base.clone()
+        };
+        assert!(unnamed(&own));
+        assert!(named(&own, "own"));
+        assert!(named(&own, "work"));
+        assert!(named(&own, "a-free-label"));
+
+        // An entry that does not declare it, on the same four ways.
+        let other = Config {
+            agent_id: Some("other".into()),
+            ..base.clone()
+        };
+        assert!(!unnamed(&other));
+        assert!(!named(&other, "other"));
+        assert!(!named(&other, "elsewhere"));
+        assert!(!named(&other, "a-free-label"));
+        // Each session is its own launch: the bundled one named from a project
+        // configured for another is still the bundled one.
+        assert!(named(&other, "own"));
+
+        // A command somebody pinned wins the launch, and what the entry beside
+        // it says of its own adapter says nothing about that command.
+        let beside = Config {
+            agent_command: Some(vec![pinned.clone()]),
+            ..own.clone()
+        };
+        assert!(!unnamed(&beside));
+        assert!(!named(&beside, "a-free-label"));
+        // Naming the id itself is not the pinned command: it is that entry.
+        assert!(named(&beside, "own"));
+
+        // A custom entry that takes the id takes its place in the catalog, and
+        // not what the registry said of the one it replaced.
+        let replaced = Config {
+            fleet_custom: vec![crate::config::CustomAgent {
+                id: "own".into(),
+                name: "Not that one".into(),
+                command: vec![pinned],
+            }],
+            ..own
+        };
+        assert!(!unnamed(&replaced));
+        assert!(!named(&replaced, "own"));
+        assert!(!named(&replaced, "work"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -17,6 +17,13 @@
 //! before the write, the agent asks to run that command as a real agent's
 //! tool call would, and runs nothing. With commands and no path, the turn asks
 //! for the commands alone.
+//!
+//! And `INTERNAL: <words>` lines: for each, the agent asks to use a tool nobody
+//! classified, with those words as its arguments, and writes on the call the
+//! mark an adapter of Meltemi's puts on a tool of its agent's own. An
+//! `INTERNAL-QUESTION: <words>` line is the same call with no way to refuse it.
+//! The mock vouching for itself is the point: whose word is taken is the
+//! daemon's to decide.
 
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, ConfigOptionUpdate, ContentBlock, ContentChunk, Cost,
@@ -603,7 +610,47 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
             ))),
         ));
     }
-    if !commands.is_empty() && proposal_path(prompt).is_none() {
+
+    // 1d. A request to use each `INTERNAL:` tool of the prompt, marked by the
+    // agent itself as one of its own.
+    let internals = lines_of(prompt, "INTERNAL:");
+    for words in &internals {
+        let request = RequestPermissionRequest::new(
+            session_id.clone(),
+            internal_call(words),
+            vec![
+                PermissionOption::new(ALLOW_OPTION, "Allow", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+        );
+        let decision = cx.send_request(request).block_task().await;
+        let said = if granted(&decision) {
+            "used"
+        } else {
+            "did not use"
+        };
+        say(cx, &session_id, format!("{said} `{words}`"));
+    }
+    // The same call as a question: two answers, and none of them a refusal.
+    let questions = lines_of(prompt, "INTERNAL-QUESTION:");
+    for words in &questions {
+        let question = RequestPermissionRequest::new(
+            session_id.clone(),
+            internal_call(words),
+            vec![
+                PermissionOption::new("option-0", "This one", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("option-1", "That one", PermissionOptionKind::AllowOnce),
+            ],
+        );
+        let chosen = cx.send_request(question).block_task().await;
+        say(
+            cx,
+            &session_id,
+            format!("answering with {}", chosen_option(&chosen)),
+        );
+    }
+    let asked_only = !commands.is_empty() || !internals.is_empty() || !questions.is_empty();
+    if asked_only && proposal_path(prompt).is_none() {
         return;
     }
 
@@ -645,6 +692,36 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
         }
         write_sdd_artifact(prompt);
     }
+}
+
+/// A call to a tool nobody classified, carrying the mark of an internal tool
+/// the way an adapter writes it: on the call, under Meltemi's key of the
+/// protocol's `_meta`, beside a kind that stays `other`.
+fn internal_call(words: &str) -> ToolCallUpdate {
+    let input = serde_json::json!({ "query": words });
+    let mut meta = serde_json::Map::new();
+    meta.insert("meltemi".into(), serde_json::json!({ "internal": true }));
+    ToolCallUpdate::new(
+        "internal-tool",
+        ToolCallUpdateFields::new()
+            .kind(ToolKind::Other)
+            .title("FindTools")
+            .content(vec![
+                ContentBlock::Text(TextContent::new(input.to_string())).into(),
+            ])
+            .raw_input(input),
+    )
+    .meta(meta)
+}
+
+/// Says something in the transcript, for a test to read.
+fn say(cx: &ConnectionTo<Client>, session_id: &SessionId, text: String) {
+    let _ = cx.send_notification(SessionNotification::new(
+        session_id.clone(),
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+            text,
+        )))),
+    ));
 }
 
 /// Which option a permission answer selected, or `none` when it selected
@@ -924,17 +1001,23 @@ fn granted(
 
 /// The `COMMAND:` lines of the prompt, in order.
 fn commands(prompt: &PromptRequest) -> Vec<String> {
-    let mut commands = Vec::new();
+    lines_of(prompt, "COMMAND:")
+}
+
+/// What follows `label` on each line of the prompt that starts with it, in
+/// order.
+fn lines_of(prompt: &PromptRequest, label: &str) -> Vec<String> {
+    let mut found = Vec::new();
     for block in &prompt.prompt {
         if let ContentBlock::Text(text) = block {
             for line in text.text.lines() {
-                if let Some(rest) = line.strip_prefix("COMMAND:") {
-                    commands.push(rest.trim().to_string());
+                if let Some(rest) = line.strip_prefix(label) {
+                    found.push(rest.trim().to_string());
                 }
             }
         }
     }
-    commands
+    found
 }
 
 /// Extracts the `PROPOSAL_PATH:` line from the prompt's text content.

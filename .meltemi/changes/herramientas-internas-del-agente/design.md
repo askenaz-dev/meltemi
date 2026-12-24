@@ -286,3 +286,16 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
   y no en `tests/governance.rs`, que comprueba los documentos de gobernanza de
   la comunidad. Las de cada camino en que el motor no puede saber están donde
   se leen los hechos, en `core/meltemid/src/permissions.rs`.
+- El piloto es un adaptador de Meltemi cuando lo que se lanza es la capa que el
+  catálogo declara `bundled`, y se sabe al resolver el agente de cada sesión. Un
+  `agent.command` literal gana el lanzamiento aunque a su lado haya un `agent.id`
+  de una entrada propia, y entonces la marca se ignora. Una entrada
+  `[[fleet.custom]]` que toma el id de una propia tampoco lo es.
+- Al continuar una conversación el catálogo se vuelve a leer, para el comando
+  que va a correr y de la misma forma en que la sesión llegó a su agente. El
+  registro de la sesión guarda el id configurado también cuando había un comando
+  literal a su lado, y buscar ese id por su nombre encontraría la entrada y no
+  el comando.
+- El agente simulado gana dos líneas de guion: `INTERNAL: <palabras>` pide una
+  herramienta sin clase que él mismo marca como interna, e
+  `INTERNAL-QUESTION: <palabras>` hace lo mismo sin opción de rechazo.
