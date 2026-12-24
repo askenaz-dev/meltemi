@@ -4237,6 +4237,70 @@ mod tests {
         );
     }
 
+    // Scenario: Bandeja vaciada por vencimientos en ausencia
+    #[test]
+    fn a_tray_emptied_by_expiries_reads_zero_and_keeps_what_expired() {
+        // Two requests wait while the person is in another view, Sessions.
+        let mut live = connected();
+        live.apply(Update::PermissionQueue(vec![
+            pending("r1", "execute", false, false),
+            pending("r2", "edit", false, false),
+        ]));
+        live.clock(1_000);
+        let elsewhere = ShellState::new();
+        let waiting = draw(&elsewhere, &live, &ctx(default_present()), 80, 24);
+        let header: String = waiting.chars().take(80).collect();
+        assert!(
+            header.contains("2 esperando"),
+            "the chrome counts what waits: {header}"
+        );
+
+        // Both expire: the daemon denies them, says so, and the queue it
+        // reports is empty.
+        for _ in 0..2 {
+            live.apply(Update::Notice("permiso vencido: denegado por plazo".into()));
+        }
+        live.apply(Update::PermissionQueue(Vec::new()));
+        live.clock(1_001);
+        let emptied = draw(&elsewhere, &live, &ctx(default_present()), 80, 24);
+        let header: String = emptied.chars().take(80).collect();
+        assert!(
+            header.contains("0 esperando"),
+            "the chrome counter reflects zero pending: {header}"
+        );
+        assert!(
+            alert_line(&emptied, 80).contains("permiso vencido: denegado por plazo"),
+            "the expiry is said in the view the person was in"
+        );
+
+        // The alert line lets go of it when its life ends. The expiries are
+        // kept: both in the list, counted in the footer until somebody looks.
+        live.clock(1_020);
+        let later = draw(&elsewhere, &live, &ctx(default_present()), 80, 24);
+        assert!(!alert_line(&later, 80).contains("permiso vencido"));
+        let footer: String = later.chars().skip(80 * 23).collect();
+        assert!(
+            footer.contains("b avisos (2 sin ver)"),
+            "the expiries that happened are kept and counted: {footer}"
+        );
+        assert_eq!(
+            live.notices
+                .iter()
+                .filter(|notice| notice.contains("permiso vencido"))
+                .count(),
+            2,
+            "neither expiry was discarded"
+        );
+        // And the tray, when the person comes to it, says them under its
+        // empty state.
+        let tray = draw(&permissions_view(), &live, &ctx(default_present()), 80, 24);
+        assert!(
+            tray.contains("sin permisos pendientes")
+                && tray.contains("permiso vencido: denegado por plazo"),
+            "the emptied tray keeps the notice of what expired"
+        );
+    }
+
     #[test]
     fn a_higher_signal_still_shows_before_a_notice() {
         let mut live = connected();

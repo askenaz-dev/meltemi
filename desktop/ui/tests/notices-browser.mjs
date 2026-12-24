@@ -268,6 +268,20 @@ try {
   card("Aviso de prueba").querySelector("button.close").click();
   await until(() => !card("Aviso de prueba"), "The person could not close the notice");
 
+  // --- the connection banner is not a notice: it has no life -----------------------
+  button("10 s").click();
+  await until(() => saved.noticeLife === 10, "The life was not set back to ten seconds");
+  await emit("daemon:state", { state: "unreachable", detail: "pipe closed", endpoint: "pipe" });
+  await until(() => root.querySelector(".banner"), "The daemon going away raised no banner");
+  assert(!root.querySelector(".notices .banner") && !root.querySelector(".banner .close"),
+    "The connection banner can be closed like a notice");
+  // Longer than any life a notice can be given.
+  await pause(25_000);
+  assert(words(root.querySelector(".banner")).includes("pipe closed"),
+    "The connection banner left while the daemon was still unreachable");
+  await emit("daemon:state", { state: "connected", version: "0.2.60", uptimeSeconds: 1, sessions: 3, endpoint: "pipe" });
+  await until(() => !root.querySelector(".banner"), "The banner stayed after the daemon came back");
+
   await unmount(app);
   document.getElementById("result").textContent = "NOTICES-BROWSER-PASS";
 } catch (error) {

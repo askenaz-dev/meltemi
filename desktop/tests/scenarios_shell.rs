@@ -1563,6 +1563,72 @@ fn notices_are_bounded_with_history_and_the_banner_is_actionable() {
     );
 }
 
+// Scenario: El banner de conexión no caduca
+#[test]
+fn the_connection_banner_has_no_life_and_stays_while_the_daemon_is_unreachable() {
+    // The banner is the state of the application, not a notice: it is drawn
+    // from the connection and from nothing else, so it lasts what that lasts.
+    let app = app();
+    let banner = app
+        .split("<!-- Signal 1: the daemon being unreachable outranks everything. -->")
+        .nth(1)
+        .and_then(|rest| rest.split("<TopBar").next())
+        .expect("the banner of the daemon")
+        .trim();
+    assert!(
+        banner.starts_with("{#if $conn.state === \"unreachable\"}") && banner.ends_with("{/if}"),
+        "the banner is there exactly while the daemon is unreachable: {banner}"
+    );
+    // Nothing on it closes it: its two controls retry and copy.
+    assert_eq!(
+        banner.matches("<button").count(),
+        2,
+        "the banner offers to retry and to copy, and nothing else: {banner}"
+    );
+    assert!(
+        banner.contains("banner.retryNow")
+            && banner.contains("banner.copyDiagnostics")
+            && !banner.contains("notices.dismiss")
+            && !banner.contains("name=\"close\""),
+        "the banner has no control that puts it away: {banner}"
+    );
+    // It never goes through the module that gives a notice its life.
+    assert_eq!(
+        app.matches("banner.daemonDown").count(),
+        1,
+        "that the daemon is down is said by the banner alone"
+    );
+    for module in [
+        "desktop/ui/src/lib/notices.ts",
+        "desktop/ui/src/lib/stores.ts",
+    ] {
+        assert!(
+            !read(module).contains("banner.daemonDown"),
+            "{module} turns the banner into a notice"
+        );
+    }
+    // And the state it reads has no clock: only the bridge's report changes it.
+    let daemon = read("desktop/ui/src/lib/daemon.ts");
+    assert!(
+        daemon.contains("export const conn: Readable<ConnState> = readonly(connStore);")
+            && !daemon.contains("setTimeout"),
+        "the connection's state is what the bridge last said, for as long as it says it"
+    );
+    // Measured on the real shell, past the longest life a notice can have.
+    let browser = read("desktop/ui/tests/notices-browser.mjs");
+    for witness in [
+        "The daemon going away raised no banner",
+        "The connection banner can be closed like a notice",
+        "The connection banner left while the daemon was still unreachable",
+        "The banner stayed after the daemon came back",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
 // ---- the spec editor and the diff review ------------------------------------
 
 // Scenario: Findings de validación en vivo
