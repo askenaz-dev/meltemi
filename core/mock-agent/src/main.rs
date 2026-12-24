@@ -17,6 +17,17 @@
 //! before the write, the agent asks to run that command as a real agent's
 //! tool call would, and runs nothing. With commands and no path, the turn asks
 //! for the commands alone.
+//!
+//! And it can fail on request, because a session that fails is a session the
+//! daemon has to leave continuable (conversacion-que-continua). A prompt line
+//! `FAIL_TURN: <message>` answers the turn with an error that carries only that
+//! message; `REFUSE_TURN: <kind>` answers it with a refusal shaped like the
+//! adapters' (kind, layer, detail, remedy); `EXIT_MID_TURN` ends the process in
+//! the middle of the turn. `--refuse-initialize` refuses the handshake, and
+//! `--refuse-open-if <file>` / `--refuse-load-if <file>` refuse to open or to
+//! load a session while that file exists, so a test decides which launch
+//! fails. `--plain-errors` makes those refusals carry a message and nothing
+//! else. `--echo-load` says in the transcript which session was loaded.
 
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, ConfigOptionUpdate, ContentBlock, ContentChunk, Cost,
@@ -266,6 +277,45 @@ static CANCEL_REQUESTED: AtomicBool = AtomicBool::new(false);
 /// first turns of a session.
 static TURNS_SEEN: AtomicU32 = AtomicU32::new(0);
 
+/// The session `session/load` was asked for, said once under `--echo-load`.
+static LOADED: Mutex<Option<String>> = Mutex::new(None);
+
+/// The JSON-RPC code Meltemi's own adapters refuse with.
+const REFUSAL_CODE: i32 = -32010;
+
+/// A refusal as an adapter words it: the layer, what happened and what to do,
+/// under a kind. With `--plain-errors`, the message alone, which is all an
+/// agent that is not one of Meltemi's adapters is known to send.
+fn refusal(kind: &str, detail: &str) -> agent_client_protocol::Error {
+    let layer = "the scripted agent";
+    let error = agent_client_protocol::Error::new(REFUSAL_CODE, format!("{layer}: {detail}"));
+    if std::env::args().any(|a| a == "--plain-errors") {
+        return error;
+    }
+    error.data(serde_json::json!({
+        "kind": kind,
+        "layer": layer,
+        "detail": detail,
+        "remedy": "Remove the switch that asks the scripted agent to refuse.",
+    }))
+}
+
+/// The value after a switch, when the switch is there.
+fn flag_value(flag: &str) -> Option<String> {
+    let mut args = std::env::args();
+    while let Some(arg) = args.next() {
+        if arg == flag {
+            return args.next();
+        }
+    }
+    None
+}
+
+/// Whether the file a `--refuse-…-if <file>` switch names exists right now.
+fn refuses_while(flag: &str) -> bool {
+    flag_value(flag).is_some_and(|file| std::path::Path::new(&file).exists())
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     // `--load-session` makes the mock announce session-load support and handle
@@ -323,6 +373,12 @@ async fn main() -> Result<()> {
         )
         .on_receive_request(
             async move |initialize: InitializeRequest, responder, _cx| {
+                if std::env::args().any(|a| a == "--refuse-initialize") {
+                    return responder.respond_with_error(refusal(
+                        "handshake_refused",
+                        "the handshake was refused on request",
+                    ));
+                }
                 let mut capabilities = AgentCapabilities::new();
                 capabilities.load_session = supports_load;
                 capabilities.mcp_capabilities.http = supports_mcp;
@@ -335,6 +391,12 @@ async fn main() -> Result<()> {
         )
         .on_receive_request(
             async move |_new_session: NewSessionRequest, responder, _cx| {
+                if refuses_while("--refuse-open-if") {
+                    return responder.respond_with_error(refusal(
+                        "session_refused",
+                        "the session was not opened, on request",
+                    ));
+                }
                 let mut response = NewSessionResponse::new(SessionId::new(SESSION_ID));
                 if announces_config {
                     response = response.config_options(announced_options());
@@ -349,7 +411,14 @@ async fn main() -> Result<()> {
         .on_receive_request(
             // Loading a prior session succeeds (the mock keeps no real state);
             // its presence lets the daemon exercise the resume path.
-            async move |_load: LoadSessionRequest, responder, _cx| {
+            async move |load: LoadSessionRequest, responder, _cx| {
+                if refuses_while("--refuse-load-if") {
+                    return responder.respond_with_error(refusal(
+                        "session_not_found",
+                        "the session was not loaded, on request",
+                    ));
+                }
+                *LOADED.lock().expect("mock load state") = Some(load.session_id.0.to_string());
                 let mut response = LoadSessionResponse::new();
                 if announces_config {
                     response = response.config_options(announced_options());
@@ -435,6 +504,21 @@ async fn main() -> Result<()> {
                         // so a test can stop it in flight, and answers with the
                         // same stop reason a turn that worked would.
                         let turn = TURNS_SEEN.fetch_add(1, Ordering::SeqCst);
+                        // A turn told to fail fails before it does anything
+                        // else: with a bare message, or with a refusal shaped
+                        // like an adapter's (conversacion-que-continua D7).
+                        let asked = prompt_text(&prompt);
+                        if let Some(message) = value_after(&asked, "FAIL_TURN:") {
+                            return responder.respond_with_error(
+                                agent_client_protocol::Error::internal_error().data(message),
+                            );
+                        }
+                        if let Some(kind) = value_after(&asked, "REFUSE_TURN:") {
+                            return responder.respond_with_error(refusal(
+                                &kind,
+                                "the turn was refused on request",
+                            ));
+                        }
                         if silent_in(std::env::args(), turn) {
                             hold_turn().await;
                             let stop = if cancels_itself
@@ -536,6 +620,19 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
         ));
     }
 
+    // 0c. With `--echo-load`, say once which session was loaded, so a test can
+    // tell a load from a fresh session (conversacion-que-continua).
+    if std::env::args().any(|a| a == "--echo-load")
+        && let Some(loaded) = LOADED.lock().expect("mock load state").take()
+    {
+        let _ = cx.send_notification(SessionNotification::new(
+            session_id.clone(),
+            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+                TextContent::new(format!("loaded session {loaded}")),
+            ))),
+        ));
+    }
+
     // 1. Stream a chunk of the agent's "response".
     let _ = cx.send_notification(SessionNotification::new(
         session_id.clone(),
@@ -543,6 +640,14 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
             "Filling in the proposal.",
         )))),
     ));
+
+    // 1a. `EXIT_MID_TURN` ends the process here, with the turn open: the agent
+    // that dies under the daemon's feet (conversacion-que-continua D7).
+    if value_after(&prompt_text(prompt), "EXIT_MID_TURN").is_some() {
+        // Give the chunk above the time to leave before the process does.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        std::process::exit(3);
+    }
 
     // 1b. With `--ask`, put a real question first: the agent's own options,
     // one of them recommended in its label, exactly as a provider would send

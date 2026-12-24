@@ -12,7 +12,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   cuánto tarda. Qué anuncian sobre carga los demás agentes. Tabla con fecha en
   `docs/agentes.md`. Si la carga tras un corte falla, esos casos pasan a `handoff` y
   el design se corrige antes de seguir (design D1, D5)
-- [ ] 1.2 `agent_session_opened` en el contrato y en el log, la nota en el índice al
+- [x] 1.2 `agent_session_opened` en el contrato y en el log, la nota en el índice al
   abrir, y el índice reconstruido que lo conserva (D1); casos de conformidad y e2e de
   turno fallido, caída del daemon e índice borrado
 - [ ] 1.3 La instrucción que abre un tramo se registra al abrirlo; `prompt_sent` nombra

@@ -605,6 +605,20 @@
         },
         {
           "properties": {
+            "type": { "const": "agent_session_opened" },
+            "payload": {
+              "type": "object",
+              "required": ["agentSessionId", "supportsLoad"],
+              "description": "The agent opened or loaded its own session. Written as soon as it answers, not when the session ends, so a session that fails, crashes or outlives the daemon can still be continued. The id names a conversation the agent's CLI keeps; it is not a credential.",
+              "properties": {
+                "agentSessionId": { "type": "string", "minLength": 1, "description": "The session id the agent answers to, which is what a later load asks for." },
+                "supportsLoad": { "type": "boolean", "description": "Whether the agent announced session load in its handshake." }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
             "type": { "const": "task_started" },
             "payload": {
               "type": "object",

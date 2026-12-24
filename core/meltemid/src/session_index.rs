@@ -234,11 +234,16 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
     }
 
     // Rebuild from logs when the index gave us nothing (missing/damaged): the
-    // logs are the source of truth. Also fills in sessions the index missed.
+    // logs are the source of truth. Also fills in sessions the index missed,
+    // and what the index missed of a session it has: a line of the index is
+    // written after the event it repeats, and a daemon can die in between.
     for record in rebuild_from_logs(&dir) {
-        folded
-            .entry(record.session_id.clone())
-            .or_insert_with(|| record.clone());
+        match folded.get_mut(&record.session_id) {
+            Some(known) => fill_from_log(known, record),
+            None => {
+                folded.insert(record.session_id.clone(), record);
+            }
+        }
     }
 
     // Whoever wrote the line, of the index or of a log, `full` is not a mode a
@@ -251,6 +256,45 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
     // Most recent first.
     records.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     records
+}
+
+/// Completes what the index knows of a session with what its log says: the end
+/// the index never got, and the agent's own session (conversacion-que-continua
+/// design D1). The index wins wherever it knows.
+fn fill_from_log(known: &mut SessionRecord, from_log: SessionRecord) {
+    if known.ended_at.is_none() && from_log.ended_at.is_some() {
+        known.ended_at = from_log.ended_at;
+        known.final_status = known.final_status.or(from_log.final_status);
+    }
+    if known.agent_session_id.is_none() {
+        known.agent_session_id = from_log.agent_session_id;
+    }
+    known.supports_load |= from_log.supports_load;
+}
+
+/// Notes in the index, beside a session's log, the agent session that log has
+/// just recorded as opened: the id a later load asks for and whether the agent
+/// announced load (conversacion-que-continua design D1).
+///
+/// The line is the session's record as its log tells it, so every reader of
+/// the index folds it like any other, including one built before this note
+/// existed. A log that names no agent session notes nothing.
+///
+/// # Errors
+///
+/// Returns the I/O error when the index cannot be written.
+pub fn note_agent_session(session_log: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let Some(record) = record_from_log(session_log).filter(|r| r.agent_session_id.is_some()) else {
+        return Ok(());
+    };
+    let mut line = serde_json::to_string(&record).expect("SessionRecord serializes");
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(session_log.with_file_name("index.jsonl"))?
+        .write_all(line.as_bytes())
 }
 
 /// Merges a record into the fold, preferring recorded ends and known agent
@@ -340,6 +384,8 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
     let mut mode = None;
     let mut model = None;
     let mut effort = None;
+    let mut agent_session_id = None;
+    let mut supports_load = false;
 
     for line in contents.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(event) = serde_json::from_str::<SessionEvent>(line) else {
@@ -408,6 +454,15 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                     mode = to;
                 }
             }
+            // What a later load needs, on the record from the moment the agent
+            // answered (conversacion-que-continua design D1).
+            SessionEventKind::AgentSessionOpened {
+                agent_session_id: id,
+                supports_load: load,
+            } => {
+                agent_session_id = Some(id);
+                supports_load = load;
+            }
             SessionEventKind::TurnCompleted { stop_reason } => final_status = Some(stop_reason),
             SessionEventKind::SessionEnded { .. } => ended_at = Some(event.ts.clone()),
             _ => {}
@@ -429,10 +484,11 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         started_at,
         ended_at,
         final_status,
-        // The log does not carry the agent session id or the load capability,
-        // so a reconstructed session is inspectable but not resumable.
-        agent_session_id: None,
-        supports_load: false,
+        // The agent's own session and whether it loads, when the log recorded
+        // its opening. A log written before that event names neither, and its
+        // session is inspectable but not resumable.
+        agent_session_id,
+        supports_load,
         resumed_from,
         title,
         // Agent, subscription and HOW it resolved come from the resolution
@@ -970,6 +1026,145 @@ mod tests {
                 record.session_id
             );
         }
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    // Scenario: El índice reconstruido conserva el id del agente
+    #[test]
+    fn a_rebuilt_record_keeps_the_agents_session_and_whether_it_loads() {
+        let data = temp("opened-rebuild");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        let started = |id: &str| {
+            event_line(
+                "session_started",
+                "2026-12-24T10:00:00Z",
+                &format!(r#""sessionId":"{id}","agentCommand":["agent"],"projectRoot":"/r""#),
+            )
+        };
+        let opened = |load: bool| {
+            event_line(
+                "agent_session_opened",
+                "2026-12-24T10:00:01Z",
+                &format!(r#""agentSessionId":"agent-1","supportsLoad":{load}"#),
+            )
+        };
+        // No index at all: a turn failed, the daemon died, somebody deleted it.
+        std::fs::write(
+            dir.join("loads.jsonl"),
+            format!("{}\n{}\n", started("loads"), opened(true)),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("fresh-only.jsonl"),
+            format!("{}\n{}\n", started("fresh-only"), opened(false)),
+        )
+        .unwrap();
+        // A log from before the event existed, and one with a line this reader
+        // does not know: neither names an agent session, both still rebuild.
+        std::fs::write(
+            dir.join("older.jsonl"),
+            format!(
+                "{}\n{}\n",
+                started("older"),
+                event_line("a_type_of_the_future", "2026-12-24T10:00:02Z", r#""x":1"#)
+            ),
+        )
+        .unwrap();
+
+        let records = records_for_project(&data, "k");
+        let of = |id: &str| records.iter().find(|r| r.session_id == id).unwrap();
+        assert_eq!(of("loads").agent_session_id.as_deref(), Some("agent-1"));
+        assert!(of("loads").supports_load);
+        assert!(of("loads").resumable(), "what a later load needs is there");
+        assert_eq!(
+            of("fresh-only").agent_session_id.as_deref(),
+            Some("agent-1")
+        );
+        assert!(!of("fresh-only").resumable(), "the agent announced no load");
+        assert_eq!(of("older").agent_session_id, None);
+        assert!(!of("older").resumable());
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    // Scenario: Un turno que falla deja la conversación retomable
+    #[test]
+    fn the_note_of_an_opened_agent_session_outlives_an_end_that_names_none() {
+        let data = temp("opened-note");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        append(&data, "k", &started("s", "2026-12-24T10:00:00Z")).unwrap();
+        let log = dir.join("s.jsonl");
+        std::fs::write(
+            &log,
+            format!(
+                "{}\n{}\n",
+                event_line(
+                    "session_started",
+                    "2026-12-24T10:00:00Z",
+                    r#""sessionId":"s","agentCommand":["mock-agent"],"projectRoot":"/repo""#
+                ),
+                event_line(
+                    "agent_session_opened",
+                    "2026-12-24T10:00:01Z",
+                    r#""agentSessionId":"agent-s","supportsLoad":true"#
+                ),
+            ),
+        )
+        .unwrap();
+        note_agent_session(&log).unwrap();
+        // The session then fails: its closing record names no agent session.
+        let mut failed = started("s", "2026-12-24T10:00:00Z");
+        failed.ended_at = Some("2026-12-24T10:00:05Z".into());
+        append(&data, "k", &failed).unwrap();
+
+        // Read from the index alone, as a daemon that kept its index reads it.
+        std::fs::remove_file(&log).unwrap();
+        let records = records_for_project(&data, "k");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].agent_session_id.as_deref(), Some("agent-s"));
+        assert!(records[0].resumable());
+        assert!(
+            records[0].ended_at.is_some(),
+            "and the end is still its end"
+        );
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn a_log_completes_what_the_index_missed_of_its_session() {
+        // The index holds the start and nothing else: the daemon died before
+        // it wrote another line. The log knows the rest.
+        let data = temp("index-behind");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        append(&data, "k", &started("s", "2026-12-24T10:00:00Z")).unwrap();
+        std::fs::write(
+            dir.join("s.jsonl"),
+            format!(
+                "{}\n{}\n{}\n",
+                event_line(
+                    "session_started",
+                    "2026-12-24T10:00:00Z",
+                    r#""sessionId":"s","agentCommand":["mock-agent"],"projectRoot":"/repo""#
+                ),
+                event_line(
+                    "agent_session_opened",
+                    "2026-12-24T10:00:01Z",
+                    r#""agentSessionId":"agent-s","supportsLoad":true"#
+                ),
+                event_line(
+                    "session_ended",
+                    "2026-12-24T10:00:09Z",
+                    r#""reason":"completed""#
+                ),
+            ),
+        )
+        .unwrap();
+        let records = records_for_project(&data, "k");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].agent_session_id.as_deref(), Some("agent-s"));
+        assert_eq!(records[0].ended_at.as_deref(), Some("2026-12-24T10:00:09Z"));
         std::fs::remove_dir_all(&data).ok();
     }
 

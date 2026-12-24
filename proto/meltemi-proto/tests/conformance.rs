@@ -2019,6 +2019,16 @@ fn session_events_conform() {
             agent_id: Some("claude-code".into()),
             level: 1,
         },
+        // The agent's own session, on record when it opens
+        // (conversacion-que-continua D1): one that loads and one that does not.
+        SessionEventKind::AgentSessionOpened {
+            agent_session_id: "0f3c2a9e-agent".into(),
+            supports_load: true,
+        },
+        SessionEventKind::AgentSessionOpened {
+            agent_session_id: "thread-7".into(),
+            supports_load: false,
+        },
         SessionEventKind::TaskStarted {
             change: "add-thing".into(),
             task: "1.1".into(),
@@ -2070,6 +2080,72 @@ fn session_events_conform() {
             }),
         },
     );
+}
+
+/// The events and fields of conversacion-que-continua, held to the discipline
+/// every additive change of the log is held to: what is new conforms, what is
+/// degenerate is refused, a log written before it is still read, and a reader
+/// built before it is not broken by it.
+mod conversacion_que_continua {
+    use super::*;
+
+    /// A line of a log, as a reader finds it.
+    fn line(kind: &str, payload: Value) -> Value {
+        json!({ "v": 1, "ts": TS, "type": kind, "payload": payload })
+    }
+
+    // Scenario: El índice reconstruido conserva el id del agente
+    #[test]
+    fn the_opening_of_the_agents_session_names_its_id_and_whether_it_loads() {
+        let opened = event(SessionEventKind::AgentSessionOpened {
+            agent_session_id: "agent-1".into(),
+            supports_load: true,
+        });
+        assert_conforms("session-event", "sessionEvent", &opened);
+        assert_eq!(
+            serde_json::to_value(&opened).unwrap(),
+            line(
+                "agent_session_opened",
+                json!({ "agentSessionId": "agent-1", "supportsLoad": true })
+            ),
+            "the id and the capability, and nothing an authentication would need"
+        );
+        // Both facts are the event: one without either is not one.
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line("agent_session_opened", json!({ "supportsLoad": true })),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "agent_session_opened",
+                json!({ "agentSessionId": "agent-1" }),
+            ),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "agent_session_opened",
+                json!({ "agentSessionId": "", "supportsLoad": true }),
+            ),
+        );
+        // A reader meets a field a later daemon added to it, and reads the rest.
+        let later: SessionEvent = serde_json::from_value(line(
+            "agent_session_opened",
+            json!({ "agentSessionId": "agent-1", "supportsLoad": false, "later": 1 }),
+        ))
+        .expect("an unknown field is ignored");
+        assert_eq!(
+            later,
+            event(SessionEventKind::AgentSessionOpened {
+                agent_session_id: "agent-1".into(),
+                supports_load: false,
+            })
+        );
+    }
 }
 
 /// The live-state notification (estado-en-vivo design D1).

@@ -2888,6 +2888,17 @@ pub enum SessionEventKind {
         /// itself, which is exactly why the identifier beside it matters.
         binary: String,
     },
+    /// The agent opened or loaded its own session (conversacion-que-continua
+    /// design D1). Written as soon as the agent answers, not when the session
+    /// ends: a session that fails, crashes or outlives the daemon keeps what a
+    /// later load needs. The id names a conversation the agent's CLI keeps; it
+    /// is not a credential.
+    AgentSessionOpened {
+        /// The session id the agent answers to.
+        agent_session_id: String,
+        /// Whether the agent announced session load in its handshake.
+        supports_load: bool,
+    },
     /// A session's agent was resolved from the fleet (flota-multiproveedor):
     /// the effective binary and how the name resolved. Carries the binary and
     /// source ONLY — never the profile's env values (fair play §2).

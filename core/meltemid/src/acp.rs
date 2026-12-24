@@ -444,7 +444,20 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                     }
                 };
                 let agent_session_id = session_id_string(&acp_session_id);
-
+                // On the record now, not when the session ends: a turn that
+                // fails, a daemon that dies and a process that is killed all
+                // leave the id a later load asks for
+                // (conversacion-que-continua design D1).
+                if let Some(id) = &agent_session_id {
+                    let mut log = log.lock().await;
+                    let _ = log.append(SessionEventKind::AgentSessionOpened {
+                        agent_session_id: id.clone(),
+                        supports_load,
+                    });
+                    if let Err(error) = crate::session_index::note_agent_session(log.path()) {
+                        tracing::warn!(%error, "the agent's session was not noted in the index");
+                    }
+                }
 
                 // The connection is kept so a configuration change can travel over
                 // it without relaunching the agent, and the announcement is
