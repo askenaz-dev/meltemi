@@ -409,6 +409,11 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
         "name": "detach",
         "kind": "boolean",
         "required": false
+      },
+      {
+        "name": "mode",
+        "kind": "string",
+        "required": false
       }
     ]
   },

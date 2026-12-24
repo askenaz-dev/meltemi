@@ -2688,6 +2688,10 @@ async fn handle_session_direct(
     // (log-before-enqueue), so the audit trail is always queued-then-sent.
     match state.sessions.direct_target(&params.session_id).await {
         Some((queue, log)) => {
+            // Naming a mode is for a conversation that is paused. One that is
+            // alive keeps the mode it has: another one refuses, before
+            // anything is queued (conversacion-que-continua D8).
+            crate::conversation::refuse_another_mode(state, &params).await?;
             // Asking to interrupt enqueues the relay and signals in one lock,
             // in that order: the boundary must never see the queue empty
             // between the halves (redirigir-turno design D1). Then the cancel
@@ -2819,6 +2823,8 @@ pub(crate) struct NextStretch<'a> {
     /// The model and the effort it starts with: the last the agent confirmed
     /// in the conversation, or what the start that failed had asked for.
     pub levers: crate::conversation::Levers,
+    /// The autonomy a person named for it; `None` keeps the conversation's.
+    pub mode: Option<Option<meltemi_proto::AutonomyMode>>,
     /// Whether the caller is staying: answer when the stretch exists.
     pub detach: bool,
     /// Held until the stretch exists and takes instructions, so that a
@@ -2844,6 +2850,7 @@ pub(crate) async fn open_stretch(
         load_session_id,
         instruction,
         levers,
+        mode: named,
         detach,
         opening,
     } = next;
@@ -2943,7 +2950,11 @@ pub(crate) async fn open_stretch(
     // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch
     // a person declared it for, and a continuation starts in the mode that was
     // in force before it (modo-sin-preguntas D5).
-    let mode = meltemi_proto::AutonomyMode::kept(record.mode);
+    let had = meltemi_proto::AutonomyMode::kept(record.mode);
+    // Unless a person named another as they continued it: that one governs
+    // from the first request of the stretch (conversacion-que-continua D8).
+    // `full` is not named this way; one that got here is read as none.
+    let mode = named.map_or(had, meltemi_proto::AutonomyMode::kept);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
         resumed_from: Some(record.session_id.clone()),
         mode,
@@ -2960,10 +2971,22 @@ pub(crate) async fn open_stretch(
         // ran in `full`, and this session does not.
         let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
             from: Some(meltemi_proto::AutonomyMode::Full),
-            to: mode,
+            to: had,
             until: None,
             declared_by: None,
             cause: Some(meltemi_proto::AutonomyExit::Resumed),
+            granted: None,
+        });
+    }
+    if named.is_some() && mode != had {
+        // On the record: the mode the conversation had, the one it continues
+        // in, and the client that asked.
+        let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
+            from: had,
+            to: mode,
+            until: None,
+            declared_by: Some(state.clients.name_of(peer.connection_id())),
+            cause: None,
             granted: None,
         });
     }

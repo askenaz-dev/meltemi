@@ -48,7 +48,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   confirmados en el tramo nuevo (D8), con un e2e por cada uno
 - [x] 3.2 Reglas de sesión guardadas por conversación en la memoria del daemon; el
   registro no las devuelve (D8, P4); e2e de pausa y de reinicio
-- [ ] 3.3 `mode` en `session/direct`, con `autonomy_changed` y el rehúso sobre una
+- [x] 3.3 `mode` en `session/direct`, con `autonomy_changed` y el rehúso sobre una
   sesión viva (D8), con e2e
 - [ ] 3.4 Revisión independiente: otra sesión ataca lo que se concede tras una pausa
   —reglas que sobreviven, autonomía al continuar, un registro manipulado, dos

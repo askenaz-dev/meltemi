@@ -32,6 +32,22 @@
         "detach": {
           "type": "boolean",
           "description": "Whether the caller is STAYING, for the branch that opens a new stretch of a paused conversation: answer as soon as the stretch exists, with its id, and leave the outcome to the event stream; and keep the stretch alive between turns. The same flag `session/start` carries, for the same reason. No effect on the queueing branch, which answers immediately either way. Absent, the answer arrives when the turn ends, with its status, and the stretch ends with it."
+        },
+        "mode": {
+          "description": "The autonomy of the stretch a paused conversation is continued in. Absent keeps the autonomy the conversation had. A mode names that mode, and it governs from the first request of the stretch. `null` names the absence of a mode: the rules decide alone. The log of the new stretch records the mode that was in force, the new one and the client that asked. Never `full`, which a conversation is not continued in. On a conversation that turns out to be alive, a mode other than the one in force refuses the instruction, says the mode in force and queues nothing: there the autonomy is changed with `session/set-autonomy`. A session a flow of the method opened does not take one.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "manual",
+                "semi",
+                "autonomous"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       }
     },

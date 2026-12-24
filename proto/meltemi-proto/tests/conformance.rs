@@ -1074,6 +1074,7 @@ fn session_direct_conforms() {
             project_root: Some("C:\\repos\\fixture".into()),
             interrupt: false,
             detach: false,
+            mode: None,
         },
     );
     // The additive flag, the three ways tablero-de-carrera fixed in writing:
@@ -1085,6 +1086,7 @@ fn session_direct_conforms() {
         project_root: None,
         interrupt: true,
         detach: false,
+        mode: None,
     };
     assert_conforms("session-direct", "params", &asking);
     let plain = SessionDirectParams {
@@ -2748,6 +2750,66 @@ mod conversacion_que_continua {
             SessionEventKind::SessionStarted { stretch, .. }
                 if stretch.model.is_none() && stretch.effort.is_none()
         ));
+    }
+
+    // Scenario: Bajar la autonomía al retomar rige desde la primera petición
+    // Scenario: El cambio al continuar queda en el registro
+    #[test]
+    fn the_autonomy_of_the_next_stretch_is_kept_named_or_named_none() {
+        let direct = |mode: Option<Option<AutonomyMode>>| SessionDirectParams {
+            session_id: "sess-1".into(),
+            instruction: "carry on".into(),
+            project_root: None,
+            interrupt: false,
+            detach: false,
+            mode,
+        };
+        // Three things can be said, and they are three shapes on the wire.
+        let kept = serde_json::to_value(direct(None)).unwrap();
+        assert_eq!(
+            kept,
+            json!({ "sessionId": "sess-1", "instruction": "carry on" }),
+            "not naming one sends what a caller sent before the field existed"
+        );
+        let rules_alone = serde_json::to_value(direct(Some(None))).unwrap();
+        assert_eq!(rules_alone["mode"], Value::Null);
+        assert!(rules_alone.as_object().unwrap().contains_key("mode"));
+        for mode in AutonomyMode::BY_LIST {
+            let named = direct(Some(Some(mode)));
+            assert_conforms("session-direct", "params", &named);
+            assert_eq!(serde_json::to_value(&named).unwrap()["mode"], mode.as_str());
+        }
+        assert_conforms("session-direct", "params", &direct(None));
+        assert_conforms("session-direct", "params", &direct(Some(None)));
+
+        // And each is read back as what it was.
+        for said in [None, Some(None), Some(Some(AutonomyMode::Manual))] {
+            let wire = serde_json::to_value(direct(said)).unwrap();
+            let read: SessionDirectParams = serde_json::from_value(wire).expect("reads back");
+            assert_eq!(read.mode, said);
+        }
+
+        // No conversation is continued in `full`, and a word that is no mode
+        // is not degraded into one.
+        for not_a_mode in [json!("full"), json!("yolo"), json!(true)] {
+            let mut instance = kept.clone();
+            instance["mode"] = not_a_mode;
+            assert_rejected("session-direct", "params", &instance);
+        }
+
+        // The change is on the record with the client that asked for it.
+        assert_conforms(
+            "session-event",
+            "sessionEvent",
+            &event(SessionEventKind::AutonomyChanged {
+                from: Some(AutonomyMode::Autonomous),
+                to: Some(AutonomyMode::Manual),
+                until: None,
+                declared_by: Some("meltemi-desktop".into()),
+                cause: None,
+                granted: None,
+            }),
+        );
     }
 
     #[test]

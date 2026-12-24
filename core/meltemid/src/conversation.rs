@@ -396,6 +396,52 @@ pub async fn live_stretch(
     state.sessions.live_stretch_of(&conversation.id).await
 }
 
+/// Refuses an instruction that names a mode for a session that is alive in
+/// another one (permission-rules, "La autonomía se puede elegir al
+/// continuar"). Naming the mode it already has changes nothing and passes.
+///
+/// # Errors
+///
+/// The refusal, which says the mode in force and that nothing was queued.
+pub async fn refuse_another_mode(
+    state: &Arc<DaemonState>,
+    params: &SessionDirectParams,
+) -> Result<(), RpcError> {
+    refuse_another_mode_of(state, &params.session_id, params).await
+}
+
+async fn refuse_another_mode_of(
+    state: &Arc<DaemonState>,
+    live: &str,
+    params: &SessionDirectParams,
+) -> Result<(), RpcError> {
+    let Some(named) = params.mode else {
+        return Ok(());
+    };
+    let Some(governed) = state.sessions.governed(live).await else {
+        return Ok(());
+    };
+    if governed.governance.is_fixed() {
+        return Err(crate::full_mode::fixed_posture("session/direct"));
+    }
+    let in_force = governed.governance.mode();
+    if in_force == named {
+        return Ok(());
+    }
+    let word = |mode: Option<meltemi_proto::AutonomyMode>| {
+        mode.map_or(
+            "none (its rules decide alone)",
+            meltemi_proto::AutonomyMode::as_str,
+        )
+    };
+    Err(RpcError::invalid_params(format!(
+        "session/direct: session `{live}` is alive in mode `{}`, not `{}`; nothing was queued. \
+         Change its autonomy with `session/set-autonomy`, then send the instruction",
+        word(in_force),
+        word(named),
+    )))
+}
+
 /// `session/direct` on a paused conversation: opens its next stretch with the
 /// instruction as its prompt, by the continuation the daemon declares for it
 /// (design D4, D5).
@@ -450,6 +496,9 @@ pub async fn continue_with(
                 Some("Wait for this session to finish, or steer an interactive one.".into()),
             ));
         };
+        // It turned out to be alive: a mode named for a paused conversation is
+        // not put in force on it, and nothing is queued under another one.
+        refuse_another_mode_of(state, &live, params).await?;
         if let Some(position) = queue.enqueue(params.instruction.clone(), &log).await {
             let result = SessionDirectResult {
                 disposition: DirectDisposition::Queued,
@@ -483,6 +532,20 @@ pub async fn continue_with(
         return Err(nobody());
     };
     let last = conversation.last();
+    if let Some(named) = params.mode {
+        // `full` is declared for a session that runs, with its reach and a
+        // person's acknowledgement: no conversation is continued in it.
+        if named.is_some_and(meltemi_proto::AutonomyMode::needs_declaration) {
+            return Err(RpcError::invalid_params(
+                "session/direct: a conversation is not continued in `full`; continue it, and \
+                 declare `full` on the session that runs with `session/set-autonomy`",
+            ));
+        }
+        // A flow carries rules of its own, and no mode changes them.
+        if conversation.opened_by() != Some(OpenedBy::Person) {
+            return Err(crate::full_mode::fixed_posture("session/direct"));
+        }
+    }
     let kept = levers_of(
         &session_index::sessions_dir(&state.data_dir, &key),
         &conversation,
@@ -515,6 +578,7 @@ pub async fn continue_with(
                 Continuity::Retried => kept.asked_by_last,
                 Continuity::Resumed | Continuity::HandedOff => kept.confirmed,
             },
+            mode: params.mode,
             detach: params.detach,
             opening,
         },

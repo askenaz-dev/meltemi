@@ -2061,6 +2061,34 @@ pub struct SessionDirectParams {
     /// (sesion-que-espera design D2).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub detach: bool,
+    /// The autonomy of the stretch a paused conversation is continued in
+    /// (conversacion-que-continua design D8). Three things can be said, and
+    /// they are three shapes on the wire: absent keeps the autonomy the
+    /// conversation had; a mode names that mode; `null` names the absence of
+    /// one, and the rules decide alone.
+    ///
+    /// Never `full`: that mode is declared for a session that runs, with its
+    /// reach and a person's acknowledgement, and a conversation is not
+    /// continued in it. On a conversation that turns out to be alive, a mode
+    /// other than the one in force refuses the instruction and queues
+    /// nothing: there the autonomy is changed with `session/set-autonomy`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "named_or_null"
+    )]
+    pub mode: Option<Option<AutonomyMode>>,
+}
+
+/// Reads a field that tells "absent" from "present and null": absent is
+/// `None` (by the field's default), `null` is `Some(None)`, a value is
+/// `Some(Some(value))`.
+fn named_or_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
 }
 
 /// How `session/direct` handled the instruction.

@@ -554,6 +554,7 @@ async fn serve_connection(
                     let updates = updates.clone();
                     tokio::spawn(async move {
                         let params = SessionDirectParams {
+                            mode: None,
                             session_id,
                             instruction,
                             project_root: Some(project_root),

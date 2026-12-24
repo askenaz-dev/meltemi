@@ -440,7 +440,7 @@
                 "declaredBy": {
                   "type": "string",
                   "minLength": 1,
-                  "description": "The client that declared a person asked for `full`, by the name it gave when it connected. Present when `to` is `full`."
+                  "description": "The client that asked for the mode, by the name it gave when it connected. Present when `to` is `full`, which a client declares a person asked for; and when the mode was named as a paused conversation was continued, on the first event of the new stretch that says so."
                 },
                 "cause": {
                   "type": "string",
