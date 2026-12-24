@@ -259,6 +259,10 @@ pub async fn execute(
         Command::Watch { .. } | Command::Log { .. } => Err(CliError::internal(
             "`watch` and `log` are dispatched with the process writer, not through `execute`",
         )),
+        // Its notes go to stderr, which only the dispatcher holds.
+        Command::SessionChanges { .. } => Err(CliError::internal(
+            "`changes <session>` is dispatched with the process writers, not through `execute`",
+        )),
         Command::Permissions => permissions(endpoint).await,
         Command::Approve {
             request,

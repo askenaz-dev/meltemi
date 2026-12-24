@@ -365,6 +365,16 @@ pub enum Update {
     Projects(Vec<ProjectRow>),
     /// The lanes of a race were (re)read for the board.
     Race(RaceBoard),
+    /// What a session changed in its folder was (re)read, or could not be.
+    Changes {
+        session_id: String,
+        answer: Result<Box<meltemi_proto::SessionChangesResult>, String>,
+    },
+    /// The diff of one of those files was read.
+    ChangesDiff {
+        session_id: String,
+        diff: Box<meltemi_proto::SessionDiffResult>,
+    },
     /// The pending-permission queue snapshot (from `permission/pending` on
     /// connect, or a `permission/changed` broadcast). Drives the tray and the
     /// chrome counter, so it survives reconnection.
@@ -442,6 +452,8 @@ pub struct LiveData {
     pub doctor: Option<meltemi_client::doctor::Report>,
     /// The race board currently open, when the shell is drilled into one.
     pub race: Option<RaceBoard>,
+    /// What the open session changed in its folder, once that view was opened.
+    pub changes: Option<crate::shell::changes::ChangesView>,
     pub selected: usize,
     /// The pending-permission queue (tray). The daemon owns it, so it survives
     /// reconnection.
@@ -510,6 +522,7 @@ impl LiveData {
             machines: None,
             doctor: None,
             race: None,
+            changes: None,
             selected: 0,
             permission_queue: Vec::new(),
             permission_selected: 0,
@@ -703,6 +716,17 @@ impl LiveData {
                 let mut board = board;
                 board.selected = previous.min(board.lanes.len().saturating_sub(1));
                 self.race = Some(board);
+            }
+            // An answer for a session the view no longer shows is dropped.
+            Update::Changes { session_id, answer } => {
+                if let Some(view) = self.changes.as_mut().filter(|v| v.session_id == session_id) {
+                    view.read(answer.map(|answer| *answer));
+                }
+            }
+            Update::ChangesDiff { session_id, diff } => {
+                if let Some(view) = self.changes.as_mut().filter(|v| v.session_id == session_id) {
+                    view.diffs.insert(diff.path.clone(), *diff);
+                }
             }
             Update::Projects(rows) => self.projects = rows,
             Update::PermissionQueue(queue) => {

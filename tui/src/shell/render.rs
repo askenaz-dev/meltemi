@@ -25,6 +25,8 @@ use crate::shell::present::Presentation;
 use crate::shell::pulse;
 use crate::shell::state::{AutonomyChoice, ConfirmAction, InputPurpose, Overlay, ShellState, View};
 
+mod changes;
+
 /// ASCII twin of the box-drawing border set, used when Unicode is off.
 const ASCII_BORDER: border::Set = border::Set {
     top_left: "+",
@@ -392,6 +394,11 @@ fn render_body(frame: &mut Frame, area: Rect, state: &ShellState, live: &LiveDat
     // matched before the view (tablero-de-carrera design D4).
     if matches!(state.drill(), Some(crate::shell::state::Drill::Race { .. })) {
         render_race_board(frame, inner, live, ctx);
+        return;
+    }
+    // What the open session changed is read the way the board is.
+    if matches!(state.drill(), Some(crate::shell::state::Drill::Changes)) {
+        changes::render(frame, inner, live, ctx);
         return;
     }
     match state.view() {
@@ -1374,24 +1381,28 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
     let historical = live
         .selected_session()
         .is_some_and(|row| row.is_historical());
+    // The key that opens what the session changed in its folder: said in the
+    // foot of a live session and of one that ended, because the changes of
+    // both can be read (paneles-a-un-gesto D3).
+    let changes_key = crate::shell::changes::word(crate::shell::changes::Word::Key, ctx.lang);
     let subtitle = if historical {
         let resumable = live.selected_session().is_some_and(|r| r.resumable);
         if ctx.lang == Lang::Es {
             if resumable {
-                "histórica — reanudable | Esc atrás".to_string()
+                format!("histórica — reanudable | {changes_key} | Esc atrás")
             } else {
-                "histórica — inspeccionable, no reanudable | Esc atrás".to_string()
+                format!("histórica — inspeccionable, no reanudable | {changes_key} | Esc atrás")
             }
         } else if resumable {
-            "historical — resumable | Esc back".to_string()
+            format!("historical — resumable | {changes_key} | Esc back")
         } else {
-            "historical — inspectable, not resumable | Esc back".to_string()
+            format!("historical — inspectable, not resumable | {changes_key} | Esc back")
         }
     } else {
         if ctx.lang == Lang::Es {
-            format!("[{follow}] m autonomía | x cancela | Esc atrás")
+            format!("[{follow}] m autonomía | {changes_key} | x cancela | Esc atrás")
         } else {
-            format!("[{follow}] m autonomy | x cancels | Esc back")
+            format!("[{follow}] m autonomy | {changes_key} | x cancels | Esc back")
         }
     };
 

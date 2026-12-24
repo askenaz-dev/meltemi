@@ -222,6 +222,9 @@ pub enum Effect {
     /// Run a turn on the focused lane of the open board (`worktree/dispatch`).
     /// Which lane that is lives in the live data, not in the reducer.
     DispatchRaceLane,
+    /// Read what the open session changed in its folder (`session/changes`),
+    /// when the view opens and whenever it is asked to read again.
+    SessionChanges,
 }
 
 /// What the shell is drilled into, one level below a first-level view. The
@@ -235,6 +238,10 @@ pub enum Drill {
     Session,
     /// The race board of one task: its competitors side by side.
     Race { change: String, task: String },
+    /// What the open session changed in its folder: its files, and the diff of
+    /// the one in focus. Opened from the session's detail, and Back returns to
+    /// it (paneles-a-un-gesto D3).
+    Changes,
 }
 
 /// The full navigation state of the shell.
@@ -361,7 +368,11 @@ impl ShellState {
                 None
             }
             Action::Back => {
-                if self.drill.is_some() {
+                if matches!(self.drill, Some(Drill::Changes)) {
+                    // The changes were opened from the session: back is there.
+                    self.drill = Some(Drill::Session);
+                    None
+                } else if self.drill.is_some() {
                     self.drill = None;
                     None
                 } else {
@@ -395,6 +406,18 @@ impl ShellState {
             // so it never shadows the tray's own `d` (design D4).
             Action::Local('d') if matches!(self.drill, Some(Drill::Race { .. })) => {
                 Some(Effect::DispatchRaceLane)
+            }
+            // `c` in a session's detail opens what it changed in its folder,
+            // and `r` there reads it again. View-local letters, like the
+            // board's `d`.
+            Action::Local('c')
+                if self.view == View::Sessions && matches!(self.drill, Some(Drill::Session)) =>
+            {
+                self.drill = Some(Drill::Changes);
+                Some(Effect::SessionChanges)
+            }
+            Action::Local('r') if matches!(self.drill, Some(Drill::Changes)) => {
+                Some(Effect::SessionChanges)
             }
             Action::AttendPermissions => {
                 self.view = View::Permissions;

@@ -1188,6 +1188,9 @@ const es = {
   "palette.m.forge.drawing": "leer una revisión guardada del diagrama",
   "palette.m.forge.capture": "guardar una revisión del diagrama en la sesión",
   "palette.m.session.log": "leer el registro JSONL de una sesión",
+  "palette.m.session.changes":
+    "qué cambió en la carpeta de una sesión desde su punto de restauración",
+  "palette.m.session.diff": "el diff de un archivo desde el punto de una sesión",
   "palette.m.identity.status": "quién soy en mi malla, y qué equipos hay",
   "palette.m.identity.link": "el gesto para enlazar este equipo",
   "palette.m.session.watch": "seguir en vivo el transcript de una sesión",
@@ -2495,6 +2498,9 @@ const en: Record<MessageKey, string> = {
   "palette.m.forge.drawing": "read a saved drawing revision",
   "palette.m.forge.capture": "save a drawing revision to the session",
   "palette.m.session.log": "read a session's JSONL log",
+  "palette.m.session.changes":
+    "what changed in a session's folder since its restore point",
+  "palette.m.session.diff": "the diff of one file since a session's point",
   "palette.m.identity.status": "who I am on my mesh, and which machines there are",
   "palette.m.identity.link": "the gesture that links this machine",
   "palette.m.session.watch": "follow a session transcript live",
