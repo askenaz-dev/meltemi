@@ -61,7 +61,7 @@ Nota de la medida: `docs/qa/2026-12-24-herramientas-internas-medida.md`.
 
 - [x] 5.1 La lista cerrada en el adaptador de Claude, con lo que aprobaron 1.1 y
   4.1, y la marca en la petición (D2, D3). Una prueba fija la lista y cita su nota
-- [ ] 5.2 El proveedor simulado usa una herramienta de la lista y una desconocida:
+- [x] 5.2 El proveedor simulado usa una herramienta de la lista y una desconocida:
   el e2e cuenta cero peticiones a la persona y una
 - [ ] 5.3 El adaptador de Codex no marca nada, con la prueba que lo fija (D6)
 
