@@ -9,6 +9,7 @@
 
 pub mod bell;
 pub mod buckets;
+pub mod changes;
 pub mod conn;
 pub mod glyphs;
 pub mod keymap;
@@ -222,7 +223,15 @@ fn handle_action(
         }
     }
 
-    if state.top_overlay().is_none() && state.view() == View::Sessions && state.is_drilled() {
+    // What a session changed owns its selection and panning the same way.
+    if changes::owns(state, live, &action, commands) {
+        return false;
+    }
+
+    if state.top_overlay().is_none()
+        && state.view() == View::Sessions
+        && matches!(state.drill(), Some(crate::shell::state::Drill::Session))
+    {
         if let Action::Back = action
             && let Some(parent) = live.lead_return.take()
             && let Some(index) = live.sessions.iter().position(|row| row.id == parent)
@@ -360,6 +369,7 @@ fn handle_action(
         Some(Effect::RaceBoard { change, task }) => {
             let _ = commands.send(Command::RaceDiff { change, task });
         }
+        Some(Effect::SessionChanges) => changes::open(live, commands),
         // Which lane the turn runs on is a live fact, not a reducer one: the
         // board holds the selection, so the effect names the gesture and the
         // loop resolves the lane. An empty board has nothing to dispatch, and

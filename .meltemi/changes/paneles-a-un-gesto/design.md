@@ -258,6 +258,21 @@ No contradice D3: lo precisa.
   contrato; traerlo a las pruebas de la CLI habría sido una dependencia nueva para ese
   crate.
 
+**La vista del shell (tarea 2.5).**
+
+- **La tecla es `c`**, en el detalle de una sesión viva o histórica, y el pie del
+  detalle la anuncia. Abre un nivel bajo la sesión, como el tablero de carrera; Esc
+  vuelve a la sesión, no a la lista.
+- **La misma lectura que el tablero**: una fila por archivo con signo, cuentas y
+  palabra; `j`/`k` recorren, las flechas panean, y el archivo en foco abre su diff bajo
+  su fila con el mismo tope de 80 líneas y la cuenta de las que quedan. El diff de un
+  archivo se pide la primera vez que el foco cae en él.
+- **Se actualiza con `r`.** No se actualiza sola al terminar una herramienta, que es
+  lo que D3 pide a la pestaña del escritorio: el shell no vigila el flujo de la sesión
+  desde esta vista.
+- Las palabras de la vista viven en su módulo, en los dos idiomas y con su prueba de
+  que no falta ninguna, y no en el catálogo general del shell.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

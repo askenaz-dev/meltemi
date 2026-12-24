@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! `meltemi changes <session>` end to end (paneles-a-un-gesto D3): the CLI's
-//! own dispatcher against an in-process daemon, the scripted `mock-agent` and
-//! temporary fixtures — never this repository, never a real agent, never the
-//! network. Nothing here mutates the process's environment, so the tests run
-//! side by side.
+//! What a session changed, read from the terminal end to end
+//! (paneles-a-un-gesto D3): `meltemi changes <session>` through the CLI's own
+//! dispatcher, and the shell's view through its connection actor, against an
+//! in-process daemon, the scripted `mock-agent` and temporary fixtures — never
+//! this repository, never a real agent, never the network. Nothing here
+//! mutates the process's environment, so the tests run side by side.
 
 mod common;
 
@@ -418,6 +419,164 @@ async fn without_a_restore_point_it_says_so_on_stderr_and_lists_what_the_agent_t
     conforms(&contract(), "changesResult", &answer, "changes");
     assert_eq!(answer["noPoint"], "not_a_git_repo");
     assert_eq!(answer["files"][0]["kind"], "touched");
+
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The shell on the detail of `session`, with `c` pressed: its connection
+/// actor asks the daemon by contract, and what comes back is applied and drawn
+/// as the terminal would show it.
+async fn shell_changes(endpoint: &str, session: &str, root: &Path) -> String {
+    use meltemi::shell::conn::{Command, connection_actor};
+    use meltemi::shell::keymap::Action;
+    use meltemi::shell::live::{LiveData, SessionRow, Update};
+    use meltemi::shell::messages::Lang;
+    use meltemi::shell::present::{Presentation, PresentationEnv};
+    use meltemi::shell::render::{ConnState, ShellCtx, render};
+    use meltemi::shell::state::{Drill, Effect, ShellState};
+    use tokio::sync::mpsc::unbounded_channel;
+
+    let (cmd_tx, cmd_rx) = unbounded_channel::<Command>();
+    let (upd_tx, mut upd_rx) = unbounded_channel::<Update>();
+    let actor = tokio::spawn(connection_actor(
+        endpoint.to_string(),
+        Lang::Es,
+        cmd_rx,
+        upd_tx,
+    ));
+
+    let mut live = LiveData::new();
+    live.apply(Update::Conn(ConnState::Connected {
+        version: "0".into(),
+        uptime_s: 0,
+        sessions: 1,
+    }));
+    live.apply(Update::Sessions(vec![SessionRow {
+        id: session.to_string(),
+        agent: "mock-agent".into(),
+        state: meltemi_proto::SessionState::Ended,
+        project_root: root.display().to_string(),
+        resumable: false,
+        agent_id: None,
+        profile: None,
+        title: None,
+        mode: None,
+        model: None,
+        started_at: "2026-12-24T10:00:00Z".into(),
+        ended_at: Some("2026-12-24T10:01:00Z".into()),
+    }]));
+    let mut state = ShellState::new();
+    state.reduce(Action::DrillIn);
+    // The key, in the detail of the session.
+    assert_eq!(
+        state.reduce(Action::Local('c')),
+        Some(Effect::SessionChanges)
+    );
+    assert_eq!(state.drill(), Some(&Drill::Changes));
+    meltemi::shell::changes::open(&mut live, &cmd_tx);
+
+    // The list, and with it the diff of the file in focus when there is one.
+    let reading = async {
+        let mut listed = None;
+        while let Some(update) = upd_rx.recv().await {
+            let (is_list, is_diff) = (
+                matches!(update, Update::Changes { .. }),
+                matches!(update, Update::ChangesDiff { .. }),
+            );
+            if let Update::Changes {
+                answer: Ok(answer), ..
+            } = &update
+            {
+                listed = Some(answer.point.is_some() && !answer.files.is_empty());
+            }
+            if is_list || is_diff {
+                live.apply(update);
+            }
+            if is_diff || listed == Some(false) {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), reading)
+        .await
+        .expect("the shell read the session's changes");
+
+    let ctx = ShellCtx {
+        present: Presentation::resolve(&PresentationEnv {
+            lang: Some("es.UTF-8".into()),
+            ..Default::default()
+        }),
+        lang: Lang::Es,
+        project: false,
+        via: None,
+    };
+    let mut terminal =
+        ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).expect("a terminal");
+    terminal
+        .draw(|frame| render(frame, &state, &live, &ctx))
+        .expect("draw");
+    let buffer = terminal.backend().buffer().clone();
+    let mut screen = String::new();
+    for y in 0..buffer.area.height {
+        for x in 0..buffer.area.width {
+            screen.push_str(buffer[(x, y)].symbol());
+        }
+        screen.push('\n');
+    }
+    drop(cmd_tx);
+    let _ = tokio::time::timeout(Duration::from_secs(5), actor).await;
+    screen
+}
+
+// Scenario: La tecla abre los cambios
+#[tokio::test]
+async fn the_shell_lists_what_a_real_session_changed_and_opens_the_diff_in_focus() {
+    let root = fixture("shell", &[], true);
+    let (endpoint, daemon) = spawn_daemon("changes-shell").await;
+    let id = session(&endpoint, &root, Some("docs/plan.md")).await;
+    std::fs::write(root.join("src/a.rs"), "fn a() {}\nfn new() {}\n").unwrap();
+
+    let screen = shell_changes(&endpoint, &id, &root).await;
+    assert!(
+        screen.contains("A docs/plan.md") && screen.contains("añadido"),
+        "the new file, with its kind in a sign and a word: {screen}"
+    );
+    assert!(
+        screen.contains("M src/a.rs  +1 -1  modificado"),
+        "the modified one, with its counts: {screen}"
+    );
+    assert!(
+        screen.contains("Cambios — 2 archivo(s)") && screen.contains("desde 20"),
+        "how many, and since when it compares: {screen}"
+    );
+    // The file in focus has its diff open under it, read by contract.
+    assert!(
+        screen.contains("+++ b/docs/plan.md") && screen.contains("+# Proposal"),
+        "{screen}"
+    );
+
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Sin punto de restauración se dice en el shell
+#[tokio::test]
+async fn the_shell_says_there_is_no_restore_point_and_lists_what_the_agent_touched() {
+    let root = fixture("shell-plain", &["--report-tools"], false);
+    let (endpoint, daemon) = spawn_daemon("changes-shell-plain").await;
+    let id = session(&endpoint, &root, Some("docs/plan.md")).await;
+
+    let screen = shell_changes(&endpoint, &id, &root).await;
+    assert!(
+        screen.contains("no tiene punto de restauración: la carpeta no es un repositorio git"),
+        "it says there is none, in words, and why: {screen}"
+    );
+    assert!(
+        screen.contains("? docs/plan.md  tocado"),
+        "and lists what the agent touched: {screen}"
+    );
+    assert!(screen.contains("según el registro"), "{screen}");
 
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);

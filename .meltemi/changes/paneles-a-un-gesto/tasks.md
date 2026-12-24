@@ -29,7 +29,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
   carpeta sin repositorio y sesión en un carril
 - [x] 2.3 La salida sin punto de restauración: archivos según el registro (D3)
 - [x] 2.4 `meltemi changes <sesión>` con `--diff` y `--json` (D3), con pruebas
-- [ ] 2.5 La vista de cambios en la TUI (D3)
+- [x] 2.5 La vista de cambios en la TUI (D3)
 
 ## 3. Cambios en las superficies
 
