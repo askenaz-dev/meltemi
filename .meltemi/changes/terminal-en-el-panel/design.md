@@ -226,6 +226,20 @@ cercano a su intención. La medida completa está en
   entonces tendría que conceder uno a uno todos los que ya existen. Eso no es de
   este cambio.
 
+**La frontera, probada (tarea 2.7)**
+
+- `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de
+  `proto/schemas/v1` (métodos, eventos y valores fijos, campos), las constantes
+  de `meltemi-proto` y los métodos que el daemon atiende o emite, y falla si
+  alguno nombra la terminal. Además pregunta a un daemon de prueba, en un
+  extremo privado, siete verbos de terminal, y espera «método no encontrado» en
+  todos.
+- La misma prueba comprueba que el módulo del escritorio no tiene camino al
+  daemon y que ningún crate del que se construye el daemon enlaza
+  `portable-pty`.
+- La palabra queda para la terminal del panel: un método, evento o campo que
+  hable de otra cosa, como el estado final de un turno, usa otra.
+
 ## Riesgos
 
 | Riesgo | Mitigación |
