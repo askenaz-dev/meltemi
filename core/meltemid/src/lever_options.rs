@@ -292,6 +292,7 @@ pub fn refused_error(refusal: LeverRefusal) -> RpcError {
         remedy: Some(remedy),
         candidates: None,
         lever_refused: Some(refusal),
+        subscription_refused: None,
     };
     RpcError {
         code: error_codes::CONFIG_OPTION_NOT_ANNOUNCED,

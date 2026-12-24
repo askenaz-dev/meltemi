@@ -340,6 +340,98 @@ pub struct ErrorData {
     /// in its own words (modelo-por-opcion-anunciada design D4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lever_refused: Option<LeverRefusal>,
+    /// Why linking, renaming or unlinking a subscription was refused (2005),
+    /// and which field it is about: a surface says it in its own language,
+    /// beside that field, without reading the prose (flota-en-arbol design D5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription_refused: Option<SubscriptionRefusal>,
+}
+
+/// Why a subscription was not linked, renamed or unlinked.
+///
+/// A daemon may learn a reason a client does not know yet: it reads here as
+/// [`SubscriptionRefusalReason::Unknown`] rather than failing the whole error,
+/// and the surface falls back on the prose, which is always there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionRefusalReason {
+    /// No free name, or nothing but blanks, and no identifier either.
+    LabelEmpty,
+    /// The free name is longer than the limit.
+    LabelTooLong,
+    /// The free name holds a line break or another control character.
+    LabelInvalid,
+    /// Another configuration of the same agent reads the same.
+    LabelTaken,
+    /// The identifier the client fixed is not a safe path component.
+    NameInvalid,
+    /// The identifier the client fixed names an agent or another profile.
+    NameTaken,
+    /// The agent declares no context variable and the client gave none.
+    ContextVarRequired,
+    /// The context variable the client gave is not one a provider documents.
+    ContextVarInvalid,
+    /// The agent is not in the fleet catalog.
+    AgentUnknown,
+    /// The profile lives in hand-written configuration, not in the store.
+    HandWritten,
+    /// No profile by that identifier.
+    NotFound,
+    /// A reason this build does not know. Never sent by this build.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl SubscriptionRefusalReason {
+    /// The field the reason is about, when it is about one.
+    #[must_use]
+    pub fn field(self) -> Option<SubscriptionRefusalField> {
+        match self {
+            Self::LabelEmpty | Self::LabelTooLong | Self::LabelInvalid | Self::LabelTaken => {
+                Some(SubscriptionRefusalField::Label)
+            }
+            Self::NameInvalid | Self::NameTaken => Some(SubscriptionRefusalField::Name),
+            Self::ContextVarRequired | Self::ContextVarInvalid => {
+                Some(SubscriptionRefusalField::ContextVar)
+            }
+            Self::AgentUnknown | Self::HandWritten | Self::NotFound | Self::Unknown => None,
+        }
+    }
+}
+
+/// The request field a subscription refusal is about, by its contract name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SubscriptionRefusalField {
+    /// The free name.
+    Label,
+    /// The identifier.
+    Name,
+    /// The provider's context variable.
+    ContextVar,
+    /// A field this build does not know. Never sent by this build.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// A refused link, rename or unlink, as data (2005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionRefusal {
+    /// The stable, machine-readable reason.
+    pub reason: SubscriptionRefusalReason,
+    /// The field the reason is about; absent when it is about none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<SubscriptionRefusalField>,
+}
+
+impl From<SubscriptionRefusalReason> for SubscriptionRefusal {
+    fn from(reason: SubscriptionRefusalReason) -> Self {
+        Self {
+            reason,
+            field: reason.field(),
+        }
+    }
 }
 
 /// One agent offered as a way out of a resolution refusal. It carries the very

@@ -3589,6 +3589,7 @@ fn error_data_conforms() {
             remedy: Some("Set agent.command in your meltemi config.".into()),
             candidates: None,
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     assert_conforms(
@@ -3600,6 +3601,7 @@ fn error_data_conforms() {
             remedy: None,
             candidates: None,
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     // A lever refused when its session opened (2007) carries the record the
@@ -3618,6 +3620,7 @@ fn error_data_conforms() {
             more: 315,
             left: None,
         }),
+        subscription_refused: None,
     };
     assert_conforms("error", "errorData", &refused);
     let value = serde_json::to_value(&refused).unwrap();
@@ -3660,6 +3663,7 @@ fn resolution_refusals_carry_the_fleet_candidates() {
                     .collect(),
             ),
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     // A detected candidate needs no remedy at all.
@@ -3678,6 +3682,7 @@ fn resolution_refusals_carry_the_fleet_candidates() {
                 remedy_command: None,
             }]),
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     // The fleet was consulted and nothing was found: an answer, not an omission.
@@ -3690,6 +3695,7 @@ fn resolution_refusals_carry_the_fleet_candidates() {
             remedy: Some("Install one of the supported CLIs.".into()),
             candidates: Some(vec![]),
             lever_refused: None,
+            subscription_refused: None,
         },
     );
 
@@ -4263,6 +4269,186 @@ fn subscription_rename_conforms() {
         "renameResult",
         &json!({ "profile": "trabajo", "agent": "provider-a" }),
     );
+}
+
+/// Every reason a subscription is refused for, with its word on the wire and
+/// the field it is about. One case each (flota-en-arbol design D5).
+const SUBSCRIPTION_REFUSALS: [(SubscriptionRefusalReason, &str, Option<&str>); 11] = [
+    (
+        SubscriptionRefusalReason::LabelEmpty,
+        "label_empty",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::LabelTooLong,
+        "label_too_long",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::LabelInvalid,
+        "label_invalid",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::LabelTaken,
+        "label_taken",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::NameInvalid,
+        "name_invalid",
+        Some("name"),
+    ),
+    (
+        SubscriptionRefusalReason::NameTaken,
+        "name_taken",
+        Some("name"),
+    ),
+    (
+        SubscriptionRefusalReason::ContextVarRequired,
+        "context_var_required",
+        Some("contextVar"),
+    ),
+    (
+        SubscriptionRefusalReason::ContextVarInvalid,
+        "context_var_invalid",
+        Some("contextVar"),
+    ),
+    (
+        SubscriptionRefusalReason::AgentUnknown,
+        "agent_unknown",
+        None,
+    ),
+    (SubscriptionRefusalReason::HandWritten, "hand_written", None),
+    (SubscriptionRefusalReason::NotFound, "not_found", None),
+];
+
+/// What an error carried before the reason travelled as data, frozen: the
+/// older side of the cases below.
+fn error_data_before_reasons() -> jsonschema::Validator {
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["kind", "detail"],
+        "properties": {
+            "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+            "detail": { "type": "string" },
+            "remedy": { "type": "string" }
+        }
+    });
+    jsonschema::options()
+        .build(&schema)
+        .expect("the frozen contract compiles")
+}
+
+// Scenario: El nombre vacío nombra su campo
+// Scenario: La prosa se conserva para quien no conoce el motivo
+#[test]
+fn a_subscription_refusal_says_its_reason_and_its_field_as_data() {
+    for (reason, word, field) in SUBSCRIPTION_REFUSALS {
+        let data = ErrorData {
+            kind: "subscription_refused".into(),
+            detail: format!("what went wrong ({word})"),
+            remedy: Some("what to do instead".into()),
+            candidates: None,
+            lever_refused: None,
+            subscription_refused: Some(reason.into()),
+        };
+        assert_conforms("error", "errorData", &data);
+        let wire = serde_json::to_value(&data).unwrap();
+        assert_eq!(wire["subscriptionRefused"]["reason"], word);
+        match field {
+            Some(name) => assert_eq!(wire["subscriptionRefused"]["field"], name, "{word}"),
+            None => assert!(
+                wire["subscriptionRefused"].get("field").is_none(),
+                "{word} is about no field, and says none"
+            ),
+        }
+        // The prose is still there, and it is all an older client needs.
+        assert_eq!(wire["kind"], "subscription_refused");
+        assert_eq!(wire["detail"], format!("what went wrong ({word})"));
+        assert_eq!(wire["remedy"], "what to do instead");
+        assert!(
+            error_data_before_reasons().is_valid(&wire),
+            "an older client still reads this error: {wire}"
+        );
+        // And it reads back as what was sent.
+        let read: ErrorData = serde_json::from_value(wire).unwrap();
+        assert_eq!(read.subscription_refused, Some(reason.into()));
+    }
+
+    // The list above is the schema's list: a reason added to one and not to
+    // the other fails here, not in front of a person.
+    let schema = schema_doc("error");
+    let in_schema: Vec<&str> =
+        schema["$defs"]["subscriptionRefusal"]["properties"]["reason"]["enum"]
+            .as_array()
+            .expect("the reasons are an enum")
+            .iter()
+            .map(|word| word.as_str().expect("a string"))
+            .collect();
+    let in_rust: Vec<&str> = SUBSCRIPTION_REFUSALS
+        .iter()
+        .map(|(_, word, _)| *word)
+        .collect();
+    assert_eq!(in_schema, in_rust);
+    let description = schema["$defs"]["subscriptionRefusal"]["properties"]["reason"]["description"]
+        .as_str()
+        .unwrap();
+    for word in &in_rust {
+        assert!(
+            description.contains(&format!("{word}:")),
+            "the schema says what `{word}` means"
+        );
+    }
+
+    // By schema, a reason is one of those and a refusal always has one.
+    assert_rejected(
+        "error",
+        "errorData",
+        &json!({ "kind": "subscription_refused", "detail": "d", "subscriptionRefused": { "reason": "because" } }),
+    );
+    assert_rejected(
+        "error",
+        "errorData",
+        &json!({ "kind": "subscription_refused", "detail": "d", "subscriptionRefused": { "field": "label" } }),
+    );
+}
+
+/// A client and a daemon of different ages, around a refusal.
+// Scenario: La prosa se conserva para quien no conoce el motivo
+#[test]
+fn a_refusal_holds_between_a_client_and_a_daemon_of_different_ages() {
+    // An older daemon sends the prose alone: it reads here with no reason, and
+    // the surface shows the prose, which is what it did before.
+    let from_older = json!({
+        "kind": "subscription_refused",
+        "detail": "`Not A Name` is not a valid link name",
+        "remedy": "Use kebab-case: lowercase letters, digits and single hyphens."
+    });
+    assert_conforms("error", "errorData", &from_older);
+    let read: ErrorData = serde_json::from_value(from_older).unwrap();
+    assert_eq!(read.subscription_refused, None);
+    assert!(read.remedy.is_some());
+
+    // A newer daemon sends a reason, and a field, this build has never heard
+    // of: the error still reads, with its prose, instead of failing whole.
+    let from_newer = json!({
+        "kind": "subscription_refused",
+        "detail": "the key is not in the vault",
+        "remedy": "Store it first.",
+        "subscriptionRefused": { "reason": "key_missing", "field": "keyName" }
+    });
+    let read: ErrorData = serde_json::from_value(from_newer).unwrap();
+    assert_eq!(read.detail, "the key is not in the vault");
+    let refusal = read.subscription_refused.expect("the refusal is kept");
+    assert_eq!(refusal.reason, SubscriptionRefusalReason::Unknown);
+    assert_eq!(refusal.field, Some(SubscriptionRefusalField::Unknown));
+    assert_eq!(refusal.reason.field(), None);
+
+    // What this build does not know it never sends.
+    assert!(serde_json::to_value(SubscriptionRefusalReason::Unknown).is_err());
+    assert!(serde_json::to_value(SubscriptionRefusalField::Unknown).is_err());
 }
 
 #[test]

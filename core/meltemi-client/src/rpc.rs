@@ -65,6 +65,7 @@ impl RpcError {
             remedy,
             candidates: None,
             lever_refused: None,
+            subscription_refused: None,
         };
         Self {
             code,
@@ -93,6 +94,7 @@ impl RpcError {
             remedy,
             candidates: Some(candidates),
             lever_refused: None,
+            subscription_refused: None,
         };
         Self {
             code,

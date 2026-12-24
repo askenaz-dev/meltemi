@@ -812,6 +812,210 @@ async fn renaming_changes_the_name_and_leaves_the_identifier_and_the_folder() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// The reason and the field a refusal carries as data, and its prose.
+fn refusal(error: &meltemid::rpc::RpcError) -> (String, Option<String>) {
+    assert_eq!(error.code, 2005, "{error}");
+    let data = error.data.as_ref().expect("a refusal carries data");
+    assert_eq!(data["kind"], "subscription_refused");
+    assert!(
+        data["detail"].as_str().is_some_and(|d| !d.is_empty())
+            && data["remedy"].as_str().is_some_and(|r| !r.is_empty()),
+        "the prose stays beside the reason: {data}"
+    );
+    let refused = &data["subscriptionRefused"];
+    (
+        refused["reason"].as_str().expect("a reason").to_string(),
+        refused["field"].as_str().map(str::to_string),
+    )
+}
+
+#[tokio::test]
+async fn every_refusal_says_its_reason_and_its_field_as_data() {
+    // Scenario: El nombre vacío nombra su campo
+    // Scenario: La prosa se conserva para quien no conoce el motivo
+    // Scenario: Vincular sin variable declarada ni indicada rehúsa
+    // Scenario: El identificador inválido como ruta rehúsa
+    // Scenario: Dos configuraciones del mismo agente no comparten nombre
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping: git not on PATH");
+        return;
+    }
+    let root = fixture("reasons");
+    let (endpoint, base, daemon) =
+        spawn_daemon("reasons", &root.join(".meltemi/registry.toml")).await;
+    let config_path = base.join("config").join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap();
+    config.push_str(
+        "\n[[fleet.profile]]\nname = \"manual\"\nagent = \"provider-a\"\nenv = { MELTEMI_MOCK_MARKER = 'C:/ctx/manual' }\n",
+    );
+    std::fs::write(&config_path, config).unwrap();
+    let peer = init_client(&endpoint).await;
+    peer.request(
+        methods::SUBSCRIPTION_LINK,
+        &json!({ "agent": "provider-a", "label": "Trabajo" }),
+    )
+    .await
+    .expect("link ok");
+    let before = store(&base);
+
+    let label = Some("label".to_string());
+    let name = Some("name".to_string());
+    let var = Some("contextVar".to_string());
+    let link = methods::SUBSCRIPTION_LINK;
+    let rename = methods::SUBSCRIPTION_RENAME;
+    let unlink = methods::SUBSCRIPTION_UNLINK;
+    for (method, params, reason, field) in [
+        // The name: blank, absent, too long, broken, taken.
+        (
+            link,
+            json!({ "agent": "provider-a", "label": "  " }),
+            "label_empty",
+            &label,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-a" }),
+            "label_empty",
+            &label,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-a", "label": "x".repeat(61) }),
+            "label_too_long",
+            &label,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-a", "label": "dos\nlíneas" }),
+            "label_invalid",
+            &label,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-a", "label": "TRABAJO" }),
+            "label_taken",
+            &label,
+        ),
+        // The identifier a client fixes: not a path component, a device name,
+        // an agent's, another profile's.
+        (
+            link,
+            json!({ "agent": "provider-a", "name": "Not A Name" }),
+            "name_invalid",
+            &name,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-a", "name": "com1", "label": "Puerto" }),
+            "name_invalid",
+            &name,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-a", "name": "provider-b", "label": "Otro" }),
+            "name_taken",
+            &name,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-a", "name": "trabajo", "label": "Otro" }),
+            "name_taken",
+            &name,
+        ),
+        // The variable of an agent that declares none.
+        (
+            link,
+            json!({ "agent": "provider-b", "label": "Otro" }),
+            "context_var_required",
+            &var,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-b", "label": "Otro", "contextVar": "HOME; echo x" }),
+            "context_var_invalid",
+            &var,
+        ),
+        (
+            link,
+            json!({ "agent": "provider-b", "label": "Otro", "contextVar": "MELTEMI_HOME" }),
+            "context_var_invalid",
+            &var,
+        ),
+        // What is about no field.
+        (
+            link,
+            json!({ "agent": "ghost", "label": "Otro" }),
+            "agent_unknown",
+            &None,
+        ),
+        (
+            rename,
+            json!({ "name": "manual", "label": "Otro" }),
+            "hand_written",
+            &None,
+        ),
+        (unlink, json!({ "name": "manual" }), "hand_written", &None),
+        (
+            rename,
+            json!({ "name": "ghost", "label": "Otro" }),
+            "not_found",
+            &None,
+        ),
+        (unlink, json!({ "name": "ghost" }), "not_found", &None),
+        // Renaming follows the rules of a name.
+        (
+            rename,
+            json!({ "name": "trabajo", "label": " " }),
+            "label_empty",
+            &label,
+        ),
+        (
+            rename,
+            json!({ "name": "trabajo", "label": "x".repeat(61) }),
+            "label_too_long",
+            &label,
+        ),
+        (
+            rename,
+            json!({ "name": "trabajo", "label": "a\tb" }),
+            "label_invalid",
+            &label,
+        ),
+        (
+            rename,
+            json!({ "name": "trabajo", "label": "Manual" }),
+            "label_taken",
+            &label,
+        ),
+    ] {
+        let error = peer
+            .request(method, &params)
+            .await
+            .expect_err("each of these is refused");
+        assert_eq!(
+            refusal(&error),
+            (reason.to_string(), field.clone()),
+            "{method} {params}"
+        );
+        // And the query that creates nothing is refused for the same reason.
+        if method == link {
+            let mut query = params.clone();
+            query["dryRun"] = json!(true);
+            let asked = peer
+                .request(method, &query)
+                .await
+                .expect_err("the query refuses what the link refuses");
+            assert_eq!(refusal(&asked).0, reason, "{query}");
+        }
+    }
+    assert_eq!(store(&base), before, "no refusal wrote anything");
+
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The founding example, end to end: two subscriptions of one provider and
 /// three of another, linked by gesture, racing with distinct contexts, each
 /// session recording which subscription ran it.

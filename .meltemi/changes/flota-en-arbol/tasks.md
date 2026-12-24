@@ -17,7 +17,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
   conformidad; un e2e comprueba que la consulta no crea carpeta ni perfil
 - [x] 1.4 `subscription/rename`, solo sobre el almacén gestionado (D4). Esquema,
   conformidad y e2e: el identificador y la carpeta no cambian
-- [ ] 1.5 `data.subscriptionRefused` con `reason` y `field` en el error 2005 (D5).
+- [x] 1.5 `data.subscriptionRefused` con `reason` y `field` en el error 2005 (D5).
   Un caso de conformidad por motivo; el detalle y el remedio en prosa se conservan
 - [ ] 1.6 `fleet/list` con `origin` en cada perfil y el nombre libre como nombre
   visible; `session/list` con `profileLabel` (D8, D10). Conformidad; una prueba con
