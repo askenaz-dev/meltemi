@@ -131,5 +131,9 @@ features = [
     # Process scopes (apagado-entero-y-modos design D2): a job object per
     # provider process, so ending it ends the whole tree a shim left behind.
     "Win32_System_JobObjects",
+    # The person's terminal (terminal-en-el-panel 2.1): the desktop removes the
+    # current directory from the library search order before its first
+    # pseudoterminal, because portable-pty loads `conpty.dll` by name.
+    "Win32_System_LibraryLoader",
     "Win32_System_Threading",
 ]

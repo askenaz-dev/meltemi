@@ -13,7 +13,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
 
 ## 2. La terminal
 
-- [ ] 2.1 El módulo del escritorio que lanza el shell en un pseudoterminal: carpeta,
+- [x] 2.1 El módulo del escritorio que lanza el shell en un pseudoterminal: carpeta,
   entorno sin variables internas, tamaño, y cierre del árbol de procesos con
   `meltemi-process` (design D2, D4); pruebas en las tres plataformas
 - [ ] 2.2 Permisos de `desktop/capabilities/` al mínimo para los comandos nuevos

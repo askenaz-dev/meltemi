@@ -53,6 +53,15 @@ tokio = { workspace = true, features = [
 ] }
 
 uuid.workspace = true
+# Ending the person's shell ends what it launched, the same job object the
+# daemon puts around each agent (terminal-en-el-panel design D2).
+meltemi-process.workspace = true
+
+# Already a pinned workspace dependency. The terminal uses one call of it,
+# `SetDllDirectoryW`, behind the `Win32_System_LibraryLoader` feature the
+# workspace entry carries (terminal-en-el-panel 2.1).
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [dev-dependencies]
 # The bridge tests spawn an in-process daemon over the real transport, the

@@ -173,7 +173,44 @@ cercano a su intención. La medida completa está en
 - `portable-pty` carga una `conpty.dll` por nombre, lo que incluye la carpeta
   actual del proceso, que puede ser la de un proyecto clonado. Antes del primer
   pseudoterminal, el escritorio quita la carpeta actual del orden de búsqueda de
-  bibliotecas.
+  bibliotecas. Medido: el ajuste no pasa a los hijos, así que los programas de
+  la persona no notan nada.
+
+**El módulo del escritorio (D2, D4, D5)**
+
+- `desktop/src/terminal.rs`. Sus comandos son los de un plugin, `terminal`
+  (`open`, `write`, `resize`, `close`), y no cuatro comandos más de la
+  aplicación: Tauri comprueba siempre contra las capacidades los comandos de un
+  plugin, y así ninguna ventana los alcanza sin que una capacidad los nombre.
+- La salida no viaja como evento de la aplicación, que cualquier ventana puede
+  escuchar, sino por el canal (`Channel`) que la webview entrega al abrir: un
+  `ArrayBuffer` por trozo y, al final, `{ "exit": código }`.
+- El tope de cuatro lo aplica el escritorio, por ventana, y la negativa lleva el
+  tope. Una ventana no alcanza las terminales de otra. Al destruirse una ventana
+  se cierran las suyas, y al salir la aplicación, todas.
+- La carpeta tiene que existir y venir con ruta absoluta; si no, se rehúsa.
+  `portable-pty` caería en silencio a la carpeta personal.
+- El shell se toma siempre por ruta absoluta: las entradas relativas del `PATH`
+  no cuentan, Windows PowerShell se nombra por su ruta en System32 y un `SHELL`
+  que no empieza por `/` cae a `/bin/sh`. Un nombre se busca, y la búsqueda
+  puede encontrar un ejecutable que un repositorio puso en el camino.
+- Argumentos: `-NoLogo` en Windows, como lo abre Windows Terminal; `-l` en
+  macOS, el shell de inicio de sesión que abren Terminal e iTerm, que es donde
+  está el `PATH` de la persona. En Linux, ninguno. Lo de macOS está leído, no
+  medido.
+- Las variables internas son todas las que empiezan por `MELTEMI_`, en
+  cualquier caja: el daemon reserva el mismo prefijo. Se quitan del entorno que
+  `portable-pty` arma, que en Windows suma al del proceso las variables del
+  registro de la persona; una terminal abierta después de instalar algo ve su
+  `PATH` nuevo.
+- Cerrar termina primero el árbol (el *job object* en Windows), suelta después
+  el pseudoterminal y por último se asegura del shell (`SIGHUP` y luego
+  `SIGKILL` fuera de Windows). En macOS y Linux el ámbito es inerte y el árbol
+  cae porque el shell, líder de su sesión, se lleva su trabajo en primer plano.
+  Un trabajo en segundo plano de un shell que no reenvía `SIGHUP`, como `dash`,
+  sobrevive, como en cualquier terminal. Leído, no medido.
+- Un `write` lleva como mucho 1 MiB; un tamaño, como mucho 1.000 columnas o
+  filas. Un tamaño de cero se rehúsa.
 
 ## Riesgos
 

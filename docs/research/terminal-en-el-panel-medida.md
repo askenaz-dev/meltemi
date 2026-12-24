@@ -166,6 +166,12 @@ del orden de búsqueda antes de abrir el primer pseudoterminal.** Las carpetas
 del `PATH` siguen en el orden; quien puede escribir en ellas ya ejecuta código
 como la persona.
 
+Medido durante la tarea 2.1, con un segundo binario desechable: el ajuste
+**no se hereda**. Un proceso hijo lanzado después de `SetDllDirectoryW("")`, con
+la misma `conpty.dll` en su carpeta actual, la cargó desde allí. El ajuste
+protege al escritorio y no cambia nada para los programas que la persona corre
+en su terminal.
+
 ### 3. Sin ConPTY, `portable-pty` aborta en vez de fallar
 
 Si `kernel32.dll` no exporta `CreatePseudoConsole`, `portable-pty` hace `expect`
@@ -233,8 +239,8 @@ Del código de `portable-pty` 0.9.0 (`src/unix.rs`, `src/lib.rs`):
 
 ## Lo que queda para las tareas siguientes
 
-- 2.1: quitar la carpeta actual del orden de búsqueda de DLL antes del primer
-  pseudoterminal; terminar el ámbito antes de soltar la pseudoconsola; no
+- 2.1 (hecho): quitar la carpeta actual del orden de búsqueda de DLL antes del
+  primer pseudoterminal; terminar el ámbito antes de soltar la pseudoconsola; no
   filtrar la respuesta a DSR; probar el nieto en Windows.
 - 2.3: escribir contra `@xterm/xterm` 6 y su opción `windowsPty`.
 - 2.5: fijar con una prueba que no se instala el complemento de portapapeles.

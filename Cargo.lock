@@ -2961,6 +2961,7 @@ version = "0.2.0"
 dependencies = [
  "ignore",
  "meltemi-client",
+ "meltemi-process",
  "meltemi-proto",
  "meltemi-remote",
  "meltemid",
@@ -2977,6 +2978,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
