@@ -75,6 +75,72 @@ pub enum Msg {
     AutonomyTitle,
     AutonomyHint,
     AutonomyChanged,
+    /// The entry of the mode that stops asking in the autonomy list, apart from
+    /// the others; the ellipsis that says it opens something is a glyph
+    /// (modo-sin-preguntas D7).
+    FullItem,
+    FullItemHint,
+    /// Leaving the mode, first in the list while it is in force. `{mode}` is the
+    /// mode the session goes back to.
+    FullBack,
+    FullBackHint,
+    /// The warning a person reads before the mode is put in force. Its sentences
+    /// are the desktop's, so the same act reads the same on every surface.
+    FullAskTitle,
+    FullAskBody,
+    FullAskSame,
+    /// Said when the rules could not be counted: true either way.
+    FullAskDenies,
+    FullAskDeniesNone,
+    FullAskDeniesOne,
+    FullAskDeniesMany,
+    FullAskRules,
+    FullAskLog,
+    FullAskRestoreAt,
+    /// The `{time}` of a restore point that is not of today: its hour, then
+    /// its day.
+    FullAskRestoreDay,
+    FullAskRestoreNone,
+    FullAskQuestions,
+    FullAskWindow,
+    FullAskUntil,
+    FullUntilTurn,
+    FullUntilSession,
+    FullAskCancel,
+    FullAskConfirm,
+    FullAskHint,
+    /// The reach beside the mode's name, wherever the mode is shown in force.
+    FullReachTurn,
+    FullReachSession,
+    /// What a change of autonomy says in the conversation (D7, D8).
+    FullEnteredTurn,
+    FullEnteredSession,
+    FullLeftTurn,
+    FullLeftPerson,
+    FullLeftSession,
+    FullResumed,
+    /// The account of a stretch: how many calls the mode granted, and of what
+    /// kind. `{kinds}` names only the kinds that were used.
+    FullGrantedNone,
+    FullGrantedOne,
+    FullGrantedMany,
+    FullKindCommandsOne,
+    FullKindCommandsMany,
+    FullKindNetworkOne,
+    FullKindNetworkMany,
+    FullKindOutsideOne,
+    FullKindOutsideMany,
+    FullKindGoverningOne,
+    FullKindGoverningMany,
+    FullKindRemovalsOne,
+    FullKindRemovalsMany,
+    FullKindOtherOne,
+    FullKindOtherMany,
+    /// The word before the last item of a list.
+    ListAnd,
+    /// A change of autonomy that is not the mode that stops asking. `{mode}` is
+    /// the mode now in force.
+    AutonomyNow,
     RuleNotSaved,
     NoRuleToMake,
     HintKeys,
@@ -248,6 +314,142 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (Msg::AutonomyHint, Lang::En) => "j/k move | Enter changes | Esc back",
         (Msg::AutonomyChanged, Lang::Es) => "autonomía de la sesión cambiada",
         (Msg::AutonomyChanged, Lang::En) => "the session's autonomy changed",
+        (Msg::FullItem, Lang::Es) => "Sin preguntas",
+        (Msg::FullItem, Lang::En) => "No questions",
+        (Msg::FullItemHint, Lang::Es) => {
+            "Concede todo salvo lo que denegaste por escrito. Pide confirmación"
+        }
+        (Msg::FullItemHint, Lang::En) => {
+            "Grants everything but what you denied in writing. Asks you to confirm"
+        }
+        (Msg::FullBack, Lang::Es) => "Volver a «{mode}»",
+        (Msg::FullBack, Lang::En) => "Back to \"{mode}\"",
+        (Msg::FullBackHint, Lang::Es) => "sale de sin preguntas ahora, sin confirmar",
+        (Msg::FullBackHint, Lang::En) => "leaves no questions now, with nothing to confirm",
+        (Msg::FullAskTitle, Lang::Es) => "Trabajar sin preguntas",
+        (Msg::FullAskTitle, Lang::En) => "Work with no questions",
+        (Msg::FullAskBody, Lang::Es) => {
+            "El agente ejecutará comandos, usará la red y cambiará archivos dentro y fuera de este proyecto sin pedirte permiso."
+        }
+        (Msg::FullAskBody, Lang::En) => {
+            "The agent will run commands, use the network and change files inside and outside this project without asking you."
+        }
+        (Msg::FullAskSame, Lang::Es) => "Lo que sigue igual",
+        (Msg::FullAskSame, Lang::En) => "What stays the same",
+        (Msg::FullAskDenies, Lang::Es) => "Lo que denegaste por escrito sigue denegado.",
+        (Msg::FullAskDenies, Lang::En) => "What you denied in writing stays denied.",
+        (Msg::FullAskDeniesNone, Lang::Es) => "No tienes reglas de denegación.",
+        (Msg::FullAskDeniesNone, Lang::En) => "You have no deny rules.",
+        (Msg::FullAskDeniesOne, Lang::Es) => {
+            "Lo que denegaste por escrito sigue denegado (1 regla)."
+        }
+        (Msg::FullAskDeniesOne, Lang::En) => "What you denied in writing stays denied (1 rule).",
+        (Msg::FullAskDeniesMany, Lang::Es) => {
+            "Lo que denegaste por escrito sigue denegado ({n} reglas)."
+        }
+        (Msg::FullAskDeniesMany, Lang::En) => {
+            "What you denied in writing stays denied ({n} rules)."
+        }
+        (Msg::FullAskRules, Lang::Es) => {
+            "Las reglas y la configuración de Meltemi siguen pidiéndote permiso."
+        }
+        (Msg::FullAskRules, Lang::En) => "Meltemi's rules and configuration still ask you.",
+        (Msg::FullAskLog, Lang::Es) => "Cada llamada queda en el registro de la sesión.",
+        (Msg::FullAskLog, Lang::En) => "Every call stays in the session's log.",
+        (Msg::FullAskRestoreAt, Lang::Es) => {
+            "Punto de restauración de las {time}: deshace lo que cambie dentro del proyecto, no lo que salga de él."
+        }
+        (Msg::FullAskRestoreAt, Lang::En) => {
+            "Restore point of {time}: it undoes what changes inside the project, not what leaves it."
+        }
+        (Msg::FullAskRestoreDay, Lang::Es) => "{hour} del {day}",
+        (Msg::FullAskRestoreDay, Lang::En) => "{hour} on {day}",
+        (Msg::FullAskRestoreNone, Lang::Es) => {
+            "Esta sesión no tiene punto de restauración. Lo que el agente borre no se podrá deshacer desde Meltemi."
+        }
+        (Msg::FullAskRestoreNone, Lang::En) => {
+            "This session has no restore point. What the agent deletes cannot be undone from Meltemi."
+        }
+        (Msg::FullAskQuestions, Lang::Es) => "Si el agente te pregunta algo, te seguirá esperando.",
+        (Msg::FullAskQuestions, Lang::En) => {
+            "If the agent asks you something, it will still wait for you."
+        }
+        (Msg::FullAskWindow, Lang::Es) => "Sigue concediendo aunque cierres la ventana.",
+        (Msg::FullAskWindow, Lang::En) => "It keeps granting if you close the window.",
+        (Msg::FullAskUntil, Lang::Es) => "Hasta cuándo",
+        (Msg::FullAskUntil, Lang::En) => "Until when",
+        (Msg::FullUntilTurn, Lang::Es) => "Hasta que termine este turno",
+        (Msg::FullUntilTurn, Lang::En) => "Until this turn ends",
+        (Msg::FullUntilSession, Lang::Es) => "Toda la sesión",
+        (Msg::FullUntilSession, Lang::En) => "The whole session",
+        (Msg::FullAskCancel, Lang::Es) => "Cancelar",
+        (Msg::FullAskCancel, Lang::En) => "Cancel",
+        (Msg::FullAskConfirm, Lang::Es) => "Activar sin preguntas",
+        (Msg::FullAskConfirm, Lang::En) => "Turn on no questions",
+        (Msg::FullAskHint, Lang::Es) => {
+            "j/k alcance | Tab opción | Enter y Esc cancelan | y sobre «Activar sin preguntas» activa"
+        }
+        (Msg::FullAskHint, Lang::En) => {
+            "j/k reach | Tab option | Enter and Esc cancel | y on \"Turn on no questions\" turns it on"
+        }
+        (Msg::FullReachTurn, Lang::Es) => "este turno",
+        (Msg::FullReachTurn, Lang::En) => "this turn",
+        (Msg::FullReachSession, Lang::Es) => "toda la sesión",
+        (Msg::FullReachSession, Lang::En) => "the whole session",
+        (Msg::FullEnteredTurn, Lang::Es) => "Sin preguntas hasta que termine este turno.",
+        (Msg::FullEnteredTurn, Lang::En) => "No questions until this turn ends.",
+        (Msg::FullEnteredSession, Lang::Es) => "Sin preguntas toda la sesión.",
+        (Msg::FullEnteredSession, Lang::En) => "No questions for the whole session.",
+        (Msg::FullLeftTurn, Lang::Es) => "Sin preguntas terminó con el turno.",
+        (Msg::FullLeftTurn, Lang::En) => "No questions ended with the turn.",
+        (Msg::FullLeftPerson, Lang::Es) => "Saliste de sin preguntas. Ahora: «{mode}».",
+        (Msg::FullLeftPerson, Lang::En) => "You left no questions. Now: \"{mode}\".",
+        (Msg::FullLeftSession, Lang::Es) => "Sin preguntas terminó con la sesión.",
+        (Msg::FullLeftSession, Lang::En) => "No questions ended with the session.",
+        (Msg::FullResumed, Lang::Es) => {
+            "Esta conversación corría sin preguntas. Ahora está en «{mode}»."
+        }
+        (Msg::FullResumed, Lang::En) => {
+            "This conversation ran with no questions. It is now in \"{mode}\"."
+        }
+        (Msg::FullGrantedNone, Lang::Es) => "No concedió ninguna llamada.",
+        (Msg::FullGrantedNone, Lang::En) => "It granted no call.",
+        (Msg::FullGrantedOne, Lang::Es) => "Concedió 1 llamada: {kinds}.",
+        (Msg::FullGrantedOne, Lang::En) => "It granted 1 call: {kinds}.",
+        (Msg::FullGrantedMany, Lang::Es) => "Concedió {n} llamadas: {kinds}.",
+        (Msg::FullGrantedMany, Lang::En) => "It granted {n} calls: {kinds}.",
+        (Msg::FullKindCommandsOne, Lang::Es) => "1 comando",
+        (Msg::FullKindCommandsOne, Lang::En) => "1 command",
+        (Msg::FullKindCommandsMany, Lang::Es) => "{n} comandos",
+        (Msg::FullKindCommandsMany, Lang::En) => "{n} commands",
+        (Msg::FullKindNetworkOne, Lang::Es) => "1 salida a la red",
+        (Msg::FullKindNetworkOne, Lang::En) => "1 call to the network",
+        (Msg::FullKindNetworkMany, Lang::Es) => "{n} salidas a la red",
+        (Msg::FullKindNetworkMany, Lang::En) => "{n} calls to the network",
+        (Msg::FullKindOutsideOne, Lang::Es) => "1 fuera del proyecto",
+        (Msg::FullKindOutsideOne, Lang::En) => "1 outside the project",
+        (Msg::FullKindOutsideMany, Lang::Es) => "{n} fuera del proyecto",
+        (Msg::FullKindOutsideMany, Lang::En) => "{n} outside the project",
+        (Msg::FullKindGoverningOne, Lang::Es) => {
+            "1 archivo que cambia lo que el agente puede hacer"
+        }
+        (Msg::FullKindGoverningOne, Lang::En) => "1 file that changes what the agent may do",
+        (Msg::FullKindGoverningMany, Lang::Es) => {
+            "{n} archivos que cambian lo que el agente puede hacer"
+        }
+        (Msg::FullKindGoverningMany, Lang::En) => "{n} files that change what the agent may do",
+        (Msg::FullKindRemovalsOne, Lang::Es) => "1 borrado o movimiento",
+        (Msg::FullKindRemovalsOne, Lang::En) => "1 deletion or move",
+        (Msg::FullKindRemovalsMany, Lang::Es) => "{n} borrados o movimientos",
+        (Msg::FullKindRemovalsMany, Lang::En) => "{n} deletions or moves",
+        (Msg::FullKindOtherOne, Lang::Es) => "1 más",
+        (Msg::FullKindOtherOne, Lang::En) => "1 more",
+        (Msg::FullKindOtherMany, Lang::Es) => "{n} más",
+        (Msg::FullKindOtherMany, Lang::En) => "{n} more",
+        (Msg::ListAnd, Lang::Es) => "y",
+        (Msg::ListAnd, Lang::En) => "and",
+        (Msg::AutonomyNow, Lang::Es) => "autonomía: {mode}",
+        (Msg::AutonomyNow, Lang::En) => "autonomy: {mode}",
         (Msg::RuleNotSaved, Lang::Es) => {
             "la decisión se aplicó, pero la regla no se pudo guardar en"
         }
@@ -450,6 +652,55 @@ pub const ALL: &[Msg] = &[
     Msg::AutonomyTitle,
     Msg::AutonomyHint,
     Msg::AutonomyChanged,
+    Msg::FullItem,
+    Msg::FullItemHint,
+    Msg::FullBack,
+    Msg::FullBackHint,
+    Msg::FullAskTitle,
+    Msg::FullAskBody,
+    Msg::FullAskSame,
+    Msg::FullAskDenies,
+    Msg::FullAskDeniesNone,
+    Msg::FullAskDeniesOne,
+    Msg::FullAskDeniesMany,
+    Msg::FullAskRules,
+    Msg::FullAskLog,
+    Msg::FullAskRestoreAt,
+    Msg::FullAskRestoreDay,
+    Msg::FullAskRestoreNone,
+    Msg::FullAskQuestions,
+    Msg::FullAskWindow,
+    Msg::FullAskUntil,
+    Msg::FullUntilTurn,
+    Msg::FullUntilSession,
+    Msg::FullAskCancel,
+    Msg::FullAskConfirm,
+    Msg::FullAskHint,
+    Msg::FullReachTurn,
+    Msg::FullReachSession,
+    Msg::FullEnteredTurn,
+    Msg::FullEnteredSession,
+    Msg::FullLeftTurn,
+    Msg::FullLeftPerson,
+    Msg::FullLeftSession,
+    Msg::FullResumed,
+    Msg::FullGrantedNone,
+    Msg::FullGrantedOne,
+    Msg::FullGrantedMany,
+    Msg::FullKindCommandsOne,
+    Msg::FullKindCommandsMany,
+    Msg::FullKindNetworkOne,
+    Msg::FullKindNetworkMany,
+    Msg::FullKindOutsideOne,
+    Msg::FullKindOutsideMany,
+    Msg::FullKindGoverningOne,
+    Msg::FullKindGoverningMany,
+    Msg::FullKindRemovalsOne,
+    Msg::FullKindRemovalsMany,
+    Msg::FullKindOtherOne,
+    Msg::FullKindOtherMany,
+    Msg::ListAnd,
+    Msg::AutonomyNow,
     Msg::RuleNotSaved,
     Msg::NoRuleToMake,
     Msg::HintKeys,
@@ -497,6 +748,33 @@ mod tests {
             assert!(!text(m, Lang::Es).is_empty(), "missing ES for {m:?}");
             assert!(!text(m, Lang::En).is_empty(), "missing EN for {m:?}");
         }
+    }
+
+    #[test]
+    fn both_languages_carry_the_same_placeholders() {
+        // A sentence that takes a count, a mode or a moment takes it in both
+        // languages: a placeholder left out of one would print its braces, or
+        // drop the fact the sentence exists to say.
+        fn placeholders(text: &str) -> Vec<&str> {
+            let mut found: Vec<&str> = text
+                .split('{')
+                .skip(1)
+                .filter_map(|rest| rest.split_once('}').map(|(name, _)| name))
+                .collect();
+            found.sort_unstable();
+            found
+        }
+        for &m in ALL {
+            assert_eq!(
+                placeholders(text(m, Lang::Es)),
+                placeholders(text(m, Lang::En)),
+                "{m:?}"
+            );
+        }
+        assert_eq!(
+            placeholders(text(Msg::FullGrantedMany, Lang::Es)),
+            ["kinds", "n"]
+        );
     }
 
     #[test]

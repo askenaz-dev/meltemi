@@ -16,17 +16,19 @@ use tokio::time::interval;
 use meltemi_client::bootstrap;
 use meltemi_client::rpc::{Incoming, Peer, RpcError};
 use meltemi_proto::{
-    AutonomyMode, ChangeListParams, ChangeListResult, ContextProjectParams, ContextProjectResult,
-    FleetListParams, FleetListResult, HarnessEffectiveParams, HarnessEffectiveResult,
-    InitializeParams, LeverRefusal, PROTOCOL_VERSION, PeerInfo, PermissionChangedParams,
-    PermissionDecideParams, PermissionPendingResult, PermissionRule, SessionCancelParams,
-    SessionDirectParams, SessionListParams, SessionListResult, SessionLogParams, SessionLogResult,
+    AutonomyMode, AutonomyUntil, ChangeListParams, ChangeListResult, ContextProjectParams,
+    ContextProjectResult, FleetListParams, FleetListResult, HarnessEffectiveParams,
+    HarnessEffectiveResult, InitializeParams, LeverRefusal, PROTOCOL_VERSION, PeerInfo,
+    PermissionChangedParams, PermissionDecideParams, PermissionPendingResult, PermissionRule,
+    PermissionRulesParams, PermissionRulesResult, SessionCancelParams, SessionDirectParams,
+    SessionListParams, SessionListResult, SessionLogParams, SessionLogResult,
     SessionSetAutonomyParams, StatusResult, WorktreeDiffResult, methods,
 };
 
+use crate::full::{self, Change, Facts};
 use crate::shell::live::{
-    FleetRow, FleetSnapshot, GateRow, HarnessSnapshot, MachineRow, MachinesSnapshot, ProjectRow,
-    RaceBoard, RaceLane, SessionRow, Update,
+    FleetRow, FleetSnapshot, GateRow, Governing, HarnessSnapshot, MachineRow, MachinesSnapshot,
+    ProjectRow, RaceBoard, RaceLane, SessionRow, Update,
 };
 use crate::shell::messages::{Lang, Msg, text};
 use crate::shell::render::ConnState;
@@ -126,10 +128,29 @@ pub enum Command {
         persist_rule: Option<PermissionRule>,
     },
     /// Change how much a live session decides on its own
-    /// (`session/set-autonomy`).
+    /// (`session/set-autonomy`), to a mode a list offers or to the rules alone.
+    /// It carries no declaration: the mode that stops asking is not asked for
+    /// through here.
     SetAutonomy {
         session_id: String,
         mode: Option<AutonomyMode>,
+    },
+    /// Put the mode that stops asking in force for a live session, until this.
+    /// The request carries the declaration that a person saw its warning and
+    /// asked for it, so only the yes to that warning may send this
+    /// (modo-sin-preguntas D3).
+    EnterFull {
+        session_id: String,
+        project_root: String,
+        until: AutonomyUntil,
+    },
+    /// Read what governs a live session (`permission/rules`) and whether it
+    /// has a restore point: the reach its header says while it runs with no
+    /// questions, the way back its autonomy list offers, and what the warning
+    /// of that mode says.
+    Governing {
+        session_id: String,
+        project_root: String,
     },
 }
 
@@ -306,12 +327,32 @@ async fn serve_connection(
                     {
                         fetch_lead(&peer, updates, id, project).await;
                     }
+                    let session_id = params
+                        .get("sessionId")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    // A change of autonomy, as the log of a session this
+                    // connection started or watches records it: the one place
+                    // that says until when the mode lasts and what it granted.
+                    // Leaving the mode that stops asking is also said where it
+                    // is seen from any view: its account is the line nobody
+                    // should have to go looking for (design D8). A session
+                    // nobody watches sends none of this, and no account is
+                    // made up for it.
+                    if let Some(change) = autonomy_change(&params) {
+                        if change.leaves() {
+                            let _ = updates.send(Update::Notice(format!(
+                                "[{session_id}] {}",
+                                full::change_line(&change, lang)
+                            )));
+                        }
+                        let _ = updates.send(Update::AutonomyChanged {
+                            session_id: session_id.clone(),
+                            change,
+                        });
+                    }
                     if let Some(line) = summarize_event(&params, lang) {
-                        let session_id = params
-                            .get("sessionId")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string();
                         let _ = updates.send(Update::TranscriptLine { session_id, line });
                     }
                 }
@@ -606,6 +647,29 @@ async fn serve_connection(
                     let _ = updates.send(Update::Notice(notice));
                     refresh_sessions(&peer, updates).await;
                 }
+                Some(Command::EnterFull { session_id, project_root, until }) => {
+                    let params = declared_full(&session_id, until);
+                    let notice = match peer.request(methods::SESSION_SET_AUTONOMY, &params).await {
+                        Ok(_) => full::change_line(
+                            &Change {
+                                to: params.mode,
+                                until: params.until,
+                                ..Change::default()
+                            },
+                            lang,
+                        ),
+                        Err(error) => error.to_string(),
+                    };
+                    let _ = updates.send(Update::Notice(notice));
+                    // The daemon affirms the mode to every connection, so the
+                    // row follows on its own. The reach is read here because
+                    // asking again for a mode already in force changes only
+                    // that, and nothing would affirm it.
+                    read_governing(&peer, updates, &session_id, &project_root).await;
+                }
+                Some(Command::Governing { session_id, project_root }) => {
+                    read_governing(&peer, updates, &session_id, &project_root).await;
+                }
             },
             _ = ticker.tick() => {
                 // The clocks, and the daemon's own vitals. NOT the session
@@ -789,6 +853,67 @@ async fn refresh_sessions(peer: &Peer, updates: &UnboundedSender<Update>) -> Vec
     Vec::new()
 }
 
+/// The one request of this shell that declares the mode that stops asking: the
+/// mode, until when, and that a person saw its warning and asked for it.
+fn declared_full(session_id: &str, until: AutonomyUntil) -> SessionSetAutonomyParams {
+    SessionSetAutonomyParams {
+        session_id: session_id.to_string(),
+        mode: Some(AutonomyMode::Full),
+        until: Some(until),
+        acknowledged: true,
+    }
+}
+
+/// Reads what the mode that stops asking takes of a live session: its reach
+/// while it is in force and what it goes back to (`permission/rules`), how
+/// many written denies reach it, and whether it has a restore point. A session
+/// that is not live governs nothing, and nothing is said of it.
+async fn read_governing(
+    peer: &Peer,
+    updates: &UnboundedSender<Update>,
+    session_id: &str,
+    project_root: &str,
+) {
+    let params = PermissionRulesParams {
+        session_id: session_id.to_string(),
+    };
+    let Ok(value) = peer.request(methods::PERMISSION_RULES, &params).await else {
+        return;
+    };
+    let Ok(read) = serde_json::from_value::<PermissionRulesResult>(value) else {
+        return;
+    };
+    let restore = full::restore_point(peer, project_root, session_id).await;
+    let _ = updates.send(Update::Governing(Governing {
+        session_id: session_id.to_string(),
+        until: read.until,
+        returns_to: read.returns_to,
+        facts: Facts {
+            denies: Some(full::denies_in(&read.rules)),
+            restore,
+        },
+    }));
+}
+
+/// The change of autonomy a `session/event` carries, when it is one this
+/// client can read.
+fn autonomy_change(params: &Value) -> Option<Change> {
+    let event = params.get("event")?;
+    if event.get("type")?.as_str()? != "autonomy_changed" {
+        return None;
+    }
+    Change::of(event.get("payload")?)
+}
+
+/// What a change of autonomy says, in words; `None` for any other event, and
+/// for a change this client cannot read.
+fn autonomy_said(kind: &str, payload: Option<&Value>, lang: Lang) -> Option<String> {
+    if kind != "autonomy_changed" {
+        return None;
+    }
+    Some(full::change_line(&Change::of(payload?)?, lang))
+}
+
 /// Queries `project/list` and pushes the known-project registry, so the
 /// Sessions view can group by project and mark a root that vanished.
 async fn refresh_projects(peer: &Peer, updates: &UnboundedSender<Update>) {
@@ -928,6 +1053,11 @@ fn summarize_log_line(line: &str, lang: Lang) -> String {
                 return format!("{ts}  Lead Agent · {question}");
             }
             if let Some(line) = lever_said(kind, event.get("payload"), lang) {
+                return format!("{ts}  {line}");
+            }
+            // The account of a stretch, and a conversation continued without
+            // the mode, read the same in history as when they happened.
+            if let Some(line) = autonomy_said(kind, event.get("payload"), lang) {
                 return format!("{ts}  {line}");
             }
             format!("{ts}  {kind}")
@@ -1263,6 +1393,9 @@ fn summarize_event(params: &Value, lang: Lang) -> Option<String> {
     if let Some(line) = lever_said(kind, event.and_then(|e| e.get("payload")), lang) {
         return Some(format!("[{session}] {line}"));
     }
+    if let Some(line) = autonomy_said(kind, event.and_then(|e| e.get("payload")), lang) {
+        return Some(format!("[{session}] {line}"));
+    }
     let said = event
         .and_then(|e| e.get("payload"))
         .and_then(|p| said_by_agent(p, lang));
@@ -1326,7 +1459,7 @@ fn permission_notice(params: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use meltemi_proto::{DirectDisposition, SessionDirectResult, TurnStatus};
+    use meltemi_proto::{DirectDisposition, FullTally, SessionDirectResult, TurnStatus};
 
     // Scenario: Instrucción dirigida desde el drill-in
     #[test]
@@ -1474,6 +1607,124 @@ mod tests {
     }
 
     // Scenario: El detalle histórico nombra el turno vacío
+    /// What the daemon writes when a stretch declared for a turn ends.
+    fn stretch_ended() -> Value {
+        serde_json::json!({
+            "from": "full", "to": "semi", "cause": "turn_ended",
+            "granted": {
+                "governing": 3, "commands": 9, "network": 0, "outside": 2, "removals": 0,
+                "other": 0,
+                "governingFiles": [".claude/agents/a.md", ".claude/agents/b.md", ".claude/agents/c.md"]
+            }
+        })
+    }
+
+    // Scenario: El recuento llega al terminar el turno
+    #[test]
+    fn the_transcript_says_what_no_questions_granted_when_its_turn_ends() {
+        let event = serde_json::json!({
+            "sessionId": "s-1",
+            "event": { "type": "autonomy_changed", "payload": stretch_ended() }
+        });
+        assert_eq!(
+            summarize_event(&event, Lang::Es).expect("a line"),
+            "[s-1] Sin preguntas terminó con el turno. Concedió 14 llamadas: 9 comandos, 2 \
+             fuera del proyecto y 3 archivos que cambian lo que el agente puede hacer \
+             (.claude/agents/a.md, .claude/agents/b.md, .claude/agents/c.md)."
+        );
+        let en = summarize_event(&event, Lang::En).expect("a line");
+        assert!(
+            en.starts_with(
+                "[s-1] No questions ended with the turn. It granted 14 calls: 9 commands,"
+            ),
+            "{en}"
+        );
+        assert!(
+            !en.contains("autonomy_changed"),
+            "never the raw event name: {en}"
+        );
+
+        // The actor reads the same change to move the row and say the notice.
+        let change = autonomy_change(&event).expect("a change of autonomy");
+        assert!(change.leaves());
+        assert_eq!(change.granted.as_ref().map(FullTally::total), Some(14));
+        assert_eq!(
+            autonomy_change(&serde_json::json!({
+                "sessionId": "s-1", "event": { "type": "turn_completed", "payload": {} }
+            })),
+            None
+        );
+    }
+
+    #[test]
+    fn the_transcript_says_every_change_of_autonomy_in_words_live_and_in_history() {
+        let line = |payload: Value, lang: Lang| {
+            summarize_event(
+                &serde_json::json!({
+                    "sessionId": "s-1",
+                    "event": { "type": "autonomy_changed", "payload": payload }
+                }),
+                lang,
+            )
+            .expect("a line")
+        };
+        assert_eq!(
+            line(
+                serde_json::json!({ "to": "full", "until": "turn", "declaredBy": "meltemi" }),
+                Lang::Es
+            ),
+            "[s-1] Sin preguntas hasta que termine este turno."
+        );
+        // A conversation continued after it ran with no questions.
+        assert_eq!(
+            line(
+                serde_json::json!({ "from": "full", "to": "semi", "cause": "resumed" }),
+                Lang::Es
+            ),
+            "[s-1] Esta conversación corría sin preguntas. Ahora está en «edita sola»."
+        );
+        assert_eq!(
+            line(serde_json::json!({ "from": "semi" }), Lang::En),
+            "[s-1] autonomy: by your rules"
+        );
+        // A change this client cannot read keeps its type line, as any event
+        // nobody put into words does.
+        assert_eq!(
+            line(serde_json::json!({ "to": "a-mode-of-tomorrow" }), Lang::Es),
+            "[s-1] autonomy_changed"
+        );
+
+        // The history of a session reads the same as when it happened.
+        let recorded = serde_json::json!({
+            "v": 1, "ts": "2026-12-21T10:42:00Z", "type": "autonomy_changed",
+            "payload": stretch_ended()
+        })
+        .to_string();
+        let es = summarize_log_line(&recorded, Lang::Es);
+        assert!(
+            es.starts_with(
+                "2026-12-21T10:42:00Z  Sin preguntas terminó con el turno. Concedió 14 llamadas"
+            ),
+            "{es}"
+        );
+    }
+
+    #[test]
+    fn the_declaration_travels_only_in_the_request_the_warning_sends() {
+        // Scenario: Enter cancela
+        // (its other half: the one request that says a person saw the warning)
+        for until in [AutonomyUntil::Turn, AutonomyUntil::Session] {
+            let declared = serde_json::to_value(declared_full("s-1", until)).expect("params");
+            assert_eq!(
+                declared,
+                serde_json::json!({
+                    "sessionId": "s-1", "mode": "full", "until": until.as_str(),
+                    "acknowledged": true
+                })
+            );
+        }
+    }
+
     #[test]
     fn the_historical_detail_names_an_empty_turn_with_its_remedy() {
         let line = r#"{"v":1,"ts":"2026-09-24T10:00:00Z","type":"turn_empty","payload":{"stopReason":"completed"}}"#;

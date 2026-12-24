@@ -199,6 +199,7 @@ mod tests {
             state: meltemi_proto::SessionState::Active,
             since: "2026-09-26T12:00:00Z".into(),
             pending_permissions: 0,
+            mode: None,
         });
 
         let a = first.recv().await.expect("first subscriber");
@@ -228,6 +229,7 @@ mod tests {
             state: meltemi_proto::SessionState::Active,
             since: "2026-09-26T12:00:00Z".into(),
             pending_permissions: 0,
+            mode: None,
         });
 
         assert_eq!(events.recv().await.expect("the event").origin, 7);
@@ -264,6 +266,7 @@ mod tests {
                 state: meltemi_proto::SessionState::Active,
                 since: "2026-09-26T12:00:00Z".into(),
                 pending_permissions: 0,
+                mode: None,
             });
         }
 
@@ -289,6 +292,7 @@ mod tests {
             state: meltemi_proto::SessionState::Ended,
             since: "2026-09-26T12:00:00Z".into(),
             pending_permissions: 0,
+            mode: None,
         });
     }
 

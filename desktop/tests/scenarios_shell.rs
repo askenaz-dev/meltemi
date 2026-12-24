@@ -1933,10 +1933,12 @@ fn several_sessions_stay_open_as_tabs_and_none_replaces_another() {
     // implemented in one of them and forgotten in the others: the sidebar tree,
     // the sessions table, a session resuming another — and the composer, which
     // reaches it through `adoptComposerTab` when there is no composer tab to
-    // turn into the session (sesiones-en-la-barra design D4).
+    // turn into the session (sesiones-en-la-barra design D4). And the status
+    // bar, whose segment for a session that runs with no questions leads to
+    // that session (modo-sin-preguntas D7).
     assert_eq!(
         app.matches("openSessionTab(").count(),
-        6,
+        7,
         "every way into a session goes through one door"
     );
     for door in [
@@ -2725,8 +2727,10 @@ fn the_status_bar_says_what_is_being_worked_on_and_what_waits() {
     );
     let app = read("desktop/ui/src/App.svelte");
     assert!(
-        app.contains("<StatusBar onGate={openGate} onNavigate={navigate} />"),
-        "and the shell hands it its own navigation"
+        app.contains(
+            "<StatusBar\n      onGate={openGate}\n      onNavigate={navigate}\n      onOpenSession="
+        ),
+        "and the shell hands it its own navigation, and its own door into a session"
     );
 
     // The declared order of yielding width, and what never yields.
@@ -6547,8 +6551,10 @@ fn the_mode_is_chosen_at_launch_and_visible_in_the_session() {
     let detail = strip_comments(&read("desktop/ui/src/lib/views/SessionDetail.svelte"));
     // Always there while the session lives, and changed from there
     // (permisos-sin-ruido D7).
+    // The menu is handed the session too, for what the warning of the mode
+    // that stops asking says of its restore point (modo-sin-preguntas D3).
     assert!(
-        detail.contains("<AutonomyMenu {sessionId} mode={session.mode} />"),
+        detail.contains("<AutonomyMenu {sessionId} mode={session.mode} {session} />"),
         "the session shows what it is allowed to decide, where deciding happens"
     );
     let menu = read("desktop/ui/src/lib/components/AutonomyMenu.svelte");

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/session-state.schema.json",
   "title": "session/state",
-  "description": "Notification `session/state` (daemon -> client): where one session stands, sent to EVERY initialized connection on every transition, including sessions that connection did not open. It affirms the state rather than expressing a difference, so applying it twice or applying two of them out of order converges on the last one that arrived — that is what removes the need for a sequence number and what makes the snapshot a connection receives on initialize safe to race against the first transition. A connection that falls behind is re-sent the snapshot by the daemon; a client never has to notice a gap. Nothing of the project travels here: no instruction, no title, no turn text.",
+  "description": "Notification `session/state` (daemon -> client): where one session stands, sent to EVERY initialized connection on every transition, including sessions that connection did not open. It affirms the state rather than expressing a difference, so applying it twice or applying two of them out of order converges on the last one that arrived — that is what removes the need for a sequence number and what makes the snapshot a connection receives on initialize safe to race against the first transition. A connection that falls behind is re-sent the snapshot by the daemon; a client never has to notice a gap. Nothing of the project travels here: no instruction, no title, no turn text. The autonomy mode is how the session stands, not something of the project.",
   "$defs": {
     "sessionState": {
       "type": "string",
@@ -43,6 +43,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "How many of this session's permission requests are waiting on a human."
+        },
+        "mode": {
+          "enum": ["manual", "semi", "autonomous", "full", null],
+          "description": "How much the session decides on its own right now: its autonomy mode, or `null` while its rules decide alone. A change of mode is affirmed like a change of state, so that every client sees at once a session that another client put in `full`. A daemon from before this field existed does not send it, and a client that does not find it keeps what `session/list` said."
         }
       }
     }

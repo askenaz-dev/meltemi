@@ -337,6 +337,8 @@ pub async fn handle_session_start(
             log: log.clone(),
         };
         // A person's session has no posture of its own to refuse it with.
+        // Every client learns of it when the agent starts and the session
+        // becomes governed (`SessionRegistry::govern`).
         let _ = crate::full_mode::enter(&session, &session_id, until, &declared_by).await;
     }
 

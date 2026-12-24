@@ -59,6 +59,12 @@ archivos que gobiernan al agente, la línea SHALL nombrarlos.
 - **THEN** el compositor SHALL mostrar el modo anterior
 - **AND** la conversación SHALL mostrar cuántas llamadas concedió y de qué clase
 
+#### Scenario: El lanzador lo ofrece con la misma advertencia
+
+- **WHEN** la persona elige sin preguntas en el lanzador de una sesión nueva y confirma la advertencia
+- **THEN** la sesión SHALL arrancarse en ese modo, con el alcance elegido y la declaración
+- **AND** el lanzador NO SHALL conservar el modo para el arranque siguiente
+
 #### Scenario: Retomar dice que ya no rige
 
 - **WHEN** la persona retoma una conversación que corría sin preguntas

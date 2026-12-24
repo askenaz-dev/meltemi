@@ -3164,6 +3164,17 @@ pub struct IdentityLinkResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionStateParams {
+    /// How much the session decides on its own right now: its autonomy mode,
+    /// or `null` while its rules decide alone.
+    ///
+    /// It is part of where a session stands, and it travels here so that every
+    /// client sees at once a session that another client put in the mode that
+    /// stops asking: the list is read now and then, and that mode has to be in
+    /// sight for as long as it lasts (modo-sin-preguntas D7). Always written,
+    /// `null` included, so that a client can tell "no mode" from a daemon that
+    /// does not say; one that finds no such field keeps what the list said.
+    #[serde(default)]
+    pub mode: Option<AutonomyMode>,
     /// The session this affirmation is about.
     pub session_id: String,
     /// The repository root the session runs in — the same spelling

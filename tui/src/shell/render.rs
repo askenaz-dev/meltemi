@@ -14,15 +14,16 @@ use ratatui::symbols::border;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 
-use meltemi_proto::SessionState;
+use meltemi_proto::{AutonomyMode, AutonomyUntil, SessionState};
 
+use crate::full;
 use crate::shell::buckets;
 use crate::shell::glyphs::{self, Glyph};
 use crate::shell::live::{LiveData, ProjectRow, SessionRow};
 use crate::shell::messages::{Lang, Msg, text};
 use crate::shell::present::Presentation;
 use crate::shell::pulse;
-use crate::shell::state::{ConfirmAction, InputPurpose, Overlay, ShellState, View};
+use crate::shell::state::{AutonomyChoice, ConfirmAction, InputPurpose, Overlay, ShellState, View};
 
 /// ASCII twin of the box-drawing border set, used when Unicode is off.
 const ASCII_BORDER: border::Set = border::Set {
@@ -1213,8 +1214,18 @@ fn render_sessions(
                     Some(title) => format!("  {title}"),
                     None => String::new(),
                 };
+                // A session that runs with no questions says so in its row,
+                // with its symbol and its word: it is the one a person looks
+                // for in a list (modo-sin-preguntas D7). Before the id, so a
+                // narrow terminal clips something else first.
+                let unasked = if runs_unasked(session) {
+                    let (mark, name) = mode_label(session.mode, ctx.lang);
+                    format!("{} {name} ", mark.text(&ctx.present))
+                } else {
+                    String::new()
+                };
                 let label = format!(
-                    "{marker}  {} {} {}  {}{}{}",
+                    "{marker}  {} {} {unasked}{}  {}{}{}",
                     glyph.text(&ctx.present),
                     word,
                     session.id,
@@ -1243,6 +1254,12 @@ fn render_sessions(
 
     // No wrap: long rows clip at the edge and are panned with h_scroll.
     frame.render_widget(Paragraph::new(lines), area);
+}
+
+/// Whether a session runs in the mode that stops asking right now. A session
+/// that is over grants nothing, whatever its record says.
+fn runs_unasked(session: &SessionRow) -> bool {
+    session.mode == Some(AutonomyMode::Full) && !session.is_historical()
 }
 
 /// What directing this session would do, in the surface's words — said before
@@ -1286,10 +1303,19 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
                 line.push_str(&format!(" · {time}"));
             }
             // Said also when no mode was declared, and only where it still
-            // governs: a session that is over decides nothing.
-            if row.mode.is_some() || !row.is_historical() {
+            // governs: a session that is over decides nothing — least of all
+            // without questions, a mode that ends with its session whatever
+            // its record says.
+            let spent = row.is_historical() && row.mode == Some(AutonomyMode::Full);
+            if (row.mode.is_some() || !row.is_historical()) && !spent {
                 let (mark, name) = mode_label(row.mode, ctx.lang);
                 line.push_str(&format!(" · {} {name}", mark.text(&ctx.present)));
+                // The mode that stops asking says until when, once the daemon
+                // has said it: "this turn" and "the whole session" are not the
+                // same thing to have left running (modo-sin-preguntas D7).
+                if let Some(until) = live.full_reach(row) {
+                    line.push_str(&format!(" · {}", full::reach(until, ctx.lang)));
+                }
             }
             line
         }
@@ -1809,8 +1835,10 @@ pub(crate) fn mode_label(
         Some(AutonomyMode::Autonomous) => {
             (glyphs::ACTIVE, if es { "autónoma" } else { "autonomous" })
         }
+        // A symbol of its own: this is the mode a reader must never take for
+        // another one.
         Some(AutonomyMode::Full) => (
-            glyphs::ACTIVE,
+            glyphs::FULL,
             if es { "sin preguntas" } else { "no questions" },
         ),
     }
@@ -1832,13 +1860,100 @@ fn mode_hint(mode: Option<meltemi_proto::AutonomyMode>, lang: Lang) -> &'static 
         (Some(AutonomyMode::Autonomous), Lang::En) => {
             "also deleting and moving what can be restored; a command with no rule asks"
         }
-        (Some(AutonomyMode::Full), Lang::Es) => {
-            "todo salvo lo que denegaste por escrito y las reglas de Meltemi"
-        }
-        (Some(AutonomyMode::Full), Lang::En) => {
-            "everything but what you denied in writing and Meltemi's rules"
-        }
+        (Some(AutonomyMode::Full), lang) => text(Msg::FullItemHint, lang),
     }
+}
+
+/// The autonomy list: the way out of the mode that stops asking first, when
+/// the session is in it; the modes a list offers; and that mode last, apart
+/// from the others by a line, with the mark that says it opens something.
+fn autonomy_list(
+    selected: usize,
+    back: Option<Option<AutonomyMode>>,
+    live: &LiveData,
+    ctx: &ShellCtx,
+) -> String {
+    let current = live.selected_session().and_then(|row| row.mode);
+    let now = |mode: Option<AutonomyMode>| match (mode == current, ctx.lang) {
+        (false, _) => "",
+        (true, Lang::Es) => " (ahora)",
+        (true, Lang::En) => " (now)",
+    };
+    let mut lines: Vec<String> = Vec::new();
+    for (at, choice) in ShellState::autonomy_choices(back).into_iter().enumerate() {
+        let cursor = if at == selected {
+            glyphs::FOCUS.text(&ctx.present)
+        } else {
+            " "
+        };
+        // Apart from the others: a line between them and it.
+        if choice == AutonomyChoice::Full {
+            lines.push("--------".to_string());
+        }
+        lines.push(match choice {
+            AutonomyChoice::Back(mode) => {
+                let (_, name) = mode_label(mode, ctx.lang);
+                format!(
+                    "{cursor} {} - {}",
+                    ctx.msg(Msg::FullBack).replace("{mode}", name),
+                    ctx.msg(Msg::FullBackHint)
+                )
+            }
+            AutonomyChoice::Mode(mode) => {
+                let (mark, name) = mode_label(mode, ctx.lang);
+                format!(
+                    "{cursor} {} {name}{} - {}",
+                    mark.text(&ctx.present),
+                    now(mode),
+                    mode_hint(mode, ctx.lang)
+                )
+            }
+            AutonomyChoice::Full => format!(
+                "{cursor} {} {}{}{} - {}",
+                glyphs::FULL.text(&ctx.present),
+                ctx.msg(Msg::FullItem),
+                glyphs::PENDING.text(&ctx.present),
+                now(Some(AutonomyMode::Full)),
+                ctx.msg(Msg::FullItemHint)
+            ),
+        });
+    }
+    format!("{}\n\n{}", lines.join("\n"), ctx.msg(Msg::AutonomyHint))
+}
+
+/// The warning of the mode that stops asking: what the agent will do without
+/// asking, what stays the same for this session, the reach under choice and
+/// the two options, with the focus said by a mark and never by colour. Its
+/// last line says the keys, because here Enter does not do what it does
+/// everywhere else.
+fn full_warning(until: AutonomyUntil, armed: bool, live: &LiveData, ctx: &ShellCtx) -> String {
+    let mut lines = vec![
+        ctx.msg(Msg::FullAskBody).to_string(),
+        String::new(),
+        format!("{}:", ctx.msg(Msg::FullAskSame)),
+    ];
+    lines.extend(
+        full::stays(&live.warning_facts(), live.pulse.now, ctx.lang)
+            .into_iter()
+            .map(|line| format!("- {line}")),
+    );
+    lines.push(String::new());
+    lines.push(format!("{}:", ctx.msg(Msg::FullAskUntil)));
+    for reach in [AutonomyUntil::Turn, AutonomyUntil::Session] {
+        let chosen = if reach == until { "(x)" } else { "( )" };
+        lines.push(format!("{chosen} {}", full::until_choice(reach, ctx.lang)));
+    }
+    lines.push(String::new());
+    let focus = glyphs::FOCUS.text(&ctx.present);
+    let (on_cancel, on_confirm) = if armed { (" ", focus) } else { (focus, " ") };
+    lines.push(format!(
+        "{on_cancel} [{}]   {on_confirm} [{}]",
+        ctx.msg(Msg::FullAskCancel),
+        ctx.msg(Msg::FullAskConfirm)
+    ));
+    lines.push(String::new());
+    lines.push(ctx.msg(Msg::FullAskHint).to_string());
+    lines.join("\n")
 }
 
 /// (glyph, word) for a session state — meaning never depends on color.
@@ -2014,35 +2129,14 @@ fn render_overlay(
                 what,
             )
         }
-        Overlay::Autonomy { selected } => {
-            let current = live.selected_session().and_then(|row| row.mode);
-            let choices: Vec<String> = ShellState::AUTONOMY
-                .iter()
-                .enumerate()
-                .map(|(at, mode)| {
-                    let (mark, name) = mode_label(*mode, ctx.lang);
-                    let cursor = if at == *selected {
-                        glyphs::FOCUS.text(&ctx.present)
-                    } else {
-                        " "
-                    };
-                    let now = match (*mode == current, ctx.lang) {
-                        (false, _) => "",
-                        (true, Lang::Es) => " (ahora)",
-                        (true, Lang::En) => " (now)",
-                    };
-                    format!(
-                        "{cursor} {} {name}{now} - {}",
-                        mark.text(&ctx.present),
-                        mode_hint(*mode, ctx.lang)
-                    )
-                })
-                .collect();
-            (
-                ctx.msg(Msg::AutonomyTitle).to_string(),
-                format!("{}\n\n{}", choices.join("\n"), ctx.msg(Msg::AutonomyHint)),
-            )
-        }
+        Overlay::Autonomy { selected, back } => (
+            ctx.msg(Msg::AutonomyTitle).to_string(),
+            autonomy_list(*selected, *back, live, ctx),
+        ),
+        Overlay::FullWarning { until, armed } => (
+            ctx.msg(Msg::FullAskTitle).to_string(),
+            full_warning(*until, *armed, live, ctx),
+        ),
         Overlay::Onboarding => (
             ctx.msg(Msg::OnboardingTitle).to_string(),
             ctx.msg(Msg::OnboardingBody).to_string(),
@@ -2054,6 +2148,11 @@ fn render_overlay(
         Overlay::Palette { .. } => (72, 90),
         Overlay::Help => (60, 50),
         Overlay::Input { .. } => (72, 40),
+        // Room for every entry with its hint, and for the whole warning, on
+        // the smallest terminal the shell draws on: neither may lose its last
+        // lines, which are the ones that say what Enter does.
+        Overlay::Autonomy { .. } => (80, 70),
+        Overlay::FullWarning { .. } => (92, 96),
         _ => (60, 30),
     };
     let popup = centered(area, pct_w, pct_h);
@@ -2198,6 +2297,487 @@ mod tests {
         let (autonomous, _) = mode_label(Some(AutonomyMode::Autonomous), Lang::Es);
         let (manual, _) = mode_label(Some(AutonomyMode::Manual), Lang::Es);
         assert_ne!(autonomous.unicode, manual.unicode);
+    }
+
+    /// One session, `s-1`, in this state and mode.
+    fn session(state: SessionState, mode: Option<AutonomyMode>) -> SessionRow {
+        SessionRow {
+            started_at: String::new(),
+            ended_at: None,
+            id: "s-1".into(),
+            agent: "mock".into(),
+            state,
+            project_root: "/repo".into(),
+            resumable: false,
+            agent_id: None,
+            profile: None,
+            title: None,
+            mode,
+            model: None,
+        }
+    }
+
+    /// A shell with the detail of its one session open.
+    fn in_the_detail() -> ShellState {
+        let mut state = ShellState::new();
+        state.reduce(crate::shell::keymap::Action::DrillIn);
+        state
+    }
+
+    /// What the daemon said of `s-1` while it runs with no questions: its
+    /// reach, and what it goes back to.
+    fn unasked(until: AutonomyUntil, facts: full::Facts) -> crate::shell::live::Governing {
+        crate::shell::live::Governing {
+            session_id: "s-1".into(),
+            until: Some(until),
+            returns_to: Some(AutonomyMode::Semi),
+            facts,
+        }
+    }
+
+    /// The frame row by row: what wraps is read line by line.
+    fn rows(state: &ShellState, live: &LiveData, ctx: &ShellCtx, w: u16, h: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).unwrap();
+        terminal.draw(|f| render(f, state, live, ctx)).unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .chunks(usize::from(w))
+            .map(|row| row.iter().map(|cell| cell.symbol()).collect())
+            .collect()
+    }
+
+    fn ascii_no_color() -> Presentation {
+        Presentation::resolve(&PresentationEnv {
+            ascii_flag: true,
+            no_color: Some("1".into()),
+            ..Default::default()
+        })
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn the_header_says_no_questions_with_symbol_word_and_reach_and_reads_the_same_without_colour() {
+        let state = in_the_detail();
+        let mut live = LiveData::new();
+        live.apply(Update::Sessions(vec![session(
+            SessionState::Active,
+            Some(AutonomyMode::Full),
+        )]));
+        live.apply(Update::Governing(unasked(
+            AutonomyUntil::Turn,
+            full::Facts::default(),
+        )));
+
+        // Symbol, word and reach, in the session's own header.
+        let coloured = rows(&state, &live, &ctx(default_present()), 120, 24);
+        let header = coloured
+            .iter()
+            .find(|row| row.contains("s-1") && row.contains("activa"))
+            .unwrap_or_else(|| panic!("the session's header: {coloured:#?}"));
+        assert!(
+            header.contains("· △ sin preguntas · este turno"),
+            "{header}"
+        );
+
+        // With NO_COLOR it reads the same, cell for cell, and paints nothing.
+        let mono = Presentation::resolve(&PresentationEnv {
+            no_color: Some("1".into()),
+            lang: Some("es.UTF-8".into()),
+            ..Default::default()
+        });
+        assert_eq!(rows(&state, &live, &ctx(mono), 120, 24), coloured);
+        let mut terminal = Terminal::new(TestBackend::new(120, 24)).unwrap();
+        terminal
+            .draw(|f| render(f, &state, &live, &ctx(mono)))
+            .unwrap();
+        for cell in terminal.backend().buffer().content() {
+            assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset));
+        }
+
+        // Without Unicode the symbol is its twin, and the word is the word.
+        let plain = draw(&state, &live, &ctx(ascii_no_color()), 120, 24);
+        assert!(plain.contains(r"/!\ sin preguntas"), "{plain}");
+        assert!(plain.contains("este turno"), "{plain}");
+        assert!(!plain.contains('△'), "ASCII carries no Unicode symbol");
+
+        // The other reach, and the other language.
+        live.apply(Update::Governing(unasked(
+            AutonomyUntil::Session,
+            full::Facts::default(),
+        )));
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let shown = draw(&state, &live, &english, 120, 24);
+        assert!(
+            shown.contains("· △ no questions · the whole session"),
+            "{shown}"
+        );
+
+        // A reach nobody read is not shown; the mode still is.
+        live.governing.clear();
+        let unread = draw(&state, &live, &ctx(default_present()), 120, 24);
+        assert!(unread.contains("· △ sin preguntas"), "{unread}");
+        assert!(
+            !unread.contains("este turno") && !unread.contains("toda la sesión"),
+            "{unread}"
+        );
+
+        // A session that is over runs in no mode, whatever a row still says.
+        live.apply(Update::Sessions(vec![session(
+            SessionState::Ended,
+            Some(AutonomyMode::Full),
+        )]));
+        let over = draw(&state, &live, &ctx(default_present()), 120, 24);
+        assert!(!over.contains("sin preguntas"), "{over}");
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn the_list_and_the_header_follow_what_the_daemon_affirms_of_a_session_nobody_watches() {
+        // Another client put `s-1` in the mode: this shell neither started the
+        // session nor watches it, and all that arrives is what the daemon
+        // affirms of its state to every connection.
+        let affirmed = |mode| {
+            Update::SessionState(meltemi_proto::SessionStateParams {
+                session_id: "s-1".into(),
+                project_root: "/repo".into(),
+                state: SessionState::Active,
+                since: "2026-12-21T10:42:00Z".into(),
+                pending_permissions: 0,
+                mode,
+            })
+        };
+        let mut live = LiveData::new();
+        live.apply(Update::Sessions(vec![session(
+            SessionState::Active,
+            Some(AutonomyMode::Semi),
+        )]));
+        let listed = |live: &LiveData, present| {
+            rows(&ShellState::new(), live, &ctx(present), 100, 24)
+                .into_iter()
+                .find(|row| row.contains("s-1"))
+                .expect("the session's row")
+        };
+        let header = |live: &LiveData, present| {
+            rows(&in_the_detail(), live, &ctx(present), 120, 24)
+                .into_iter()
+                .find(|row| row.contains("s-1") && row.contains("activa"))
+                .expect("the session's header")
+        };
+        assert!(!listed(&live, default_present()).contains("sin preguntas"));
+
+        // Affirmed in the mode: the row is marked and the header says it at
+        // once, with symbol and word — and with no reach, which the
+        // affirmation does not say and nobody has read yet.
+        live.apply(affirmed(Some(AutonomyMode::Full)));
+        assert!(listed(&live, default_present()).contains("△ sin preguntas"));
+        assert!(listed(&live, ascii_no_color()).contains(r"/!\ sin preguntas"));
+        let unread = header(&live, default_present());
+        assert!(unread.contains("· △ sin preguntas"), "{unread}");
+        assert!(
+            !unread.contains("este turno") && !unread.contains("toda la sesión"),
+            "no reach is made up: {unread}"
+        );
+
+        // Read, the header says until when.
+        live.apply(Update::Governing(unasked(
+            AutonomyUntil::Session,
+            full::Facts::default(),
+        )));
+        assert!(
+            header(&live, default_present()).contains("· △ sin preguntas · toda la sesión"),
+            "{}",
+            header(&live, default_present())
+        );
+        assert!(header(&live, ascii_no_color()).contains(r"· /!\ sin preguntas · toda la sesión"));
+
+        // Affirmed back in the mode it had: the mark and the reach are gone
+        // from both, and the header says the mode it is in now.
+        live.apply(affirmed(Some(AutonomyMode::Semi)));
+        assert!(!listed(&live, default_present()).contains("sin preguntas"));
+        let back = header(&live, default_present());
+        assert!(
+            back.contains("edita sola") && !back.contains("sin preguntas"),
+            "{back}"
+        );
+        assert!(!back.contains("toda la sesión"), "{back}");
+    }
+
+    // Scenario: La cabecera lo dice sin color
+    #[test]
+    fn the_session_list_marks_the_session_that_runs_with_no_questions() {
+        let mut live = LiveData::new();
+        live.apply(Update::Sessions(vec![
+            SessionRow {
+                id: "s-quiet".into(),
+                ..session(SessionState::Active, Some(AutonomyMode::Semi))
+            },
+            SessionRow {
+                id: "s-loose".into(),
+                ..session(SessionState::Active, Some(AutonomyMode::Full))
+            },
+            SessionRow {
+                id: "s-over".into(),
+                ..session(SessionState::Ended, Some(AutonomyMode::Full))
+            },
+        ]));
+        let state = ShellState::new();
+        for (present, mark) in [
+            (default_present(), "△ sin preguntas"),
+            (ascii_no_color(), r"/!\ sin preguntas"),
+        ] {
+            let listed = rows(&state, &live, &ctx(present), 100, 24);
+            let row_of = |id: &str| {
+                listed
+                    .iter()
+                    .find(|row| row.contains(id))
+                    .unwrap_or_else(|| panic!("a row for {id}: {listed:#?}"))
+                    .clone()
+            };
+            let loose = row_of("s-loose");
+            assert!(loose.contains(mark), "symbol and word in its row: {loose}");
+            // Before the id, so a narrow terminal clips something else first.
+            assert!(
+                loose.find(mark) < loose.find("s-loose"),
+                "the mark comes before the id: {loose}"
+            );
+            assert!(!row_of("s-quiet").contains("sin preguntas"));
+            assert!(
+                !row_of("s-over").contains("sin preguntas"),
+                "a session that is over grants nothing"
+            );
+        }
+    }
+
+    // Scenario: Enter cancela
+    #[test]
+    fn the_autonomy_list_offers_no_questions_apart_and_the_way_out_first() {
+        let mut live = LiveData::new();
+        live.apply(Update::Sessions(vec![session(SessionState::Active, None)]));
+        let spanish = ctx(default_present());
+
+        // Last, after a line that sets it apart, with the mark that says it
+        // opens something and what it does in words.
+        let list = autonomy_list(4, None, &live, &spanish);
+        let lines: Vec<&str> = list.lines().collect();
+        assert_eq!(
+            lines.len(),
+            8,
+            "four modes, a line, the mode, a gap, the keys"
+        );
+        assert!(lines[1].contains("según tus reglas (ahora)"), "{list}");
+        assert!(lines[4].chars().all(|c| c == '-'), "a line apart: {list}");
+        assert_eq!(
+            lines[5],
+            "▸ △ Sin preguntas… - Concede todo salvo lo que denegaste por escrito. Pide \
+             confirmación"
+        );
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(ascii_no_color())
+        };
+        assert_eq!(
+            autonomy_list(0, None, &live, &english)
+                .lines()
+                .nth(5)
+                .unwrap(),
+            r"  /!\ No questions... - Grants everything but what you denied in writing. Asks you to confirm"
+        );
+
+        // While the mode is in force, the way out is first and names the mode
+        // it goes back to; the mode itself says it is the one in force.
+        live.apply(Update::Sessions(vec![session(
+            SessionState::Active,
+            Some(AutonomyMode::Full),
+        )]));
+        let leaving = autonomy_list(0, Some(Some(AutonomyMode::Semi)), &live, &spanish);
+        let lines: Vec<&str> = leaving.lines().collect();
+        assert_eq!(
+            lines[0],
+            "▸ Volver a «edita sola» - sale de sin preguntas ahora, sin confirmar"
+        );
+        assert!(lines[6].contains("Sin preguntas… (ahora)"), "{leaving}");
+        assert!(
+            !lines[1..5].iter().any(|line| line.contains("(ahora)")),
+            "no other mode is the one in force: {leaving}"
+        );
+        assert!(
+            autonomy_list(0, Some(None), &live, &english).starts_with(
+                "> Back to \"by your rules\" - leaves no questions now, with nothing to confirm"
+            ),
+            "back to the rules alone has a name too"
+        );
+
+        // On the smallest terminal the whole list is on screen, keys included.
+        let mut state = in_the_detail();
+        state.reduce(crate::shell::keymap::Action::Local('m'));
+        state.offer_back(Some(AutonomyMode::Semi));
+        let frame = rows(&state, &live, &spanish, 80, 24).join("\n");
+        for shown in ["Volver a «edita sola»", "Sin preguntas…", "Enter cambia"] {
+            assert!(frame.contains(shown), "`{shown}` on screen:\n{frame}");
+        }
+    }
+
+    // Scenario: Enter cancela
+    #[test]
+    fn the_warning_says_what_will_happen_what_stays_and_opens_on_cancel() {
+        let mut live = LiveData::new();
+        live.apply(Update::Sessions(vec![session(SessionState::Active, None)]));
+        live.apply(Update::Governing(crate::shell::live::Governing {
+            session_id: "s-1".into(),
+            until: None,
+            returns_to: None,
+            facts: full::Facts {
+                denies: Some(2),
+                restore: full::RestorePoint::None,
+            },
+        }));
+        let spanish = ctx(default_present());
+
+        let warning = full_warning(AutonomyUntil::Turn, false, &live, &spanish);
+        let lines: Vec<&str> = warning.lines().collect();
+        assert_eq!(
+            lines[0],
+            "El agente ejecutará comandos, usará la red y cambiará archivos dentro y fuera de \
+             este proyecto sin pedirte permiso."
+        );
+        assert_eq!(
+            &lines[2..9],
+            [
+                "Lo que sigue igual:",
+                "- Lo que denegaste por escrito sigue denegado (2 reglas).",
+                "- Las reglas y la configuración de Meltemi siguen pidiéndote permiso.",
+                "- Cada llamada queda en el registro de la sesión.",
+                "- Esta sesión no tiene punto de restauración. Lo que el agente borre no se podrá \
+                 deshacer desde Meltemi.",
+                "- Si el agente te pregunta algo, te seguirá esperando.",
+                "- Sigue concediendo aunque cierres la ventana.",
+            ]
+        );
+        // The turn is the reach proposed, and the focus is on Cancel.
+        assert_eq!(
+            &lines[10..13],
+            [
+                "Hasta cuándo:",
+                "(x) Hasta que termine este turno",
+                "( ) Toda la sesión"
+            ]
+        );
+        assert_eq!(lines[14], "▸ [Cancelar]     [Activar sin preguntas]");
+
+        // The other reach and the other option, each said by a mark.
+        let armed = full_warning(AutonomyUntil::Session, true, &live, &spanish);
+        assert!(armed.contains("( ) Hasta que termine este turno\n(x) Toda la sesión"));
+        assert!(
+            armed.contains("  [Cancelar]   ▸ [Activar sin preguntas]"),
+            "{armed}"
+        );
+
+        // What nobody read is left unsaid: no count, and no restore point.
+        live.governing.clear();
+        let unread = full_warning(AutonomyUntil::Turn, false, &live, &spanish);
+        assert!(unread.contains("- Lo que denegaste por escrito sigue denegado.\n"));
+        assert!(!unread.contains("restauración"), "{unread}");
+
+        // A restore point says when it was taken.
+        live.pulse.now = pulse::epoch_secs("2026-12-21T11:00:00Z");
+        live.apply(Update::Governing(crate::shell::live::Governing {
+            session_id: "s-1".into(),
+            until: None,
+            returns_to: None,
+            facts: full::Facts {
+                denies: Some(0),
+                restore: full::RestorePoint::At("2026-12-21T10:42:00Z".into()),
+            },
+        }));
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(ascii_no_color())
+        };
+        let restorable = full_warning(AutonomyUntil::Turn, false, &live, &english);
+        assert!(restorable.contains("- You have no deny rules."));
+        assert!(
+            restorable.contains(
+                "- Restore point of 10:42 UTC: it undoes what changes inside the project, not \
+                 what leaves it."
+            ),
+            "{restorable}"
+        );
+        assert!(
+            restorable.contains("> [Cancel]     [Turn on no questions]"),
+            "{restorable}"
+        );
+    }
+
+    // Scenario: Enter cancela
+    #[test]
+    fn the_whole_warning_fits_the_smallest_terminal_with_its_options_on_screen() {
+        let mut live = LiveData::new();
+        live.apply(Update::Sessions(vec![session(SessionState::Active, None)]));
+        live.apply(Update::Governing(crate::shell::live::Governing {
+            session_id: "s-1".into(),
+            until: None,
+            returns_to: None,
+            facts: full::Facts {
+                denies: Some(12),
+                restore: full::RestorePoint::At("2026-12-19T10:42:00Z".into()),
+            },
+        }));
+        let mut state = in_the_detail();
+        state.reduce(crate::shell::keymap::Action::Local('m'));
+        for _ in 0..8 {
+            state.reduce(crate::shell::keymap::Action::Move(
+                crate::shell::keymap::Direction::Down,
+            ));
+        }
+        state.reduce(crate::shell::keymap::Action::DrillIn);
+        assert!(matches!(
+            state.top_overlay(),
+            Some(Overlay::FullWarning { armed: false, .. })
+        ));
+
+        for lang in [Lang::Es, Lang::En] {
+            for present in [default_present(), ascii_no_color()] {
+                let ctx = ShellCtx {
+                    lang,
+                    ..ctx(present)
+                };
+                let frame = rows(&state, &live, &ctx, 80, 24).join("\n");
+                for said in [
+                    text(Msg::FullAskTitle, lang),
+                    text(Msg::FullAskSame, lang),
+                    text(Msg::FullAskQuestions, lang),
+                    text(Msg::FullAskWindow, lang),
+                    text(Msg::FullUntilTurn, lang),
+                    text(Msg::FullUntilSession, lang),
+                ] {
+                    assert!(frame.contains(said), "`{said}` on screen:\n{frame}");
+                }
+                // The keys are on screen, however the line wraps: Enter never
+                // turns the mode on, and what does is said.
+                let keys = text(Msg::FullAskHint, lang);
+                for said in keys.split_whitespace() {
+                    assert!(frame.contains(said), "`{said}` of the keys:\n{frame}");
+                }
+                assert!(
+                    keys.contains("Enter") && keys.contains("Esc") && keys.contains("| y "),
+                    "{keys}"
+                );
+                // The options are the line that must not be lost: Cancel has
+                // the focus, and the other names the mode.
+                let options = format!(
+                    "{} [{}]     [{}]",
+                    glyphs::FOCUS.text(&present),
+                    text(Msg::FullAskCancel, lang),
+                    text(Msg::FullAskConfirm, lang)
+                );
+                assert!(frame.contains(&options), "`{options}` on screen:\n{frame}");
+            }
+        }
     }
 
     // Scenario: El shell dice que la sesión espera

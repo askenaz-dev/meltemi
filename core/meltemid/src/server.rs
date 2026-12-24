@@ -2662,13 +2662,15 @@ async fn handle_session_direct(
                 // Whoever asks a turn to stop asks the mode to stop granting,
                 // from this moment and not from the one in which the agent gets
                 // round to ending it (modo-sin-preguntas D4).
-                if let Some(governed) = state.sessions.governed(&params.session_id).await {
-                    crate::full_mode::turn_stopped(
+                if let Some(governed) = state.sessions.governed(&params.session_id).await
+                    && crate::full_mode::turn_stopped(
                         &governed.governance,
                         &governed.log,
                         &params.session_id,
                     )
-                    .await;
+                    .await
+                {
+                    state.sessions.affirm(&params.session_id).await;
                 }
                 let position = queue.interrupt_with(params.instruction.clone(), &log).await;
                 if position.is_some() {
@@ -3610,6 +3612,9 @@ async fn handle_session_set_autonomy(
         None => crate::full_mode::set(&session, &params.session_id, params.mode).await,
     };
     let resolved = if changed {
+        // Every client is told, not only the one that asked and those that
+        // watch the session: the mode is part of where a session stands.
+        state.sessions.affirm(&params.session_id).await;
         state
             .pending
             .settle(&params.session_id, &session.governance)
@@ -3664,8 +3669,9 @@ async fn dispatch_notification(method: &str, params: Value, state: &Arc<DaemonSt
                 // the agent hears of it, not when its process is finally gone.
                 if is_safe_session_id(&cancel.session_id)
                     && let Some(governed) = state.sessions.governed(&cancel.session_id).await
+                    && crate::full_mode::end_of_session(&governed.governance, &governed.log).await
                 {
-                    crate::full_mode::end_of_session(&governed.governance, &governed.log).await;
+                    state.sessions.affirm(&cancel.session_id).await;
                 }
                 let existed = state.sessions.cancel(&cancel.session_id).await;
                 if !existed {

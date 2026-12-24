@@ -128,11 +128,16 @@ pub async fn set(session: &Governed, session_id: &str, mode: Option<AutonomyMode
 
 /// The turn ended, however it did: a stretch declared for it ends with it, and
 /// the log says what it granted. What is queued behind the turn finds the
-/// session in the mode it had.
-pub async fn end_of_turn(governance: &Governance, log: &Mutex<SessionLog>, session_id: &str) {
+/// session in the mode it had. Whether the mode in force changed: a caller
+/// that holds the registry affirms it then.
+pub async fn end_of_turn(
+    governance: &Governance,
+    log: &Mutex<SessionLog>,
+    session_id: &str,
+) -> bool {
     let mut log = log.lock().await;
     let Some(ended) = governance.end_turn() else {
-        return;
+        return false;
     };
     let _ = log.append(SessionEventKind::AutonomyChanged {
         from: ended.from,
@@ -143,16 +148,22 @@ pub async fn end_of_turn(governance: &Governance, log: &Mutex<SessionLog>, sessi
         granted: ended.granted,
     });
     note(&log, session_id, ended.to, false);
+    true
 }
 
 /// A person asked the turn in flight to stop. A stretch declared for that turn
 /// ends at the request, and the log says what it granted; one declared for the
 /// session grants nothing more until the turn is over. Either way, what the
-/// agent still asks for on its way out is not the mode's to grant.
-pub async fn turn_stopped(governance: &Governance, log: &Mutex<SessionLog>, session_id: &str) {
+/// agent still asks for on its way out is not the mode's to grant. Whether the
+/// mode in force changed.
+pub async fn turn_stopped(
+    governance: &Governance,
+    log: &Mutex<SessionLog>,
+    session_id: &str,
+) -> bool {
     let mut log = log.lock().await;
     let Some(ended) = governance.stop_turn() else {
-        return;
+        return false;
     };
     let _ = log.append(SessionEventKind::AutonomyChanged {
         from: ended.from,
@@ -163,6 +174,7 @@ pub async fn turn_stopped(governance: &Governance, log: &Mutex<SessionLog>, sess
         granted: ended.granted,
     });
     note(&log, session_id, ended.to, false);
+    true
 }
 
 /// The session's process ended: whatever stretch was running ends with it, and
@@ -170,11 +182,11 @@ pub async fn turn_stopped(governance: &Governance, log: &Mutex<SessionLog>, sess
 ///
 /// The index is left saying that the session ended in `full`, which is what
 /// tells whoever continues the conversation that it ran that way and does not
-/// any more.
-pub async fn end_of_session(governance: &Governance, log: &Mutex<SessionLog>) {
+/// any more. Whether the mode in force changed.
+pub async fn end_of_session(governance: &Governance, log: &Mutex<SessionLog>) -> bool {
     let mut log = log.lock().await;
     let Some(ended) = governance.end_session() else {
-        return;
+        return false;
     };
     let _ = log.append(SessionEventKind::AutonomyChanged {
         from: ended.from,
@@ -184,6 +196,7 @@ pub async fn end_of_session(governance: &Governance, log: &Mutex<SessionLog>) {
         cause: Some(AutonomyExit::SessionEnded),
         granted: ended.granted,
     });
+    true
 }
 
 /// Notes the mode beside the log, for whoever continues the session.

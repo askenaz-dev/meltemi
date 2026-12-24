@@ -15,6 +15,7 @@
     "test:permissions-ui": "node scripts/forge-browser-smoke.mjs permissions",
     "test:decisions-ui": "node scripts/forge-browser-smoke.mjs decisions",
     "test:polish-ui": "node scripts/forge-browser-smoke.mjs polish",
+    "test:full-ui": "node scripts/forge-browser-smoke.mjs full",
     "gen:forms": "node scripts/gen-method-forms.mjs",
     "check:forms": "node scripts/gen-method-forms.mjs --check",
     "test": "node --test \"tests/*.test.ts\""

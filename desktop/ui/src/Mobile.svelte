@@ -18,6 +18,7 @@
   import Icon from "./lib/components/Icon.svelte";
   import StatusBadge from "./lib/components/StatusBadge.svelte";
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
+  import FullMark from "./lib/components/FullMark.svelte";
   import MobileAutonomy from "./lib/components/MobileAutonomy.svelte";
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
@@ -664,6 +665,9 @@
           </div>
           <h1 id="mobile-session-title" tabindex="-1">{openedSession.title || openedSession.sessionId}</h1>
           <StatusBadge state={openedSession.state} />
+          {#if openedSession.mode === "full"}
+            <span class="unasked"><FullMark size={16} />{$t("mode.full")}</span>
+          {/if}
           <p class="hint detail">
             {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${openedSession.profile}` : ""} · {openedSession.projectRoot}
           </p>
@@ -705,6 +709,9 @@
               <li>
                 <span class="name">{session.title ?? session.sessionId}</span>
                 <StatusBadge state={session.state} />
+                {#if session.mode === "full"}
+                  <span class="unasked"><FullMark size={16} />{$t("mode.full")}</span>
+                {/if}
                 <span class="hint detail">{agentLabelOf(session)} · {session.projectRoot}</span>
                 <div class="actions">
                   <button id={"mobile-session-" + session.sessionId} onclick={() => void openSession(session.sessionId)}>
@@ -925,6 +932,14 @@
     /* Rows are targets too, and a target under the minimum is a target that
        gets missed. */
     min-height: var(--touch-min);
+  }
+  /* A session that runs with no questions: its symbol and its word. */
+  .unasked {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--sp-1);
+    color: var(--danger);
+    font-weight: 600;
   }
   .name {
     font-weight: 500;

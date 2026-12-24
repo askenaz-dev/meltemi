@@ -94,19 +94,22 @@ Consulta [los controles del agente](agentes.md).
 ## Cuánto decide una sesión por su cuenta
 
 La autonomía de una sesión es independiente de elegir Libre, Proponer o Explorar. Se elige al
-empezar (`--mode manual|semi|autonomous` en la CLI) y se cambia con la sesión abierta: en el
+empezar (`--mode manual|semi|autonomous|full` en la CLI) y se cambia con la sesión abierta: en el
 compositor del escritorio, en la vista de la sesión en Android, con `m` en la interfaz interactiva
-de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|rules`.
+de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|full|rules`.
 
-| Lo que pide el agente | Pregunta todo (`manual`) | Según tus reglas (sin modo) | Edita solo (`semi`) | Autónomo (`autonomous`) |
-|---|---|---|---|---|
-| Leer o buscar en el proyecto | pregunta | pasa | pasa | pasa |
-| Editar en el proyecto | pregunta | pregunta | pasa | pasa |
-| Borrar o mover en el proyecto, con punto de restauración | pregunta | pregunta | pregunta | pasa |
-| Un comando, la red o una herramienta MCP **con** una regla tuya | pregunta | pasa | pasa | pasa |
-| Lo mismo **sin** regla | pregunta | pregunta | pregunta | pregunta |
-| Cualquier cosa fuera del proyecto, sin regla | pregunta | pregunta | pregunta | pregunta |
-| Archivos que gobiernan al agente, sin una regla que los nombre | pregunta | pregunta | pregunta | pregunta |
+| Lo que pide el agente | Pregunta todo (`manual`) | Según tus reglas (sin modo) | Edita solo (`semi`) | Autónomo (`autonomous`) | Sin preguntas (`full`) |
+|---|---|---|---|---|---|
+| Leer o buscar en el proyecto | pregunta | pasa | pasa | pasa | pasa |
+| Editar en el proyecto | pregunta | pregunta | pasa | pasa | pasa |
+| Borrar o mover en el proyecto, con punto de restauración | pregunta | pregunta | pregunta | pasa | pasa |
+| Un comando, la red o una herramienta MCP **con** una regla tuya | pregunta | pasa | pasa | pasa | pasa |
+| Lo mismo **sin** regla | pregunta | pregunta | pregunta | pregunta | pasa |
+| Cualquier cosa fuera del proyecto, sin regla | pregunta | pregunta | pregunta | pregunta | pasa |
+| Archivos que gobiernan al agente, sin una regla que los nombre | pregunta | pregunta | pregunta | pregunta | pasa |
+| Las reglas, la configuración y los registros de sesión de Meltemi | pregunta | pregunta | pregunta | pregunta | pregunta |
+| Una pregunta que el agente te hace | espera | espera | espera | espera | espera |
+| Algo que denegaste por escrito | denegado | denegado | denegado | denegado | denegado |
 
 - Un `deny` escrito prevalece en todos los modos.
 - Dentro del proyecto significa a donde la ruta lleva de verdad, después de `..` y de los enlaces.
@@ -116,13 +119,48 @@ de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|rules`.
   hacer: `.git`, `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
   `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` y similares, y la constitución y el harness de
   Meltemi. Ninguna regla ni ningún modo concede cambiar `permissions.toml` y `config.toml` de
-  Meltemi.
+  Meltemi, la carpeta de tu configuración de usuario ni la carpeta donde el daemon guarda los
+  registros de tus sesiones.
 - Leer pregunta por los archivos que suelen guardar secretos, como `.env`, `.npmrc`, `*.pem` o las
   claves SSH, cuando el agente los nombra, también con un patrón. Una búsqueda por el árbol puede pasar por ellos. Para que
   toda lectura pregunte, escribe `project-reads = "ask"` bajo `[permissions]` en tu configuración o
   en la del proyecto; basta con una.
 - Un comando puede escribir en cualquier sitio y Meltemi no interpreta el shell. Por eso un comando
-  siempre pregunta o necesita su propia regla.
+  pregunta, necesita su propia regla o corre con `full`.
+
+### Trabajar sin preguntas
+
+`full` es para una tarea que quieres ver hecha sin interrupciones. Durante el tramo que elijas,
+Meltemi contesta por ti las peticiones del agente: pasan los comandos, la red, los archivos fuera
+del proyecto y los que gobiernan al agente. Nada se salta: cada llamada sigue llegando al proxy de
+permisos y queda en el registro de la sesión como concedida por el modo.
+
+- **Se activa a mano, tras una advertencia.** En el escritorio y en Android es la última entrada de
+  la lista de autonomía, y elegirla solo abre la advertencia. Enter nunca lo activa. En el teléfono
+  el sí pide una segunda pulsación. En la CLI, `meltemi autonomy <sesión> full` imprime la
+  advertencia y pregunta; solo una `y` es un sí. Donde no hay terminal en el que preguntar exige
+  `--yes`, y sin él la orden no cambia nada y termina con el código `17`.
+- **Tú eliges hasta cuándo.** `--until turn`, el valor por defecto, lo termina con el turno en
+  curso, acabe como acabe; lo que esté en cola corre en el modo que tenía la sesión.
+  `--until session` dura hasta que salgas del modo o la sesión termine.
+- **Nunca es un valor por defecto.** Ningún archivo de configuración, perfil ni receta lo activa,
+  una sesión que continúa una conversación arranca sin él, y una calle no arranca con él.
+- **Parar lo para.** Cuando interrumpes el turno o cancelas la sesión, el modo deja de conceder en
+  ese momento. Si lo pediste para toda la sesión, vuelve en el turno siguiente.
+- **Lo que sigue preguntando.** Los archivos de reglas y de configuración de Meltemi, los registros
+  del daemon, una ruta que no puede ubicar y una escritura de archivos que no dice de cuáles. Y una
+  pregunta que el agente te hace sigue esperándote.
+- **Un `deny` escrito sigue denegando.** Un `deny` de comando se prueba al principio de la línea y
+  de cada comando encadenado en ella. Un alias, una variable o `sh -c` lo siguen esquivando: un
+  `deny` es un cinturón, no una garantía.
+- **Sigue concediendo aunque cierres la ventana.** El modo es de la sesión, no de la aplicación.
+- **Rinde cuentas.** Al terminar, la conversación dice cuántas llamadas concedió y de qué clase, y
+  nombra los archivos que cambian lo que el agente puede hacer: `.claude/settings.json`, un gancho
+  de git, una configuración de MCP. Lee esa lista: un archivo escrito ahí se ejecuta después,
+  cuando nadie mira.
+
+El punto de restauración deshace lo que cambió dentro del proyecto. No deshace lo que salió de él:
+un paquete publicado, un push, un archivo borrado en otro sitio.
 
 ## Responder una petición de permiso
 

@@ -41,30 +41,31 @@ para cualquier cambio que los toque.
 
 ## 2. Escritorio y Android
 
-- [ ] 2.1 La entrada en la lista de autonomía y la advertencia, con el foco en
+- [x] 2.1 La entrada en la lista de autonomía y la advertencia, con el foco en
   cancelar y la guarda del primer medio segundo (D3, D7); pruebas de interfaz
-- [ ] 2.2 La señal en compositor, conversación, barra lateral y barra de estado, sin
+- [x] 2.2 La señal en compositor, conversación, barra lateral y barra de estado, sin
   animación y con palabra (D7); catálogo de mensajes en español e inglés
-- [ ] 2.3 La línea de cierre con el recuento y el acceso al registro del tramo (D8)
-- [ ] 2.4 La línea al retomar (D5)
-- [ ] 2.5 El compañero Android: entrada, advertencia, segunda pulsación, señal en
-  cabecera y lista, recuento (D9); escenario en `npm run test:mobile-ui`
-- [ ] 2.6 Escenario de navegador que recorre activar, trabajar, terminar el turno y
+- [x] 2.3 La línea de cierre con el recuento y el acceso al registro del tramo (D8)
+- [x] 2.4 La línea al retomar (D5)
+- [x] 2.5 El compañero Android: entrada, advertencia, segunda pulsación, señal en
+  cabecera y lista, recuento (D9); su escenario corre en `npm run test:full-ui`,
+  que monta el compañero sobre el mismo daemon simulado que el escritorio
+- [x] 2.6 Escenario de navegador que recorre activar, trabajar, terminar el turno y
   leer el recuento
 
 ## 3. TUI y CLI
 
-- [ ] 3.1 La entrada en la lista de autonomía del shell con su confirmación, la
+- [x] 3.1 La entrada en la lista de autonomía del shell con su confirmación, la
   cabecera con símbolo y gemelo ASCII, y el recuento (D7)
-- [ ] 3.2 `meltemi autonomy <sesión> full --until … [--yes]` y la misma regla en los
+- [x] 3.2 `meltemi autonomy <sesión> full --until … [--yes]` y la misma regla en los
   verbos de arranque; ayuda y códigos de salida (D3)
 
 ## 4. Documentación y prueba
 
-- [ ] 4.1 `docs/sesion-libre.md`, `docs/agentes.md`, la referencia de la CLI y sus
+- [x] 4.1 `docs/sesion-libre.md`, `docs/agentes.md`, la referencia de la CLI y sus
   pares en inglés: qué concede, qué no, que un `deny` de comando es un cinturón y no
   una garantía, y qué mirar en el recuento
-- [ ] 4.2 `docs/ux/design-system.md`: la señal del modo y su tono
+- [x] 4.2 `docs/ux/design-system.md`: la señal del modo y su tono
 - [ ] 4.3 Sesión real con Claude Code y, si está instalado, con Codex: la misma
   instrucción en «Autónomo» y sin preguntas, con las decisiones contadas; nota en
   `docs/qa/`

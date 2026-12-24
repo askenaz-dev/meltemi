@@ -43,9 +43,12 @@ SUBCOMMANDS:
                         command has no way to read.
                         `--mode manual|semi|autonomous` says how much the
                         session decides on its own; absent, your permission
-                        rules decide exactly as they always did. In every mode
-                        an explicit deny of yours prevails and anything
+                        rules decide exactly as they always did. In each of
+                        them an explicit deny of yours prevails and anything
                         irreversible escalates.
+                        `--mode full [--until turn|session] [--yes]` starts it
+                        with no questions, on the terms `autonomy` gives: it
+                        asks first, and without a terminal it takes `--yes`.
                         `--model` and `--effort` are the PROVIDER's own words,
                         never checked against a catalog of ours: each travels
                         as the launch flag the agent's entry declares, else by
@@ -134,8 +137,20 @@ SUBCOMMANDS:
                         change how much a live session decides on its own, from
                         its next request on; what was waiting and the new mode
                         grants goes through. `rules` is your rules alone
-    rules <session>     what governs a live session: its autonomy and every
-                        rule that reaches it, with its file
+    autonomy <session> full [--until turn|session] [--yes]
+                        no questions: the session grants everything but what you
+                        denied in writing, Meltemi's own rules and configuration
+                        files, and what the agent asks you. Every call stays in
+                        its log. It lasts until the turn ends (`--until turn`,
+                        the default) or for the whole session, and nothing
+                        inherits it. With a terminal it prints what it does and
+                        asks: only `y` is a yes, and Enter keeps the mode (exit
+                        13). Without one it takes `--yes`, and without that it
+                        changes nothing and exits 17. Any other mode leaves it
+                        at once, with what it granted
+    rules <session>     what governs a live session: its autonomy — until when,
+                        when it is `full` — and every rule that reaches it,
+                        with its file
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -221,7 +236,9 @@ PERMISSIONS:
     is decided elsewhere is withdrawn with its reason.
     Without a terminal every request is denied with the agent's rejection;
     to grant without a human, write a rule in .meltemi/permissions.toml or in
-    your global permissions.toml. No flag grants permissions.
+    your global permissions.toml. No flag grants a permission on its own. The
+    one way to stop being asked is the mode `full`, named in the command;
+    where no terminal can ask, `--yes` stands for the answer to its warning.
     A request that waits in the daemon's queue — one opened by the desktop
     surface or the interactive shell — can be decided from any other shell,
     a script or `ssh <pc>` with no terminal: `meltemi permissions` lists
@@ -248,3 +265,4 @@ GLOBAL FLAGS:
 - `14` — validation — a validation completed with findings (not an error)
 - `15` — empty turn — the agent's turn ended without saying or doing anything
 - `16` — updates available — `update --check` found a newer version of an installed piece (not an error)
+- `17` — unconfirmed — the mode `full` was asked for without a terminal to confirm it in and without `--yes`; nothing was changed

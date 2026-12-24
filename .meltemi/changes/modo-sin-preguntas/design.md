@@ -205,6 +205,13 @@ La advertencia lo dice: el modo sigue concediendo aunque se cierre la ventana.
 
 Nada de esto se anima. El color no es el único portador: siempre hay palabra.
 
+**Se ve desde todas las superficies, la active quien la active.** Los eventos de
+una sesión solo llegan a quien la abrió o la observa, y la lista de sesiones se
+lee de vez en cuando: sin más, el escritorio no se enteraría de que el teléfono
+puso una sesión sin preguntas. Por eso el modo viaja en la notificación de estado
+(`session/state`), que llega a toda conexión, y un cambio de modo se afirma como
+una transición. La notificación sigue sin llevar nada del proyecto.
+
 ## D8 — Rinde cuentas
 
 Al salir del modo, por la causa que sea, el daemon escribe en el registro el cambio
@@ -268,11 +275,39 @@ hacer. Ver en el registro».
 **Al retomar**: «Esta conversación corría sin preguntas. Ahora está en "Edita
 solo".»
 
+**Lo que la implementación precisó en las pantallas.**
+
+- La advertencia lleva una línea más en «Lo que sigue igual»: «Las reglas y la
+  configuración de Meltemi siguen pidiéndote permiso.» Es la tercera de las cosas
+  que no pasan (P2) y quien active el modo va a encontrársela.
+- La línea del punto de restauración dice «Esta sesión no tiene punto de
+  restauración», no «esta carpeta»: una conversación continuada no toma uno
+  aunque la carpeta lo tenga de antes.
+- Enter cierra la advertencia siempre, también con el foco en «Activar sin
+  preguntas». Activar pide un clic, o la barra espaciadora sobre ese botón.
+- El lanzador ofrece el modo igual que el compositor de una sesión viva (P7). Su
+  advertencia no puede contar las reglas de denegación ni decir la hora del punto
+  de restauración, porque la sesión aún no existe: dice que el punto se toma al
+  arrancar si la carpeta es un repositorio con historia. La declaración vale para
+  ese arranque y se gasta con él.
+- El acceso al registro del tramo es «Ver el tramo», que lleva a la línea donde
+  empezó: desde ahí cada llamada concedida lo dice. El registro filtrado en un
+  panel propio llega con `paneles-a-un-gesto`.
+- Una sesión «variante» creada a partir de otra no copia el modo.
+
 **TUI**: la entrada en la lista de autonomía abre una confirmación cuya opción por
 defecto es cancelar.
 
 **CLI**: `meltemi autonomy <sesión> full --until turn|session`. Con terminal,
-imprime la advertencia y pregunta. Sin terminal, exige `--yes`.
+imprime la advertencia y pregunta: solo una `y` es un sí, y Enter conserva el modo
+(código `13`). Sin terminal, exige `--yes`; sin él rehúsa con el código `17`, que es
+nuevo, y no pide nada al daemon. La pregunta va por la salida de errores, como las
+demás del aprobador, para que la salida estándar quede para `--json`.
+
+En el shell interactivo la advertencia se abre sobre «Cancelar» y Enter la cierra.
+Activar pide ir a «Activar sin preguntas» con Tab y pulsar `y`: el mapa de teclas
+del shell no tiene barra espaciadora. La hora del punto de restauración se dice en
+UTC, porque el binario no lleva datos de zonas horarias.
 
 ## Lo que encontró la revisión independiente
 

@@ -26,8 +26,12 @@
     /** The current selection, in the user's words. */
     value: string;
     title?: string;
-    /** `warn` marks a selection that cannot be launched as it stands. */
-    tone?: "plain" | "warn";
+    /**
+     * `warn` marks a selection that cannot be launched as it stands; `danger`
+     * one that has to be seen for as long as it lasts. Neither is said by the
+     * colour alone: the value is always a word.
+     */
+    tone?: "plain" | "warn" | "danger";
     /** The menu body; receives the closer so an item can dismiss the popover. */
     menu: Snippet<[() => void]>;
     /** Optional glyph rendered before the label (an avatar, for instance). */
@@ -83,6 +87,7 @@
     class="face"
     class:compact
     class:warn={tone === "warn"}
+    class:danger={tone === "danger"}
     class:open
     aria-expanded={open}
     aria-haspopup="menu"
@@ -129,6 +134,16 @@
     /* A warning is read whole: «sin agentes detectados» cut to «sin agentes…»
        is the half that says nothing (primer-arranque-del-home 3.2). */
     max-width: none;
+  }
+  .face.danger {
+    border-color: var(--danger);
+    background: var(--tint-danger);
+    color: var(--danger);
+    max-width: none;
+  }
+  .face.danger .label,
+  .face.danger .value {
+    color: var(--danger);
   }
   .label {
     flex: none;

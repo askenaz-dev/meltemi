@@ -65,7 +65,9 @@ todas.
 La autonomía cubre los archivos del proyecto. Un comando, la red y una herramienta MCP preguntan
 hasta que una regla tuya los permite, y también pregunta todo lo que está fuera del proyecto y cada
 archivo que gobierna al agente, como `.git/` o `.claude/`. La
-[tabla](sesion-libre.md#cuánto-decide-una-sesión-por-su-cuenta) dice qué deja pasar cada modo.
+[tabla](sesion-libre.md#cuánto-decide-una-sesión-por-su-cuenta) dice qué deja pasar cada modo. Para
+que no te pregunte durante una tarea hay un modo, [sin preguntas](sesion-libre.md#trabajar-sin-preguntas):
+lo activas a mano, para un turno o para la sesión, y al terminar te dice qué concedió.
 
 ## El agente editó archivos sin preguntarme
 

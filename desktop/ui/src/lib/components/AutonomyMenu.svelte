@@ -6,46 +6,80 @@
 
   Always there for a live session, also when no mode was declared: an autonomy
   that is only shown when somebody changed it is one nobody finds.
+
+  The mode that stops asking is offered apart from the others. Choosing it
+  changes nothing: it opens its warning, and only a yes there puts it in force.
+  While it lasts the chip says so with a symbol, the word and the reach, and the
+  first choice is the way back, which never asks (modo-sin-preguntas D3, D7).
 -->
 <script lang="ts">
   import { t } from "../i18n";
   import type { MessageKey } from "../messages";
+  import { deniesIn, reachWords, type AutonomyUntil } from "../full-mode";
   import { reachOf } from "../permission-ask";
   import {
     AUTONOMY_MODES,
+    enterFull,
     forgetRule,
     pushNotice,
+    restorePointOf,
     setAutonomy,
-    sessionRules,
+    sessionGoverning,
     type AutonomyMode,
+    type ListedMode,
     type ReachingRule,
+    type SessionGoverning,
+    type SessionInfo,
   } from "../stores";
   import Chip from "./Chip.svelte";
+  import FullModeDialog from "./FullModeDialog.svelte";
+  import Icon from "./Icon.svelte";
 
-  let { sessionId, mode }: { sessionId: string; mode?: AutonomyMode } = $props();
+  let {
+    sessionId,
+    mode,
+    session,
+  }: {
+    sessionId: string;
+    mode?: AutonomyMode;
+    /** The session, for what its warning has to say of its restore point. */
+    session?: SessionInfo;
+  } = $props();
 
   let open = $state(false);
   let busy = $state(false);
-  let rules: ReachingRule[] | null = $state(null);
+  let governing = $state<SessionGoverning | null>(null);
+  /** The warning that is open, with what it says: nothing changed yet. */
+  let asking = $state<{ denies: number | null; restoredAt: string | null } | null>(null);
 
-  const CHOICES: (AutonomyMode | null)[] = [AUTONOMY_MODES[0], null, ...AUTONOMY_MODES.slice(1)];
+  const CHOICES: (ListedMode | null)[] = [AUTONOMY_MODES[0], null, ...AUTONOMY_MODES.slice(1)];
   const named = (one: AutonomyMode | null | undefined) => $t(`mode.${one ?? "none"}` as MessageKey);
   const hint = (one: AutonomyMode | null | undefined) =>
     $t(`mode.${one ?? "none"}.hint` as MessageKey);
 
-  // Read when it is opened: the rules change while the session runs, and nobody
-  // is looking at them until then.
-  $effect(() => {
-    if (!open) return;
+  const full = $derived(mode === "full");
+  const rules: ReachingRule[] | null = $derived(governing?.rules ?? null);
+  const until = $derived(full ? (governing?.until as AutonomyUntil | undefined) : undefined);
+  /** Where the session goes back to: the mode it had, or its rules alone. */
+  const back = $derived((governing?.returnsTo as ListedMode | undefined) ?? null);
+
+  async function read(): Promise<void> {
     const asked = sessionId;
-    rules = null;
-    sessionRules(asked)
-      .then((all) => {
-        if (asked === sessionId) rules = all;
-      })
-      .catch(() => {
-        if (asked === sessionId) rules = [];
-      });
+    try {
+      const read = await sessionGoverning(asked);
+      if (asked === sessionId) governing = read;
+    } catch {
+      if (asked === sessionId) governing = { rules: [] };
+    }
+  }
+
+  // Read when it is opened: the rules change while the session runs, and nobody
+  // is looking at them until then. And whenever the mode that stops asking is
+  // in force, because the chip itself says until when.
+  $effect(() => {
+    if (!open && !full) return;
+    void sessionId;
+    void read();
   });
 
   function failed(raw: unknown) {
@@ -53,7 +87,8 @@
     pushNotice(`${$t("common.error")}: ${e?.detail ?? e?.message ?? String(raw)}`, "danger");
   }
 
-  async function choose(next: AutonomyMode | null, close: () => void) {
+  /** Leaving is one gesture: no mode a list offers is ever asked about. */
+  async function choose(next: ListedMode | null, close: () => void) {
     if (busy) return;
     close();
     if ((mode ?? null) === next) return;
@@ -67,10 +102,39 @@
     }
   }
 
+  /** Opens the warning with what it has to say. Nothing is changed here. */
+  async function ask(close: () => void) {
+    if (busy) return;
+    close();
+    busy = true;
+    const [reaching, restoredAt] = await Promise.all([
+      sessionGoverning(sessionId).catch(() => null),
+      session ? restorePointOf(session).catch(() => null) : Promise.resolve(null),
+    ]);
+    busy = false;
+    asking = { denies: reaching ? deniesIn(reaching.rules) : null, restoredAt };
+  }
+
+  /** The person said yes, to this reach. */
+  async function enter(reach: AutonomyUntil) {
+    asking = null;
+    busy = true;
+    try {
+      await enterFull(sessionId, reach);
+      await read();
+    } catch (raw) {
+      failed(raw);
+    } finally {
+      busy = false;
+    }
+  }
+
   async function forget(one: ReachingRule) {
     try {
       await forgetRule(sessionId, one.rule);
-      rules = rules?.filter((other) => other !== one) ?? null;
+      if (governing) {
+        governing = { ...governing, rules: governing.rules.filter((other) => other !== one) };
+      }
     } catch (raw) {
       failed(raw);
     }
@@ -87,8 +151,23 @@
   }
 </script>
 
-<Chip bind:open label={$t("mode.label")} value={named(mode)} title={hint(mode)} tone="plain">
+{#snippet warned()}<Icon name="warning" size={14} />{/snippet}
+
+<Chip
+  bind:open
+  label={$t("mode.label")}
+  value={full ? reachWords(until, $t) : named(mode)}
+  title={hint(mode)}
+  tone={full ? "danger" : "plain"}
+  lead={full ? warned : undefined}
+>
   {#snippet menu(close)}
+    {#if full}
+      <button class="item back" disabled={busy} onclick={() => void choose(back, close)}>
+        <span class="itemName">{$t("mode.back", { mode: named(back) })}</span>
+        <span class="itemMeta">{hint(back)}</span>
+      </button>
+    {/if}
     {#each CHOICES as one (one ?? "none")}
       <button
         class="item"
@@ -100,6 +179,16 @@
         <span class="itemMeta">{hint(one)}</span>
       </button>
     {/each}
+    <button
+      class="item apart"
+      disabled={busy}
+      aria-current={full ? "true" : undefined}
+      aria-haspopup="dialog"
+      onclick={() => void ask(close)}
+    >
+      <span class="itemName">{$t("mode.full.item")}</span>
+      <span class="itemMeta">{$t("mode.full.hint")}</span>
+    </button>
     {#if rules && rules.length > 0}
       <div class="rules" role="group" aria-label={$t("mode.rules")}>
         <p>{$t("mode.rules")}</p>
@@ -121,6 +210,15 @@
     {/if}
   {/snippet}
 </Chip>
+
+{#if asking}
+  <FullModeDialog
+    denies={asking.denies}
+    restoredAt={asking.restoredAt}
+    onConfirm={(reach) => void enter(reach)}
+    onCancel={() => (asking = null)}
+  />
+{/if}
 
 <style>
   .item {
@@ -150,6 +248,20 @@
     color: var(--text-muted);
     font-size: var(--fs-caption);
     white-space: normal;
+  }
+  /* The way back comes first, and the mode that stops asking stands apart. */
+  .item.back {
+    border-bottom: 1px solid var(--hair);
+    border-radius: 0;
+    margin-bottom: var(--sp-1);
+  }
+  .item.apart {
+    border-top: 1px solid var(--hair);
+    border-radius: 0;
+    margin-top: var(--sp-1);
+  }
+  .item.apart .itemName {
+    color: var(--danger);
   }
   .rules {
     border-top: 1px solid var(--hair);

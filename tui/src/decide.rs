@@ -193,6 +193,16 @@ pub fn made_line(rule: &PermissionRule, answer: &PermissionDecideResult) -> Stri
 #[must_use]
 pub fn render_rules(read: &PermissionRulesResult) -> String {
     let mode = read.mode.map_or("rules", |mode| mode.as_str());
+    // While `full` is in force, until when it lasts and what it goes back to:
+    // it is the one mode that ends on its own (modo-sin-preguntas D4, D7).
+    let mode = match read.until {
+        Some(until) => format!(
+            "{mode} {}, then back to {}",
+            crate::full::cli_reach(until),
+            read.returns_to.map_or("rules", |mode| mode.as_str())
+        ),
+        None => mode.to_string(),
+    };
     if read.rules.is_empty() {
         return format!("autonomy: {mode} · no rule reaches this session");
     }
@@ -673,6 +683,29 @@ mod tests {
         );
         let session = made_line(&rule(PermissionRuleScope::Session), &answer(true, None));
         assert!(session.ends_with("until this session ends"), "{session}");
+    }
+
+    #[test]
+    fn the_rules_say_until_when_full_lasts_and_what_it_goes_back_to() {
+        // Scenario: full dice su alcance
+        use meltemi_proto::{AutonomyMode, AutonomyUntil};
+        let governing = |until, returns_to| PermissionRulesResult {
+            mode: Some(AutonomyMode::Full),
+            until: Some(until),
+            returns_to,
+            rules: vec![],
+        };
+        assert_eq!(
+            render_rules(&governing(AutonomyUntil::Turn, Some(AutonomyMode::Semi))),
+            "autonomy: full until this turn ends, then back to semi · no rule reaches this \
+             session"
+        );
+        // Back to the rules alone has a name too.
+        assert_eq!(
+            render_rules(&governing(AutonomyUntil::Session, None)),
+            "autonomy: full for the whole session, then back to rules · no rule reaches this \
+             session"
+        );
     }
 
     #[test]

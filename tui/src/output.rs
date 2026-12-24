@@ -123,6 +123,14 @@ impl CliError {
         Self::new(ExitCode::Unreachable, "identity_link_failed", message)
     }
 
+    /// The mode that stops asking, asked for where nobody can answer and
+    /// without the `--yes` that stands for the answer (exit 17). Nothing was
+    /// sent: the refusal is this binary's, before any request
+    /// (modo-sin-preguntas D3).
+    pub fn unconfirmed(message: impl Into<String>) -> Self {
+        Self::new(ExitCode::Unconfirmed, "confirmation_required", message)
+    }
+
     /// An unexpected internal error (exit 1).
     pub fn internal(detail: impl std::fmt::Display) -> Self {
         Self::new(
