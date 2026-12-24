@@ -21,7 +21,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 2. Los cambios de una sesión
 
-- [ ] 2.1 **Medir antes de prometer**: qué contiene el punto de restauración de una
+- [x] 2.1 **Medir antes de prometer**: qué contiene el punto de restauración de una
   sesión libre (archivos sin seguimiento incluidos) y cuánto cuesta comparar en un
   repositorio grande; nota con las cifras
 - [ ] 2.2 `session/changes` y `session/diff` en `proto/`, con casos de conformidad, y

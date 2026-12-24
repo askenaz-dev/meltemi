@@ -167,14 +167,28 @@ el Editor».
 
 ## Lo que no se verificó
 
-- Que el punto de restauración de una sesión libre incluya los archivos sin
-  seguimiento, de modo que un archivo nuevo aparezca como añadido. Es la primera
-  tarea.
-- El coste de comparar contra el punto en un repositorio grande. Se mide antes de
-  fijar los topes.
 - Qué punto existe en una sesión que corre en el carril de una change. Allí el diff
   es el de `worktree/diff`; el diseño supone que `session/changes` puede delegar en
   él.
+
+## Lo que la implementación precisó
+
+**La medida (tarea 2.1)**, en `docs/qa/2026-12-24-cambios-de-una-sesion-medida.md`.
+No contradice D3: lo precisa.
+
+- **El punto incluye lo que no tenía seguimiento.** Un archivo nuevo aparece como
+  añadido, y uno que estaba sin seguimiento y cambió, como modificado.
+- **Comparar cuesta lo que `git status`**: 294 ms en un repositorio de 800 archivos y
+  508 ms en uno de 50 000. Por eso los topes son de lo que se envía y no de tiempo:
+  2 000 archivos por respuesta y 256 KiB por diff.
+- **No se compara con `git diff <punto>`**, que no ve lo nuevo y da por borrado lo que
+  el punto contiene y el índice de la persona no. Se compara por un índice privado, en
+  los datos del daemon, que parte de una copia del de la persona.
+- **Lo que el daemon escribe en el proyecto queda fuera** (`.meltemi/checkpoints/`,
+  `.meltemi/worktrees/`, `.meltemi/edits/`). El punto contiene el índice auxiliar con
+  que se tomó y su cerrojo: sin esa exclusión, toda sesión mostraría archivos que nadie
+  tocó. Mover ese índice fuera del proyecto queda como propuesta para
+  `checkpoints-rollback`.
 
 ## Riesgos
 
