@@ -821,3 +821,104 @@ fn the_panel_of_a_configuration_says_what_it_has_and_what_it_inherits() {
         );
     }
 }
+
+// ---- the same name in every view ---------------------------------------------
+
+// Scenario: El compositor ofrece las configuraciones por su nombre
+// Scenario: Renombrar se ve en las sesiones que ya corrieron
+#[test]
+fn a_configuration_is_named_the_same_in_every_view() {
+    // The composer offers each configuration by the name the catalog gives it,
+    // beside its agent.
+    let home = read("desktop/ui/src/lib/views/Home.svelte");
+    assert!(
+        home.contains("profile: entry.source === \"profile\" ? entry.displayName : null,")
+            && home.contains(
+                "<span class=\"pill\" title={$t(\"sessions.subscription\")}>{entry.profile}</span>"
+            ),
+        "the composer names a configuration by its visible name"
+    );
+
+    // A session is named by what the daemon resolved when listing, through one
+    // tested function: a rename reaches the sessions that already ran, and a
+    // configuration that is gone leaves its identifier.
+    let tree = read("desktop/ui/src/lib/tree.ts");
+    assert!(
+        tree.contains("return session.profileLabel ?? session.profile ?? null;"),
+        "the name of a session's configuration is decided in one place"
+    );
+    assert!(
+        read("desktop/ui/src/lib/stores.ts").contains("profileLabel?: string;"),
+        "the surface reads the name the daemon sends"
+    );
+    for (view, shown) in [
+        (
+            "components/Sidebar.svelte",
+            "<span class=\"pill sub\">{configurationOf(session)}</span>",
+        ),
+        (
+            "views/Sessions.svelte",
+            "<span class=\"pill\" title={$t(\"sessions.subscription\")}>{configurationOf(session)}</span>",
+        ),
+        (
+            "views/SessionDetail.svelte",
+            "{agentNameOf(session)}{session.profile ? \" · \" + configurationOf(session) : \"\"}",
+        ),
+    ] {
+        assert!(
+            read(&format!("desktop/ui/src/lib/{view}")).contains(shown),
+            "{view} no longer names a session's configuration by its name"
+        );
+    }
+    // No view prints the bare identifier of a session's configuration as text.
+    for view in [
+        "components/Sidebar.svelte",
+        "views/Sessions.svelte",
+        "views/SessionDetail.svelte",
+    ] {
+        let source = read(&format!("desktop/ui/src/lib/{view}"));
+        for bare in [
+            ">{session.profile}<",
+            "+ session.profile :",
+            "+ member.profile :",
+        ] {
+            assert!(
+                !source.contains(bare),
+                "{view} shows the identifier where the name goes: `{bare}`"
+            );
+        }
+    }
+
+    // The usage and the race are given an identifier and nothing else: they
+    // name it from the catalog, and by the identifier when it is gone.
+    assert!(
+        read("desktop/ui/src/lib/fleet-tree.ts").contains(
+            "return fleet.find((agent) => agent.source === \"profile\" && agent.id === id)?.displayName ?? id;"
+        ),
+        "a configuration is named from the catalog, or by its identifier"
+    );
+    let usage = read("desktop/ui/src/lib/views/Usage.svelte");
+    assert!(
+        usage.contains("{configNameOf(cell.profile, $fleet)}")
+            && usage.contains("<option value={profile}>{configNameOf(profile, $fleet)}</option>"),
+        "the usage names a configuration by its name, and filters by its identifier"
+    );
+    assert!(
+        read("desktop/ui/src/lib/views/Review.svelte")
+            .contains("lane.profile ? configNameOf(lane.profile, $fleet) : $t(\"race.unknown\")"),
+        "the race names a lane's configuration by its name"
+    );
+
+    assert_cases(
+        "tree.test.ts",
+        "../src/lib/tree.ts",
+        &["a session is named by the name its configuration has today, or by its identifier"],
+    );
+    assert_cases(
+        "fleet-tree.test.ts",
+        "../src/lib/fleet-tree.ts",
+        &[
+            "a configuration is named from the catalog by its identifier, and by its identifier when it is gone",
+        ],
+    );
+}

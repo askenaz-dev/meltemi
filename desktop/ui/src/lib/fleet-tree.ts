@@ -140,6 +140,16 @@ export function isManageable(node: ConfigNode): boolean {
   return node.origin === null || node.origin === "managed";
 }
 
+/**
+ * The name a configuration is shown by, from its identifier: what the catalog
+ * calls it today, and the identifier itself when the catalog no longer has
+ * it. For the views that are given an identifier and nothing else — the usage
+ * and the race.
+ */
+export function configNameOf(id: string, fleet: readonly FleetAgent[]): string {
+  return fleet.find((agent) => agent.source === "profile" && agent.id === id)?.displayName ?? id;
+}
+
 function isProfile(agent: FleetAgent): boolean {
   return agent.source === "profile";
 }

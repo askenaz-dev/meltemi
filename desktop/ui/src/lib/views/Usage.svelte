@@ -10,7 +10,8 @@
   import { request } from "../daemon";
   import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
-  import { activeProject, projects, refreshProjects } from "../stores";
+  import { activeProject, fleet, projects, refreshFleet, refreshProjects } from "../stores";
+  import { configNameOf } from "../fleet-tree";
   import { projectName } from "../tree";
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
@@ -119,6 +120,12 @@
 
   $effect(() => {
     void refreshProjects().catch(() => {});
+  });
+
+  // The cells name a configuration by its identifier; the catalog knows what
+  // it is called today. Without it the identifier is shown, which is the truth.
+  $effect(() => {
+    void refreshFleet().catch(() => {});
   });
 
   // Refetch whenever a control changes; the daemon does the aggregation.
@@ -241,7 +248,7 @@
       <select bind:value={profileFilter}>
         <option value="">{$t("usage.filter.any")}</option>
         {#each profiles as profile (profile)}
-          <option value={profile}>{profile}</option>
+          <option value={profile}>{configNameOf(profile, $fleet)}</option>
         {/each}
       </select>
     </label>
@@ -307,7 +314,7 @@
               <td>{cell.agentId ?? cell.agent}</td>
               <td>
                 {#if cell.profile}
-                  <span class="pill">{cell.profile}</span>
+                  <span class="pill" title={cell.profile}>{configNameOf(cell.profile, $fleet)}</span>
                 {:else}
                   <span class="faint">—</span>
                 {/if}

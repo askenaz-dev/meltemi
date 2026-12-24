@@ -9,6 +9,7 @@ import test from "node:test";
 import {
   bornExpanded,
   buildFleetTree,
+  configNameOf,
   fleetRows,
   foldKey,
   isExpanded,
@@ -364,4 +365,20 @@ test("a verified level says which version it was measured against", () => {
 
   const measured = { ...verified, verifiedVersion: "0.156.1" };
   assert.equal(levelState(measured, t), 'fleet.level.verifiedWith:{"version":"0.156.1"}');
+});
+
+// Scenario: El compositor ofrece las configuraciones por su nombre
+test("a configuration is named from the catalog by its identifier, and by its identifier when it is gone", () => {
+  const fleet = [
+    agent("claude-code", "Claude Code"),
+    config("trabajo", "claude-code", { displayName: "Cuenta del trabajo" }),
+    config("equipo-b", "claude-code"),
+  ];
+  assert.equal(configNameOf("trabajo", fleet), "Cuenta del trabajo");
+  assert.equal(configNameOf("equipo-b", fleet), "equipo-b");
+  // Unlinked since: the identifier is what is left to show.
+  assert.equal(configNameOf("antigua", fleet), "antigua");
+  // An agent's identifier is not a configuration's name.
+  assert.equal(configNameOf("claude-code", fleet), "claude-code");
+  assert.equal(configNameOf("trabajo", []), "trabajo");
 });

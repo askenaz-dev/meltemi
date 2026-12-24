@@ -644,7 +644,7 @@
       <!-- The command to sign in, as the daemon composed it when it created
            the configuration: shown, copyable, the person's to run. -->
       <p class="hint">
-        {$t(login.manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", { profile: name })}
+        {$t(login.manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", { name })}
       </p>
       <div class="command">
         <code>{login.powershell}</code>

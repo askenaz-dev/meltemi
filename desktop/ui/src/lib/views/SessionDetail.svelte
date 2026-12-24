@@ -22,7 +22,7 @@
     type PermissionRule,
     type SessionState,
   } from "../stores";
-  import { agentLabelOf, agentNameOf, projectName } from "../tree";
+  import { agentLabelOf, agentNameOf, configurationOf, projectName } from "../tree";
   import { scopeKey, membersOf } from "../work-groups";
   import { sendAct } from "../send-key";
   import { sessionFailure } from "../session-failure";
@@ -1034,7 +1034,7 @@
           <span class="title">{workTitle}</span>
           <span class="identity">
             <StatusBadge state={session.state} />
-            <span class="agentName">{agentNameOf(session)}{session.profile ? " · " + session.profile : ""}</span>
+            <span class="agentName">{agentNameOf(session)}{session.profile ? " · " + configurationOf(session) : ""}</span>
           </span>
         </div>
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
@@ -1140,7 +1140,7 @@
           onOpenSession(id);
         }}>
           {#each members as member, index (member.sessionId)}
-            <option value={member.sessionId}>{index + 1} · {agentNameOf(member)}{member.profile ? " · " + member.profile : ""} · {member.title || clockTime(member.startedAt)} · {$t(("state." + member.state) as MessageKey)}</option>
+            <option value={member.sessionId}>{index + 1} · {agentNameOf(member)}{member.profile ? " · " + configurationOf(member) : ""} · {member.title || clockTime(member.startedAt)} · {$t(("state." + member.state) as MessageKey)}</option>
           {/each}
         </select>
       {/if}

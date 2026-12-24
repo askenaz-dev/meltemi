@@ -44,7 +44,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
   pliegue (D7). Prueba de navegador a 268 px con una ruta de Windows
 - [x] 2.6 Panel de una configuración con sus secciones (D8), «Cambiar nombre» y
   «Quitar» con confirmación; una que no creó Meltemi nombra su archivo
-- [ ] 2.7 Una sola palabra (D2): Flota, compositor, sesiones, consumo, carrera y
+- [x] 2.7 Una sola palabra (D2): Flota, compositor, sesiones, consumo, carrera y
   Ajustes, en español y en inglés. Prueba en `desktop/tests/scenarios_shell.rs` que
   lee los dos catálogos y falla con las palabras viejas, con su lista de excepciones
 - [ ] 2.8 Estados vacíos (Pantallas 6) y la fila que invita a añadir. Prueba de

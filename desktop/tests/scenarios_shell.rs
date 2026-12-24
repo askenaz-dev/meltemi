@@ -5082,8 +5082,10 @@ fn each_lane_shows_its_agent_its_subscription_its_state_and_its_diff() {
         board.contains("$t(\"race.unknown\")"),
         "a lane the daemon said nothing about is marked unknown, not left empty"
     );
+    // A lane that has one is named by what its configuration is called today
+    // (flota-en-arbol D2); one that has none still says so.
     assert!(
-        board.contains("lane.profile ?? $t(\"race.unknown\")"),
+        board.contains("lane.profile ? configNameOf(lane.profile, $fleet) : $t(\"race.unknown\")"),
         "a lane with no subscription says so instead of borrowing one"
     );
     // State is signal plus word in all three rows, never colour alone.
@@ -7499,4 +7501,264 @@ fn the_rules_that_are_pure_are_executed_where_they_live() {
             "missing browser assertion: {witness}"
         );
     }
+}
+
+// ---- one word for what hangs from an agent (flota-en-arbol D2) ----------------
+
+/// The entries of one language of the message catalog, key and value. An entry
+/// is written on one line, or with its value alone on the next.
+fn catalog_entries(chunk: &str) -> Vec<(String, String)> {
+    fn text_of(literal: &str) -> Option<String> {
+        let inner = literal
+            .trim()
+            .trim_end_matches(',')
+            .strip_prefix('"')?
+            .strip_suffix('"')?;
+        Some(inner.replace("\\\"", "\""))
+    }
+    let lines: Vec<&str> = chunk.lines().collect();
+    let mut entries = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("  \"") else {
+            continue;
+        };
+        let Some((key, value)) = rest.split_once("\":") else {
+            continue;
+        };
+        let literal = if value.trim().is_empty() {
+            lines.get(index + 1).copied().unwrap_or_default()
+        } else {
+            value
+        };
+        if let Some(text) = text_of(literal) {
+            entries.push((key.to_string(), text));
+        }
+    }
+    entries
+}
+
+/// The words of a message, lowercased, without what is put in at run time.
+fn message_words(text: &str) -> Vec<String> {
+    let mut plain = String::new();
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    plain
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether a Spanish word is one of the four that used to name the node.
+fn old_word_es(word: &str) -> bool {
+    word.starts_with("suscrip")
+        || matches!(word, "perfil" | "perfiles" | "cuenta" | "cuentas")
+        || word.contains("vincul")
+        || word.contains("víncul")
+}
+
+/// Whether an English word is one of the four that used to name the node.
+fn old_word_en(word: &str) -> bool {
+    word.starts_with("subscri")
+        || matches!(
+            word,
+            "profile"
+                | "profiles"
+                | "account"
+                | "accounts"
+                | "link"
+                | "links"
+                | "linked"
+                | "linking"
+                | "unlink"
+                | "unlinks"
+                | "unlinked"
+                | "unlinking"
+        )
+}
+
+/// The messages that say one of those words about SOMETHING ELSE, each with
+/// what it is about. A message that is not here and says one of them is naming
+/// what hangs from an agent, and that has one name: «configuración».
+const OTHER_THINGS: &[(&str, &str)] = &[
+    // The Meltemi account, and the profile a person has in it.
+    ("prefs.account", "the Meltemi account"),
+    ("prefs.manage", "the Meltemi account"),
+    (
+        "prefs.webHint",
+        "the person's profile in the Meltemi account",
+    ),
+    ("remote.account.title", "the Meltemi account"),
+    ("remote.account.hint", "the Meltemi account"),
+    ("settings.privacy.noAccounts", "the Meltemi account"),
+    ("mobile.settings.noaccounts", "the Meltemi account"),
+    // The Forge profile.
+    ("forge.profile", "the Forge profile"),
+    ("forge.choose", "the Forge profile"),
+    ("work.forgeError", "the Forge profile"),
+    ("palette.m.forge.profiles", "the Forge profile"),
+    ("palette.m.forge.session", "the Forge profile"),
+    // Pairing a phone with this machine.
+    ("mobile.nochannel.how", "pairing the phone"),
+    ("lan.qr.title", "pairing the phone"),
+    ("lan.qr.review", "pairing the phone"),
+    ("lan.qr.approve", "pairing the phone"),
+    ("lan.qr.manual", "pairing the phone"),
+    ("mobile.qr.compare", "pairing the phone"),
+    ("mobile.qr.unavailable", "pairing the phone"),
+    ("lan.title", "pairing the phone"),
+    // Linking this machine to the person's mesh.
+    ("nav.identity.link", "linking this machine to the mesh"),
+    (
+        "settings.identity.gesture",
+        "linking this machine to the mesh",
+    ),
+    (
+        "palette.m.identity.link",
+        "linking this machine to the mesh",
+    ),
+    // «Cuenta» as the kind of access of a configuration: the account the
+    // person has with the provider, which the delta keeps the word for.
+    ("fleet.config.account", "the kind of access"),
+    ("fleet.new.access", "the kind of access"),
+    ("fleet.new.var.help", "the account with the provider"),
+    ("fleet.config.access.own", "the kind of access"),
+    ("fleet.config.access.default", "the kind of access"),
+    ("work.optionError", "the account with the provider"),
+    (
+        "usage.disclosure.no-quota-balance-or-billing",
+        "the account with the provider",
+    ),
+    // Spanish homographs: «por su cuenta» is "on its own", «la cuenta» a count.
+    ("conv.emptyTurn.remedy", "an idiom: on its own"),
+    ("settings.notices.hint", "a count"),
+];
+
+// Scenario: Ningún mensaje nombra el nodo con otra palabra
+#[test]
+fn what_hangs_from_an_agent_has_one_name_in_every_view() {
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    let (es, en) = messages
+        .split_once("const en: Record<MessageKey, string> = {")
+        .expect("the catalog declares both languages");
+    let es = catalog_entries(es);
+    let en = catalog_entries(en);
+    assert!(
+        es.len() > 1000 && es.len() == en.len(),
+        "both catalogs were read whole: {} and {}",
+        es.len(),
+        en.len()
+    );
+
+    // Neither catalog names it «suscripción», «perfil», «cuenta» or «vínculo» —
+    // nor subscription, profile, account or link — outside the list above.
+    let mut said: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut offenders = Vec::new();
+    for (language, entries, is_old) in [
+        ("es", &es, old_word_es as fn(&str) -> bool),
+        ("en", &en, old_word_en as fn(&str) -> bool),
+    ] {
+        for (key, text) in entries {
+            let Some(word) = message_words(text).into_iter().find(|word| is_old(word)) else {
+                continue;
+            };
+            said.insert(key.clone());
+            if !OTHER_THINGS.iter().any(|(other, _)| other == key) {
+                offenders.push(format!("{language} `{key}` says «{word}»: {text}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a message names a configuration with another word, or names something else and is not \
+         in the list of what else these words name:\n{}",
+        offenders.join("\n")
+    );
+    // The list does not outlive what it excuses: an entry that no longer says
+    // one of the words is a hole left open for the next message.
+    for (key, about) in OTHER_THINGS {
+        assert!(
+            said.contains(*key),
+            "`{key}` ({about}) no longer says any of those words: take it off the list"
+        );
+    }
+
+    // The words keep naming what is theirs.
+    let value = |entries: &[(String, String)], key: &str| {
+        entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_else(|| panic!("`{key}` is in the catalog"))
+    };
+    assert_eq!(value(&es, "prefs.account"), "Cuenta Meltemi");
+    assert_eq!(value(&en, "prefs.account"), "Meltemi account");
+    assert_eq!(value(&es, "forge.profile"), "Perfil Forge");
+    assert_eq!(value(&en, "forge.profile"), "Forge profile");
+
+    // And each view that names the node says the one word, through the key it
+    // shows: the Fleet, the composer, the sessions, the usage, the race and
+    // Settings.
+    for (view, key, spanish, english) in [
+        (
+            "views/Fleet.svelte",
+            "fleet.config.add",
+            "Añadir configuración",
+            "Add configuration",
+        ),
+        (
+            "views/Home.svelte",
+            "session.new.agent",
+            "Agente o configuración",
+            "Agent or configuration",
+        ),
+        (
+            "views/Sessions.svelte",
+            "sessions.subscription",
+            "Configuración",
+            "Configuration",
+        ),
+        (
+            "views/Usage.svelte",
+            "usage.col.profile",
+            "Configuración",
+            "Configuration",
+        ),
+        (
+            "views/Review.svelte",
+            "race.profile",
+            "configuración",
+            "configuration",
+        ),
+        (
+            "views/Settings.svelte",
+            "prefs.agents",
+            "Configuraciones de agentes",
+            "Agent configurations",
+        ),
+    ] {
+        assert!(
+            read(&format!("desktop/ui/src/lib/{view}")).contains(&format!("$t(\"{key}\")")),
+            "{view} no longer shows `{key}`"
+        );
+        assert_eq!(value(&es, key), spanish, "`{key}` in Spanish");
+        assert_eq!(value(&en, key), english, "`{key}` in English");
+    }
+    // The three labels of the Fleet that collided with the word are gone (D2).
+    for gone in ["Configurado\"", "\"Configurar\"", "Ver cómo configurarlo"] {
+        assert!(
+            !messages.contains(gone),
+            "the label `{gone}` is back in the catalog"
+        );
+    }
+    assert_eq!(value(&es, "fleet.projectAgent"), "Agente de este proyecto");
+    assert_eq!(value(&es, "fleet.howToInstall"), "Cómo instalarlo");
 }

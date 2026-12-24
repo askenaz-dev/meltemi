@@ -175,7 +175,7 @@ try {
   await settled();
   button(target, "Add agent").click(); await settled();
   const dialog = target.querySelector("dialog");
-  button(dialog, "Agent or profile").click(); await tick();
+  button(dialog, "Agent or configuration").click(); await tick();
   button(dialog, "Codex CLI").click(); await tick();
   assert(!button(dialog, "Forge profile"), "Claude profile leaked to Codex");
   button(dialog, "Options").click(); await tick();
