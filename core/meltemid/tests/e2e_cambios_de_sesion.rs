@@ -136,6 +136,7 @@ fn folder_with(tag: &str, mock_args: &[&str], effect: &str) -> PathBuf {
         format!("[[rule]]\neffect = \"{effect}\"\n"),
     )
     .unwrap();
+    accept_rules(&format!("cambios-{tag}"), &root);
     std::fs::write(
         root.join(".meltemi/changes/dark-mode/tasks.md"),
         "## 1. Build\n\n- [ ] 1.1 Add the toggle\n",
@@ -324,6 +325,15 @@ fn differences(
 }
 
 // Scenario: Un archivo nuevo y uno modificado
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn a_new_file_and_a_modified_one_are_listed_with_their_counts() {
     let root = repository("list");
@@ -1014,6 +1024,7 @@ async fn a_project_that_is_one_folder_of_a_repository_is_read_from_that_folder()
     git(&parent, &["config", "core.autocrlf", "false"]);
     git(&parent, &["add", "-A"]);
     git(&parent, &["commit", "-q", "-m", "init"]);
+    accept_rules("cambios-monorepo", &root);
     let (endpoint, daemon) = spawn_daemon("monorepo").await;
     let peer = init_client(&endpoint).await;
 

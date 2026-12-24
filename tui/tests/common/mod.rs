@@ -56,6 +56,16 @@ pub async fn spawn_daemon(tag: &str) -> (String, tokio::task::JoinHandle<()>) {
     (endpoint, handle)
 }
 
+/// The person accepted the project's rules on the machine of the daemon `tag`
+/// spins: a rule a repository brings grants nothing until then
+/// (reglas-de-un-repositorio-ajeno).
+#[allow(dead_code)]
+pub fn accept_rules(tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 /// The test as the daemon (the bridge's pattern): the same listener the daemon
 /// binds, answering from a script what a command asks — for the moments no
 /// real daemon can be made to stage on cue.

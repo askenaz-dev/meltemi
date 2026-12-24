@@ -147,6 +147,13 @@ async fn init_client(endpoint: &str) -> Peer {
     peer
 }
 
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn deploys_the_cycle_and_resumes_on_rerun() {
     // Scenarios: Tarea completa el ciclo compuesto; Progreso sobrevive reinicio.
@@ -161,6 +168,12 @@ async fn deploys_the_cycle_and_resumes_on_rerun() {
     let root = fixture("deploy", true);
     let root_str = root.display().to_string();
     let (endpoint, daemon) = spawn_daemon("deploy").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!("meltemi-e2e-impld-{}-deploy", std::process::id()))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     let res = peer

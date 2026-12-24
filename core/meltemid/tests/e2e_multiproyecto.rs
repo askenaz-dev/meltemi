@@ -226,6 +226,13 @@ fn project_of<'a>(list: &'a Value, root: &Path) -> &'a Value {
         .unwrap_or_else(|| panic!("project `{wanted}` missing in {list:#}"))
 }
 
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn two_projects_two_subscriptions_are_listed_and_aggregatable() {
     // Scenario: Dos proyectos listados por recencia
@@ -244,6 +251,14 @@ async fn two_projects_two_subscriptions_are_listed_and_aggregatable() {
     let alpha = fixture("alpha", "work");
     let beta = fixture("beta", "personal");
     let (endpoint, daemon) = spawn_daemon("pair").await;
+    for root in [&alpha, &beta] {
+        accept_rules_in(
+            &std::env::temp_dir()
+                .join(format!("meltemi-e2e-multid-{}-pair", std::process::id()))
+                .join("config"),
+            root,
+        );
+    }
     let peer = init_client(&endpoint).await;
 
     // Real use in both projects, each under its own subscription.
@@ -325,6 +340,12 @@ async fn a_project_whose_root_moved_stays_listed_as_absent() {
     }
     let root = fixture("moved", "work");
     let (endpoint, daemon) = spawn_daemon("moved").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!("meltemi-e2e-multid-{}-moved", std::process::id()))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
     dispatch(&peer, &root, "work").await;
 

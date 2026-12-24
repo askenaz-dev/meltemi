@@ -228,6 +228,29 @@ con las que esperan. La huella va siempre, como en `lead setup … trust`.
 
 De la barra lateral este cambio no necesita nada.
 
+## Lo que la implementación precisó
+
+- **La medición de 1.1 vive en `core/meltemid/tests/e2e_reglas_del_repositorio.rs`**, no en
+  `tests/governance.rs`: ese archivo es el lint de los documentos de la comunidad y no abre
+  daemons. Las dos pruebas de 1.1 son las primeras de ese archivo, vueltas del revés en 1.2.
+- **La separación ocurre en `permissions::load_rules`**, que leen los cinco flujos que abren
+  sesión: la libre (y `lead/start`), `propose`, `worktree/dispatch`, `sdd/implement` y la
+  conversación que continúa. Lo que espera queda en `RuleSet::waiting`, que `evaluate` no lee.
+  `sdd/implement` ya no cuenta un `allow` sin aceptar como «hay reglas»: sin otra regla, baja a
+  supervisado.
+- **El almacén es estricto.** No cuenta, y lo dice como diagnóstico, cuando no se puede leer,
+  trae un campo que no conoce o le falta uno, se escribió para otra raíz, es un enlace o un punto
+  de reanálisis, tiene otro nombre en el disco (Unix) o vive dentro del proyecto. Al escribir, uno
+  cuyo contenido no se lee se empieza de nuevo; uno que es un enlace o que queda dentro del
+  proyecto se rehúsa. Una raíz que no se resuelve no tiene nada aceptado.
+- **La huella cubre lo que la lista mostró**, no solo el conjunto que espera: la raíz resuelta y
+  cada regla con su número, su estado y sus cinco campos, y las que ya no están. Así un número de
+  la CLI significa la misma regla al aceptar; un archivo reordenado entre mirar y aceptar se
+  rehúsa. Son 16 cifras hexadecimales (64 bits), no 8: con 8, quien escribe el repositorio podría
+  buscar un archivo distinto con la misma huella.
+- **Las pruebas que daban por hecho un `allow` del proyecto** lo aceptan ahora en el equipo del
+  daemon de la prueba (`accepted_rules::accept_all_listed`), que es mirar la lista y aceptar todas.
+
 ## Lo que no se verificó
 
 - Que una regla `allow` con `execute` y sin prefijo permita todo comando. Se leyó

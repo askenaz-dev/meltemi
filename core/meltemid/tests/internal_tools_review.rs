@@ -82,7 +82,7 @@ impl Project {
             &self.root(),
             RuleSet {
                 rules: rules.to_vec(),
-                diagnostics: vec![],
+                ..RuleSet::default()
             },
             Posture {
                 mode,

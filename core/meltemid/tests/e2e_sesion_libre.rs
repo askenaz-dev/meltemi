@@ -73,6 +73,7 @@ fn fixture(tag: &str, mock_args: &[&str]) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("libre-{tag}"), &root);
     // Spelled the way the registry will spell it: every root it records is
     // canonicalized, and a temporary directory is where that diverges from what
     // we typed — an 8.3 short name on a Windows runner, `/var` reached through a
@@ -162,6 +163,15 @@ async fn log_events(peer: &Peer, root: &str, session_id: &str) -> Vec<serde_json
 }
 
 // Scenario: Sesión libre completada no lista como interrumpida
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn a_completed_free_session_is_ended_not_interrupted() {
     // The finalizer is the whole point of this test. Skipping it is the defect

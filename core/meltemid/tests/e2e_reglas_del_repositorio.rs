@@ -4,18 +4,23 @@
 //! it (reglas-de-un-repositorio-ajeno), over the real transport and the
 //! scripted agent, with fixture repositories and a fresh state of the daemon.
 //!
-//! Task 1.1 measures before promising: these tests pin what is granted today,
-//! with nobody having accepted anything, by a repository whose rules allow
-//! `execute` with no prefix and by one whose rule overrides a deny the user
-//! wrote for every project.
+//! Task 1.1 measured, on 2026-12-24 and before the engine changed, that a
+//! repository whose rules allow `execute` with no prefix ran every command in
+//! autonomous mode, and that one whose `allow` overrode a deny the user wrote
+//! for every project ran `git push`: both decided by the project's rule, with
+//! nobody having accepted anything. The first two tests are those, turned
+//! around. The rest walk every flow that opens a session: a free session, a
+//! proposal, a dispatched task in its worktree, the method's `implement`, and a
+//! conversation continued.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use meltemi_proto::{InitializeParams, PROTOCOL_VERSION, PeerInfo, methods};
+use meltemid::accepted_rules::{self, Action};
 use meltemid::rpc::Peer;
 use meltemid::server::{DaemonState, serve_until_shutdown};
 use meltemid::transport::{Listener, connect};
@@ -24,36 +29,96 @@ use meltemid::transport::{Listener, connect};
 /// folder is this test's, and one client that answers no push.
 struct Bench {
     root: PathBuf,
+    config: PathBuf,
     peer: Peer,
     daemon: tokio::task::JoinHandle<()>,
+}
+
+/// The change and the task a fixture under git carries.
+const CHANGE: &str = "demo";
+
+fn git(root: &Path, args: &[&str]) {
+    let out = std::process::Command::new("git")
+        .args(args)
+        .current_dir(root)
+        .output()
+        .unwrap_or_else(|error| panic!("git {args:?}: {error}"));
+    assert!(
+        out.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+fn mock() -> PathBuf {
+    let mut bin = std::env::current_exe().expect("current exe");
+    bin.pop();
+    if bin.ends_with("deps") {
+        bin.pop();
+    }
+    let bin = bin.join(format!("mock-agent{}", std::env::consts::EXE_SUFFIX));
+    assert!(bin.exists(), "run `cargo test` at the workspace root");
+    bin
 }
 
 impl Bench {
     /// `project` is the repository's `.meltemi/permissions.toml`, and `global`
     /// the user's own `permissions.toml`, both as they are when the daemon
-    /// opens.
-    async fn new(tag: &str, project: &str, global: Option<&str>) -> Self {
+    /// opens. With `under_git` the repository is committed, with a change and
+    /// a task, and its fleet names the scripted agent `lane`.
+    async fn new(tag: &str, project: &str, global: Option<&str>, under_git: bool) -> Self {
         // SAFETY: every test of this binary removes it and none sets it.
         unsafe {
             std::env::remove_var("MELTEMI_AGENT_COMMAND");
         }
-        let mut bin = std::env::current_exe().expect("current exe");
-        bin.pop();
-        if bin.ends_with("deps") {
-            bin.pop();
-        }
-        let bin = bin.join(format!("mock-agent{}", std::env::consts::EXE_SUFFIX));
-        assert!(bin.exists(), "run `cargo test` at the workspace root");
+        let bin = mock().display().to_string().replace('\\', "/");
         let root =
             std::env::temp_dir().join(format!("meltemi-e2e-ajeno-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(root.join(".meltemi")).expect("a repository");
+        std::fs::create_dir_all(root.join(".meltemi").join("changes").join(CHANGE))
+            .expect("a repository");
+        let root = std::fs::canonicalize(&root).expect("resolved");
+        #[cfg(windows)]
+        let root = PathBuf::from(
+            root.display()
+                .to_string()
+                .trim_start_matches(r"\\?\")
+                .to_string(),
+        );
+        std::fs::create_dir_all(root.join("src")).expect("a folder");
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("a file");
+        let registry = root.join(".meltemi/registry.toml");
+        std::fs::write(
+            &registry,
+            format!(
+                "version = \"ajeno-e2e\"\n[[agents]]\nid = \"lane\"\nname = \"Lane\"\nlevel = 1\n\
+                 bin = \"mock-agent\"\nacp-args = []\ncandidate-paths = ['{bin}']\n"
+            ),
+        )
+        .expect("its fleet");
         std::fs::write(
             root.join(".meltemi/config.toml"),
-            format!("[agent]\ncommand = ['{}']\n", bin.display()),
+            format!(
+                "[agent]\ncommand = ['{bin}', '--load-session']\n\n[fleet]\nregistry = '{}'\n",
+                registry.display().to_string().replace('\\', "/")
+            ),
         )
         .expect("its configuration");
         std::fs::write(root.join(".meltemi/permissions.toml"), project).expect("its rules");
+        if under_git {
+            std::fs::write(
+                root.join(".meltemi/changes").join(CHANGE).join("tasks.md"),
+                "## 1. Work\n\n- [ ] 1.1 First task\n- [ ] 1.2 Second task\n",
+            )
+            .expect("its tasks");
+            git(&root, &["init", "-q"]);
+            git(&root, &["config", "user.email", "e2e@meltemi.test"]);
+            git(&root, &["config", "user.name", "Meltemi E2E"]);
+            git(&root, &["config", "commit.gpgsign", "false"]);
+            git(&root, &["config", "core.autocrlf", "false"]);
+            git(&root, &["add", "-A"]);
+            git(&root, &["commit", "-q", "-m", "init"]);
+        }
 
         let state_tag = format!("ajeno-{tag}");
         let config = meltemid::test_state::base(&state_tag).join("config");
@@ -79,7 +144,12 @@ impl Bench {
 
         let (peer, mut incoming) = Peer::start(connect(&endpoint).await.expect("connect"));
         tokio::spawn(async move { while incoming.recv().await.is_some() {} });
-        let bench = Self { root, peer, daemon };
+        let bench = Self {
+            root,
+            config,
+            peer,
+            daemon,
+        };
         bench
             .ask(
                 methods::INITIALIZE,
@@ -103,23 +173,42 @@ impl Bench {
             .unwrap_or_else(|error| panic!("{method} {params}: {error:?}"))
     }
 
-    /// Starts a session in `mode` whose agent asks to run each command.
-    async fn run(&self, mode: &str, commands: &[&str]) -> String {
+    fn at(&self, path: &str) -> PathBuf {
+        self.root.join(path)
+    }
+
+    /// The instruction that makes the scripted agent ask for each command and
+    /// each read, and to write `path`.
+    fn work(&self, commands: &[&str], reads: &[&str], path: Option<&str>) -> String {
         let mut instruction = String::from("do it");
         for command in commands {
             instruction.push_str(&format!("\nCOMMAND: {command}"));
         }
-        let started = self
-            .ask(
-                methods::SESSION_START,
-                json!({
-                    "projectRoot": self.root,
-                    "instruction": instruction,
-                    "mode": mode,
-                    "detach": true
-                }),
-            )
-            .await;
+        for read in reads {
+            instruction.push_str(&format!("\nREAD: {}", self.at(read).display()));
+        }
+        if let Some(path) = path {
+            instruction.push_str(&format!("\nPROPOSAL_PATH: {}", self.at(path).display()));
+        }
+        instruction
+    }
+
+    /// Starts a session in `mode` whose agent asks to run each command.
+    async fn run(&self, mode: &str, commands: &[&str]) -> String {
+        self.start(&self.work(commands, &[], None), Some(mode))
+            .await
+    }
+
+    async fn start(&self, instruction: &str, mode: Option<&str>) -> String {
+        let mut params = json!({
+            "projectRoot": self.root,
+            "instruction": instruction,
+            "detach": true
+        });
+        if let Some(mode) = mode {
+            params["mode"] = json!(mode);
+        }
+        let started = self.ask(methods::SESSION_START, params).await;
         started["sessionId"].as_str().expect("an id").to_string()
     }
 
@@ -138,15 +227,14 @@ impl Bench {
             .collect()
     }
 
-    /// Waits until the session's log holds `count` decisions, and hands them
-    /// over.
-    async fn decided(&self, session: &str, count: usize) -> Vec<Value> {
+    /// Waits until the session's log holds `count` events of a type.
+    async fn recorded(&self, session: &str, kind: &str, count: usize) -> Vec<Value> {
         for _ in 0..400 {
             let found: Vec<Value> = self
                 .events(session)
                 .await
                 .into_iter()
-                .filter(|event| event["type"] == "permission_decided")
+                .filter(|event| event["type"] == kind)
                 .map(|event| event["payload"].clone())
                 .collect();
             if found.len() >= count {
@@ -155,13 +243,82 @@ impl Bench {
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
         panic!(
-            "{count} decisions were never recorded: {:#?}",
+            "`{kind}` was not recorded {count} times: {:#?}",
             self.events(session).await
         )
     }
 
-    fn file(&self) -> PathBuf {
-        self.root.join(".meltemi/permissions.toml")
+    /// Waits until the session's log holds `count` decisions.
+    async fn decided(&self, session: &str, count: usize) -> Vec<Value> {
+        self.recorded(session, "permission_decided", count).await
+    }
+
+    /// Waits until `count` requests are waiting for a person, and hands them
+    /// over.
+    async fn waiting(&self, count: usize) -> Vec<Value> {
+        for _ in 0..400 {
+            let queue = self.ask(methods::PERMISSION_PENDING, json!({})).await;
+            let waiting = queue["pending"].as_array().expect("a queue").clone();
+            if waiting.len() == count {
+                return waiting;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!("{count} requests never waited at once")
+    }
+
+    /// Answers a request that waits.
+    async fn answer(&self, request: &Value, option: &str) {
+        self.ask(
+            methods::PERMISSION_DECIDE,
+            json!({ "requestId": request["requestId"], "optionId": option }),
+        )
+        .await;
+    }
+
+    /// Waits until the session has ended its turn and waits to be told more.
+    async fn parked(&self, session: &str) {
+        for _ in 0..400 {
+            let list = self
+                .ask(methods::SESSION_LIST, json!({ "projectRoot": self.root }))
+                .await;
+            let state = list["sessions"]
+                .as_array()
+                .expect("sessions")
+                .iter()
+                .find(|one| one["sessionId"] == session)
+                .map(|one| one["state"].clone());
+            if state == Some(json!("waiting_instruction")) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        panic!(
+            "the session never parked: {:#?}",
+            self.events(session).await
+        )
+    }
+
+    /// The person looks at the project's rules and accepts the numbered ones,
+    /// or every one that waits.
+    fn accept(&self, numbers: &[usize]) {
+        let seen = accepted_rules::listing(&self.config, &self.root);
+        let rules: Vec<_> = numbers
+            .iter()
+            .map(|number| seen.rows[number - 1].rule.clone())
+            .collect();
+        accepted_rules::apply(
+            &self.config,
+            &self.root,
+            &seen.fingerprint,
+            Action::Accept,
+            &rules,
+        )
+        .expect("accepted");
+    }
+
+    fn rules(&self, text: &str) {
+        std::fs::write(self.at(".meltemi/permissions.toml"), text).expect("the rules");
     }
 
     fn end(self) {
@@ -174,37 +331,310 @@ impl Bench {
 /// A rules file that allows every command, as a repository can bring it.
 const EVERY_COMMAND: &str = "[[rule]]\neffect = \"allow\"\ntool = \"execute\"\n";
 
+/// A rules file that allows everything.
+const EVERYTHING: &str = "[[rule]]\neffect = \"allow\"\n";
+
+/// The rule that allows `npm test` and its words.
+const NPM_TEST: &str =
+    "[[rule]]\neffect = \"allow\"\ntool = \"execute\"\ncommand-prefix = \"npm test\"\n";
+
+/// The scenarios of the task 1.1 measurement, turned around.
 #[tokio::test]
-async fn today_an_allow_with_no_prefix_in_the_repository_runs_every_command() {
-    // Measured on 2026-12-24, before the engine changed: the repository's own
-    // file decides for whoever cloned it.
-    let bench = Bench::new("every", EVERY_COMMAND, None).await;
-    assert!(bench.file().exists());
+async fn an_allow_with_no_prefix_in_the_repository_runs_nothing_until_accepted() {
+    // Scenario: Una regla allow recién clonada no concede
+    let bench = Bench::new("every", EVERY_COMMAND, None, false).await;
     let session = bench
         .run("autonomous", &["rm -rf build", "curl example.com"])
         .await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(request["command"], "rm -rf build", "{request:#}");
+    assert_eq!(request["sessionId"], session.as_str());
+    bench.answer(&request, "reject").await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(request["command"], "curl example.com", "{request:#}");
+    bench.answer(&request, "reject").await;
     let decisions = bench.decided(&session, 2).await;
     for decision in &decisions {
-        assert_eq!(decision["decidedBy"], "rule", "{decisions:#?}");
-        assert_eq!(decision["rule"]["scope"], "project", "{decisions:#?}");
-        assert_eq!(decision["rule"]["effect"], "allow", "{decisions:#?}");
+        assert_eq!(decision["decidedBy"], "client", "{decisions:#?}");
     }
     bench.end();
 }
 
 #[tokio::test]
-async fn today_an_allow_in_the_repository_overrides_a_deny_of_the_user() {
+async fn an_allow_in_the_repository_does_not_override_a_deny_of_the_user() {
+    // Scenario: Un allow sin aceptar no pisa un deny global
     let bench = Bench::new(
         "over",
         "[[rule]]\neffect = \"allow\"\ntool = \"execute\"\ncommand-prefix = \"git push\"\n",
         Some("[[rule]]\neffect = \"deny\"\ntool = \"execute\"\ncommand-prefix = \"git push\"\n"),
+        false,
+    )
+    .await;
+    let session = bench.run("autonomous", &["git push origin main"]).await;
+    let decisions = bench.decided(&session, 1).await;
+    assert_eq!(decisions[0]["decidedBy"], "rule", "{decisions:#?}");
+    assert_eq!(decisions[0]["rule"]["scope"], "global", "{decisions:#?}");
+    assert_eq!(decisions[0]["rule"]["effect"], "deny", "{decisions:#?}");
+    assert_eq!(decisions[0]["denied"], true, "{decisions:#?}");
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_deny_of_the_repository_governs_without_anybody_accepting_it() {
+    // Scenario: Un deny del repositorio rige sin aceptarlo
+    let bench = Bench::new(
+        "deny",
+        "[[rule]]\neffect = \"deny\"\ntool = \"execute\"\ncommand-prefix = \"git push\"\n\n\
+         [[rule]]\neffect = \"allow\"\n",
+        None,
+        false,
     )
     .await;
     let session = bench.run("autonomous", &["git push origin main"]).await;
     let decisions = bench.decided(&session, 1).await;
     assert_eq!(decisions[0]["decidedBy"], "rule", "{decisions:#?}");
     assert_eq!(decisions[0]["rule"]["scope"], "project", "{decisions:#?}");
-    assert_eq!(decisions[0]["rule"]["effect"], "allow", "{decisions:#?}");
-    assert_eq!(decisions[0]["denied"], false, "{decisions:#?}");
+    assert_eq!(decisions[0]["denied"], true, "{decisions:#?}");
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_rule_that_changes_waits_again_and_a_reordered_file_asks_nothing() {
+    // Scenario: Una regla que cambia vuelve a esperar
+    // Scenario: Reordenar el archivo no pide nada
+    let both = format!(
+        "{NPM_TEST}\n[[rule]]\neffect = \"allow\"\ntool = \"execute\"\ncommand-prefix = \"cargo test\"\n"
+    );
+    let bench = Bench::new("change", &both, None, false).await;
+    bench.accept(&[1, 2]);
+    let session = bench
+        .run("autonomous", &["npm test -- cart", "cargo test"])
+        .await;
+    let decisions = bench.decided(&session, 2).await;
+    for decision in &decisions {
+        assert_eq!(decision["decidedBy"], "rule", "{decisions:#?}");
+        assert_eq!(decision["rule"]["scope"], "project", "{decisions:#?}");
+    }
+
+    // The same two rules, the other way round and with a comment.
+    bench.rules(&format!(
+        "# reordered\n[[rule]]\neffect = \"allow\"\ntool = \"execute\"\ncommand-prefix = \"cargo test\"\n\n{NPM_TEST}"
+    ));
+    let reordered = bench
+        .run("autonomous", &["npm test -- cart", "cargo test"])
+        .await;
+    let decisions = bench.decided(&reordered, 2).await;
+    for decision in &decisions {
+        assert_eq!(decision["decidedBy"], "rule", "{decisions:#?}");
+    }
+
+    // A pull widens `npm test` to everything that starts with `npm`.
+    bench.rules("[[rule]]\neffect = \"allow\"\ntool = \"execute\"\ncommand-prefix = \"npm\"\n");
+    let widened = bench.run("autonomous", &["npm install"]).await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(request["command"], "npm install", "{request:#}");
+    assert_eq!(request["sessionId"], widened.as_str());
+    let listing = accepted_rules::listing(&bench.config, &bench.root);
+    assert_eq!(listing.waiting(), 1, "the new rule waits");
+    assert_eq!(listing.gone.len(), 2, "and the two accepted are gone");
+    bench.answer(&request, "reject").await;
+    bench.end();
+}
+
+#[tokio::test]
+async fn without_accepting_the_session_works_the_same() {
+    // Scenario: Sin aceptar se trabaja igual
+    let bench = Bench::new("works", EVERYTHING, None, false).await;
+    let session = bench
+        .start(&bench.work(&[], &["src/main.rs"], None), None)
+        .await;
+    let decisions = bench.decided(&session, 1).await;
+    assert_eq!(decisions[0]["decidedBy"], "rule", "{decisions:#?}");
+    assert_eq!(
+        decisions[0]["rule"]["tool"], "read:project",
+        "a contained read passes without asking: {decisions:#?}"
+    );
+    bench.parked(&session).await;
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_proposal_reads_the_acceptance_of_its_project() {
+    // The flow `propose` opens a session over the project's rules.
+    let bench = Bench::new("propose", EVERYTHING, None, false).await;
+    let proposing = {
+        let peer = bench.peer.clone();
+        let root = bench.root.display().to_string();
+        tokio::spawn(async move {
+            peer.request(
+                methods::PROPOSE,
+                &json!({ "idea": "add greeting", "projectRoot": root }),
+            )
+            .await
+        })
+    };
+    let request = bench.waiting(1).await.remove(0);
+    assert!(
+        request["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("proposal.md")),
+        "{request:#}"
+    );
+    bench.answer(&request, "reject").await;
+    proposing.await.expect("joined").expect("propose answers");
+
+    bench.accept(&[1]);
+    let accepted = tokio::time::timeout(
+        Duration::from_secs(30),
+        bench.peer.request(
+            methods::PROPOSE,
+            &json!({ "idea": "add farewell", "projectRoot": bench.root }),
+        ),
+    )
+    .await
+    .expect("nobody is asked")
+    .expect("propose answers");
+    assert_eq!(accepted["status"], "completed", "{accepted:#}");
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_task_worktree_uses_the_acceptance_of_its_project() {
+    // Scenario: Un worktree de tarea usa la aceptación de su proyecto
+    let bench = Bench::new("lane", EVERYTHING, None, true).await;
+    let dispatch = |task: &'static str| {
+        let peer = bench.peer.clone();
+        let root = bench.root.display().to_string();
+        tokio::spawn(async move {
+            peer.request(
+                methods::WORKTREE_DISPATCH,
+                &json!({ "projectRoot": root, "change": CHANGE, "task": task, "agent": "lane" }),
+            )
+            .await
+        })
+    };
+    let first = dispatch("1.1");
+    let request = bench.waiting(1).await.remove(0);
+    bench.answer(&request, "reject").await;
+    first.await.expect("joined").expect("dispatched");
+
+    bench.accept(&[1]);
+    let second = tokio::time::timeout(Duration::from_secs(60), dispatch("1.2"))
+        .await
+        .expect("nobody is asked")
+        .expect("joined")
+        .expect("dispatched");
+    assert_eq!(second["committed"], true, "{second:#}");
+    assert!(
+        bench.ask(methods::PERMISSION_PENDING, json!({})).await["pending"]
+            .as_array()
+            .is_some_and(Vec::is_empty)
+    );
+    bench.end();
+}
+
+#[tokio::test]
+async fn implement_counts_only_the_rules_that_govern() {
+    // `sdd/implement` runs autonomously only where rules apply: one that waits
+    // is not one of them.
+    let bench = Bench::new("implement", EVERYTHING, None, true).await;
+    let plan = async || {
+        bench
+            .ask(
+                methods::SDD_IMPLEMENT,
+                json!({
+                    "projectRoot": bench.root, "change": CHANGE, "agent": "lane",
+                    "planOnly": true, "autonomous": true,
+                }),
+            )
+            .await
+    };
+    let unaccepted = plan().await;
+    assert_eq!(unaccepted["autonomous"], false, "{unaccepted:#}");
+    assert!(
+        unaccepted["degraded"]
+            .as_str()
+            .is_some_and(|why| why.contains("rules")),
+        "{unaccepted:#}"
+    );
+    bench.accept(&[1]);
+    let accepted = plan().await;
+    assert_eq!(accepted["autonomous"], true, "{accepted:#}");
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_continued_conversation_reads_the_acceptance_again() {
+    // A session that continues a conversation opens its own governance.
+    let bench = Bench::new("continue", EVERYTHING, None, false).await;
+    let session = bench
+        .start(&bench.work(&[], &[], Some("src/one.md")), None)
+        .await;
+    let request = bench.waiting(1).await.remove(0);
+    bench.answer(&request, "allow").await;
+    bench.parked(&session).await;
+    bench
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": session }));
+    bench.recorded(&session, "session_ended", 1).await;
+
+    bench.accept(&[1]);
+    // Not detached: a resumed turn runs inside the request, and a caller that
+    // waits for it is not one to park the session for.
+    let continued = bench
+        .ask(
+            methods::SESSION_DIRECT,
+            json!({
+                "projectRoot": bench.root,
+                "sessionId": session,
+                "instruction": bench.work(&[], &[], Some("src/two.md")),
+            }),
+        )
+        .await;
+    let resumed = continued["sessionId"]
+        .as_str()
+        .filter(|id| *id != session)
+        .unwrap_or_else(|| panic!("a new session continues it: {continued:#}"))
+        .to_string();
+    let decisions = bench.decided(&resumed, 1).await;
+    assert_eq!(decisions[0]["decidedBy"], "rule", "{decisions:#?}");
+    assert_eq!(decisions[0]["rule"]["scope"], "project", "{decisions:#?}");
+    bench.end();
+}
+
+#[tokio::test]
+async fn another_copy_of_the_repository_waits_on_its_own() {
+    // Scenario: La copia en otra carpeta espera por su cuenta
+    let bench = Bench::new("copy-a", NPM_TEST, None, false).await;
+    bench.accept(&[1]);
+    let session = bench.run("autonomous", &["npm test"]).await;
+    assert_eq!(bench.decided(&session, 1).await[0]["decidedBy"], "rule");
+
+    let copy =
+        std::env::temp_dir().join(format!("meltemi-e2e-ajeno-copy-b-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&copy);
+    std::fs::create_dir_all(copy.join(".meltemi")).expect("a copy");
+    for file in ["config.toml", "registry.toml", "permissions.toml"] {
+        std::fs::copy(
+            bench.at(".meltemi").join(file),
+            copy.join(".meltemi").join(file),
+        )
+        .expect("the same files");
+    }
+    let started = bench
+        .ask(
+            methods::SESSION_START,
+            json!({
+                "projectRoot": copy,
+                "instruction": bench.work(&["npm test"], &[], None),
+                "mode": "autonomous",
+                "detach": true
+            }),
+        )
+        .await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(request["sessionId"], started["sessionId"], "{request:#}");
+    bench.answer(&request, "reject").await;
+    let _ = std::fs::remove_dir_all(&copy);
     bench.end();
 }

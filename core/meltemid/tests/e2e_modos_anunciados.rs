@@ -87,6 +87,7 @@ fn fixture(tag: &str, mock_args: &[&str]) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("modos-{tag}"), &root);
     root
 }
 
@@ -215,6 +216,15 @@ fn option_with_id<'a>(options: &'a [Value], id: &str) -> Option<&'a Value> {
 
 // Scenario: Modos sin opción de configuración se ofrecen como opción
 // Scenario: El modo elegido viaja por el verbo de modos
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn a_mode_announced_by_the_older_field_is_offered_and_set_by_its_own_verb() {
     // The mock announces modes and NOTHING else: no configuration options at

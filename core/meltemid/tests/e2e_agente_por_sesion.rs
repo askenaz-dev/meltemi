@@ -100,6 +100,7 @@ fn fixture(tag: &str) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("agente-{tag}"), &root);
     root
 }
 
@@ -144,6 +145,15 @@ fn proposal(root: &std::path::Path, change: &str) -> String {
 }
 
 // Scenario: Propose con agente nombrado
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn propose_runs_the_agent_the_request_named() {
     let root = fixture("named");

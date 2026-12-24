@@ -691,11 +691,16 @@ pub enum RuleDecision {
 /// A loaded rule set with any parse/validation diagnostics.
 #[derive(Debug, Clone, Default)]
 pub struct RuleSet {
-    /// The valid rules, global first then project (order within a scope is the
-    /// file order); precedence is decided at evaluation, not by position.
+    /// The rules that govern, global first then project (order within a scope
+    /// is the file order); precedence is decided at evaluation, not by
+    /// position.
     pub rules: Vec<PermissionRule>,
     /// Human-readable diagnostics for entries that were skipped.
     pub diagnostics: Vec<String>,
+    /// The `allow` rules of the project's file that nobody accepted on this
+    /// machine (reglas-de-un-repositorio-ajeno D1). They govern nothing: they
+    /// are kept to say what they would have granted, and are never evaluated.
+    pub waiting: Vec<PermissionRule>,
 }
 
 impl RuleSet {
@@ -705,7 +710,7 @@ impl RuleSet {
     pub fn deny_all() -> Self {
         Self {
             rules: vec![bare_rule(PermissionRuleEffect::Deny)],
-            diagnostics: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -723,12 +728,12 @@ impl RuleSet {
                 path_prefix: Some(prefix.to_string()),
                 scope: PermissionRuleScope::Project,
             }],
-            diagnostics: Vec::new(),
+            ..Self::default()
         }
     }
 
     /// Evaluates a request: project over global, `deny` over `allow` on a tie,
-    /// else `ask`.
+    /// else `ask`. What waits for a person's acceptance is not read.
     #[must_use]
     pub fn evaluate(&self, asked: &Asked<'_>) -> RuleDecision {
         let matching: Vec<&PermissionRule> = self
@@ -991,6 +996,11 @@ struct RawRules {
 
 /// Loads the rules from the global config dir and the optional project root,
 /// collecting diagnostics for anything skipped.
+///
+/// Of the project's file, its `deny` rules govern, and of its `allow` rules
+/// only those a person accepted on this machine; the others are kept apart, in
+/// [`RuleSet::waiting`] (reglas-de-un-repositorio-ajeno D1). Every flow that
+/// opens a session loads its rules here, so none can read them otherwise.
 pub fn load_rules(config_dir: &Path, project_root: Option<&Path>) -> RuleSet {
     let mut set = RuleSet::default();
     load_file(
@@ -999,12 +1009,32 @@ pub fn load_rules(config_dir: &Path, project_root: Option<&Path>) -> RuleSet {
         &mut set,
     );
     if let Some(root) = project_root {
-        load_file(
-            &root.join(".meltemi").join("permissions.toml"),
-            PermissionRuleScope::Project,
-            &mut set,
-        );
+        let project = project_rules(root);
+        set.diagnostics.extend(project.diagnostics);
+        let acceptance = crate::accepted_rules::read(config_dir, root);
+        set.diagnostics
+            .extend(acceptance.diagnostics.iter().cloned());
+        for rule in project.rules {
+            match rule.effect {
+                PermissionRuleEffect::Allow if !acceptance.accepts(&rule) => {
+                    set.waiting.push(rule);
+                }
+                _ => set.rules.push(rule),
+            }
+        }
     }
+    set
+}
+
+/// Every rule of a project's own file, as it says them, accepted or not.
+#[must_use]
+pub fn project_rules(root: &Path) -> RuleSet {
+    let mut set = RuleSet::default();
+    load_file(
+        &root.join(".meltemi").join("permissions.toml"),
+        PermissionRuleScope::Project,
+        &mut set,
+    );
     set
 }
 
@@ -1374,7 +1404,7 @@ mod tests {
                 None,
                 PermissionRuleScope::Project,
             )],
-            diagnostics: vec![],
+            ..RuleSet::default()
         };
         let decision = decide(&set, &facts("execute", Some("cargo test --all"), None));
         assert!(matches!(decision, RuleDecision::Allow(_)));
@@ -1401,7 +1431,7 @@ mod tests {
                     PermissionRuleScope::Project,
                 ),
             ],
-            diagnostics: vec![],
+            ..RuleSet::default()
         };
         assert!(matches!(
             decide(&set, &facts("edit", None, None)),
@@ -1428,7 +1458,7 @@ mod tests {
                     PermissionRuleScope::Global,
                 ),
             ],
-            diagnostics: vec![],
+            ..RuleSet::default()
         };
         assert!(matches!(
             decide(&set, &facts("edit", None, None)),
@@ -1456,7 +1486,7 @@ mod tests {
                     PermissionRuleScope::Project,
                 ),
             ],
-            diagnostics: vec![],
+            ..RuleSet::default()
         };
         assert!(matches!(
             decide(&set, &facts("edit", None, Some(&at("/repo/a.rs")))),
@@ -1501,7 +1531,7 @@ mod tests {
             ] {
                 let set = RuleSet {
                     rules: vec![about_files],
-                    diagnostics: vec![],
+                    ..RuleSet::default()
                 };
                 assert_eq!(decide(&set, &facts), RuleDecision::Ask, "{command}");
             }
@@ -1544,7 +1574,7 @@ mod tests {
     fn a_write_that_does_not_say_where_may_be_anywhere() {
         let set = RuleSet {
             rules: vec![rule(ALLOW, Some("edit"), None, None, PROJECT)],
-            diagnostics: vec![],
+            ..RuleSet::default()
         };
         assert_eq!(decide(&set, &facts("edit", None, None)), RuleDecision::Ask);
         // Nor may one whose place nobody can tell.
@@ -1577,7 +1607,7 @@ mod tests {
         };
         let set = RuleSet {
             rules: vec![exact.clone()],
-            diagnostics: vec![],
+            ..RuleSet::default()
         };
         let runs = |command: &str| decide(&set, &facts("execute", Some(command), None));
         assert!(matches!(runs("rm build"), RuleDecision::Allow(_)));
@@ -1611,7 +1641,7 @@ mod tests {
                 Some(&at("/repo/src")),
                 PermissionRuleScope::Project,
             )],
-            diagnostics: vec![],
+            ..RuleSet::default()
         };
         assert!(matches!(
             decide(&set, &facts("edit", None, Some(&at("/repo/src/main.rs")))),
@@ -2434,6 +2464,67 @@ mod tests {
         let set = load_rules(&dir.join("config"), Some(&project));
         assert_eq!(set.rules.len(), 1);
         assert_eq!(set.rules[0].scope, PermissionRuleScope::Project);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn of_the_project_a_deny_and_what_was_accepted_govern_and_the_rest_waits() {
+        // Scenario: Al abrir sesión rigen las restricciones y lo aceptado
+        let dir = std::env::temp_dir().join(format!("meltemi-perm-split-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (project, config) = (dir.join("project"), dir.join("config"));
+        std::fs::create_dir_all(project.join(".meltemi")).unwrap();
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(
+            project.join(".meltemi").join("permissions.toml"),
+            "[[rule]]\neffect = \"deny\"\ntool = \"execute\"\ncommand-prefix = \"git push\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"execute\"\ncommand-prefix = \"npm test\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"execute\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            config.join("permissions.toml"),
+            "[[rule]]\neffect = \"allow\"\ntool = \"read\"\n",
+        )
+        .unwrap();
+        let fresh = load_rules(&config, Some(&project));
+        assert_eq!(fresh.rules.len(), 2, "the user's own and the deny");
+        assert_eq!(fresh.waiting.len(), 2, "both allows of the project wait");
+        let seen = crate::accepted_rules::listing(&config, &project);
+        let npm = seen.rows[1].rule.clone();
+        crate::accepted_rules::apply(
+            &config,
+            &project,
+            &seen.fingerprint,
+            crate::accepted_rules::Action::Accept,
+            std::slice::from_ref(&npm),
+        )
+        .expect("accepted");
+        let set = load_rules(&config, Some(&project));
+        let effects: Vec<_> = set
+            .rules
+            .iter()
+            .map(|rule| (rule.scope, rule.effect, rule.command_prefix.as_deref()))
+            .collect();
+        assert_eq!(
+            effects,
+            [
+                (PermissionRuleScope::Global, ALLOW, None),
+                (PROJECT, PermissionRuleEffect::Deny, Some("git push")),
+                (PROJECT, ALLOW, Some("npm test")),
+            ]
+        );
+        assert_eq!(set.waiting.len(), 1);
+        assert_eq!(set.waiting[0].command_prefix, None, "the broad one waits");
+        // And what waits is never read: it grants nothing.
+        let tree = SessionTree::new(&project, Some(&config));
+        let asked = |command: &str| {
+            let facts = facts("execute", Some(command), None);
+            set.evaluate(&Asked::new(&facts, &tree))
+        };
+        assert!(matches!(asked("npm test"), RuleDecision::Allow(_)));
+        assert_eq!(asked("rm -rf build"), RuleDecision::Ask);
+        assert!(matches!(asked("git push origin"), RuleDecision::Deny(_)));
         std::fs::remove_dir_all(&dir).ok();
     }
 

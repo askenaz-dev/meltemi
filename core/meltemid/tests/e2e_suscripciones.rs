@@ -164,6 +164,13 @@ async fn init_client(endpoint: &str) -> Peer {
     peer
 }
 
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn linking_creates_the_profile_and_a_session_honors_it() {
     // Scenario: Vincular crea el perfil y la sesión lo honra
@@ -175,6 +182,7 @@ async fn linking_creates_the_profile_and_a_session_honors_it() {
     let root = fixture("honor");
     let (endpoint, base, daemon) =
         spawn_daemon("honor", &root.join(".meltemi/registry.toml")).await;
+    accept_rules_in(&base.join("config"), &root);
     let peer = init_client(&endpoint).await;
 
     // Link a subscription on the declaring provider.
@@ -268,6 +276,7 @@ async fn refusals_name_their_cause_and_their_remedy() {
     let root = fixture("refuse");
     let (endpoint, base, daemon) =
         spawn_daemon("refuse", &root.join(".meltemi/registry.toml")).await;
+    accept_rules_in(&base.join("config"), &root);
     let peer = init_client(&endpoint).await;
 
     // provider-b declares no variable: refuse, remedy names the manual path.
@@ -351,6 +360,7 @@ async fn unlink_leaves_the_context_behind_and_manual_profiles_alone() {
     let root = fixture("unlink");
     let (endpoint, base, daemon) =
         spawn_daemon("unlink", &root.join(".meltemi/registry.toml")).await;
+    accept_rules_in(&base.join("config"), &root);
 
     // A hand-written profile in the daemon's own config.toml.
     let config_path = base.join("config").join("config.toml");
@@ -446,6 +456,7 @@ async fn two_and_three_subscriptions_across_two_providers_run_side_by_side() {
     .unwrap();
     let (endpoint, base, daemon) =
         spawn_daemon("founding", &root.join(".meltemi/registry.toml")).await;
+    accept_rules_in(&base.join("config"), &root);
     let peer = init_client(&endpoint).await;
 
     // Two of provider-a, three of provider-b: the maintainer's own example.

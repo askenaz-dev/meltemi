@@ -80,6 +80,14 @@ fn test_endpoint(tag: &str) -> String {
     }
 }
 
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn a_rule_by_command_decides_claudes_request_and_not_what_is_chained_after_it() {
     // Scenarios: La petición lleva la entrada y la ruta; Lo encadenado tras el
@@ -105,6 +113,7 @@ async fn a_rule_by_command_decides_claudes_request_and_not_what_is_chained_after
     )
     .unwrap();
     std::fs::write(root.join(".meltemi").join("permissions.toml"), RULES).unwrap();
+    accept_rules("rule-cmd", &root);
     let root_str = root.display().to_string();
 
     let endpoint = test_endpoint("rule-cmd");

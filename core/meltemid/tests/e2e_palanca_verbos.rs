@@ -137,6 +137,7 @@ fn fixture(tag: &str) -> Option<PathBuf> {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("leververbs-{tag}"), &root);
     std::fs::write(
         root.join(".meltemi/changes/add-demo/tasks.md"),
         "## 1. Work\n\n- [ ] 1.1 First task\n",
@@ -268,6 +269,15 @@ fn refusal_of(verb: &str, error: &RpcError) -> Value {
 }
 
 // Scenario: El modelo del perfil rige en todo verbo que arranca un agente
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn a_profiles_model_governs_every_verb_that_starts_an_agent() {
     let Some(root) = fixture("governs") else {

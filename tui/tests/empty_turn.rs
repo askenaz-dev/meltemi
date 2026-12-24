@@ -39,6 +39,7 @@ fn fixture(tag: &str, mock_args: &[&str]) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    common::accept_rules("empty-turn", &root);
     root
 }
 

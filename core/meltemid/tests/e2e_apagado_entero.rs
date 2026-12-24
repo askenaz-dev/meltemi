@@ -93,6 +93,7 @@ fn fixture(tag: &str) -> (PathBuf, String) {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules("apagado-ends", &root);
 
     let resolved = root.canonicalize().unwrap_or_else(|_| root.clone());
     let shown = resolved.to_string_lossy();
@@ -185,6 +186,15 @@ async fn session_events(peer: &Peer, root: &str) -> Vec<Value> {
 
 // Scenario: Un lanzador intermedio no deja huérfanos
 // Scenario: Cancelación de sesión
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn ending_a_session_ends_the_agent_the_shim_launched() {
     let (root, marker) = fixture("ends");

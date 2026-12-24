@@ -12,10 +12,10 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   `.meltemi/permissions.toml` trae `allow` para `execute` sin prefijo, y otro que
   pisa un `deny` global. Una prueba en `core/meltemid/tests/governance.rs` fija lo
   que hoy concede cada uno; es la que este grupo vuelve del revés
-- [ ] 1.2 La carga separa las reglas del proyecto: `deny` rige, `allow` aceptado
+- [x] 1.2 La carga separa las reglas del proyecto: `deny` rige, `allow` aceptado
   rige, `allow` sin aceptar se guarda aparte (design D1), con pruebas de los cinco
   flujos que abren sesión
-- [ ] 1.3 La aceptación en `<config>/accepted-rules/`: una regla es sus cinco
+- [x] 1.3 La aceptación en `<config>/accepted-rules/`: una regla es sus cinco
   campos; leer, aceptar, dejar, retirar y limpiar las que ya no están (D2, D3), con
   pruebas de reordenar, cambiar un campo, mover el proyecto y un worktree de tarea
 - [ ] 1.4 Esa carpeta no la concede ninguna regla ni modo, por ninguno de sus

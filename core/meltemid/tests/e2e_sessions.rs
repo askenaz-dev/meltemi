@@ -123,6 +123,13 @@ fn find<'a>(result: &'a serde_json::Value, id: &str) -> &'a serde_json::Value {
         .unwrap_or_else(|| panic!("session `{id}` missing in {result:#}"))
 }
 
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn a_crashed_session_lists_as_interrupted() {
     // Scenario: La caída no deja fantasmas. A session log with a start but no
@@ -198,6 +205,12 @@ async fn a_completed_session_is_historical_resumable_and_pageable() {
     }
 
     let (endpoint, _data_dir, daemon) = spawn_daemon("hist").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!("meltemi-e2e-sessions-{}-hist", std::process::id()))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
     let root_str = root.display().to_string();
 
@@ -283,6 +296,15 @@ async fn a_session_without_load_capability_is_not_resumable() {
     }
 
     let (endpoint, _data_dir, daemon) = spawn_daemon("noload").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!(
+                "meltemi-e2e-sessions-{}-noload",
+                std::process::id()
+            ))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
     let root_str = root.display().to_string();
 

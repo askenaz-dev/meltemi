@@ -121,6 +121,7 @@ fn fixture(tag: &str) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("calle-{tag}"), &root);
     std::fs::write(
         root.join(".meltemi/changes/dark-mode/tasks.md"),
         "## 1. Build\n\n- [ ] 1.1 Add the toggle\n- [ ] 1.2 Remember the choice\n",
@@ -218,6 +219,15 @@ fn is_lane(root: &str) -> bool {
 
 // Scenario: El registro de un despacho se lee por su calle
 // Scenario: Un despacho no ensucia el árbol principal
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
+}
+
 #[tokio::test]
 async fn a_dispatched_lane_is_read_by_its_lane_and_stays_out_of_git() {
     let root = fixture("log");

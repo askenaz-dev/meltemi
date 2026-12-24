@@ -120,7 +120,8 @@ pub struct Internals {
 #[derive(Debug)]
 struct Live {
     /// The rules written in a file: as it was when the session opened, and those
-    /// a person decided since.
+    /// a person decided since. Its `waiting` are the project's `allow` rules
+    /// nobody accepted on this machine, which govern nothing.
     rules: RuleSet,
     /// The rules of this session alone.
     session: Vec<PermissionRule>,
@@ -201,6 +202,21 @@ impl Live {
         })
     }
 
+    /// The project's rule that waits for a person's acceptance and would have
+    /// granted a request that nothing grants now: what the written rules say
+    /// with the waiting ones read too, when one of those is what decides.
+    fn would_have_granted(&self, asked: &Asked<'_>) -> Option<PermissionRule> {
+        if self.rules.waiting.is_empty() {
+            return None;
+        }
+        let mut with = self.rules.clone();
+        with.rules.extend(with.waiting.drain(..));
+        match with.evaluate(asked) {
+            RuleDecision::Allow(rule) if self.rules.waiting.contains(&rule) => Some(rule),
+            _ => None,
+        }
+    }
+
     /// Where the rules of a scope are kept.
     fn of(&mut self, scope: PermissionRuleScope) -> &mut Vec<PermissionRule> {
         match scope {
@@ -232,6 +248,10 @@ pub struct Described {
     /// The narrowest mode, other than the one in force, that would have granted
     /// it.
     pub granted_by: Option<AutonomyMode>,
+    /// The project's rule that would have granted it, had a person accepted it
+    /// on this machine (reglas-de-un-repositorio-ajeno D6). Never a rule that
+    /// governs: one that governs would have decided it.
+    pub waiting_rule: Option<PermissionRule>,
 }
 
 impl Governance {
@@ -460,6 +480,13 @@ impl Governance {
             .into_iter()
             .filter(|_| !self.fixed && !asks_for_itself)
             .find(|other| Some(*other) != mode && self.mode_grants(*other, &asked));
+        // Said only where accepting it would have spared the question: not in
+        // a flow with rules of its own, not in `manual`, and never of a file
+        // that says what is granted, which no rule opens.
+        let waiting_rule =
+            (!self.fixed && mode != Some(AutonomyMode::Manual) && !asked.reaches_what_is_sealed())
+                .then(|| self.read().would_have_granted(&asked))
+                .flatten();
         Described {
             command: facts.command.clone(),
             path,
@@ -473,18 +500,51 @@ impl Governance {
                 && self.is_internal(&asked, &self.read().rules),
             offers,
             granted_by,
+            waiting_rule,
         }
     }
 
     /// Puts a rule in force. Whether it was not already.
+    ///
+    /// A rule of the project that a person puts in force is theirs: if it was
+    /// one that waited for their acceptance, it waits no more.
     pub fn add(&self, rule: &PermissionRule) -> bool {
         let mut live = self.write();
+        if rule.scope == PermissionRuleScope::Project {
+            live.rules.waiting.retain(|waiting| waiting != rule);
+        }
         let rules = live.of(rule.scope);
         let new = !rules.contains(rule);
         if new {
             rules.push(rule.clone());
         }
         new
+    }
+
+    /// Takes a rule of the project a person withdrew out of force, and keeps it
+    /// with the ones that wait. Whether it was in force.
+    pub fn withdraw(&self, rule: &PermissionRule) -> bool {
+        let mut live = self.write();
+        let before = live.rules.rules.len();
+        live.rules.rules.retain(|known| known != rule);
+        let was = live.rules.rules.len() != before;
+        if rule.scope == PermissionRuleScope::Project
+            && rule.effect == PermissionRuleEffect::Allow
+            && !live.rules.waiting.contains(rule)
+        {
+            live.rules.waiting.push(rule.clone());
+        }
+        was
+    }
+
+    /// The project's rules that wait for a person's acceptance and govern
+    /// nothing in this session.
+    #[must_use]
+    pub fn waiting(&self) -> Vec<PermissionRule> {
+        if self.fixed {
+            return Vec::new();
+        }
+        self.read().rules.waiting.clone()
     }
 
     /// Takes a rule out of force in this session. Whether it was there.
@@ -853,7 +913,7 @@ mod tests {
                 &self.scratch.repo(),
                 RuleSet {
                     rules: self.rules.clone(),
-                    diagnostics: vec![],
+                    ..RuleSet::default()
                 },
                 Posture {
                     mode,
@@ -1757,7 +1817,7 @@ mod review {
             &scratch.repo(),
             RuleSet {
                 rules,
-                diagnostics: vec![],
+                ..RuleSet::default()
             },
             Posture {
                 mode: None,

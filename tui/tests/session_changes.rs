@@ -216,6 +216,7 @@ fn contract() -> Value {
 async fn changes_lists_one_line_per_file_with_its_kind_and_its_counts() {
     let root = fixture("list", &[], true);
     let (endpoint, daemon) = spawn_daemon("changes-list").await;
+    common::accept_rules("changes-list", &root);
     let id = session(&endpoint, &root, None).await;
     // The session modified two files.
     std::fs::write(root.join("src/a.rs"), "fn a() {}\nfn new() {}\n").unwrap();
@@ -259,6 +260,7 @@ async fn changes_lists_one_line_per_file_with_its_kind_and_its_counts() {
 async fn changes_with_diff_prints_the_diff_of_that_file_or_of_all() {
     let root = fixture("diff", &[], true);
     let (endpoint, daemon) = spawn_daemon("changes-diff").await;
+    common::accept_rules("changes-diff", &root);
     let id = session(&endpoint, &root, Some("docs/plan.md")).await;
     std::fs::write(root.join("src/a.rs"), "fn a() {}\nfn new() {}\n").unwrap();
     std::fs::write(root.join("logo.bin"), [0u8, 9, 9, 0, 1]).unwrap();
@@ -325,6 +327,7 @@ async fn changes_with_diff_prints_the_diff_of_that_file_or_of_all() {
 async fn changes_under_json_prints_the_answer_of_the_contract() {
     let root = fixture("json", &[], true);
     let (endpoint, daemon) = spawn_daemon("changes-json").await;
+    common::accept_rules("changes-json", &root);
     let id = session(&endpoint, &root, Some("docs/plan.md")).await;
     std::fs::write(root.join("src/a.rs"), "fn a() {}\n").unwrap();
     std::fs::remove_file(root.join("src/b.rs")).unwrap();
@@ -380,6 +383,7 @@ async fn changes_under_json_prints_the_answer_of_the_contract() {
 async fn without_a_restore_point_it_says_so_on_stderr_and_lists_what_the_agent_touched() {
     let root = fixture("plain", &["--report-tools"], false);
     let (endpoint, daemon) = spawn_daemon("changes-plain").await;
+    common::accept_rules("changes-plain", &root);
     let id = session(&endpoint, &root, Some("docs/plan.md")).await;
 
     let (code, out, err) = meltemi(&endpoint, &["changes", &id]).await;
@@ -534,6 +538,7 @@ async fn shell_changes(endpoint: &str, session: &str, root: &Path) -> String {
 async fn the_shell_lists_what_a_real_session_changed_and_opens_the_diff_in_focus() {
     let root = fixture("shell", &[], true);
     let (endpoint, daemon) = spawn_daemon("changes-shell").await;
+    common::accept_rules("changes-shell", &root);
     let id = session(&endpoint, &root, Some("docs/plan.md")).await;
     std::fs::write(root.join("src/a.rs"), "fn a() {}\nfn new() {}\n").unwrap();
 
@@ -565,6 +570,7 @@ async fn the_shell_lists_what_a_real_session_changed_and_opens_the_diff_in_focus
 async fn the_shell_says_there_is_no_restore_point_and_lists_what_the_agent_touched() {
     let root = fixture("shell-plain", &["--report-tools"], false);
     let (endpoint, daemon) = spawn_daemon("changes-shell-plain").await;
+    common::accept_rules("changes-shell-plain", &root);
     let id = session(&endpoint, &root, Some("docs/plan.md")).await;
 
     let screen = shell_changes(&endpoint, &id, &root).await;
