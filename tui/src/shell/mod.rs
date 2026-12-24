@@ -10,6 +10,7 @@
 pub mod bell;
 pub mod buckets;
 pub mod conn;
+pub mod fleet_tree;
 pub mod glyphs;
 pub mod keymap;
 pub mod live;

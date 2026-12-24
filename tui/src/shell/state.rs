@@ -134,6 +134,11 @@ pub enum AutonomyChoice {
     Full,
 }
 
+/// The letter that unfolds, and folds again, the agents that are not installed
+/// in the Fleet view. A view-local letter, free in every view: it is not a
+/// global key and no other view claims it.
+pub const FLEET_UNFOLD_KEY: char = 'i';
+
 /// A side effect the event loop must perform after a transition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
@@ -244,6 +249,9 @@ pub struct ShellState {
     /// The project the shell is scoped to, as typed in the palette. `None`
     /// means every known project (multiproyecto-suscripciones D6).
     project_scope: Option<String>,
+    /// Whether the Fleet view lists the agents that are not installed one by
+    /// one, or gathers them in a line (flota-en-arbol design D9).
+    fleet_absent_open: bool,
 }
 
 impl Default for ShellState {
@@ -261,7 +269,14 @@ impl ShellState {
             overlays: Vec::new(),
             session_filter: String::new(),
             project_scope: None,
+            fleet_absent_open: false,
         }
+    }
+
+    /// Whether the person unfolded the agents that are not installed.
+    #[must_use]
+    pub fn fleet_absent_open(&self) -> bool {
+        self.fleet_absent_open
     }
 
     #[must_use]
@@ -419,6 +434,14 @@ impl ShellState {
                     back: None,
                 });
                 Some(Effect::AutonomyOpened)
+            }
+            // The Fleet's one local letter, announced in its footer: unfold or
+            // fold the agents that are not installed.
+            Action::Local(c)
+                if c == FLEET_UNFOLD_KEY && self.view == View::Fleet && self.drill.is_none() =>
+            {
+                self.fleet_absent_open = !self.fleet_absent_open;
+                None
             }
             Action::Local('r') if self.view == View::Permissions => {
                 self.overlays.push(Overlay::Confirm {

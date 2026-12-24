@@ -157,6 +157,22 @@ pub enum Msg {
     LinkTitle,
     LinkHint,
     LinkBadInput,
+    FleetHeaderOne,
+    FleetHeaderMany,
+    FleetStateReady,
+    FleetStateAdapterMissing,
+    FleetStateNotLaunchable,
+    FleetStateCliMissing,
+    FleetStateNotInstalled,
+    FleetProjectAgent,
+    FleetDefaultConfig,
+    FleetConfigAccount,
+    FleetConfigHandWritten,
+    FleetOrphans,
+    FleetOrphanPoints,
+    FleetUnfold,
+    FleetFold,
+    HintFleet,
     DirectNoSession,
     DirectQueued,
     DirectResumed,
@@ -200,8 +216,8 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (Msg::NoProject, Lang::En) => "this directory is not a .meltemi/ project",
         (Msg::NoPermissions, Lang::Es) => "sin permisos pendientes",
         (Msg::NoPermissions, Lang::En) => "no pending permissions",
-        (Msg::NoAgents, Lang::Es) => "sin agentes detectados",
-        (Msg::NoAgents, Lang::En) => "no agents detected",
+        (Msg::NoAgents, Lang::Es) => "ningún agente instalado",
+        (Msg::NoAgents, Lang::En) => "no agent installed",
         (Msg::RaceLoading, Lang::Es) => "leyendo las calles de la carrera...",
         (Msg::RaceLoading, Lang::En) => "reading the race lanes...",
         (Msg::RaceEmpty, Lang::Es) => "sin competidores en esta tarea",
@@ -500,6 +516,50 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         }
         (Msg::LinkBadInput, Lang::Es) => "vincular necesita dos palabras: `agente nombre`",
         (Msg::LinkBadInput, Lang::En) => "linking needs two words: `agent name`",
+        (Msg::FleetHeaderOne, Lang::Es) => {
+            "registro {version} — 1 agente instalado, {absent} sin instalar"
+        }
+        (Msg::FleetHeaderOne, Lang::En) => {
+            "registry {version} — 1 agent installed, {absent} not installed"
+        }
+        (Msg::FleetHeaderMany, Lang::Es) => {
+            "registro {version} — {installed} agentes instalados, {absent} sin instalar"
+        }
+        (Msg::FleetHeaderMany, Lang::En) => {
+            "registry {version} — {installed} agents installed, {absent} not installed"
+        }
+        (Msg::FleetStateReady, Lang::Es) => "listo",
+        (Msg::FleetStateReady, Lang::En) => "ready",
+        (Msg::FleetStateAdapterMissing, Lang::Es) => "falta el adaptador",
+        (Msg::FleetStateAdapterMissing, Lang::En) => "adapter missing",
+        (Msg::FleetStateNotLaunchable, Lang::Es) => "instalado, no se puede lanzar",
+        (Msg::FleetStateNotLaunchable, Lang::En) => "installed, cannot be launched",
+        (Msg::FleetStateCliMissing, Lang::Es) => "falta el CLI oficial",
+        (Msg::FleetStateCliMissing, Lang::En) => "official CLI missing",
+        (Msg::FleetStateNotInstalled, Lang::Es) => "sin instalar",
+        (Msg::FleetStateNotInstalled, Lang::En) => "not installed",
+        (Msg::FleetProjectAgent, Lang::Es) => "agente de este proyecto",
+        (Msg::FleetProjectAgent, Lang::En) => "this project's agent",
+        (Msg::FleetDefaultConfig, Lang::Es) => "Predeterminada",
+        (Msg::FleetDefaultConfig, Lang::En) => "Default",
+        (Msg::FleetConfigAccount, Lang::Es) => "cuenta",
+        (Msg::FleetConfigAccount, Lang::En) => "account",
+        (Msg::FleetConfigHandWritten, Lang::Es) => "escrita a mano",
+        (Msg::FleetConfigHandWritten, Lang::En) => "written by hand",
+        (Msg::FleetOrphans, Lang::Es) => "sin agente en el catálogo",
+        (Msg::FleetOrphans, Lang::En) => "no agent in the catalog",
+        (Msg::FleetOrphanPoints, Lang::Es) => "apunta a {agent}, que no está en el catálogo",
+        (Msg::FleetOrphanPoints, Lang::En) => "points to {agent}, which is not in the catalog",
+        (Msg::FleetUnfold, Lang::Es) => "desplegar",
+        (Msg::FleetUnfold, Lang::En) => "unfold",
+        (Msg::FleetFold, Lang::Es) => "plegar",
+        (Msg::FleetFold, Lang::En) => "fold",
+        (Msg::HintFleet, Lang::Es) => {
+            "1-4 vistas | : paleta | ? ayuda | a permisos | {key} sin instalar | q salir"
+        }
+        (Msg::HintFleet, Lang::En) => {
+            "1-4 views | : palette | ? help | a permissions | {key} not installed | q quit"
+        }
         (Msg::DirectTitle, Lang::Es) => "Dirigir la sesión",
         (Msg::DirectTitle, Lang::En) => "Direct the session",
         (Msg::DirectHint, Lang::Es) => {
@@ -717,6 +777,22 @@ pub const ALL: &[Msg] = &[
     Msg::LinkTitle,
     Msg::LinkHint,
     Msg::LinkBadInput,
+    Msg::FleetHeaderOne,
+    Msg::FleetHeaderMany,
+    Msg::FleetStateReady,
+    Msg::FleetStateAdapterMissing,
+    Msg::FleetStateNotLaunchable,
+    Msg::FleetStateCliMissing,
+    Msg::FleetStateNotInstalled,
+    Msg::FleetProjectAgent,
+    Msg::FleetDefaultConfig,
+    Msg::FleetConfigAccount,
+    Msg::FleetConfigHandWritten,
+    Msg::FleetOrphans,
+    Msg::FleetOrphanPoints,
+    Msg::FleetUnfold,
+    Msg::FleetFold,
+    Msg::HintFleet,
     Msg::DirectNoSession,
     Msg::DirectQueued,
     Msg::DirectResumed,

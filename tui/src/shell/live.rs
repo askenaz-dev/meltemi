@@ -232,6 +232,12 @@ pub struct FleetRow {
     pub binary_path: Option<String>,
     pub configured: bool,
     pub custom: bool,
+    /// Whether the row is a launch profile — a configuration of an agent — and
+    /// not an agent of the catalog.
+    pub profile: bool,
+    /// For a launch profile, which file declares it; `None` when the daemon
+    /// does not say (flota-en-arbol design D8).
+    pub origin: Option<meltemi_proto::FleetProfileOrigin>,
     /// For a launch profile, the underlying agent it runs (flota-multiproveedor
     /// D4 parity); `None` for registry/custom rows.
     pub underlying_agent: Option<String>,
@@ -249,6 +255,8 @@ impl From<FleetAgent> for FleetRow {
             binary_path: a.binary_path,
             configured: a.configured,
             custom: a.source == FleetAgentSource::Custom,
+            profile: a.source == FleetAgentSource::Profile,
+            origin: a.origin,
             underlying_agent: a.underlying_agent,
             install_state: a.install_state,
             layers: a.layers,
@@ -1298,6 +1306,8 @@ mod tests {
                 binary_path: Some("/bin/one".into()),
                 configured: false,
                 custom: false,
+                profile: false,
+                origin: None,
                 underlying_agent: None,
                 install_state: None,
                 layers: Vec::new(),

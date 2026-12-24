@@ -316,9 +316,14 @@ fn render_header(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &ShellCtx)
 
 fn render_footer(frame: &mut Frame, area: Rect, state: &ShellState, ctx: &ShellCtx) {
     let hint = if state.input_mode() == crate::shell::keymap::InputMode::TextInput {
-        ctx.msg(Msg::HintExitField)
+        ctx.msg(Msg::HintExitField).to_string()
+    } else if state.view() == View::Fleet && !state.is_drilled() {
+        // The Fleet's own key is announced where every key is: in the footer
+        // (flota-en-arbol design D9).
+        ctx.msg(Msg::HintFleet)
+            .replace("{key}", &crate::shell::state::FLEET_UNFOLD_KEY.to_string())
     } else {
-        ctx.msg(Msg::HintKeys)
+        ctx.msg(Msg::HintKeys).to_string()
     };
     frame.render_widget(Paragraph::new(Line::from(hint)), area);
 }
@@ -362,7 +367,7 @@ fn render_body(frame: &mut Frame, area: Rect, state: &ShellState, live: &LiveDat
         View::Sessions => render_sessions(frame, inner, state, live, ctx),
         View::Project => render_project(frame, inner, live, ctx),
         View::Permissions => render_permissions(frame, inner, live, ctx),
-        View::Fleet => render_fleet(frame, inner, live, ctx),
+        View::Fleet => render_fleet(frame, inner, state, live, ctx),
     }
 }
 
@@ -389,11 +394,185 @@ fn verified_label(row: &crate::shell::live::FleetRow, lang: Lang) -> String {
     }
 }
 
-/// The Fleet view: the catalog with detection (glyph + word), the declared
-/// level as a textual label, and the configured-agent marker. With zero
-/// detected agents the registry is shown anyway — what could be orchestrated
-/// — together with the BYO-agent hint: content, never a mute screen.
-fn render_fleet(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &ShellCtx) {
+/// The state of an agent as a glyph and a word, never one without the other.
+fn fleet_state(row: &crate::shell::live::FleetRow, lang: Lang) -> (Glyph, &'static str) {
+    use meltemi_proto::FleetInstallState as State;
+    let state = row.install_state.unwrap_or(if row.detected {
+        State::Ready
+    } else {
+        State::NotDetected
+    });
+    let (glyph, msg) = match state {
+        State::Ready => (glyphs::OK, Msg::FleetStateReady),
+        State::AdapterMissing => (glyphs::ATTENTION, Msg::FleetStateAdapterMissing),
+        State::NotLaunchable => (glyphs::ATTENTION, Msg::FleetStateNotLaunchable),
+        State::CliMissing => (glyphs::ABSENT, Msg::FleetStateCliMissing),
+        State::NotDetected => (glyphs::ABSENT, Msg::FleetStateNotInstalled),
+    };
+    (glyph, text(msg, lang))
+}
+
+/// The widths the agent lines share, so their columns stay in line.
+struct FleetColumns {
+    name: usize,
+    id: usize,
+    verified: usize,
+}
+
+/// One agent: its state as a glyph, its name and identifier, its level as a
+/// textual label with what it was verified with, its state as a word and the
+/// marker of the project's agent.
+fn fleet_agent_line(
+    row: &crate::shell::live::FleetRow,
+    indent: &str,
+    columns: &FleetColumns,
+    ctx: &ShellCtx,
+) -> Line<'static> {
+    let (glyph, word) = fleet_state(row, ctx.lang);
+    let mut label = format!(
+        "{indent}{} {:<name$}  {:<id$}  L{} {:<10} {:<verified$}  {word}",
+        glyph.text(&ctx.present),
+        row.name,
+        row.id,
+        row.level,
+        level_label(row.level, ctx.lang),
+        verified_label(row, ctx.lang),
+        name = columns.name,
+        id = columns.id,
+        verified = columns.verified,
+    );
+    if row.custom {
+        label.push_str(" [custom]");
+    }
+    // A pilot binary the user never installed says where it came from: it
+    // travelled in Meltemi's own installers (adaptadores-propios-acp D8).
+    if pilot_is_bundled(&row.layers) {
+        label.push_str(if ctx.lang == Lang::Es {
+            " [empaquetado con Meltemi]"
+        } else {
+            " [bundled with Meltemi]"
+        });
+    }
+    if row.configured {
+        label.push_str(&format!(
+            " {} {}",
+            glyphs::SELECT.text(&ctx.present),
+            ctx.msg(Msg::FleetProjectAgent)
+        ));
+        Line::styled(label, ctx.emphasis())
+    } else {
+        Line::from(label)
+    }
+}
+
+/// What an entry that is not ready is missing, layer by layer, and how to get
+/// it: glyph and word, never color alone (flota-deteccion-guia D8). A
+/// single-layer entry needs it just as much: an evidence-only script shim is
+/// `not_launchable`, and its remedy is the whole point.
+fn fleet_remedy_lines(
+    lines: &mut Vec<Line<'static>>,
+    row: &crate::shell::live::FleetRow,
+    indent: &str,
+    ctx: &ShellCtx,
+) {
+    if !row
+        .install_state
+        .is_some_and(|state| state != meltemi_proto::FleetInstallState::Ready)
+    {
+        return;
+    }
+    for layer in &row.layers {
+        let (layer_glyph, _) = detection_label(layer.detected, ctx.lang);
+        let kind = match layer.kind {
+            meltemi_proto::FleetLayerKind::Cli => "cli",
+            meltemi_proto::FleetLayerKind::Adapter => "adapter",
+        };
+        let bundled_find = layer.source == Some(meltemi_proto::FleetLayerSource::Bundled);
+        let mark = if layer.detected {
+            if layer.evidence_only {
+                if ctx.lang == Lang::Es {
+                    "solo shim"
+                } else {
+                    "shim only"
+                }
+            } else if bundled_find {
+                if ctx.lang == Lang::Es {
+                    "presente (empaquetado)"
+                } else {
+                    "found (bundled)"
+                }
+            } else if ctx.lang == Lang::Es {
+                "presente"
+            } else {
+                "found"
+            }
+        } else if layer.bundled {
+            if ctx.lang == Lang::Es {
+                "falta (viaja con Meltemi)"
+            } else {
+                "missing (ships with Meltemi)"
+            }
+        } else if ctx.lang == Lang::Es {
+            "falta"
+        } else {
+            "missing"
+        };
+        lines.push(Line::from(format!(
+            "{indent}      {} {kind:<8} {:<22} {mark}",
+            layer_glyph.text(&ctx.present),
+            layer.bin
+        )));
+    }
+    if let Some(remedy) = &row.remedy {
+        lines.push(Line::from(format!(
+            "{indent}      {} {remedy}",
+            glyphs::PENDING.text(&ctx.present)
+        )));
+    }
+    if let Some(note) = &row.legal_note {
+        lines.push(Line::from(format!("{indent}      · {note}")));
+    }
+}
+
+/// One configuration under its agent: a branch, its name, its identifier when
+/// it differs from the name, and what it is.
+fn fleet_config_line(
+    name: &str,
+    id: Option<&str>,
+    what: &str,
+    last: bool,
+    width: usize,
+    ctx: &ShellCtx,
+) -> Line<'static> {
+    let branch = if last {
+        glyphs::BRANCH_END
+    } else {
+        glyphs::BRANCH
+    };
+    let named = match id {
+        Some(id) if id != name => format!("{name} ({id})"),
+        _ => name.to_string(),
+    };
+    Line::from(format!(
+        "  {} {named:<width$}  {what}",
+        branch.text(&ctx.present)
+    ))
+}
+
+/// The Fleet view: the catalog as a tree in text (flota-en-arbol design D9).
+/// Each installed agent with its state (glyph + word), its level as a textual
+/// label and the project's marker, and under it its configurations, the
+/// default one first, each on a drawn branch. The agents that are not
+/// installed are one line with their count and their names until the key the
+/// footer announces unfolds them. With no agent installed that group is shown
+/// unfolded, together with the BYO-agent hint: content, never a mute screen.
+fn render_fleet(
+    frame: &mut Frame,
+    area: Rect,
+    state: &ShellState,
+    live: &LiveData,
+    ctx: &ShellCtx,
+) {
     let Some(fleet) = &live.fleet else {
         let mut lines = vec![Line::from(format!(
             "{} {}",
@@ -409,137 +588,158 @@ fn render_fleet(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &ShellCtx) 
         return;
     };
 
-    let detected = fleet.rows.iter().filter(|r| r.detected).count();
-    let header = if ctx.lang == Lang::Es {
-        format!(
-            "registro {} — {} agentes, {} detectados",
-            fleet.registry_version,
-            fleet.rows.len(),
-            detected
-        )
-    } else {
-        format!(
-            "registry {} — {} agents, {} detected",
-            fleet.registry_version,
-            fleet.rows.len(),
-            detected
-        )
-    };
+    let tree = crate::shell::fleet_tree::build(&fleet.rows);
+    let installed = tree.installed();
+    let header = ctx
+        .msg(if installed == 1 {
+            Msg::FleetHeaderOne
+        } else {
+            Msg::FleetHeaderMany
+        })
+        .replace("{version}", &fleet.registry_version)
+        .replace("{installed}", &installed.to_string())
+        .replace("{absent}", &tree.absent.len().to_string());
     let mut lines = vec![Line::styled(header, ctx.heading()), Line::from("")];
 
-    let id_width = fleet.rows.iter().map(|r| r.id.len()).max().unwrap_or(0);
-    // Wide enough for the longest verified label, so a version does not push
-    // the columns after it out of line.
-    let verified_width = fleet
+    // Wide enough for the longest of each column among the agents, so a long
+    // name or a version does not push what follows out of line.
+    let agents = fleet.rows.iter().filter(|row| !row.profile);
+    let columns = FleetColumns {
+        name: agents
+            .clone()
+            .map(|row| row.name.chars().count())
+            .max()
+            .unwrap_or(0),
+        id: agents
+            .clone()
+            .map(|row| row.id.chars().count())
+            .max()
+            .unwrap_or(0),
+        verified: agents
+            .map(|row| verified_label(row, ctx.lang).chars().count())
+            .max()
+            .unwrap_or(0)
+            .max(13),
+    };
+    // The configurations share one width too, whichever agent they hang from.
+    let config_width = fleet
         .rows
         .iter()
-        .map(|row| verified_label(row, ctx.lang).chars().count())
-        .max()
-        .unwrap_or(0)
-        .max(13);
-    for row in &fleet.rows {
-        let (glyph, word) = detection_label(row.detected, ctx.lang);
-        let level_word = level_label(row.level, ctx.lang);
-        // Declared vs verified level (design D4): declared is always shown;
-        // verified is shown when a conformance run recorded it, else "sin
-        // verificar" so the distinction is visible, not hidden.
-        let verified = verified_label(row, ctx.lang);
-        let mut label = format!(
-            "{} {word:<13} L{} {level_word:<10} {verified:<verified_width$} {:<id_width$}  {}",
-            glyph.text(&ctx.present),
-            row.level,
-            row.id,
-            row.name,
-        );
-        if row.custom {
-            label.push_str(" [custom]");
-        }
-        // A pilot binary the user never installed says where it came from: it
-        // travelled in Meltemi's own installers (adaptadores-propios-acp D8).
-        if pilot_is_bundled(&row.layers) {
-            label.push_str(if ctx.lang == Lang::Es {
-                " [empaquetado con Meltemi]"
+        .filter(|row| row.profile)
+        .map(|row| {
+            if row.id == row.name {
+                row.name.chars().count()
             } else {
-                " [bundled with Meltemi]"
-            });
-        }
-        if row.configured {
-            label.push_str(&format!(
-                " {} {}",
-                glyphs::SELECT.text(&ctx.present),
-                if ctx.lang == Lang::Es {
-                    "configurado"
-                } else {
-                    "configured"
-                }
-            ));
-            lines.push(Line::styled(label, ctx.emphasis()));
-        } else {
-            lines.push(Line::from(label));
-        }
+                row.name.chars().count() + row.id.chars().count() + 3
+            }
+        })
+        .chain([ctx.msg(Msg::FleetDefaultConfig).chars().count()])
+        .max()
+        .unwrap_or(0);
 
-        // Any incomplete entry says which layer is missing and how to install
-        // it, with glyph + word and never color alone (flota-deteccion-guia D8).
-        // Single-layer entries need it just as much: an evidence-only script shim
-        // is `not_launchable`, and its remedy is the whole point.
-        if let Some(state) = row.install_state
-            && state != meltemi_proto::FleetInstallState::Ready
-        {
-            for layer in &row.layers {
-                let (layer_glyph, _) = detection_label(layer.detected, ctx.lang);
-                let kind = match layer.kind {
-                    meltemi_proto::FleetLayerKind::Cli => "cli",
-                    meltemi_proto::FleetLayerKind::Adapter => "adapter",
-                };
-                let bundled_find = layer.source == Some(meltemi_proto::FleetLayerSource::Bundled);
-                let mark = if layer.detected {
-                    if layer.evidence_only {
-                        if ctx.lang == Lang::Es {
-                            "solo shim"
-                        } else {
-                            "shim only"
-                        }
-                    } else if bundled_find {
-                        if ctx.lang == Lang::Es {
-                            "presente (empaquetado)"
-                        } else {
-                            "found (bundled)"
-                        }
-                    } else if ctx.lang == Lang::Es {
-                        "presente"
-                    } else {
-                        "found"
-                    }
-                } else if layer.bundled {
-                    if ctx.lang == Lang::Es {
-                        "falta (viaja con Meltemi)"
-                    } else {
-                        "missing (ships with Meltemi)"
-                    }
-                } else if ctx.lang == Lang::Es {
-                    "falta"
+    for node in &tree.agents {
+        lines.push(fleet_agent_line(node.agent, "", &columns, ctx));
+        fleet_remedy_lines(&mut lines, node.agent, "", ctx);
+        // The default first: the folder the CLI uses when it is told no other.
+        // An agent that is not installed has none.
+        if node.installed {
+            lines.push(fleet_config_line(
+                ctx.msg(Msg::FleetDefaultConfig),
+                None,
+                ctx.msg(Msg::FleetConfigAccount),
+                node.configs.is_empty(),
+                config_width,
+                ctx,
+            ));
+        }
+        for (index, config) in node.configs.iter().enumerate() {
+            lines.push(fleet_config_line(
+                &config.name,
+                Some(&config.id),
+                ctx.msg(if crate::shell::fleet_tree::is_hand_written(config) {
+                    Msg::FleetConfigHandWritten
                 } else {
-                    "missing"
-                };
-                lines.push(Line::from(format!(
-                    "      {} {kind:<8} {:<22} {mark}",
-                    layer_glyph.text(&ctx.present),
-                    layer.bin
-                )));
-            }
-            if let Some(remedy) = &row.remedy {
-                lines.push(Line::from(format!(
-                    "      {} {remedy}",
-                    glyphs::PENDING.text(&ctx.present)
-                )));
-            }
-            if let Some(note) = &row.legal_note {
-                lines.push(Line::from(format!("      · {note}")));
-            }
+                    Msg::FleetConfigAccount
+                }),
+                index + 1 == node.configs.len(),
+                config_width,
+                ctx,
+            ));
         }
     }
 
-    if detected == 0 {
+    // What is not installed: one line with its count and its names, until the
+    // key in the footer unfolds it. With nothing installed it is all there is
+    // to show, so it is shown unfolded and the key has nothing to do.
+    if !tree.absent.is_empty() {
+        let open = installed == 0 || state.fleet_absent_open();
+        let head = format!(
+            "{} {} ({})",
+            glyphs::ABSENT.text(&ctx.present),
+            ctx.msg(Msg::FleetStateNotInstalled),
+            tree.absent.len()
+        );
+        let key = crate::shell::state::FLEET_UNFOLD_KEY;
+        if open {
+            lines.push(Line::from(if installed == 0 {
+                head
+            } else {
+                format!("{head}   [{key}] {}", ctx.msg(Msg::FleetFold))
+            }));
+            for row in &tree.absent {
+                lines.push(fleet_agent_line(row, "  ", &columns, ctx));
+                fleet_remedy_lines(&mut lines, row, "  ", ctx);
+            }
+        } else {
+            // As many names as the line holds, and a mark that there are more.
+            let hint = format!("   [{key}] {}", ctx.msg(Msg::FleetUnfold));
+            let more = glyphs::PENDING.text(&ctx.present);
+            let room = (area.width as usize)
+                .saturating_sub(head.chars().count() + 2 + hint.chars().count());
+            let mut names = String::new();
+            for (index, row) in tree.absent.iter().enumerate() {
+                let piece = if index == 0 {
+                    row.name.clone()
+                } else {
+                    format!(", {}", row.name)
+                };
+                let left = tree.absent.len() - index - 1;
+                let reserve = if left > 0 { more.chars().count() } else { 0 };
+                if names.chars().count() + piece.chars().count() + reserve > room {
+                    names.push_str(more);
+                    break;
+                }
+                names.push_str(&piece);
+            }
+            lines.push(Line::from(format!("{head}: {names}{hint}")));
+        }
+    }
+
+    // A configuration whose agent the catalog does not know is not dropped: it
+    // says what it points to, so the line is a diagnosis and not a mystery.
+    if !tree.orphans.is_empty() {
+        lines.push(Line::from(format!(
+            "{} {} ({})",
+            glyphs::ABSENT.text(&ctx.present),
+            ctx.msg(Msg::FleetOrphans),
+            tree.orphans.len()
+        )));
+        for (index, config) in tree.orphans.iter().enumerate() {
+            let points = ctx
+                .msg(Msg::FleetOrphanPoints)
+                .replace("{agent}", config.underlying_agent.as_deref().unwrap_or("?"));
+            lines.push(fleet_config_line(
+                &config.name,
+                Some(&config.id),
+                &points,
+                index + 1 == tree.orphans.len(),
+                config_width,
+                ctx,
+            ));
+        }
+    }
+
+    if installed == 0 {
         lines.push(Line::from(""));
         lines.push(Line::from(ctx.msg(Msg::NoAgents)));
         lines.push(Line::from(ctx.msg(Msg::FleetByoHint)));
@@ -3998,12 +4198,117 @@ mod tests {
             binary_path: detected.then(|| format!("/bin/{id}")),
             configured,
             custom: false,
+            profile: false,
+            origin: None,
             underlying_agent: None,
             install_state: None,
             layers: Vec::new(),
             remedy: None,
             legal_note: None,
         }
+    }
+
+    /// A configuration of `under`, as the catalog lists it.
+    fn fleet_config(
+        id: &str,
+        name: &str,
+        under: &str,
+        origin: meltemi_proto::FleetProfileOrigin,
+    ) -> FleetRow {
+        FleetRow {
+            name: name.into(),
+            profile: true,
+            origin: Some(origin),
+            underlying_agent: Some(under.into()),
+            ..fleet_row(id, 2, true, false)
+        }
+    }
+
+    /// An agent of the catalog in a given install state, with its remedy.
+    fn fleet_agent(id: &str, name: &str, state: meltemi_proto::FleetInstallState) -> FleetRow {
+        let ready = state == meltemi_proto::FleetInstallState::Ready;
+        FleetRow {
+            name: name.into(),
+            install_state: Some(state),
+            remedy: (!ready).then(|| format!("install {id} and refresh")),
+            ..fleet_row(id, 2, ready, false)
+        }
+    }
+
+    /// Two installed agents with their configurations, eight that are not
+    /// installed and one configuration whose agent the catalog does not know:
+    /// the fleet of the design's own example (Pantallas 7).
+    fn tree_fleet() -> LiveData {
+        use meltemi_proto::{FleetInstallState as State, FleetProfileOrigin as Origin};
+        let mut claude = fleet_agent("claude-code", "Claude Code", State::Ready);
+        claude.configured = true;
+        claude.verified_level = Some(2);
+        claude.verified_version = Some("2.1.336".into());
+        let mut rows = vec![
+            claude,
+            fleet_agent("codex-cli", "Codex CLI", State::AdapterMissing),
+        ];
+        for name in [
+            "Gemini CLI",
+            "GitHub Copilot CLI",
+            "Cursor CLI",
+            "OpenCode",
+            "Aider",
+            "Kiro CLI",
+            "Goose",
+            "Amp",
+        ] {
+            let id = name.to_lowercase().replace(' ', "-");
+            rows.push(fleet_agent(&id, name, State::NotDetected));
+        }
+        rows.push(fleet_config(
+            "trabajo",
+            "Trabajo",
+            "claude-code",
+            Origin::Managed,
+        ));
+        rows.push(fleet_config(
+            "equipo-b",
+            "equipo-b",
+            "claude-code",
+            Origin::User,
+        ));
+        rows.push(fleet_config(
+            "fantasma",
+            "fantasma",
+            "un-agente",
+            Origin::User,
+        ));
+        let mut live = connected();
+        live.apply(Update::Fleet(FleetSnapshot {
+            registry_version: "2026-10-28".into(),
+            rows,
+        }));
+        live
+    }
+
+    /// The screen as its rows of text, without the frame of the body and
+    /// right-trimmed.
+    fn screen(state: &ShellState, live: &LiveData, ctx: &ShellCtx, w: u16, h: u16) -> Vec<String> {
+        let cells: Vec<char> = draw(state, live, ctx, w, h).chars().collect();
+        cells
+            .chunks(w as usize)
+            .map(|row| {
+                let text: String = row.iter().collect();
+                let text = text.trim_end();
+                let text = text.strip_suffix(['│', '|']).unwrap_or(text);
+                let text = text.strip_prefix(['│', '|']).unwrap_or(text);
+                text.trim_end().to_string()
+            })
+            .collect()
+    }
+
+    /// The row of the screen that holds `needle`.
+    fn row_with<'a>(screen: &'a [String], needle: &str) -> &'a str {
+        screen
+            .iter()
+            .find(|row| row.contains(needle))
+            .unwrap_or_else(|| panic!("no row holds `{needle}`:\n{}", screen.join("\n")))
     }
 
     fn connected() -> LiveData {
@@ -4029,23 +4334,167 @@ mod tests {
     }
 
     #[test]
-    fn fleet_table_shows_detection_level_and_configured_marker() {
-        // Scenario: Tabla con detectados y no detectados.
-        let mut live = connected();
-        live.apply(Update::Fleet(FleetSnapshot {
-            registry_version: "2026-07-09".into(),
-            rows: vec![
-                fleet_row("uno", 1, true, true),
-                fleet_row("dos", 4, false, false),
-            ],
-        }));
-        let out = draw(&fleet_view(), &live, &ctx(default_present()), 80, 24);
-        assert!(out.contains("registro 2026-07-09"), "version is visible");
-        assert!(out.contains("detectado"), "detection carries a word");
-        assert!(out.contains("no-detectado"), "absence carries a word too");
-        assert!(out.contains("L1") && out.contains("nativo"), "level label");
-        assert!(out.contains("L4") && out.contains("artefactos"));
-        assert!(out.contains("configurado"), "configured agent is marked");
+    fn the_fleet_reads_as_a_tree_with_each_configuration_under_its_agent() {
+        // Scenario: Las configuraciones se leen bajo su agente
+        let live = tree_fleet();
+        let out = screen(&fleet_view(), &live, &ctx(default_present()), 110, 30);
+        assert!(
+            row_with(&out, "registro 2026-10-28").contains("2 agentes instalados, 8 sin instalar"),
+            "the header counts what is installed and what is not"
+        );
+        // The agent: glyph and word, its level as a label with what it was
+        // verified with, and the marker of the project's agent.
+        let claude = row_with(&out, "Claude Code");
+        for said in [
+            "●",
+            "claude-code",
+            "L2 adaptador",
+            "verif L2 2.1.336",
+            "listo",
+            "agente de este proyecto",
+        ] {
+            assert!(claude.contains(said), "`{said}` is not in: {claude}");
+        }
+        // Under it, the default first and then its own by name, each on a
+        // branch, with the identifier when it differs from the name.
+        let at = out
+            .iter()
+            .position(|row| row.contains("Claude Code"))
+            .unwrap();
+        let under: Vec<&str> = out[at + 1..at + 4].iter().map(|row| row.trim()).collect();
+        assert!(under[0].starts_with("├ Predeterminada") && under[0].ends_with("cuenta"));
+        assert!(
+            under[1].starts_with("├ equipo-b") && under[1].ends_with("escrita a mano"),
+            "{}",
+            under[1]
+        );
+        assert!(
+            under[2].starts_with("└ Trabajo (trabajo)") && under[2].ends_with("cuenta"),
+            "{}",
+            under[2]
+        );
+        assert!(
+            !under[1].contains("(equipo-b)"),
+            "an identifier equal to the name is not said twice"
+        );
+        // The one the person has and has to fix stays in sight, with its
+        // remedy, and has its default too.
+        let codex = row_with(&out, "Codex CLI");
+        assert!(
+            codex.contains("▲")
+                && codex.contains("falta el adaptador")
+                && codex.contains("sin verificar"),
+            "{codex}"
+        );
+        row_with(&out, "install codex-cli and refresh");
+        let at = out
+            .iter()
+            .position(|row| row.contains("install codex-cli"))
+            .unwrap();
+        assert!(out[at + 1].trim().starts_with("└ Predeterminada"));
+        // A configuration without a known agent is not dropped.
+        row_with(&out, "sin agente en el catálogo (1)");
+        assert!(
+            row_with(&out, "fantasma").contains("apunta a un-agente, que no está en el catálogo")
+        );
+
+        // And the same tree in English.
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = screen(&fleet_view(), &live, &english, 110, 30);
+        assert!(
+            row_with(&out, "registry 2026-10-28").contains("2 agents installed, 8 not installed")
+        );
+        let claude = row_with(&out, "Claude Code");
+        assert!(
+            claude.contains("L2 adapter")
+                && claude.contains("ready")
+                && claude.contains("this project's agent"),
+            "{claude}"
+        );
+        assert!(row_with(&out, "Default").trim().ends_with("account"));
+        assert!(
+            row_with(&out, "equipo-b")
+                .trim()
+                .ends_with("written by hand")
+        );
+        assert!(row_with(&out, "Codex CLI").contains("adapter missing"));
+        row_with(&out, "no agent in the catalog (1)");
+        assert!(
+            row_with(&out, "fantasma").contains("points to un-agente, which is not in the catalog")
+        );
+    }
+
+    #[test]
+    fn what_is_not_installed_is_one_line_until_the_key_in_the_footer_unfolds_it() {
+        // Scenario: Lo no instalado ocupa una línea hasta que se despliega
+        let live = tree_fleet();
+        let mut state = fleet_view();
+        let out = screen(&state, &live, &ctx(default_present()), 110, 30);
+        // One line: the count, as many names as fit, and the key.
+        let line = row_with(&out, "sin instalar (8)");
+        assert!(
+            line.starts_with("○ sin instalar (8): Gemini CLI, GitHub Copilot CLI, Cursor CLI")
+                && line.ends_with("[i] desplegar"),
+            "{line}"
+        );
+        assert_eq!(
+            out.iter().filter(|row| row.contains("Gemini CLI")).count(),
+            1,
+            "an agent that is not installed has no line of its own while folded"
+        );
+        assert!(
+            !out.iter().any(|row| row.contains("install gemini-cli")),
+            "nor its remedy"
+        );
+        // The footer announces the key, in the Fleet and only there.
+        let footer = out.last().unwrap();
+        assert!(footer.contains("i sin instalar"), "{footer}");
+        let elsewhere = screen(&ShellState::new(), &live, &ctx(default_present()), 110, 30);
+        assert!(!elsewhere.last().unwrap().contains("sin instalar"));
+
+        // The key unfolds: each with its state and its remedy.
+        state.reduce(crate::shell::keymap::Action::Local('i'));
+        assert!(state.fleet_absent_open());
+        let out = screen(&state, &live, &ctx(default_present()), 110, 40);
+        assert!(row_with(&out, "sin instalar (8)").ends_with("[i] plegar"));
+        for name in ["Gemini CLI", "GitHub Copilot CLI", "Amp"] {
+            let row = row_with(&out, name);
+            assert!(row.contains("○") && row.contains("sin instalar"), "{row}");
+        }
+        row_with(&out, "install gemini-cli and refresh");
+        row_with(&out, "install amp and refresh");
+        // And folds again.
+        state.reduce(crate::shell::keymap::Action::Local('i'));
+        assert!(!state.fleet_absent_open());
+
+        // A narrow terminal cuts the names, never the count or the key.
+        let narrow = screen(&fleet_view(), &live, &ctx(default_present()), 80, 30);
+        let line = row_with(&narrow, "sin instalar (8)");
+        assert!(
+            line.contains('…') && line.ends_with("[i] desplegar"),
+            "{line}"
+        );
+
+        // In English, the same.
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = screen(&fleet_view(), &live, &english, 110, 30);
+        let line = row_with(&out, "not installed (8)");
+        assert!(
+            line.contains("Gemini CLI") && line.ends_with("[i] unfold"),
+            "{line}"
+        );
+        assert!(out.last().unwrap().contains("i not installed"));
+
+        // The key is the Fleet's own: in another view it does nothing.
+        let mut other = ShellState::new();
+        other.reduce(crate::shell::keymap::Action::Local('i'));
+        assert!(!other.fleet_absent_open());
     }
 
     #[test]
@@ -4057,7 +4506,7 @@ mod tests {
         measured.verified_version = Some("0.156.1".into());
         live.apply(Update::Fleet(FleetSnapshot {
             registry_version: "2026-09-24".into(),
-            rows: vec![measured, fleet_row("dos", 1, false, false)],
+            rows: vec![measured, fleet_row("dos", 1, true, false)],
         }));
         let out = draw(&fleet_view(), &live, &ctx(default_present()), 100, 24);
         assert!(out.contains("verif L2 0.156.1"), "{out}");
@@ -4066,47 +4515,75 @@ mod tests {
 
     #[test]
     fn fleet_with_zero_detected_keeps_the_catalog_and_the_byo_hint() {
-        // Scenario: Cero detectados sigue enseñando el camino.
+        // Scenario: Cero detectados sigue enseñando el camino
         let mut live = connected();
         live.apply(Update::Fleet(FleetSnapshot {
             registry_version: "2026-07-09".into(),
             rows: vec![
-                fleet_row("uno", 1, false, false),
-                fleet_row("dos", 2, false, false),
+                fleet_agent("uno", "Uno", meltemi_proto::FleetInstallState::NotDetected),
+                fleet_agent("dos", "Dos", meltemi_proto::FleetInstallState::CliMissing),
             ],
         }));
-        let out = draw(&fleet_view(), &live, &ctx(default_present()), 80, 24);
-        assert!(out.contains("uno"), "the registry is still listed");
-        assert!(out.contains("no-detectado"));
-        assert!(out.contains("sin agentes detectados"));
+        let out = screen(&fleet_view(), &live, &ctx(default_present()), 100, 24);
+        // The entries are shown as not installed, UNFOLDED, without the key
+        // having been pressed: each with its state and its remedy.
+        let head = row_with(&out, "sin instalar (2)");
         assert!(
-            out.contains("fleet.custom"),
+            !head.contains("desplegar") && !head.contains("plegar"),
+            "with nothing installed there is nothing to fold: {head}"
+        );
+        assert!(row_with(&out, "Uno").contains("sin instalar"));
+        assert!(row_with(&out, "Dos").contains("falta el CLI oficial"));
+        row_with(&out, "install uno and refresh");
+        // Beside the BYO-agent hint: never a mute screen.
+        row_with(&out, "ningún agente instalado");
+        assert!(
+            out.iter().any(|row| row.contains("fleet.custom")),
             "the BYO-agent remediation hint survives"
+        );
+        assert!(
+            row_with(&out, "registro 2026-07-09").contains("0 agentes instalados, 2 sin instalar")
         );
     }
 
     #[test]
-    fn fleet_ascii_render_uses_the_glyph_twins() {
+    fn the_fleet_tree_reads_without_unicode() {
+        // Scenario: El árbol se lee sin Unicode
         let ascii = Presentation::resolve(&PresentationEnv {
             ascii_flag: true,
             ..Default::default()
         });
-        let mut live = connected();
-        live.apply(Update::Fleet(FleetSnapshot {
-            registry_version: "v".into(),
-            rows: vec![
-                fleet_row("uno", 1, true, true),
-                fleet_row("dos", 2, false, false),
-            ],
-        }));
-        let out = draw(&fleet_view(), &live, &ctx(ascii), 80, 24);
-        for forbidden in ['●', '○', '›', '…', '┌', '│'] {
-            assert!(
-                !out.contains(forbidden),
-                "ASCII fleet render must not contain {forbidden:?}"
-            );
+        let live = tree_fleet();
+        let mut state = fleet_view();
+        state.reduce(crate::shell::keymap::Action::Local('i'));
+        let out = screen(&state, &live, &ctx(ascii), 110, 40);
+        for row in &out {
+            for forbidden in ['●', '○', '▲', '›', '…', '├', '└', '┌', '│'] {
+                assert!(
+                    !row.contains(forbidden),
+                    "ASCII fleet render must not contain {forbidden:?}: {row}"
+                );
+            }
         }
-        assert!(out.contains("detectado"), "meaning survives in words");
+        // The branches are drawn with their ASCII twins, and each
+        // configuration is still read under its agent.
+        let at = out
+            .iter()
+            .position(|row| row.contains("Claude Code"))
+            .unwrap();
+        assert!(out[at].starts_with("* Claude Code"), "{}", out[at]);
+        assert!(out[at + 1].trim_start().starts_with("|- Predeterminada"));
+        assert!(out[at + 2].trim_start().starts_with("|- equipo-b"));
+        assert!(out[at + 3].trim_start().starts_with("`- Trabajo (trabajo)"));
+        // The states keep their words, which is where the meaning is.
+        assert!(row_with(&out, "Codex CLI").starts_with("! Codex CLI"));
+        assert!(row_with(&out, "Codex CLI").contains("falta el adaptador"));
+        assert!(
+            row_with(&out, "Gemini CLI")
+                .trim_start()
+                .starts_with("o Gemini CLI")
+        );
+        assert!(row_with(&out, "agente de este proyecto").contains("> agente de este proyecto"));
     }
 
     #[test]
