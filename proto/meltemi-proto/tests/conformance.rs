@@ -407,6 +407,7 @@ fn permission_rules_and_queue_conform() {
         ],
         no_rule: None,
         offered_mode: Some(AutonomyMode::Semi),
+        internal: false,
     };
     assert_conforms("permission", "pendingPermission", &pending);
     // Every reason there can be for offering no rule, beside the command it is
@@ -511,6 +512,7 @@ fn permission_rules_and_queue_conform() {
                     file: Some("/repo/.meltemi/permissions.toml".into()),
                 },
             ],
+            internal_tools: None,
         },
     );
     assert_conforms(
@@ -663,6 +665,7 @@ fn what_governs_a_session_says_when_full_ends() {
             until: Some(AutonomyUntil::Turn),
             returns_to: Some(AutonomyMode::Semi),
             rules: Vec::new(),
+            internal_tools: Some(InternalTools::Pass),
         },
     );
     // A request never proposes the mode a person has to ask for.
@@ -679,6 +682,126 @@ fn what_governs_a_session_says_when_full_ends() {
             "expired": false,
             "offeredMode": "full"
         }),
+    );
+}
+
+#[test]
+fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them() {
+    // Scenario: Manual pregunta también por una herramienta interna
+    let waiting = PendingPermission {
+        request_id: "perm-1".into(),
+        session_id: "sess-1".into(),
+        tool: "other".into(),
+        summary: "ToolSearch".into(),
+        options: vec![
+            PermissionOption {
+                option_id: "allow_once".into(),
+                name: "Allow once".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            PermissionOption {
+                option_id: "reject".into(),
+                name: "Reject".into(),
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ],
+        no_rule: Some(NoRuleReason::Manual),
+        internal: true,
+        ..PendingPermission::default()
+    };
+    assert_conforms("permission", "pendingPermission", &waiting);
+    let wire = serde_json::to_value(&waiting).expect("serializes");
+    assert_eq!(wire["internal"], true);
+    assert_conforms(
+        "permission",
+        "changedParams",
+        &PermissionChangedParams {
+            pending: vec![waiting.clone()],
+        },
+    );
+
+    // What is not one does not say so: the field is absent, never `false`, so
+    // an entry of any other request is byte for byte what it was.
+    let other = PendingPermission {
+        internal: false,
+        ..waiting.clone()
+    };
+    let wire = serde_json::to_value(&other).expect("serializes");
+    assert!(wire.get("internal").is_none(), "{wire:#}");
+    assert_conforms("permission", "pendingPermission", &other);
+
+    // A daemon that does not know the field is still read, and reads as no.
+    let from_before = json!({
+        "requestId": "perm-1", "sessionId": "sess-1", "tool": "other",
+        "summary": "ToolSearch", "waitingSeconds": 0, "expired": false,
+        "options": [{ "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" }],
+    });
+    let older: PendingPermission =
+        serde_json::from_value(from_before.clone()).expect("an entry without the field");
+    assert!(!older.internal);
+    // And a client that does not look for it finds the entry it always did:
+    // nothing else of it moved, and nothing it required became optional.
+    let mut said = serde_json::to_value(&waiting).expect("serializes");
+    said.as_object_mut().expect("an entry").remove("internal");
+    assert_eq!(
+        serde_json::from_value::<PendingPermission>(said).expect("still an entry"),
+        other
+    );
+    // A daemon that says more than this client knows is read too.
+    let mut from_after = from_before;
+    from_after["internal"] = json!(true);
+    from_after["somethingLater"] = json!({ "a": 1 });
+    assert!(
+        serde_json::from_value::<PendingPermission>(from_after)
+            .expect("an entry with a field nobody knows yet")
+            .internal
+    );
+    // It is a boolean and nothing else.
+    for not_a_mark in [
+        json!("true"),
+        json!(1),
+        json!(null),
+        json!({ "value": true }),
+    ] {
+        let mut entry = serde_json::to_value(&waiting).expect("serializes");
+        entry["internal"] = not_a_mark;
+        assert_rejected("permission", "pendingPermission", &entry);
+    }
+
+    // What a session does with them, and why it asks when it does.
+    for (does, name) in [
+        (InternalTools::Pass, "pass"),
+        (InternalTools::AskManual, "ask_manual"),
+        (InternalTools::AskConfig, "ask_config"),
+        (InternalTools::AskAgent, "ask_agent"),
+    ] {
+        let governing = PermissionRulesResult {
+            mode: None,
+            until: None,
+            returns_to: None,
+            rules: Vec::new(),
+            internal_tools: Some(does),
+        };
+        assert_conforms("permission", "rulesResult", &governing);
+        assert_eq!(does.as_str(), name);
+        assert_eq!(
+            serde_json::to_value(&governing).expect("serializes")["internalTools"],
+            name
+        );
+    }
+    // A daemon from before does not say, and absent is not "they pass".
+    let older: PermissionRulesResult =
+        serde_json::from_value(json!({ "rules": [] })).expect("a result without the field");
+    assert_eq!(older.internal_tools, None);
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &json!({ "rules": [], "internalTools": "allow" }),
+    );
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &json!({ "rules": [], "internalTools": true }),
     );
 }
 

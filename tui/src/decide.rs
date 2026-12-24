@@ -694,6 +694,7 @@ mod tests {
             until: Some(until),
             returns_to,
             rules: vec![],
+            internal_tools: None,
         };
         assert_eq!(
             render_rules(&governing(AutonomyUntil::Turn, Some(AutonomyMode::Semi))),
@@ -724,6 +725,7 @@ mod tests {
                     file: Some("/home/u/permissions.toml".into()),
                 },
             ],
+            internal_tools: None,
         };
         let said = render_rules(&read);
         let lines: Vec<&str> = said.lines().collect();
@@ -736,6 +738,7 @@ mod tests {
             returns_to: None,
             mode: Some(meltemi_proto::AutonomyMode::Semi),
             rules: vec![],
+            internal_tools: None,
         };
         assert_eq!(
             render_rules(&none),

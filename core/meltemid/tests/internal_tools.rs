@@ -25,8 +25,8 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use meltemi_proto::{
-    AutonomyMode, AutonomyUntil, PermissionOption, PermissionOptionKind, PermissionRule,
-    PermissionRuleEffect, PermissionRuleScope,
+    AutonomyMode, AutonomyUntil, InternalTools, PermissionOption, PermissionOptionKind,
+    PermissionRule, PermissionRuleEffect, PermissionRuleScope,
 };
 use meltemid::governance::{Governance, INTERNAL, Internals, MODE_FULL, PROJECT_READ, Posture};
 use meltemid::pending::{NewRequest, PendingQueue};
@@ -604,4 +604,103 @@ fn every_way_a_marked_request_can_be_more_than_it_says_asks() {
         nowhere.decide(&RequestFacts::from_tool_call(&tool_search())),
         RuleDecision::Ask
     );
+}
+
+#[test]
+fn a_session_says_what_it_does_with_them_and_why_it_asks() {
+    let project = Project::new("says");
+    let asking = Internals {
+        own_adapter: true,
+        ask: true,
+    };
+    let nobody_and_asking = Internals {
+        own_adapter: false,
+        ask: true,
+    };
+    for (internals, mode, does) in [
+        (OWN, None, InternalTools::Pass),
+        (OWN, SEMI, InternalTools::Pass),
+        (OWN, AUTONOMOUS, InternalTools::Pass),
+        (OWN, MANUAL, InternalTools::AskManual),
+        // A file that asks is the reason in every mode: leaving manual would
+        // not make them pass.
+        (asking, None, InternalTools::AskConfig),
+        (asking, MANUAL, InternalTools::AskConfig),
+        (asking, AUTONOMOUS, InternalTools::AskConfig),
+        // And with nobody's word to take, no file and no mode would.
+        (Internals::default(), None, InternalTools::AskAgent),
+        (Internals::default(), MANUAL, InternalTools::AskAgent),
+        (nobody_and_asking, SEMI, InternalTools::AskAgent),
+    ] {
+        let session = project.session(mode, &[], internals);
+        assert_eq!(session.internal_tools(), does, "{internals:?} {mode:?}");
+        // What it says is what it does.
+        let passes = matches!(
+            session.decide(&RequestFacts::from_tool_call(&tool_search())),
+            RuleDecision::Allow(_)
+        );
+        assert_eq!(
+            passes,
+            does == InternalTools::Pass,
+            "{internals:?} {mode:?}"
+        );
+
+        // In the mode that stops asking everything that reaches it passes,
+        // these with the rest; held, it is the mode it goes back to that says.
+        session.enter_full(AutonomyUntil::Session).expect("entered");
+        assert_eq!(session.internal_tools(), InternalTools::Pass);
+        session.stop_turn();
+        assert_eq!(session.internal_tools(), does, "{internals:?} {mode:?}");
+    }
+}
+
+#[test]
+fn a_request_that_waits_is_called_internal_only_where_its_mark_is_believed() {
+    // Scenario: Manual pregunta también por una herramienta interna
+    let project = Project::new("described");
+    let refusable = options(&[
+        PermissionOptionKind::AllowOnce,
+        PermissionOptionKind::RejectOnce,
+    ]);
+    let question = options(&[
+        PermissionOptionKind::AllowOnce,
+        PermissionOptionKind::AllowOnce,
+    ]);
+    let described = |session: &Governance, call: &Value, options: &[PermissionOption]| {
+        session
+            .describe(&RequestFacts::from_tool_call(call), call, options)
+            .internal
+    };
+    let asking = Internals {
+        own_adapter: true,
+        ask: true,
+    };
+
+    // Where it waits for being asked about: manual, and the switch.
+    let manual = project.session(MANUAL, &[], OWN);
+    assert!(described(&manual, &tool_search(), &refusable));
+    for mode in COLUMNS {
+        let session = project.session(mode, &[], asking);
+        assert!(described(&session, &tool_search(), &refusable), "{mode:?}");
+    }
+
+    // Never on the word of an agent that vouches for itself.
+    for mode in COLUMNS {
+        let session = project.session(mode, &[], Internals::default());
+        assert!(!described(&session, &tool_search(), &refusable), "{mode:?}");
+    }
+    // Nor of a question, of a request that brings more than words, or of one
+    // nobody marked.
+    assert!(!described(&manual, &tool_search(), &question));
+    let mut unmarked = tool_search();
+    unmarked.as_object_mut().expect("a call").remove("_meta");
+    for call in [
+        marked("other", json!({ "command": "ls" })),
+        marked("other", json!({ "path": project.at("src/main.rs") })),
+        marked("other", json!({ "query": "src/main.rs" })),
+        marked("execute", json!({ "query": "select:Read" })),
+        unmarked,
+    ] {
+        assert!(!described(&manual, &call, &refusable), "{call}");
+    }
 }

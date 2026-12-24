@@ -54,8 +54,8 @@ use std::sync::{Arc, RwLock};
 use serde_json::Value;
 
 use meltemi_proto::{
-    AutonomyMode, AutonomyUntil, FullTally, NoRuleReason, PermissionOption, PermissionPreview,
-    PermissionRule, PermissionRuleEffect, PermissionRuleScope,
+    AutonomyMode, AutonomyUntil, FullTally, InternalTools, NoRuleReason, PermissionOption,
+    PermissionPreview, PermissionRule, PermissionRuleEffect, PermissionRuleScope,
 };
 
 use crate::offers::{self, Offers};
@@ -222,6 +222,10 @@ pub struct Described {
     pub preview: Option<PermissionPreview>,
     /// Whether it changes what an agent may do.
     pub governs: bool,
+    /// Whether it is a tool of the agent's own, on the word of an adapter this
+    /// session believes: it reached a person because the session asks about
+    /// everything, or because the user wants to be asked about these.
+    pub internal: bool,
     /// The rules that can be made from it.
     pub offers: Offers,
     /// The narrowest mode, other than the one in force, that would have granted
@@ -350,6 +354,27 @@ impl Governance {
         self.internals.own_adapter && asked.only_organises()
     }
 
+    /// What this session does with a tool its adapter marks as internal, and
+    /// why it asks when it does. Of the reasons to ask, the one given is the one
+    /// that would still hold if the others were lifted: nobody's word to take,
+    /// then what a file says, then the mode a person changes where they stand.
+    #[must_use]
+    pub fn internal_tools(&self) -> InternalTools {
+        let mode = self.read().granting();
+        if mode == Some(AutonomyMode::Full) {
+            // Whatever reaches that mode passes, these with the rest.
+            InternalTools::Pass
+        } else if !self.internals.own_adapter {
+            InternalTools::AskAgent
+        } else if self.internals.ask {
+            InternalTools::AskConfig
+        } else if mode == Some(AutonomyMode::Manual) {
+            InternalTools::AskManual
+        } else {
+            InternalTools::Pass
+        }
+    }
+
     /// Whether a request passes for being a tool of the agent's own. Read after
     /// the written deny, the sealed files, `manual`, the person's rules and
     /// the mode's list, which is where [`Self::decide`] asks it.
@@ -398,6 +423,9 @@ impl Governance {
             more_paths,
             preview: offers::preview_of(tool_call),
             governs: asked.touches_what_governs(),
+            // Said of what could have passed and did not. A question the agent
+            // asks is nobody's tool, whatever it carries.
+            internal: offers::can_be_refused(options) && self.is_internal(&asked),
             offers,
             granted_by,
         }

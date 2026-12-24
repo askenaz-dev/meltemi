@@ -372,6 +372,7 @@ impl PendingQueue {
                     offers: e.described.offers.rules.clone(),
                     no_rule: e.described.offers.none,
                     offered_mode: e.offered_mode,
+                    internal: e.described.internal,
                 }
             })
             .collect()

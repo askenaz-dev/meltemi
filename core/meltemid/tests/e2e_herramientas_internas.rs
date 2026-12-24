@@ -190,6 +190,13 @@ impl Bench {
         self.ask(methods::SESSION_SET_AUTONOMY, params).await;
     }
 
+    /// What the session does with the agent's internal tools, as it says it.
+    async fn internal_tools(&self, session: &str) -> Value {
+        self.ask(methods::PERMISSION_RULES, json!({ "sessionId": session }))
+            .await["internalTools"]
+            .clone()
+    }
+
     async fn queue(&self) -> Vec<Value> {
         let queue = self.ask(methods::PERMISSION_PENDING, json!({})).await;
         queue["pending"].as_array().expect("a queue").clone()
@@ -327,6 +334,13 @@ async fn an_agent_that_marks_itself_is_asked_in_every_mode() {
             let request = bench.waiting().await;
             assert_eq!(request["tool"], "other", "{mode:?}: {request:#}");
             assert_eq!(request["summary"], "FindTools");
+            // The mark it wrote on itself is not repeated to anybody.
+            assert!(request.get("internal").is_none(), "{mode:?}: {request:#}");
+            assert_eq!(
+                bench.internal_tools(&session).await,
+                "ask_agent",
+                "{mode:?}"
+            );
             bench.answer(&request, "allow").await;
             let decision = bench.decided(&session, turn + 1).await;
             assert_eq!(decision["decidedBy"], "client", "{mode:?}: {decision:#}");
@@ -383,6 +397,7 @@ async fn a_bundled_adapters_internal_tool_passes_and_the_log_says_why() {
         assert_eq!(decision["mode"], json!(mode), "{mode:?}: {decision:#}");
         bench.parked(&session).await;
         assert!(bench.queue().await.is_empty(), "{mode:?}: nobody was asked");
+        assert_eq!(bench.internal_tools(&session).await, "pass", "{mode:?}");
     }
     // The request is logged before the decision, with the name of the tool:
     // the pair says which tool it was and why it passed.
@@ -403,6 +418,9 @@ async fn a_bundled_adapters_internal_tool_passes_and_the_log_says_why() {
     let request = bench.waiting().await;
     assert_eq!(request["summary"], "FindTools", "{request:#}");
     assert_eq!(request["noRule"], "manual", "no rule is offered there");
+    assert_eq!(request["internal"], true, "and the entry says what it is");
+    assert!(request.get("offers").is_none(), "{request:#}");
+    assert_eq!(bench.internal_tools(&session).await, "ask_manual");
     bench.answer(&request, "reject").await;
     let decision = bench.decided(&session, 4).await;
     assert_eq!(decision["decidedBy"], "client", "{decision:#}");
@@ -443,6 +461,10 @@ async fn a_marked_request_that_is_more_than_it_says_reaches_a_person() {
         .await;
     let request = bench.waiting().await;
     assert_eq!(request["summary"], "FindTools", "{request:#}");
+    assert!(
+        request.get("internal").is_none(),
+        "it is not said of a request that names a path: {request:#}"
+    );
     bench.answer(&request, "reject").await;
     let decision = bench.decided(&session, 1).await;
     assert_eq!(decision["decidedBy"], "client", "{decision:#}");
@@ -455,6 +477,10 @@ async fn a_marked_request_that_is_more_than_it_says_reaches_a_person() {
         .await;
     let question = bench.waiting().await;
     assert_eq!(question["noRule"], "question", "{question:#}");
+    assert!(
+        question.get("internal").is_none(),
+        "nor of a question, whatever it carries: {question:#}"
+    );
     bench.answer(&question, "option-1").await;
     let decision = bench.decided(&session, 2).await;
     assert_eq!(decision["decidedBy"], "client", "{decision:#}");
@@ -479,6 +505,13 @@ async fn asking_for_the_question_back_gives_it_back_in_every_mode() {
             }
             let request = bench.waiting().await;
             assert_eq!(request["summary"], "FindTools", "{tag} {mode:?}");
+            // Whoever asked to be asked is told what they are asked about.
+            assert_eq!(request["internal"], true, "{tag} {mode:?}: {request:#}");
+            assert_eq!(
+                bench.internal_tools(&session).await,
+                "ask_config",
+                "{tag} {mode:?}: the file is the reason that holds in every mode"
+            );
             bench.answer(&request, "allow").await;
             let decision = bench.decided(&session, turn + 1).await;
             assert_eq!(decision["decidedBy"], "client", "{tag} {mode:?}");

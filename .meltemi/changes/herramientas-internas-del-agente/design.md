@@ -304,3 +304,15 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
   `"allow"` ni `"ask"` deja un diagnóstico y no cambia nada en ninguna
   dirección: ni pide la pregunta ni la quita. «Sin preguntas» no lo lee, igual
   que no lee `project-reads`: concede por su propia regla.
+- El contrato gana dos campos aditivos, no uno. `internal` en la entrada de la
+  cola, y `internalTools` en el resultado de `permission/rules`, que es de donde
+  la CLI saca su línea: `pass`, `ask_manual`, `ask_config` o `ask_agent`. El
+  último es una razón que este diseño no nombraba: a la sesión no la pilota un
+  adaptador de Meltemi, así que ninguna marca se honra. Cuando valen varias se
+  dice la que seguiría valiendo si se quitaran las otras: primero el agente,
+  luego la configuración, luego el modo. Ausente nunca significa que pasan, y un
+  flujo de postura fija no lo dice.
+- La entrada dice `internal` también cuando la pregunta vuelve por el
+  interruptor, no solo en manual: quien pidió que le pregunten sabe por qué se
+  le pregunta. No lo dice de una pregunta del agente, ni de una petición que
+  trae más que palabras, ni de la marca de un agente sin adaptador propio.
