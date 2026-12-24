@@ -36,7 +36,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 - [x] 2.3 `conversation/list` con estado, pausa, `continuation` y lo que no salió (D2,
   D3, D5); el registro dice si la abrió una persona o un flujo; conformidad y e2e por
   cada motivo y cada continuación
-- [ ] 2.4 `conversation/log` y `conversation/watch` (D2), con e2e de paginación entre
+- [x] 2.4 `conversation/log` y `conversation/watch` (D2), con e2e de paginación entre
   tramos y de seguir un tramo que nace después
 - [ ] 2.5 `session/direct` sobre la conversación: cualquier id de tramo, un solo tramo
   vivo, respuesta al existir el tramo, `retried`, y el intento fallido que no degrada

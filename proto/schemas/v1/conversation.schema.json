@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/conversation.schema.json",
-  "title": "conversation/list",
+  "title": "conversation/list · conversation/log · conversation/watch",
   "description": "A conversation is what lasts: every stretch of it, under the id of the first. A stretch is a session — a process, a session of the agent and a log that only grows — and `session/list`, `session/log` and `session/watch` go on answering by session. These verbs answer by conversation, so that no surface joins stretches its own way. Every one of them takes a conversation by its own id or by the id of any of its stretches. A conversation has no end: with no process it is paused, and says why.",
   "$defs": {
     "conversationState": {
@@ -110,6 +110,66 @@
           "description": "One entry per conversation, the latest activity first.",
           "items": { "$ref": "#/$defs/conversationInfo" }
         }
+      }
+    },
+    "logParams": {
+      "type": "object",
+      "description": "Params of `conversation/log` (client -> daemon): a page of the whole thread. The lines are those of the logs of its stretches, as they are and in order; none is added. The separator between two stretches is drawn by the surface, from the `session_ended` of one and the `session_started` of the next.",
+      "required": ["conversationId"],
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "description": "The conversation, by its id or by the id of any of its stretches." },
+        "projectRoot": { "type": "string", "minLength": 1, "description": "The project it belongs to. Absent looks for it across projects." },
+        "offset": { "type": "integer", "minimum": 0, "description": "First line of the thread to return (0-based); defaults to 0." },
+        "limit": { "type": "integer", "minimum": 1, "description": "Maximum lines to return; defaults to the page size of `session/log`." }
+      }
+    },
+    "stretchStart": {
+      "type": "object",
+      "description": "Where one stretch sits in the thread.",
+      "required": ["sessionId", "offset", "lines"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "offset": { "type": "integer", "minimum": 0, "description": "The line of the thread its log starts at." },
+        "lines": { "type": "integer", "minimum": 0, "description": "How many lines its log has." }
+      }
+    },
+    "logResult": {
+      "type": "object",
+      "required": ["conversationId", "total", "offset", "lines", "stretches"],
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "description": "The id of the conversation, whichever stretch named it." },
+        "total": { "type": "integer", "minimum": 0, "description": "Total lines in the thread." },
+        "offset": { "type": "integer", "minimum": 0, "description": "Offset of the first returned line." },
+        "lines": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The raw JSONL lines in [offset, offset + lines.length): each is a session event (see session-event.schema.json)."
+        },
+        "stretches": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Every stretch of the conversation, in order, with where it starts: the whole map of the thread, on every page.",
+          "items": { "$ref": "#/$defs/stretchStart" }
+        }
+      }
+    },
+    "watchParams": {
+      "type": "object",
+      "description": "Params of `conversation/watch` (client -> daemon): declare whether this connection receives the events of a conversation — of its live stretch and of every stretch opened after, without asking again. Like `session/watch`, it delivers what is emitted from that moment on; the history is `conversation/log`.",
+      "required": ["conversationId", "watch"],
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "description": "The conversation, by its id or by the id of any of its stretches." },
+        "projectRoot": { "type": "string", "minLength": 1, "description": "The project it belongs to. Absent looks for it across projects." },
+        "watch": { "type": "boolean", "description": "true to receive its events on this connection, false to stop." }
+      }
+    },
+    "watchResult": {
+      "type": "object",
+      "required": ["conversationId", "watching"],
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "description": "The id of the conversation, whichever stretch named it." },
+        "watching": { "type": "boolean" },
+        "sessionId": { "type": "string", "minLength": 1, "description": "Its live stretch, when it has one. Events arrive as `session/event`, each naming the stretch it belongs to." }
       }
     }
   }

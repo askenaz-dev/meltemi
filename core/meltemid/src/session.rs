@@ -437,6 +437,11 @@ struct Entry {
     /// whoever closes the session writes it down (conversacion-que-continua
     /// design D7).
     failure: Option<crate::acp::Failure>,
+    /// The conversation this session is a stretch of: its own id, unless it
+    /// continues another's (conversacion-que-continua design D2). A
+    /// conversation has at most one stretch alive, and this is how the next
+    /// instruction finds it.
+    conversation_id: String,
     /// Who told the session to stop, when somebody did: a person, the cap of
     /// waiting sessions, or the daemon shutting down. All three cancel it the
     /// same way, and its end has to say which one it was
@@ -556,6 +561,7 @@ impl SessionRegistry {
                 governed: None,
                 config: None,
                 failure: None,
+                conversation_id: session_id.to_string(),
                 stopped_by: None,
             },
         );
@@ -622,6 +628,40 @@ impl SessionRegistry {
             log,
         });
         Some(queue)
+    }
+
+    /// Says which conversation a session is a stretch of, when it continues
+    /// one. A session nobody says this of is the first stretch of its own.
+    pub async fn set_conversation(&self, session_id: &str, conversation_id: &str) {
+        if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
+            entry.conversation_id = conversation_id.to_string();
+        }
+    }
+
+    /// The conversation a session the registry holds is a stretch of.
+    pub async fn conversation_of(&self, session_id: &str) -> Option<String> {
+        Some(
+            self.inner
+                .lock()
+                .await
+                .get(session_id)?
+                .conversation_id
+                .clone(),
+        )
+    }
+
+    /// The stretch of a conversation that is alive, when one is. Being
+    /// registered is not being alive: a flow that ended and stays registered
+    /// is over.
+    pub async fn live_stretch_of(&self, conversation_id: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .await
+            .iter()
+            .find(|(_, entry)| {
+                entry.conversation_id == conversation_id && entry.state != SessionState::Ended
+            })
+            .map(|(session_id, _)| session_id.clone())
     }
 
     /// Who told a session to stop, when somebody did. `None` for a session

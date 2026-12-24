@@ -123,6 +123,12 @@ pub mod methods {
     /// why it is paused and what an instruction will do to it
     /// (conversacion-que-continua design D2).
     pub const CONVERSATION_LIST: &str = "conversation/list";
+    /// Request (client -> daemon): a page of a conversation's whole thread,
+    /// the logs of its stretches as they are and where each starts.
+    pub const CONVERSATION_LOG: &str = "conversation/log";
+    /// Request (client -> daemon): declare whether this connection receives
+    /// the events of a conversation: its live stretch and those opened after.
+    pub const CONVERSATION_WATCH: &str = "conversation/watch";
     /// Request (daemon -> client): permission passthrough from the agent.
     pub const PERMISSION_REQUEST: &str = "permission/request";
     /// Notification (daemon -> client): a permission request timed out.
@@ -3429,6 +3435,81 @@ pub struct ConversationInfo {
 pub struct ConversationListResult {
     /// One entry per conversation.
     pub conversations: Vec<ConversationInfo>,
+}
+
+/// Params of `conversation/log`: a page of the whole thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationLogParams {
+    /// The conversation, by its id or by the id of any of its stretches.
+    pub conversation_id: String,
+    /// The project it belongs to; absent looks for it across projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+    /// First line of the thread to return (0-based); defaults to 0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<u32>,
+    /// Maximum lines to return; defaults to the page size of `session/log`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// Where one stretch sits in its conversation's thread.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StretchStart {
+    /// The stretch.
+    pub session_id: String,
+    /// The line of the thread its log starts at.
+    pub offset: u32,
+    /// How many lines its log has.
+    pub lines: u32,
+}
+
+/// Result of `conversation/log`: raw lines of the logs of the conversation's
+/// stretches, as they are and in order, with the map of where each stretch
+/// starts. No line is added: the separator between two stretches is the
+/// surface's, drawn from the end of one and the start of the next.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationLogResult {
+    /// The id of the conversation, whichever stretch named it.
+    pub conversation_id: String,
+    /// Total lines in the thread.
+    pub total: u32,
+    /// Offset of the first returned line.
+    pub offset: u32,
+    /// The raw JSONL lines in `[offset, offset + lines.len())`.
+    pub lines: Vec<String>,
+    /// Every stretch, in order, with where it starts.
+    pub stretches: Vec<StretchStart>,
+}
+
+/// Params of `conversation/watch`: declare (or drop) this connection's
+/// interest in the events of a conversation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationWatchParams {
+    /// The conversation, by its id or by the id of any of its stretches.
+    pub conversation_id: String,
+    /// The project it belongs to; absent looks for it across projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+    /// `true` to receive its events on this connection, `false` to stop.
+    pub watch: bool,
+}
+
+/// Result of `conversation/watch`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationWatchResult {
+    /// The id of the conversation, whichever stretch named it.
+    pub conversation_id: String,
+    /// Whether this connection is now watching it.
+    pub watching: bool,
+    /// Its live stretch, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
 }
 
 /// Where in a session's life its agent failed (conversacion-que-continua

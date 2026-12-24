@@ -141,6 +141,10 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
     // sessions need no entry — the hub seals every event with the connection
     // that originated it (eventos-para-tardios D1).
     let mut watched: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // And the conversations it asked to watch (`conversation/watch`): every
+    // stretch of them, those opened after it asked included.
+    let mut watched_conversations: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     let mut session_events = state.events.subscribe();
     // Lifecycle state, subscribed BEFORE the snapshot this connection gets on
     // `initialize`. The order is the whole trick: subscribing first means a
@@ -212,7 +216,12 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                 match event {
                     Ok(envelope) => {
                         if initialized
-                            && crate::events::delivers(&envelope, peer.connection_id(), &watched)
+                            && crate::events::delivers(
+                                &envelope,
+                                peer.connection_id(),
+                                &watched,
+                                &watched_conversations,
+                            )
                         {
                             peer.notify(methods::SESSION_EVENT, envelope.params.as_ref());
                         }
@@ -292,6 +301,13 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                 // rather than in the shared dispatcher (eventos-para-tardios).
                 if method == methods::SESSION_WATCH {
                     peer.respond(id, watch_session(params, &mut watched));
+                    continue;
+                }
+                if method == methods::CONVERSATION_WATCH {
+                    let answer =
+                        crate::conversation::watch(params, &state, &mut watched_conversations)
+                            .await;
+                    peer.respond(id, answer);
                     continue;
                 }
                 let state = Arc::clone(&state);
@@ -383,6 +399,7 @@ async fn dispatch_request(
         methods::SESSION_LIST => handle_session_list(params, state).await,
         methods::SESSION_LOG => handle_session_log(params, state).await,
         methods::CONVERSATION_LIST => crate::conversation::handle_list(params, state).await,
+        methods::CONVERSATION_LOG => crate::conversation::handle_log(params, state),
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
         methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,
@@ -2888,10 +2905,15 @@ async fn resume_with_instruction(
             project_root.display().to_string(),
         )
         .await;
+    state
+        .sessions
+        .set_conversation(&session_id, &conversation_id)
+        .await;
     let mut log =
         crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
             .map_err(RpcError::internal)?
-            .streaming(state.events.clone(), peer.connection_id(), &session_id);
+            .streaming(state.events.clone(), peer.connection_id(), &session_id)
+            .in_conversation(&conversation_id);
     // The conversation continues under the posture it had: a session told to
     // ask about everything does not stop asking by being continued
     // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch

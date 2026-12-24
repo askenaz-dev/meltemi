@@ -47,6 +47,10 @@ const CAPACITY: usize = 1024;
 pub struct Envelope {
     /// The connection that started the session this event belongs to.
     pub origin: u64,
+    /// The conversation that session is a stretch of. A connection that
+    /// watches a conversation receives the events of every stretch of it,
+    /// those opened after it asked included (conversacion-que-continua D2).
+    pub conversation: Arc<str>,
     /// The notification payload, shared rather than copied per subscriber.
     pub params: Arc<SessionEventParams>,
 }
@@ -76,8 +80,17 @@ impl EventHub {
     /// no-op: the log already holds the event, and the hub never queues for
     /// connections that are gone.
     pub fn publish(&self, origin: u64, params: SessionEventParams) {
+        // A session that continues none is the first stretch of its own
+        // conversation, which goes by its id.
+        let conversation: Arc<str> = Arc::from(params.session_id.as_str());
+        self.publish_in(origin, conversation, params);
+    }
+
+    /// Publishes one event of a session that is a stretch of `conversation`.
+    pub fn publish_in(&self, origin: u64, conversation: Arc<str>, params: SessionEventParams) {
         let _ = self.tx.send(Envelope {
             origin,
+            conversation,
             params: Arc::new(params),
         });
     }
@@ -107,14 +120,18 @@ impl EventHub {
 }
 
 /// Whether a connection forwards an event: its own sessions unconditionally,
-/// another connection's session only while it watches it.
+/// another connection's session only while it watches it, or watches the
+/// conversation it is a stretch of.
 #[must_use]
 pub fn delivers(
     envelope: &Envelope,
     connection: u64,
     watched: &std::collections::HashSet<String>,
+    conversations: &std::collections::HashSet<String>,
 ) -> bool {
-    envelope.origin == connection || watched.contains(&envelope.params.session_id)
+    envelope.origin == connection
+        || watched.contains(&envelope.params.session_id)
+        || conversations.contains(envelope.conversation.as_ref())
 }
 
 #[cfg(test)]
@@ -138,17 +155,77 @@ mod tests {
     }
 
     fn envelope(origin: u64, session_id: &str) -> Envelope {
+        stretch(origin, session_id, session_id)
+    }
+
+    /// An event of a session that is a stretch of `conversation`.
+    fn stretch(origin: u64, session_id: &str, conversation: &str) -> Envelope {
         Envelope {
             origin,
+            conversation: Arc::from(conversation),
             params: Arc::new(params(session_id)),
         }
+    }
+
+    // Scenario: Seguir una conversación alcanza al tramo que venga
+    #[test]
+    fn watching_a_conversation_delivers_every_stretch_of_it_and_nothing_else() {
+        let sessions = HashSet::new();
+        let mut conversations = HashSet::new();
+        // Not watching: a stretch another connection opened does not arrive.
+        assert!(!delivers(
+            &stretch(7, "sess-2", "sess-1"),
+            9,
+            &sessions,
+            &conversations
+        ));
+        conversations.insert("sess-1".to_string());
+        // The first stretch, and one nobody had opened when it asked.
+        assert!(delivers(
+            &stretch(7, "sess-1", "sess-1"),
+            9,
+            &sessions,
+            &conversations
+        ));
+        assert!(delivers(
+            &stretch(7, "sess-2", "sess-1"),
+            9,
+            &sessions,
+            &conversations
+        ));
+        assert!(delivers(
+            &stretch(8, "sess-3", "sess-1"),
+            9,
+            &sessions,
+            &conversations
+        ));
+        // Another conversation's stretch is not delivered by it.
+        assert!(!delivers(
+            &stretch(7, "sess-9", "sess-8"),
+            9,
+            &sessions,
+            &conversations
+        ));
+        // Watching a SESSION is still about that session alone.
+        let one: HashSet<String> = HashSet::from(["sess-1".to_string()]);
+        assert!(!delivers(
+            &stretch(7, "sess-2", "sess-1"),
+            9,
+            &one,
+            &HashSet::new()
+        ));
     }
 
     #[test]
     fn the_origin_receives_without_watching() {
         // Scenario: Cliente que llega a mitad de sesión (the initiator half).
         let watched = HashSet::new();
-        assert!(delivers(&envelope(7, "sess-1"), 7, &watched));
+        assert!(delivers(
+            &envelope(7, "sess-1"),
+            7,
+            &watched,
+            &HashSet::new()
+        ));
     }
 
     #[test]
@@ -156,13 +233,23 @@ mod tests {
         // Scenario: Sin declarar interés no llega el stream.
         let mut watched = HashSet::new();
         assert!(
-            !delivers(&envelope(7, "sess-1"), 9, &watched),
+            !delivers(&envelope(7, "sess-1"), 9, &watched, &HashSet::new()),
             "not watching: nothing arrives"
         );
         watched.insert("sess-1".to_string());
-        assert!(delivers(&envelope(7, "sess-1"), 9, &watched));
+        assert!(delivers(
+            &envelope(7, "sess-1"),
+            9,
+            &watched,
+            &HashSet::new()
+        ));
         // Watching one session says nothing about another.
-        assert!(!delivers(&envelope(7, "sess-2"), 9, &watched));
+        assert!(!delivers(
+            &envelope(7, "sess-2"),
+            9,
+            &watched,
+            &HashSet::new()
+        ));
     }
 
     #[tokio::test]

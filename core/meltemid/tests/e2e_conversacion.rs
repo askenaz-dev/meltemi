@@ -190,3 +190,188 @@ async fn a_chain_written_before_conversations_is_one_and_continues_as_one() {
     daemon.stop();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The raw lines of one stretch's log.
+async fn raw_log(client: &Client, root: &Path, session_id: &str) -> Vec<String> {
+    let log = client
+        .ok(
+            methods::SESSION_LOG,
+            json!({ "projectRoot": root, "sessionId": session_id, "limit": 5000 }),
+        )
+        .await;
+    log["lines"]
+        .as_array()
+        .expect("lines")
+        .iter()
+        .map(|line| line.as_str().expect("a line").to_string())
+        .collect()
+}
+
+// Scenario: El hilo se lee de principio a fin con sus tramos
+// Scenario: Leer una conversación en pausa no lanza nada
+#[tokio::test]
+async fn the_thread_is_read_by_pages_with_the_lines_of_every_stretch_as_they_are() {
+    let root = fixture("thread", &["--load-session"]);
+    let daemon = Daemon::spawn("thread").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+
+    let first = first_stretch(&client, &root, "look around").await;
+    let second = direct(&client, &root, &first, "and then this").await;
+    let second = second["sessionId"]
+        .as_str()
+        .expect("the second")
+        .to_string();
+    let first_lines = raw_log(&client, &root, &first).await;
+    let second_lines = raw_log(&client, &root, &second).await;
+    assert!(first_lines.len() > 3 && second_lines.len() > 3);
+
+    // Read by small pages, naming the conversation by its SECOND stretch and
+    // no project.
+    let mut thread: Vec<String> = Vec::new();
+    let mut map = Value::Null;
+    loop {
+        let page = client
+            .ok(
+                methods::CONVERSATION_LOG,
+                json!({ "conversationId": second, "offset": thread.len(), "limit": 4 }),
+            )
+            .await;
+        assert_eq!(page["conversationId"], first.as_str(), "{page:#}");
+        assert_eq!(page["offset"], thread.len());
+        assert_eq!(
+            page["total"],
+            first_lines.len() + second_lines.len(),
+            "{page:#}"
+        );
+        let lines = page["lines"].as_array().expect("lines");
+        assert!(lines.len() <= 4);
+        map = page["stretches"].clone();
+        if lines.is_empty() {
+            break;
+        }
+        thread.extend(
+            lines
+                .iter()
+                .map(|l| l.as_str().expect("a line").to_string()),
+        );
+    }
+    // The lines of the first, then those of the second, unchanged and with
+    // nothing in between.
+    let mut expected = first_lines.clone();
+    expected.extend(second_lines.clone());
+    assert_eq!(thread, expected);
+    // And the answer says in which line each stretch starts.
+    assert_eq!(
+        map,
+        json!([
+            { "sessionId": first, "offset": 0, "lines": first_lines.len() },
+            { "sessionId": second, "offset": first_lines.len(), "lines": second_lines.len() },
+        ])
+    );
+    let at = first_lines.len();
+    let starts: Value = serde_json::from_str(&thread[at]).expect("JSON");
+    assert_eq!(starts["type"], "session_started");
+    assert_eq!(starts["payload"]["sessionId"], second.as_str());
+
+    // Reading the thread opened no stretch.
+    assert_eq!(client.sessions(&root).await.len(), 2);
+    assert_eq!(client.conversation(&root, &first).await["state"], "paused");
+
+    // A conversation nobody knows is said to be unknown.
+    let unknown = client
+        .call(
+            methods::CONVERSATION_LOG,
+            json!({ "conversationId": "no-such-conversation" }),
+        )
+        .await
+        .expect_err("nobody knows it");
+    assert_eq!(unknown.code, meltemi_proto::error_codes::SESSION_NOT_FOUND);
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Seguir una conversación alcanza al tramo que venga
+#[tokio::test]
+async fn following_a_paused_conversation_reaches_the_stretch_somebody_else_opens() {
+    let root = fixture("follow", &["--load-session"]);
+    let daemon = Daemon::spawn("follow").await;
+    let author = Client::connect(&daemon.endpoint, "e2e-conv-author").await;
+    let follower = Client::connect(&daemon.endpoint, "e2e-conv-follower").await;
+
+    let first = first_stretch(&author, &root, "look around").await;
+    // Another conversation, which the follower never asks about.
+    let other = first_stretch(&author, &root, "something else").await;
+
+    let watching = follower
+        .ok(
+            methods::CONVERSATION_WATCH,
+            json!({ "conversationId": first, "watch": true }),
+        )
+        .await;
+    assert_eq!(watching["conversationId"], first.as_str());
+    assert_eq!(watching["watching"], true);
+    assert!(
+        watching["sessionId"].is_null(),
+        "it is paused: {watching:#}"
+    );
+    assert!(follower.events().is_empty(), "nothing is replayed");
+
+    // The author continues both. The follower asks for nothing more.
+    let second = direct(&author, &root, &first, "and then this").await;
+    let second = second["sessionId"]
+        .as_str()
+        .expect("the second")
+        .to_string();
+    direct(&author, &root, &other, "and this too").await;
+
+    let logged = raw_log(&author, &root, &second).await;
+    let deadline = tokio::time::Instant::now() + conversacion_support::STEP;
+    while follower.events_of(&second).len() < logged.len() {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "the follower never got the whole stretch: {:#?}",
+            follower.events_of(&second)
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    let received: Vec<Value> = follower.events_of(&second);
+    let written: Vec<Value> = logged
+        .iter()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+    assert_eq!(
+        received, written,
+        "every event of the new stretch, once, in order"
+    );
+    assert!(
+        follower
+            .events()
+            .iter()
+            .all(|event| event["sessionId"] == second.as_str()),
+        "and nothing of a conversation it does not watch: {:#?}",
+        follower.events()
+    );
+
+    // It stops when it says so, by the id of any stretch.
+    let stopped = follower
+        .ok(
+            methods::CONVERSATION_WATCH,
+            json!({ "conversationId": second, "watch": false }),
+        )
+        .await;
+    assert_eq!(stopped["conversationId"], first.as_str());
+    assert_eq!(stopped["watching"], false);
+    let before = follower.events().len();
+    let third = direct(&author, &root, &second, "once more").await;
+    let third = third["sessionId"].as_str().expect("the third");
+    author.log(&root, third).await;
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(follower.events().len(), before, "it no longer follows");
+
+    author.close();
+    follower.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}

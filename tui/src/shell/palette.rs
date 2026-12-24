@@ -69,6 +69,8 @@ pub const ENTRIES: &[Entry] = &[
             // (conversacion-que-continua): their view arrives with its task
             // 4.4, and until then this is the home the parity gate asks for.
             m::CONVERSATION_LIST,
+            m::CONVERSATION_LOG,
+            m::CONVERSATION_WATCH,
             m::LEAD_STATUS,
             m::LEAD_STOP,
         ],

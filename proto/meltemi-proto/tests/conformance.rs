@@ -2545,6 +2545,105 @@ mod conversacion_que_continua {
         assert_eq!(read, paused);
     }
 
+    // Scenario: El hilo se lee de principio a fin con sus tramos
+    // Scenario: Seguir una conversación alcanza al tramo que venga
+    #[test]
+    fn a_thread_is_read_by_pages_and_followed_by_conversation() {
+        assert_conforms(
+            "conversation",
+            "logParams",
+            &ConversationLogParams {
+                conversation_id: "sess-2".into(),
+                project_root: Some("/repo".into()),
+                offset: Some(40),
+                limit: Some(20),
+            },
+        );
+        let bare = ConversationLogParams {
+            conversation_id: "sess-1".into(),
+            project_root: None,
+            offset: None,
+            limit: None,
+        };
+        assert_conforms("conversation", "logParams", &bare);
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({ "conversationId": "sess-1" }),
+            "no project is asked for: any stretch names the conversation"
+        );
+        let page = ConversationLogResult {
+            conversation_id: "sess-1".into(),
+            total: 42,
+            offset: 40,
+            lines: vec!["{\"v\":1}".into(), "{\"v\":1}".into()],
+            stretches: vec![
+                StretchStart {
+                    session_id: "sess-1".into(),
+                    offset: 0,
+                    lines: 30,
+                },
+                StretchStart {
+                    session_id: "sess-2".into(),
+                    offset: 30,
+                    lines: 12,
+                },
+            ],
+        };
+        assert_conforms("conversation", "logResult", &page);
+        // A thread says where each of its stretches starts, on every page.
+        let mut mapless = serde_json::to_value(&page).unwrap();
+        mapless["stretches"] = json!([]);
+        assert_rejected("conversation", "logResult", &mapless);
+        assert_rejected(
+            "conversation",
+            "logParams",
+            &json!({ "conversationId": "" }),
+        );
+        assert_rejected(
+            "conversation",
+            "logParams",
+            &json!({ "projectRoot": "/repo" }),
+        );
+
+        for watch in [true, false] {
+            assert_conforms(
+                "conversation",
+                "watchParams",
+                &ConversationWatchParams {
+                    conversation_id: "sess-1".into(),
+                    project_root: None,
+                    watch,
+                },
+            );
+        }
+        // Paused: there is no stretch to name. Alive: the one that is.
+        let paused = ConversationWatchResult {
+            conversation_id: "sess-1".into(),
+            watching: true,
+            session_id: None,
+        };
+        assert_conforms("conversation", "watchResult", &paused);
+        assert!(
+            serde_json::to_value(&paused)
+                .unwrap()
+                .get("sessionId")
+                .is_none()
+        );
+        assert_conforms(
+            "conversation",
+            "watchResult",
+            &ConversationWatchResult {
+                session_id: Some("sess-3".into()),
+                ..paused
+            },
+        );
+        assert_rejected(
+            "conversation",
+            "watchParams",
+            &json!({ "conversationId": "sess-1" }),
+        );
+    }
+
     #[test]
     fn a_session_says_who_opened_its_conversation() {
         let by_person = started(Stretch::by_person("sess-1"));

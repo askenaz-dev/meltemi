@@ -193,6 +193,53 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       }
     ]
   },
+  "conversation/log": {
+    "schema": "conversation.schema.json",
+    "def": "logParams",
+    "fields": [
+      {
+        "name": "conversationId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "offset",
+        "kind": "number",
+        "required": false
+      },
+      {
+        "name": "limit",
+        "kind": "number",
+        "required": false
+      }
+    ]
+  },
+  "conversation/watch": {
+    "schema": "conversation.schema.json",
+    "def": "watchParams",
+    "fields": [
+      {
+        "name": "conversationId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "watch",
+        "kind": "boolean",
+        "required": true
+      }
+    ]
+  },
   "session/watch": {
     "schema": "session-watch.schema.json",
     "def": "params",

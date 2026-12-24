@@ -24,7 +24,9 @@ use serde_json::Value;
 
 use meltemi_proto::{
     Continuation, ConversationInfo, ConversationListParams, ConversationListResult,
-    ConversationPause, ConversationState, FailurePhase, OpenedBy, PauseReason, SessionStateParams,
+    ConversationLogParams, ConversationLogResult, ConversationPause, ConversationState,
+    ConversationWatchParams, ConversationWatchResult, FailurePhase, OpenedBy, PauseReason,
+    SessionStateParams, StretchStart,
 };
 
 use crate::rpc::RpcError;
@@ -369,6 +371,146 @@ fn entry(
         pending_permissions: alive.map_or(0, |(_, standing)| standing.pending_permissions),
         pause,
     }
+}
+
+/// How many lines `conversation/log` returns when the caller names no limit:
+/// the page of `session/log`.
+const LOG_PAGE: usize = 200;
+
+/// Whether an id is safe as the name of a log file: the alphabet of the ids
+/// the daemon mints. An id read from a file is checked before it becomes a
+/// path.
+fn safe_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// A refusal for a conversation nobody knows, with the standing remedy.
+fn unknown(method: &str, id: &str) -> RpcError {
+    RpcError::application(
+        meltemi_proto::error_codes::SESSION_NOT_FOUND,
+        "conversation not found",
+        "session_not_found",
+        format!("{method}: no conversation is named by `{id}`"),
+        Some("List conversations with `conversation/list` and name one of them.".into()),
+    )
+}
+
+/// `conversation/log`: a page of the whole thread — the lines of the logs of
+/// the conversation's stretches, as they are and in order — and where each
+/// stretch starts. Nothing is added to what the logs hold, and reading it
+/// launches nothing.
+///
+/// # Errors
+///
+/// Invalid params, or a conversation nobody knows.
+pub fn handle_log(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    let params: ConversationLogParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("conversation/log: {e}")))?;
+    if !safe_id(&params.conversation_id) {
+        return Err(RpcError::invalid_params(
+            "conversation/log: invalid conversation id",
+        ));
+    }
+    let Some((key, conversation)) = find(
+        &state.data_dir,
+        params.project_root.as_deref(),
+        &params.conversation_id,
+    ) else {
+        return Err(unknown("conversation/log", &params.conversation_id));
+    };
+
+    let dir = session_index::sessions_dir(&state.data_dir, &key);
+    let mut thread: Vec<String> = Vec::new();
+    let mut stretches = Vec::with_capacity(conversation.stretches.len());
+    for stretch in &conversation.stretches {
+        let lines: Vec<String> = if safe_id(&stretch.session_id) {
+            std::fs::read_to_string(dir.join(format!("{}.jsonl", stretch.session_id)))
+                .unwrap_or_default()
+                .lines()
+                .map(str::to_string)
+                .collect()
+        } else {
+            Vec::new()
+        };
+        stretches.push(StretchStart {
+            session_id: stretch.session_id.clone(),
+            offset: thread.len() as u32,
+            lines: lines.len() as u32,
+        });
+        thread.extend(lines);
+    }
+
+    let total = thread.len();
+    let start = (params.offset.unwrap_or(0) as usize).min(total);
+    let limit = params.limit.map_or(LOG_PAGE, |limit| limit as usize);
+    let end = start.saturating_add(limit).min(total);
+    let result = ConversationLogResult {
+        conversation_id: conversation.id,
+        total: total as u32,
+        offset: start as u32,
+        lines: thread.drain(start..end).collect(),
+        stretches,
+    };
+    Ok(serde_json::to_value(result).expect("ConversationLogResult serializes"))
+}
+
+/// `conversation/watch`: declare (or drop) a connection's interest in the
+/// events of a conversation — of its live stretch and of every stretch opened
+/// after, with no further request. Its state is the connection's, like that of
+/// `session/watch`, so the set it changes is the caller's.
+///
+/// A conversation nobody knows is not an error: a client may be asking about
+/// one that is about to exist, and it is watched by the id it was given.
+///
+/// # Errors
+///
+/// Invalid params.
+pub async fn watch(
+    params: Value,
+    state: &Arc<DaemonState>,
+    watched: &mut HashSet<String>,
+) -> Result<Value, RpcError> {
+    let params: ConversationWatchParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("conversation/watch: {e}")))?;
+    if !safe_id(&params.conversation_id) {
+        return Err(RpcError::invalid_params(
+            "conversation/watch: invalid conversation id",
+        ));
+    }
+    // Whichever stretch named it, what is watched is the conversation. A
+    // stretch that is alive knows its conversation without reading anything.
+    let conversation_id = match state
+        .sessions
+        .conversation_of(&params.conversation_id)
+        .await
+    {
+        Some(conversation) => conversation,
+        None => find(
+            &state.data_dir,
+            params.project_root.as_deref(),
+            &params.conversation_id,
+        )
+        .map_or_else(
+            || params.conversation_id.clone(),
+            |(_, conversation)| conversation.id,
+        ),
+    };
+    if params.watch {
+        watched.insert(conversation_id.clone());
+    } else {
+        watched.remove(&conversation_id);
+    }
+    let session_id = state.sessions.live_stretch_of(&conversation_id).await;
+    Ok(serde_json::to_value(ConversationWatchResult {
+        conversation_id,
+        watching: params.watch,
+        session_id,
+    })
+    .expect("ConversationWatchResult serializes"))
 }
 
 /// The conversations of one project, by the key its sessions are logged under.
