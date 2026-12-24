@@ -10,15 +10,42 @@ registro SHALL anotar la decisión con una procedencia propia, distinta de la de
 regla, de un modo y de la lectura contenida.
 
 El daemon SHALL honrar esa declaración solo cuando la sesión la pilota un adaptador
-que viaja con Meltemi, y solo si la petición no trae comando ni ruta alguna. WHERE
-la declaración venga de cualquier otro agente, o la petición traiga un comando o
-una ruta, SHALL decidirse como si no la llevara. Un `deny` escrito que la alcance
-SHALL prevalecer. WHERE la configuración del usuario o la del proyecto pida que las
-herramientas internas pregunten, SHALL escalar. WHILE la sesión corre en modo
-manual, la petición SHALL escalar y SHALL decir que es una herramienta interna.
+propio de Meltemi. Un piloto es propio solo cuando se cumplen las dos cosas: el id
+del agente lo declara `bundled` el catálogo compilado dentro del daemon, y lo que se
+ejecuta es el archivo de esa entrada que está en la carpeta del propio daemon, con
+sus argumentos. Un catálogo nombrado por un archivo de configuración, del usuario o
+del proyecto, NO SHALL hacer propio a ningún piloto, y tampoco un programa del mismo
+nombre encontrado en otro sitio.
 
-El daemon NO SHALL conocer el nombre de ninguna herramienta de ningún proveedor, y
-NO SHALL conceder por esta vía una petición sin opción de rechazo.
+El daemon SHALL honrar la declaración solo en una llamada que se describe a sí
+misma y no trae más que palabras: clase `other` tal como llegó, un título, y
+argumentos que son una lista plana de textos, números y valores de sí o no, bajo
+nombres que no anuncian un comando, una ruta ni una dirección; sin lugares, sin
+nada que mostrar y sin resultado. WHERE una palabra del título o de los argumentos
+sea el nombre de algo que hay en la raíz del árbol de la sesión, con o sin su
+extensión y con cualquier capitalización, o un nombre reservado de dispositivo,
+SHALL decidirse como si no llevara la declaración. Lo mismo WHERE la declaración
+venga de cualquier otro agente, o la petición traiga un comando o una ruta.
+
+Un `deny` escrito que la alcance SHALL prevalecer. WHERE un `deny` escrito nombre
+como herramienta el título exacto de la llamada, la petición SHALL escalar. WHILE
+la sesión corre en modo manual, la petición SHALL escalar y SHALL decir que es una
+herramienta interna.
+
+WHERE la configuración del usuario o la del proyecto ponga `internal-tools` en
+cualquier valor que no sea exactamente `"allow"`, la petición SHALL escalar: `"ask"`
+con cualquier capitalización, cualquier otro texto y cualquier valor que no sea un
+texto. Un valor que no sea `"allow"` ni `"ask"` SHALL dejar además un diagnóstico, y
+NO SHALL descartar el resto del archivo.
+
+El daemon SHALL conceder por esta vía solo con la opción de permitir una vez que
+ofrezca el agente. WHERE la petición no la ofrezca, o no ofrezca forma de rechazar,
+SHALL escalar. El daemon NO SHALL conocer el nombre de ninguna herramienta de
+ningún proveedor.
+
+Una regla escrita cuyo `tool` sea uno de los nombres con que el registro anota una
+decisión que nadie tomó (`internal`, y las formas `mode:` y `read:`) NO SHALL
+cargarse, y SHALL dejar un diagnóstico.
 
 #### Scenario: Una herramienta interna pasa sin preguntar y deja rastro
 - **WHEN** el adaptador propio declara interna una petición sin comando ni ruta, en una sesión sin modo
@@ -34,10 +61,19 @@ NO SHALL conceder por esta vía una petición sin opción de rechazo.
 - **WHEN** un agente que no pilota un adaptador de Meltemi marca su petición como interna
 - **THEN** SHALL escalar a una persona, en todos los modos
 
+#### Scenario: Un catálogo nombrado por un archivo no hace propio a nadie
+- **WHERE** la configuración del proyecto nombra un catálogo que declara `bundled` a un agente
+- **WHEN** ese agente marca su petición como interna
+- **THEN** SHALL escalar a una persona
+
 #### Scenario: Una interna que trae un comando es un comando
 - **WHEN** una petición declarada interna trae un comando o nombra una ruta
 - **THEN** el daemon SHALL decidirla como ese comando o esa ruta
 - **AND** NO SHALL concederla por ser interna
+
+#### Scenario: Una llamada sin clase o que no se describe no pasa por estar marcada
+- **WHEN** una petición declarada interna llega sin clase, sin título o sin argumentos que leer
+- **THEN** SHALL escalar a una persona
 
 #### Scenario: Un deny escrito alcanza a la herramienta interna
 - **WHERE** una regla del usuario deniega todas las herramientas sin clase
@@ -48,6 +84,17 @@ NO SHALL conceder por esta vía una petición sin opción de rechazo.
 - **WHERE** la configuración del proyecto pide que las herramientas internas pregunten
 - **WHEN** llega una petición declarada interna a una sesión en modo autónomo
 - **THEN** SHALL escalar a una persona
+
+#### Scenario: Solo allow deja la concesión puesta
+- **WHERE** un archivo de configuración pone `internal-tools` en un valor que no es `"allow"` ni `"ask"`
+- **WHEN** llega una petición declarada interna
+- **THEN** SHALL escalar a una persona
+- **AND** la configuración SHALL dejar un diagnóstico
+
+#### Scenario: Una regla escrita no se anota como procedencia
+- **WHEN** un archivo de reglas trae una regla cuyo `tool` es `internal`
+- **THEN** la regla NO SHALL cargarse
+- **AND** las reglas SHALL dejar un diagnóstico
 
 ## MODIFIED Requirements
 

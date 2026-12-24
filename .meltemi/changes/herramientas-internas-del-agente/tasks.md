@@ -49,12 +49,13 @@ Nota de la medida: `docs/qa/2026-12-24-herramientas-internas-medida.md`.
 
 ## 4. Revisión independiente
 
-- [ ] 4.1 Otra sesión, sin ver este diseño, ataca el motor con peticiones hechas a
+- [x] 4.1 Otra sesión, sin ver este diseño, ataca el motor con peticiones hechas a
   mano: la marca con un comando, con una ruta, con una ruta en el contenido, desde
   un agente sin adaptador propio, en manual, bajo un `deny`, en un flujo de postura
   fija y con el interruptor. Y ataca la lista con el CLI real: un nombre igual
   desde MCP, un argumento que no se esperaba. Cada hallazgo, con su prueba. Nota en
-  `docs/qa/`
+  `docs/qa/2026-12-24-herramientas-internas-revision.md`; sus 33 sondas quedan en
+  `core/meltemid/tests/internal_tools_review.rs`
 
 ## 5. El adaptador afirma
 

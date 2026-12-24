@@ -320,6 +320,7 @@ const INTERNAL: &str = "look it up\nINTERNAL: select:Read,Edit";
 #[tokio::test]
 async fn an_agent_that_marks_itself_is_asked_in_every_mode() {
     // Scenario: Un agente no se declara interno a sí mismo
+    // Scenario: Un catálogo nombrado por un archivo no hace propio a nadie
     for (tag, pilot) in [
         ("pinned", Pilot::Pinned),
         ("beside", Pilot::PinnedBesideTheId),

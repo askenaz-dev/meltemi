@@ -1391,6 +1391,7 @@ mod espera_humana_tests {
     #[test]
     fn the_switch_of_internal_tools_fails_closed() {
         // Scenario: Pedir que las internas pregunten devuelve la pregunta
+        // Scenario: Solo allow deja la concesión puesta
         //
         // It is the one switch that takes a grant back, so only the grant's
         // own word leaves the grant on. Everything else asks, in either file.

@@ -1322,6 +1322,7 @@ mod tests {
     }
 
     // Scenario: Un agente no se declara interno a sí mismo
+    // Scenario: Un catálogo nombrado por un archivo no hace propio a nadie
     #[test]
     fn only_the_adapter_beside_the_daemon_under_an_id_the_daemon_ships_is_own() {
         let dir = temp("own-adapter");

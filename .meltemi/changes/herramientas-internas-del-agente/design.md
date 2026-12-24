@@ -359,3 +359,82 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
   que el daemon lo diga, y un comando que llega con la marca: ninguna de las dos
   se presenta como interna. No corre en CI, como los demás escenarios de
   navegador; las pruebas de Rust comprueban que sus testigos siguen ahí.
+
+**Lo que cambió la revisión independiente (grupo 4).** La nota es
+`docs/qa/2026-12-24-herramientas-internas-revision.md`. Donde lo de abajo contradice
+algo escrito más arriba en esta sección, vale lo de abajo.
+
+- La comprobación del daemon es defensa en profundidad, no la definición de
+  interna. La definición es la lista cerrada del adaptador, que conoce la
+  herramienta y sus argumentos. El daemon no conoce ninguna y solo rechaza lo que
+  no podría serlo, así que su lectura es estricta y genérica.
+- La llamada tiene que describirse: un título que no esté vacío y un `rawInput`
+  que sea un objeto, aunque esté vacío. Una actualización que solo se refiere a una
+  llamada anunciada antes pregunta.
+- La clase tiene que ser `other` tal como llegó. Sin clase, pregunta. Una clase
+  que el protocolo no conoce llega al daemon como `other`, porque así la lee su
+  biblioteca: eso no se ve desde el daemon y queda anotado en la nota.
+- `locations`, `content` y `rawOutput` tienen que faltar. Tampoco vale una lista
+  vacía, que es lo que queda de una lista cuyos elementos el protocolo no supo
+  leer. Lo que la biblioteca del protocolo descarta entero antes de que el daemon
+  tenga la llamada no se ve.
+- Los argumentos tienen que ser planos: solo textos, números y valores de sí o no
+  en el primer nivel. Una lista o un objeto como valor pregunta, y también `null`.
+- Ningún argumento puede llamarse como se llama a un comando, una ruta o una
+  dirección. La lista está en un solo sitio (`TELLING_STEMS` y `TELLING_NAMES`,
+  en `core/meltemid/src/permissions.rs`): basta con que el nombre contenga `path`,
+  `file`, `dir`, `folder`, `command`, `cmd`, `script`, `shell`, `exec`, `arg`,
+  `url`, `uri`, `host` y otros, o que sea `output`, `input`, `from`, `to`, `run`,
+  `code`, `pid`, `signal` y otros, en singular o en plural. Peca de preguntar: un
+  argumento llamado `report` pregunta.
+- El título pasa la misma lectura de palabras que los textos.
+- Cada palabra del título y de los argumentos se busca en la raíz del árbol
+  después de cortar por espacio, coma, más y dos puntos. Pregunta la que es el
+  nombre de una entrada de la raíz, con o sin su extensión y con cualquier
+  capitalización, y la que es un nombre reservado de dispositivo (`NUL`, `CON`,
+  `COM1`). Esto sustituye a la búsqueda del texto entero.
+- Las palabras con forma de esquema (`shell:startup`, `env:USERPROFILE`) y los
+  verbos (`{"action":"delete"}`) pasan la lectura del daemon, que no las distingue
+  de `select:Read` sin aprender la sintaxis de una herramienta. Se detienen en el
+  adaptador, que marca una llamada solo si sus argumentos tienen la forma medida.
+- Un `deny` escrito cuyo `tool` es el título exacto de la llamada hace que
+  pregunte. No deniega: una regla nombra una clase, y no se inventa una
+  denegación por título.
+- El piloto es propio solo si se cumplen dos cosas: su id lo declara `bundled` el
+  catálogo compilado en el daemon, y lo que se ejecuta es el archivo de esa
+  entrada en la carpeta del propio daemon, con sus argumentos. Un catálogo que
+  nombra un archivo de configuración puede seguir fijando comandos, pero no hace
+  propio a nadie. Esto sustituye a «la capa que el catálogo declara `bundled`».
+- La configuración de una calle que se continúa es la de su proyecto, igual que
+  sus reglas. Antes se leía de la carpeta de la calle y se perdía el interruptor,
+  y también `project-reads`, que ya se perdía antes de este cambio.
+- El interruptor falla cerrado. Solo `"allow"` deja la concesión. `"ask"` con
+  cualquier capitalización pregunta; cualquier otro valor, sea texto o no,
+  pregunta y deja un diagnóstico, sin descartar el resto del archivo.
+  `internal_tools` es un alias, y `project_reads` también. Una grafía que
+  claramente es este ajuste (`internal-tool`, `internalTools`, o la clave bajo
+  `[permission]`) se lee como él y se dice. Esto sustituye a «un valor
+  desconocido no cambia nada».
+- El paso contesta solo con la opción de permitir una vez. Si la petición no la
+  ofrece, pregunta.
+- Una regla escrita cuyo `tool` es `internal`, o una de las formas `mode:` y
+  `read:`, no se carga y deja un diagnóstico. Un título que se lee como una de
+  ellas no da nombre a una herramienta. Las superficies leen la procedencia por
+  su forma entera: una regla que nombra un comando o una ruta es una regla.
+- En «Sin preguntas» una herramienta interna se anota como `mode:full` y entra en
+  la cuenta del tramo. Es lo que se quiere.
+- `internalTools` gana el valor `deny`, para cuando lo que rige la sesión deniega
+  toda herramienta sin clase, y se dice también de un flujo de postura fija. Un
+  cliente lee un valor que no conoce como desconocido y no muestra nada. Cuando
+  valen varias razones se dice primero la configuración y después el agente: la
+  primera se ve en cualquier agente y es la que una persona puede cambiar.
+- En la bandeja de la TUI la marca va antes de la clase y del título, y los dos
+  se dibujan con el símbolo de la marca escapado. Esto sustituye a «tras el
+  nombre de la petición».
+- En el teléfono la procedencia es un elemento propio, con un icono, bajo la
+  llamada. La razón de un fallo, que escribe el agente, se dice como razón:
+  «falló: …».
+- La prueba de extremo a extremo que hacía propio al agente simulado con un
+  catálogo de archivo se retiró. Ese agente pregunta siempre. El camino en que la
+  marca se honra se recorre con el adaptador real junto al daemon y el proveedor
+  simulado (grupo 5).

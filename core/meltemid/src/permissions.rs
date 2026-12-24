@@ -1980,6 +1980,7 @@ mod tests {
 
     #[test]
     fn a_marked_call_is_of_the_kind_other_as_it_arrived_and_of_no_other() {
+        // Scenario: Una llamada sin clase o que no se describe no pasa por estar marcada
         // The mark travels beside the kind and does not replace it: a command
         // under another kind, with no command the engine reads, still says what
         // it does.
@@ -2277,6 +2278,7 @@ mod tests {
 
     #[test]
     fn a_marked_call_describes_itself_shows_nothing_and_has_produced_nothing() {
+        // Scenario: Una llamada sin clase o que no se describe no pasa por estar marcada
         let text = json!({ "type": "content", "content": { "type": "text", "text": "{}" } });
         // Nothing shown: not a terminal, a change, a link or a picture, and not
         // a text either, which is the agent's to write and nobody's to check.
@@ -2360,6 +2362,7 @@ mod tests {
 
     #[test]
     fn a_rule_under_a_name_the_log_keeps_for_itself_is_refused() {
+        // Scenario: Una regla escrita no se anota como procedencia
         // The ledger says what decided a request nobody was asked about with a
         // name in the rule's place. A rule written under one of those names
         // would be logged, and read on every surface, as the daemon's own.

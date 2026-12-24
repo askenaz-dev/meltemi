@@ -12,8 +12,15 @@ de sí mismos. Cada nombre de la lista SHALL corresponder a una herramienta medi
 con el CLI real, que no lee ni escribe archivos del usuario, no ejecuta comandos,
 no sale a la red y no cambia lo que el agente tiene permitido.
 
+El adaptador SHALL declarar interna una llamada solo cuando, además del nombre,
+sus argumentos tienen la forma que se midió para esa herramienta: los argumentos
+medidos, con el tipo medido, y ningún otro. Una llamada de una herramienta de la
+lista con otra forma SHALL viajar sin la declaración.
+
 La declaración SHALL viajar junto a la clase de la herramienta, que NO SHALL
-cambiar por ella. El adaptador SHALL seguir relevando la petición al proxy y NO
+cambiar por ella. La petición declarada SHALL llevar el nombre de la herramienta
+como título y sus argumentos tal como llegaron, y NO SHALL llevar lugares ni nada
+que mostrar. El adaptador SHALL seguir relevando la petición al proxy y NO
 SHALL contestarla por su cuenta. NO SHALL declarar interna una herramienta de un
 servidor MCP, la que lanza un subagente, la que carga una skill ni una pregunta
 del agente a la persona. WHERE el CLI pilotado no somete sus herramientas internas
@@ -26,6 +33,10 @@ a aprobación, la lista SHALL estar vacía.
 
 #### Scenario: Una herramienta que el adaptador no conoce no se declara
 - **WHEN** el CLI pilotado pide permiso para una herramienta que no está en la lista
+- **THEN** la petición SHALL llegar sin esa declaración
+
+#### Scenario: Una herramienta de la lista con otros argumentos no se declara
+- **WHEN** el CLI pilotado pide permiso para una herramienta de la lista con un argumento que no se midió, o con uno medido de otra forma
 - **THEN** la petición SHALL llegar sin esa declaración
 
 #### Scenario: Un nombre parecido no basta
