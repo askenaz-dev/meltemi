@@ -8,7 +8,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
 
 ## 1. El motor y la terminal
 
-- [ ] 1.1 Medir antes de prometer: un repositorio de prueba cuyo
+- [x] 1.1 Medir antes de prometer: un repositorio de prueba cuyo
   `.meltemi/permissions.toml` trae `allow` para `execute` sin prefijo, y otro que
   pisa un `deny` global. Una prueba en `core/meltemid/tests/governance.rs` fija lo
   que hoy concede cada uno; es la que este grupo vuelve del revés
