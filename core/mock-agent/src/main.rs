@@ -38,7 +38,8 @@ use agent_client_protocol::schema::v1::{
     SessionConfigSelectOption, SessionId, SessionMode, SessionModeId, SessionModeState,
     SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
-    TextContent, ToolCallLocation, ToolCallUpdate, ToolCallUpdateFields, ToolKind, UsageUpdate,
+    TextContent, ToolCall, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind, UsageUpdate,
 };
 use agent_client_protocol::{Agent, Client, ConnectionTo, Result, Stdio};
 use std::sync::Mutex;
@@ -694,8 +695,26 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
         titled_in(std::env::args()),
         proposal_path(prompt).or_else(|| sdd_artifact_path(prompt)),
     );
+    // 2a. With `--report-tools`, announce the write as a tool call first, the
+    // way a real agent does: its kind, where it acts, and `pending` until it
+    // is decided. What the session's log says the agent touched is read from
+    // these (paneles-a-un-gesto D3).
+    let reported = reports_tools_in(std::env::args())
+        .then(|| proposal_path(prompt))
+        .flatten();
+    if let Some(path) = &reported {
+        let _ = cx.send_notification(SessionNotification::new(
+            session_id.clone(),
+            SessionUpdate::ToolCall(
+                ToolCall::new("write-proposal", "Write the proposal")
+                    .kind(ToolKind::Edit)
+                    .status(ToolCallStatus::Pending)
+                    .locations(vec![ToolCallLocation::new(path.clone())]),
+            ),
+        ));
+    }
     let request = RequestPermissionRequest::new(
-        session_id,
+        session_id.clone(),
         ToolCallUpdate::new("write-proposal", fields),
         vec![
             PermissionOption::new(ALLOW_OPTION, "Allow", PermissionOptionKind::AllowOnce),
@@ -721,6 +740,21 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
             );
         }
         write_sdd_artifact(prompt);
+    }
+    // 3a. And how it ended: done, or not done because it was refused.
+    if reported.is_some() {
+        let status = if granted(&decision) {
+            ToolCallStatus::Completed
+        } else {
+            ToolCallStatus::Failed
+        };
+        let _ = cx.send_notification(SessionNotification::new(
+            session_id,
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "write-proposal",
+                ToolCallUpdateFields::new().status(status),
+            )),
+        ));
     }
 }
 
@@ -793,6 +827,13 @@ fn asks() -> bool {
 /// every existing permission test reads.
 fn titled_in(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().any(|arg| arg == "--titled-permission")
+}
+
+/// Whether `--report-tools` was passed: the mock announces its write as a tool
+/// call, and says how it ended, as a real agent's adapter does. Off by default:
+/// two more updates would change what every existing transcript test reads.
+fn reports_tools_in(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|arg| arg == "--report-tools")
 }
 
 /// The fields of the mock's permission request: the path it would write when
@@ -1065,8 +1106,8 @@ fn proposal_path(prompt: &PromptRequest) -> Option<std::path::PathBuf> {
 mod tests {
     use super::{
         CONFIG_MODE_OPTION, MODEL_OPTION, REASONING_OPTION, Shape, THINKING_OPTION, TWIN_OPTION,
-        ToolKind, Usage, clamped, levers_line, options_for, permission_fields, silent_in,
-        titled_in,
+        ToolKind, Usage, clamped, levers_line, options_for, permission_fields, reports_tools_in,
+        silent_in, titled_in,
     };
 
     #[test]
@@ -1149,6 +1190,8 @@ mod tests {
         };
         assert!(titled_in(args(&["--titled-permission"])));
         assert!(!titled_in(args(&["--think"])));
+        assert!(reports_tools_in(args(&["--report-tools"])));
+        assert!(!reports_tools_in(args(&["--titled-permission"])));
 
         let titled = permission_fields(true, Some(std::path::PathBuf::from("/repo/proposal.md")));
         assert_eq!(titled.kind, Some(ToolKind::Edit));

@@ -112,6 +112,17 @@ pub enum Command {
         change: String,
         task: String,
     },
+    /// Read what a session changed in its folder (`session/changes`), and with
+    /// it the diff of the file in focus.
+    SessionChanges {
+        session_id: String,
+        focus: Option<String>,
+    },
+    /// Read the diff of one of those files (`session/diff`).
+    SessionDiff {
+        session_id: String,
+        path: String,
+    },
     /// Run a competitor's turn over its worktree (`worktree/dispatch`).
     RaceDispatch {
         change: String,
@@ -506,6 +517,13 @@ async fn serve_connection(
                 }
                 Some(Command::RaceDiff { change, task }) => {
                     refresh_race(&peer, updates, scope.as_deref(), &change, &task).await;
+                }
+                Some(Command::SessionChanges { session_id, focus }) => {
+                    crate::shell::changes::fetch(&peer, updates, &session_id, focus.as_deref())
+                        .await;
+                }
+                Some(Command::SessionDiff { session_id, path }) => {
+                    crate::shell::changes::fetch_diff(&peer, updates, &session_id, &path).await;
                 }
                 Some(Command::SetScope(root)) => {
                     scope = root;

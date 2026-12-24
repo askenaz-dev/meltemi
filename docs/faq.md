@@ -87,6 +87,14 @@ out of quota, or a model it does not offer. Run the agent's own CLI once, by
 hand, in the same project. The exit codes are listed in the
 [CLI reference](referencia-cli.md#exit-codes).
 
+## A notice left before I could read it
+
+It is still there. Every notice leaves the corner by itself, and the status bar keeps the last
+fifty in **Notices**, which `b` also opens. A failure or a permission that timed out stays
+counted as unseen until you look. To give yourself more time, choose fifteen or twenty seconds,
+or **Until I close them**, in **Settings › Notices**. Resting the pointer on a notice stops its
+clock while you read. [Free sessions](sesion-libre.md#notices) has the detail.
+
 ## How do I use Meltemi from another machine?
 
 The daemon never opens a network port. Remote use rides your own SSH: a tunnel

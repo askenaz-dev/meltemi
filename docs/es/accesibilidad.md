@@ -50,6 +50,15 @@ viva de la conversación para que el lector de pantalla anuncie una vez que est�
 vez de hacerlo cada segundo. Estos ajustes no cambian las decisiones de permisos ni los tiempos
 de espera de las sesiones.
 
+## Avisos y tiempo
+
+Un aviso se va solo a los diez segundos. Si lees despacio o con ampliación, elige **Hasta que los
+cierre** en **Ajustes › Avisos**, y ningún aviso tiene límite de tiempo. Un aviso nunca toma el
+foco. Sus controles se alcanzan con el teclado, y mientras el foco está en uno ningún aviso se
+va. Cada uno dice qué es con un icono y una palabra, no solo con el color, y un fallo o un permiso
+que se perdió se anuncia como alerta. Lo que se fue está en la bandeja de la barra de estado, que
+se abre con `b`.
+
 ## Sin bloqueos cuando no hay TTY
 
 Ejecutar el cliente sin argumentos ni TTY produce un error de uso que remite a `meltemi help`:

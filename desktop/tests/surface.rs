@@ -53,6 +53,34 @@ fn the_webview_declares_no_remote_origin_and_minimal_capabilities() {
     assert!(capabilities.contains("core:default"));
 }
 
+#[test]
+fn the_notice_popup_is_granted_nothing_but_to_listen() {
+    // The popup is a second window of the app (avisos-que-se-van D6). It draws
+    // what it is handed, so its capability is the smallest one that lets it be
+    // handed anything: to listen to an event, and to stop listening.
+    let raw = read("desktop/capabilities/notice.json");
+    let capability: serde_json::Value = serde_json::from_str(&raw).expect("a JSON capability");
+    assert_eq!(
+        capability["windows"],
+        serde_json::json!(["notice"]),
+        "it names the popup and no other window"
+    );
+    assert_eq!(
+        capability["permissions"],
+        serde_json::json!(["core:event:allow-listen", "core:event:allow-unlisten"]),
+        "it may listen and stop listening, and nothing else"
+    );
+    // And the main window's capability does not reach the popup.
+    let main: serde_json::Value = serde_json::from_str(&read("desktop/capabilities/default.json"))
+        .expect("a JSON capability");
+    assert_eq!(main["windows"], serde_json::json!(["main"]));
+    // The popup's label in the host is the one its capability names.
+    assert!(
+        read("desktop/src/popup.rs").contains("pub const LABEL: &str = \"notice\";"),
+        "the host creates the popup under the label its capability names"
+    );
+}
+
 // Scenario: Movimiento reducido honrado
 #[test]
 fn reduced_motion_and_focus_visibility_are_declared_in_the_tokens() {

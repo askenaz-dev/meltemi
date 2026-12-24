@@ -120,6 +120,9 @@ pub enum Overlay {
     },
     /// First-run welcome, teaching the navigation model.
     Onboarding,
+    /// The list of notices: what this run said, the most recent first. Opening
+    /// it is what makes them seen (avisos-que-se-van D10).
+    Notices,
 }
 
 /// One entry of the autonomy list.
@@ -138,6 +141,8 @@ pub enum AutonomyChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     Quit,
+    /// The list of notices was opened: the loop marks them seen.
+    NoticesOpened,
     /// Rehearse the waiting notice (aviso-de-espera-opt-in design D6).
     TestNotice,
     /// Read who the user is on their own mesh, and their machines.
@@ -217,6 +222,9 @@ pub enum Effect {
     /// Run a turn on the focused lane of the open board (`worktree/dispatch`).
     /// Which lane that is lives in the live data, not in the reducer.
     DispatchRaceLane,
+    /// Read what the open session changed in its folder (`session/changes`),
+    /// when the view opens and whenever it is asked to read again.
+    SessionChanges,
 }
 
 /// What the shell is drilled into, one level below a first-level view. The
@@ -230,6 +238,10 @@ pub enum Drill {
     Session,
     /// The race board of one task: its competitors side by side.
     Race { change: String, task: String },
+    /// What the open session changed in its folder: its files, and the diff of
+    /// the one in focus. Opened from the session's detail, and Back returns to
+    /// it (paneles-a-un-gesto D3).
+    Changes,
 }
 
 /// The full navigation state of the shell.
@@ -328,7 +340,9 @@ impl ShellState {
             // Help and onboarding are passive overlays: Back closes them.
             Some(Overlay::Autonomy { .. }) => self.reduce_autonomy(action),
             Some(Overlay::FullWarning { .. }) => self.reduce_full_warning(action),
-            Some(Overlay::Help | Overlay::Onboarding) => self.reduce_passive(action),
+            Some(Overlay::Help | Overlay::Onboarding | Overlay::Notices) => {
+                self.reduce_passive(action)
+            }
             None => self.reduce_navigation(action),
         }
     }
@@ -354,7 +368,11 @@ impl ShellState {
                 None
             }
             Action::Back => {
-                if self.drill.is_some() {
+                if matches!(self.drill, Some(Drill::Changes)) {
+                    // The changes were opened from the session: back is there.
+                    self.drill = Some(Drill::Session);
+                    None
+                } else if self.drill.is_some() {
                     self.drill = None;
                     None
                 } else {
@@ -389,10 +407,28 @@ impl ShellState {
             Action::Local('d') if matches!(self.drill, Some(Drill::Race { .. })) => {
                 Some(Effect::DispatchRaceLane)
             }
+            // `c` in a session's detail opens what it changed in its folder,
+            // and `r` there reads it again. View-local letters, like the
+            // board's `d`.
+            Action::Local('c')
+                if self.view == View::Sessions && matches!(self.drill, Some(Drill::Session)) =>
+            {
+                self.drill = Some(Drill::Changes);
+                Some(Effect::SessionChanges)
+            }
+            Action::Local('r') if matches!(self.drill, Some(Drill::Changes)) => {
+                Some(Effect::SessionChanges)
+            }
             Action::AttendPermissions => {
                 self.view = View::Permissions;
                 self.drill = None;
                 None
+            }
+            // `b` opens the list of notices from any view: what happened, one
+            // key away like what waits. No view claims the letter.
+            Action::Local('b') => {
+                self.overlays.push(Overlay::Notices);
+                Some(Effect::NoticesOpened)
             }
             Action::CancelSession => {
                 // Only meaningful inside a live session; gated by confirmation.
@@ -536,6 +572,10 @@ impl ShellState {
                     }
                     "status" | "refresh" => Some(Effect::RefreshStatus),
                     "notice-test" | "aviso-prueba" => Some(Effect::TestNotice),
+                    "notices" | "avisos" => {
+                        self.overlays.push(Overlay::Notices);
+                        Some(Effect::NoticesOpened)
+                    }
                     // Under the catalog too: a fact about this installation.
                     "doctor" | "diagnostico" | "diagnóstico" => {
                         self.view = View::Fleet;

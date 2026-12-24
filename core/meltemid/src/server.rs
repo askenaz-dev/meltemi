@@ -382,6 +382,8 @@ async fn dispatch_request(
         methods::HARNESS_EFFECTIVE => crate::harness::handle_harness_effective(params, state),
         methods::SESSION_LIST => handle_session_list(params, state).await,
         methods::SESSION_LOG => handle_session_log(params, state).await,
+        methods::SESSION_CHANGES => crate::session_changes::handle_changes(params, state).await,
+        methods::SESSION_DIFF => crate::session_changes::handle_diff(params, state).await,
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
         methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,

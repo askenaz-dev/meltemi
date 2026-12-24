@@ -23,6 +23,10 @@
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
   import PermissionAsk from "./lib/components/PermissionAsk.svelte";
+  import Notices from "./lib/components/Notices.svelte";
+  import { NOTICE_LIVES, type NoticeTarget } from "./lib/notices";
+  import { noticeSettings } from "./lib/notice-settings";
+  import { setNoticeLifeChoice, uiState } from "./lib/ui-state";
   import { agentLabelOf, agentNameOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
@@ -33,12 +37,14 @@
     decidingPermissions,
     pending,
     pendingStatus,
+    pushNotice,
     refreshPending,
     refreshSessions,
     resetCompanionSnapshots,
     sessionListStatus,
     setAutonomy,
     startIncomingRouter,
+    viewedSession,
     isLive,
     type PermissionRule,
     type ReadStatus,
@@ -98,7 +104,7 @@
    * remembers, and from then on coming back to the front redials it.
    */
   async function connect(destination: string) {
-    said = null;
+    destinationError = "";
     cancelled = false;
     const target = destination.trim();
     const invitation = target.startsWith("meltemi-lan:1:");
@@ -114,7 +120,10 @@
       typed = remembered;
       attempts = 0;
     } catch (raw) {
-      said = `${$t("common.error")}: ${String(raw)}`;
+      // The destination was refused as written: said beside its field, which
+      // is opened so that both are in sight.
+      destinationError = `${$t("common.error")}: ${String(raw)}`;
+      qrManual = true;
     }
   }
 
@@ -189,7 +198,6 @@
 
   /** Forgets the destination for good, and ends the actor with it. */
   async function forgetDestination() {
-    said = null;
     try {
       await invoke("companion_forget_destination");
       clearHostWork();
@@ -197,9 +205,9 @@
       remembered = null;
       typed = "";
       attempts = 0;
-      said = $t("mobile.pair.forgotten");
+      pushNotice($t("mobile.pair.forgotten"), "info");
     } catch (raw) {
-      said = `${$t("common.error")}: ${String(raw)}`;
+      pushNotice(`${$t("common.error")}: ${String(raw)}`, "danger");
     }
   }
 
@@ -209,13 +217,12 @@
    */
   async function forgetHostAndConnect(destination: string) {
     confirmHost = null;
-    said = null;
     try {
       await invoke("companion_forget_host", { destination });
       clearHostWork();
       await connect(destination);
     } catch (raw) {
-      said = `${$t("common.error")}: ${String(raw)}`;
+      pushNotice(`${$t("common.error")}: ${String(raw)}`, "danger");
     }
   }
 
@@ -230,9 +237,9 @@
     if (!keyLine) return;
     try {
       await navigator.clipboard.writeText(keyLine);
-      said = $t("mobile.pair.copied");
+      pushNotice($t("mobile.pair.copied"), "info");
     } catch {
-      said = $t("mobile.pair.copyFailed");
+      pushNotice($t("mobile.pair.copyFailed"), "danger");
     }
   }
 
@@ -265,6 +272,13 @@
       startConnListener(),
       startIncomingRouter((key, vars) => get(t)(key, vars)),
     ];
+
+    try {
+      const kept = localStorage.getItem(LIFE_KEY);
+      if (kept !== null) setNoticeLifeChoice(Number(kept));
+    } catch {
+      // No storage to read: the default life stands.
+    }
 
     let disposed = false;
     void (async () => {
@@ -335,7 +349,56 @@
     $pending.find((item) => item.sessionId === openedSessionId && !item.expired));
   let drafts: Record<string, string> = $state({});
   let sending = $state(false);
-  let said: string | null = $state(null);
+  /** Why the destination was refused, said beside its field. */
+  let destinationError = $state("");
+  /** Why an instruction could not be sent, said beside where it was written. */
+  let directError = $state("");
+
+  // ---- the notices of the phone (avisos-que-se-van D10) ---------------------
+  // The same region as the desktop's, at the top: below are the navigation and
+  // where one writes. It replaces the line that said things and never left.
+  let shell: HTMLElement | undefined = $state();
+
+  /** The room the notices may take: under the heading, above the navigation. */
+  function noticeFrame() {
+    const page = shell?.querySelector("main");
+    const bar = shell?.querySelector(":scope > nav");
+    const top = page?.getBoundingClientRect().top ?? 0;
+    const inset = page ? parseFloat(getComputedStyle(page).paddingTop) || 0 : 0;
+    const heading = page?.querySelector("h1")?.getBoundingClientRect();
+    return {
+      // Under the heading while it is on screen; under the notch otherwise.
+      top: Math.max(top + inset - 8, heading && heading.bottom > top ? heading.bottom : 0),
+      bottom: bar?.getBoundingClientRect().top ?? window.innerHeight,
+    };
+  }
+
+  /** A notice that names a session opens it. */
+  function goToNotice(target: NoticeTarget) {
+    if (target.type !== "session") return;
+    view = "sessions";
+    void openSession(target.sessionId);
+  }
+
+  // The session on screen, said to the stores: the corner says nothing of what
+  // its own conversation already shows.
+  $effect(() => {
+    viewedSession.set(view === "sessions" ? openedSessionId : null);
+  });
+
+  // How long a notice lives is the one thing chosen here; the corner is not.
+  // The companion has no state file of its own, so the choice is kept where
+  // its language is: in this webview's storage.
+  const LIFE_KEY = "meltemi.noticeLife";
+  const noticeLife = $derived(noticeSettings($uiState).life);
+  function chooseLife(seconds: number) {
+    setNoticeLifeChoice(seconds);
+    try {
+      localStorage.setItem(LIFE_KEY, String(seconds));
+    } catch {
+      // A storage that refuses keeps the choice for this run only.
+    }
+  }
 
   function clearHostWork() {
     openedSessionId = null;
@@ -373,10 +436,9 @@
    * anything (design D5).
    */
   async function decide(requestId: string, optionId: string, rule?: PermissionRule) {
-    said = null;
     try {
       if (await decidePending(requestId, optionId, rule)) {
-        said = $t("mobile.permissions.decided");
+        pushNotice($t("mobile.permissions.decided"), "info");
       }
     } catch (raw) {
       failed(raw);
@@ -385,7 +447,7 @@
 
   function failed(raw: unknown) {
     const e = raw as { message?: string };
-    said = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
+    pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
   }
 
   /** One worktree of the active project, as `worktree/list` reports it. */
@@ -464,7 +526,6 @@
   async function adopt({ lane, root, file }: NonNullable<typeof adopting>) {
     if (adoptingBusy || !connected) return;
     adoptingBusy = true;
-    said = null;
     try {
       await request("worktree/merge-file", {
         projectRoot: root,
@@ -473,10 +534,10 @@
         file,
         confirm: true,
       });
-      said = $t("mobile.review.adopted");
+      pushNotice($t("mobile.review.adopted"), "info");
     } catch (raw) {
       const e = raw as { message?: string };
-      said = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
+      pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
     } finally {
       adopting = null;
       adoptingBusy = false;
@@ -494,14 +555,15 @@
     const text = drafts[sessionId]?.trim();
     if (!text || sending || !connected || $sessionListStatus !== "ready") return;
     sending = true;
-    said = null;
+    directError = "";
     try {
       await request("session/direct", { sessionId, instruction: text });
       delete drafts[sessionId];
-      said = $t("mobile.direct.sent");
+      pushNotice($t("mobile.direct.sent"), "info");
     } catch (raw) {
       const e = raw as { message?: string };
-      said = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
+      // The instruction is still written: why it did not go stays beside it.
+      directError = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
     } finally {
       sending = false;
     }
@@ -568,6 +630,7 @@
         </button>
       {/if}
     </div>
+    {#if destinationError}<p class="hint detail" role="alert">{destinationError}</p>{/if}
   </div>
 {/snippet}
 
@@ -597,7 +660,7 @@
   </details>
 {/snippet}
 
-<div class="app" style:--touch-min={`${TOUCH_MIN_PX}px`}>
+<div class="app" bind:this={shell} style:--touch-min={`${TOUCH_MIN_PX}px`}>
   {#if paired && view !== "settings" && !(view === "sessions" && openedSession &&
     paired.kind === "connecting")}
     <!-- Without a channel there is nothing to show, and that is deliberate.
@@ -693,6 +756,7 @@
                 placeholder={$t("mobile.direct.placeholder")}
                 oninput={(event) => drafts[id] = event.currentTarget.value}></textarea>
             </label>
+            {#if directError}<p class="hint detail" role="alert">{directError}</p>{/if}
             <div class="actions">
               <button class="primary" disabled={sending || !connected || $sessionListStatus !== "ready" || !drafts[id]?.trim()}
                 onclick={() => void direct(id)}>{$t("mobile.direct.send")}</button>
@@ -831,6 +895,19 @@
         <RemoteAccount surface="mobile" onChange={() => {
           if (remembered) void connect(remembered);
         }} />
+        <!-- How long a notice stays. The corner is not chosen here: on a phone
+             the notices go at the top, away from the thumb's work. -->
+        <div class="field" role="group" aria-labelledby="mobile-notice-life">
+          <span class="label" id="mobile-notice-life">{$t("mobile.notices.life")}</span>
+          <div class="actions wrap">
+            {#each NOTICE_LIVES as seconds (seconds)}
+              <button aria-pressed={noticeLife === seconds} class:primary={noticeLife === seconds}
+                onclick={() => chooseLife(seconds)}>
+                {seconds === 0 ? $t("settings.notify.life.none") : $t("settings.notify.life.seconds", { n: seconds })}
+              </button>
+            {/each}
+          </div>
+        </div>
         {@render qrLink()}
         {@render manualLink()}
         <p class="hint">{$t("mobile.pair.sameNetwork")}</p>
@@ -854,9 +931,11 @@
       onConfirm={() => { if (adopting) void adopt(adopting); }} />
   {/if}
 
-  {#if said}
-    <p class="said" role="status">{said}</p>
-  {/if}
+  <!-- What happened, said at the top and gone by itself: the expiry of a
+       permission too, which this surface used not to show at all. A notice
+       that names a session opens it; none of them decides anything. -->
+  <Notices corner="top" touch hasTray={false} frame={noticeFrame} avoid="textarea, input, .ask"
+    onGo={goToNotice} />
 
   <!-- Four destinations and no fifth: the list comes from the module a test
        holds, not from markup somebody can extend on an afternoon. -->
@@ -1048,13 +1127,6 @@
   }
   select {
     min-height: var(--touch-min);
-  }
-  .said {
-    margin: 0;
-    padding: var(--sp-2) var(--sp-4);
-    background: var(--surface-2);
-    border-top: 1px solid var(--hair);
-    font-size: var(--fs-caption);
   }
   nav {
     display: grid;
