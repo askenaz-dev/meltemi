@@ -114,6 +114,8 @@
     linkField?.focus();
   }
   let linking = $state(false);
+  /** Why the link was refused, said beside the form that asked for it. */
+  let linkError = $state("");
   let gesture: { profile: string; powershell: string; posix: string } | null = $state(null);
 
   $effect(() => {
@@ -129,6 +131,7 @@
   async function linkSubscription() {
     if (!selected || !linkName.trim() || (!selected.authContextVar && !contextVar.trim()) || linking) return;
     linking = true;
+    linkError = "";
     try {
       const result = await request<{
         profile: string;
@@ -149,7 +152,8 @@
       const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
       const detail = e?.detail ? `: ${e.detail}` : "";
       const remedy = e?.remedy ? ` — ${e.remedy}` : "";
-      pushNotice(`${e?.message ?? String(raw)}${detail}${remedy}`, "danger");
+      // The form could not be sent: its reason stays beside its fields.
+      linkError = `${e?.message ?? String(raw)}${detail}${remedy}`;
     } finally {
       linking = false;
     }
@@ -200,6 +204,7 @@
         {$t("fleet.link.action")}
       </button>
     </form>
+    {#if linkError}<p class="fieldError" role="alert">{linkError}</p>{/if}
     {#if gesture}
       <p class="hint">{$t(manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", { profile: gesture.profile })}</p>
       <div class="command">
@@ -663,6 +668,12 @@
     display: grid;
     gap: var(--sp-1);
     margin-block: var(--sp-2);
+  }
+  .fieldError {
+    margin: 0;
+    color: var(--danger);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
   }
   .linkForm {
     display: flex;

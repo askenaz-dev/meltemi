@@ -4693,6 +4693,97 @@ fn the_notices_float_in_a_corner_and_cover_nothing_one_writes_in() {
     }
 }
 
+#[test]
+fn every_notice_says_its_class_and_a_form_keeps_its_error_beside_its_field() {
+    // A notice pushed with no class would take the default, and the default
+    // is a guess about its consequence: each site says which one it is.
+    let mut stack = vec![repo_root().join("desktop/ui/src")];
+    let mut sites = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read src").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !(name.ends_with(".svelte") || name.ends_with(".ts")) || name == "notices.ts" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (at, _) in text.match_indices("pushNotice(") {
+                let call = block_of_call(&text[at + "pushNotice".len()..]);
+                let class = call
+                    .trim()
+                    .trim_end_matches(',')
+                    .trim_end()
+                    .rsplit(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                assert!(
+                    matches!(class, "\"info\"" | "\"warn\"" | "\"danger\""),
+                    "{}: a notice is pushed without saying its class: pushNotice({call})",
+                    path.display()
+                );
+                sites += 1;
+            }
+        }
+    }
+    assert!(sites > 40, "the sites were found: {sites}");
+
+    // What keeps a form from being sent is said beside its field, not in a
+    // corner that leaves in ten seconds (avisos-que-se-van D5).
+    let home = read("desktop/ui/src/lib/views/Home.svelte");
+    assert!(
+        home.contains("launchError = $t(\"session.new.noProject\");")
+            && !home.contains("pushNotice($t(\"session.new.noProject\")"),
+        "an instruction with no project says so beside the composer"
+    );
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    assert!(
+        fleet.contains("linkError = `${e?.message ?? String(raw)}${detail}${remedy}`;")
+            && fleet.contains(
+                "{#if linkError}<p class=\"fieldError\" role=\"alert\">{linkError}</p>{/if}"
+            ),
+        "a link that was refused says so beside its form"
+    );
+    let review = read("desktop/ui/src/lib/views/Review.svelte");
+    for (state, markup) in [
+        (
+            "assignError = `${$t(\"common.error\")}: ${e?.message ?? String(raw)}`;",
+            "{#if assignError}<p class=\"fieldError\" role=\"alert\">{assignError}</p>{/if}",
+        ),
+        (
+            "actionError = `${e?.message ?? String(raw)}${detail}${remedy}`;",
+            "{#if actionError}<p class=\"fieldError\" role=\"alert\">{actionError}</p>{/if}",
+        ),
+    ] {
+        assert!(
+            review.contains(state) && review.contains(markup),
+            "the review keeps a form's error beside it: {markup}"
+        );
+    }
+}
+
+/// The arguments of a call whose opening parenthesis starts `text`.
+fn block_of_call(text: &str) -> &str {
+    let mut depth = 0usize;
+    for (at, ch) in text.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &text[1..at];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("a call that never closes");
+}
+
 // Scenario: El aviso que se fue sigue en la bandeja
 // Scenario: Abrir la bandeja lo da por visto
 // Scenario: Desde la bandeja se va a lo que nombra

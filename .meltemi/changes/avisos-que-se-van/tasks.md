@@ -15,9 +15,9 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
   «Ir» y «Vaciar los vistos» (D4), con pruebas
 - [x] 1.4 Un aviso por sesión cuando no está a la vista y ninguno cuando lo está (D5);
   corrige la prueba que hoy exige que un permiso no deje aviso nunca
-- [ ] 1.5 Revisar cada sitio que empuja un aviso (la tabla del informe de exploración
+- [x] 1.5 Revisar cada sitio que empuja un aviso (la tabla del informe de exploración
   tiene 60): clase correcta, y los errores de formulario junto a su campo
-- [ ] 1.6 Catálogo de mensajes en español e inglés
+- [x] 1.6 Catálogo de mensajes en español e inglés
 
 ## 2. Ajustes y versión nueva
 
