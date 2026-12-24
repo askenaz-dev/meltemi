@@ -74,6 +74,27 @@ async fn append(log: &Arc<Mutex<SessionLog>>, kind: SessionEventKind) {
     let _ = log.append(kind);
 }
 
+/// Closes the session's queue and records what it accepted and never sent,
+/// each with its text, in the order it was accepted and before the session's
+/// end is written. Nothing is sent later on its own: a surface offers it
+/// (conversacion-que-continua design D6). Answers how many there were.
+async fn record_unsent(ctx: &SessionContext<'_>, reason: &str) -> u32 {
+    let unsent = ctx.sessions.unsent(ctx.session_id).await;
+    let count = unsent.len() as u32;
+    for accepted in unsent {
+        append(
+            ctx.log,
+            SessionEventKind::InstructionUnsent {
+                instruction: accepted.text,
+                id: Some(accepted.id),
+                reason: reason.to_string(),
+            },
+        )
+        .await;
+    }
+    count
+}
+
 /// Finalize a completed turn: emit `TurnCompleted` + `SessionEnded("completed")`,
 /// write the end record carrying the resume metadata (agent session id + load
 /// capability), deregister, and return the outcome pieces the caller reports.
@@ -98,20 +119,16 @@ pub async fn finalize_ok(ctx: &SessionContext<'_>, outcome: SessionOutcome) -> F
         },
     )
     .await;
-    append(
-        ctx.log,
-        SessionEventKind::SessionEnded {
-            // Whatever actually ended it. A session whose wait expired did not
-            // complete, and saying "completed" would be the record agreeing
-            // with a story nobody told it (sesion-que-espera design D5). The
-            // identifier is stable English; the surfaces translate it.
-            reason: outcome
-                .ended_reason
-                .clone()
-                .unwrap_or_else(|| "completed".to_string()),
-        },
-    )
-    .await;
+    // Whatever actually ended it. A session whose wait expired did not
+    // complete, and saying "completed" would be the record agreeing with a
+    // story nobody told it (sesion-que-espera design D5). The identifier is
+    // stable English; the surfaces translate it.
+    let reason = outcome
+        .ended_reason
+        .clone()
+        .unwrap_or_else(|| "completed".to_string());
+    record_unsent(ctx, &reason).await;
+    append(ctx.log, SessionEventKind::SessionEnded { reason }).await;
     let _ = session_index::append(
         ctx.data_dir,
         ctx.project_key,
@@ -156,6 +173,7 @@ pub async fn finalize_ok(ctx: &SessionContext<'_>, outcome: SessionOutcome) -> F
 /// status and nothing to resume; deregister. The refusal itself is already in
 /// the log — `run_session` wrote it before handing it back.
 pub async fn finalize_refused(ctx: &SessionContext<'_>) {
+    record_unsent(ctx, "lever_refused").await;
     append(
         ctx.log,
         SessionEventKind::SessionEnded {
@@ -204,6 +222,7 @@ pub async fn finalize_err(ctx: &SessionContext<'_>, kind: &str, detail: String) 
         },
     )
     .await;
+    record_unsent(ctx, "error").await;
     append(
         ctx.log,
         SessionEventKind::SessionEnded {

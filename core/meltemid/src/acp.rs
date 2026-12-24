@@ -537,6 +537,14 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                 // that does not accept direction (no queue) runs exactly one turn —
                 // identical to the prior single-turn behavior.
                 let mut current_prompt = prompt;
+                // The instruction of a person this prompt carries, by the id
+                // its record goes by. The first prompt carries the one that
+                // opened the session, when a person's did
+                // (conversacion-que-continua design D6).
+                let mut current_instruction = match &instruction_queue {
+                    Some(queue) => queue.opening_sent().await,
+                    None => None,
+                };
                 let mut idle_reason: Option<&'static str> = None;
                 let mut empty_turns: u32 = 0;
                 let mut last_turn_empty: bool;
@@ -553,6 +561,7 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                         let mut log = log.lock().await;
                         let _ = log.append(SessionEventKind::PromptSent {
                             text: current_prompt.clone(),
+                            instruction_id: current_instruction.take(),
                         });
                     }
                     // A new turn has carried nothing yet. Reset after the prompt
@@ -688,7 +697,10 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                         break status;
                     };
                     match queue.try_take().await {
-                        Some(next) => current_prompt = next,
+                        Some(next) => {
+                            current_prompt = next.text;
+                            current_instruction = Some(next.id);
+                        }
                         None => {
                             // Declared AFTER any human wait has ended, never before:
                             // `end_waiting` restores `Active` unconditionally and
@@ -717,7 +729,8 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                                     sessions
                                         .set_state(&meltemi_session_id, SessionState::Active)
                                         .await;
-                                    current_prompt = next;
+                                    current_prompt = next.text;
+                                    current_instruction = Some(next.id);
                                 }
                                 Waking::Ended(reason) => {
                                     sessions.end_idle(&meltemi_session_id).await;
@@ -1094,7 +1107,7 @@ struct HandlerState {
 /// What ended a session's wait for its next instruction.
 enum Waking {
     /// An instruction arrived; it becomes the next turn.
-    Instruction(String),
+    Instruction(crate::session::Accepted),
     /// The wait is over for a stated reason, and the session ends with it.
     Ended(&'static str),
 }
@@ -1765,7 +1778,7 @@ mod tests {
         .await
         .expect("the wait ended");
         match waking {
-            Waking::Instruction(text) => assert_eq!(text, "here you go"),
+            Waking::Instruction(next) => assert_eq!(next.text, "here you go"),
             Waking::Ended(reason) => panic!("a connected client is somebody: got `{reason}`"),
         }
         let _ = std::fs::remove_dir_all(&dir);

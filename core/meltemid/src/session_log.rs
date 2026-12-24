@@ -125,6 +125,7 @@ mod tests {
         .unwrap();
         log.append(SessionEventKind::PromptSent {
             text: "hello".into(),
+            instruction_id: None,
         })
         .unwrap();
         log.append(SessionEventKind::TurnCompleted {
@@ -162,13 +163,19 @@ mod tests {
             std::env::temp_dir().join(format!("meltemi-log-reopen-{}", std::process::id()));
         {
             let mut log = SessionLog::create(&data_dir, "k", "s").unwrap();
-            log.append(SessionEventKind::PromptSent { text: "one".into() })
-                .unwrap();
+            log.append(SessionEventKind::PromptSent {
+                text: "one".into(),
+                instruction_id: None,
+            })
+            .unwrap();
         }
         {
             let mut log = SessionLog::create(&data_dir, "k", "s").unwrap();
-            log.append(SessionEventKind::PromptSent { text: "two".into() })
-                .unwrap();
+            log.append(SessionEventKind::PromptSent {
+                text: "two".into(),
+                instruction_id: None,
+            })
+            .unwrap();
         }
         let path = data_dir
             .join("projects")

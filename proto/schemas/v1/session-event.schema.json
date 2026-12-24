@@ -251,7 +251,12 @@
               "type": "object",
               "required": ["text"],
               "properties": {
-                "text": { "type": "string" }
+                "text": { "type": "string" },
+                "instructionId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The `id` of the `instruction_queued` this prompt carries. The prompt is not what the person wrote: references are expanded into it and notes are added, so the two are paired by this and never by comparing texts. Absent when the prompt came from no instruction of a person, and in logs written before the field."
+                }
               }
             }
           }
@@ -653,8 +658,33 @@
             "payload": {
               "type": "object",
               "required": ["instruction"],
+              "description": "An instruction of a person was accepted: the one that opens a session, recorded before its agent is launched, and every one directed at it afterwards. It is then sent, as a `prompt_sent` that names it, or left as an `instruction_unsent` when the session ends first.",
               "properties": {
-                "instruction": { "type": "string" }
+                "instruction": { "type": "string", "description": "The instruction as the person wrote it." },
+                "id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "What the `prompt_sent` or the `instruction_unsent` of this instruction names it by. Absent in logs written before the field."
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "instruction_unsent" },
+            "payload": {
+              "type": "object",
+              "required": ["instruction", "reason"],
+              "description": "The session ended with an accepted instruction that never went to the agent. One per instruction, in the order they were accepted, written before `session_ended`. Nothing sends it later on its own: a surface offers to send it again.",
+              "properties": {
+                "instruction": { "type": "string", "description": "The instruction as the person wrote it, whole." },
+                "id": { "type": "string", "minLength": 1, "description": "The `id` of its `instruction_queued`." },
+                "reason": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "Why the session ended without sending it: the `reason` of the `session_ended` that follows."
+                }
               }
             }
           }

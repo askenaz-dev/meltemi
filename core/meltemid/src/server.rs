@@ -2893,6 +2893,9 @@ async fn resume_with_instruction(
         .sessions
         .enable_direction(&session_id, log.clone())
         .await;
+    // Accepted is on the record before the agent is launched
+    // (conversacion-que-continua D6).
+    state.sessions.opened_with(&session_id, instruction).await;
     state
         .sessions
         .set_state(&session_id, SessionState::Active)

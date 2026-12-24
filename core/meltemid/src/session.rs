@@ -85,8 +85,38 @@ pub struct InstructionQueue {
     signal: Arc<Notify>,
 }
 
+/// An instruction of a person that the daemon accepted: its text as written,
+/// and the id its record goes by (conversacion-que-continua design D6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    /// What the log names it by.
+    pub id: String,
+    /// The instruction as the person wrote it.
+    pub text: String,
+}
+
+impl Accepted {
+    fn new(text: String) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            text,
+        }
+    }
+
+    fn queued(&self) -> SessionEventKind {
+        SessionEventKind::InstructionQueued {
+            instruction: self.text.clone(),
+            id: Some(self.id.clone()),
+        }
+    }
+}
+
 struct QueueInner {
-    items: VecDeque<String>,
+    /// The instruction the session was opened with, until its prompt goes out.
+    /// It is not in `items`: the first prompt is composed by whoever opens the
+    /// session, and the loop is handed it whole.
+    opening: Option<Accepted>,
+    items: VecDeque<Accepted>,
     accepting: bool,
     /// Set when the session is cancelled. Consulted by `take_or_close` under the
     /// same lock, so a cancel and a dequeue can never both win: once cancelled,
@@ -106,6 +136,7 @@ impl InstructionQueue {
         Self {
             signal: Arc::new(Notify::new()),
             inner: Arc::new(Mutex::new(QueueInner {
+                opening: None,
                 items: VecDeque::new(),
                 accepting: true,
                 cancelled: false,
@@ -132,13 +163,12 @@ impl InstructionQueue {
         // same queue to pop) cannot dispatch this instruction before it is
         // recorded. The queue lock is never acquired while holding the log lock,
         // so there is no lock-order inversion.
+        let accepted = Accepted::new(instruction);
         {
             let mut log = log.lock().await;
-            let _ = log.append(SessionEventKind::InstructionQueued {
-                instruction: instruction.clone(),
-            });
+            let _ = log.append(accepted.queued());
         }
-        inner.items.push_back(instruction);
+        inner.items.push_back(accepted);
         let position = inner.items.len();
         // Mutated first, signalled after, and both before the lock is released:
         // a boundary that wakes on this permit always finds the item already
@@ -161,12 +191,50 @@ impl InstructionQueue {
             return None;
         }
         match inner.items.pop_front() {
-            Some(instruction) => Some(instruction),
+            Some(instruction) => Some(instruction.text),
             None => {
                 inner.accepting = false;
                 None
             }
         }
+    }
+
+    /// Records the instruction a session is opened with, before its agent is
+    /// launched: what a person wrote is on the record from the moment it was
+    /// accepted, whatever becomes of the launch (conversacion-que-continua
+    /// design D6).
+    pub async fn open_with(&self, instruction: &str, log: &Arc<Mutex<SessionLog>>) {
+        let mut inner = self.inner.lock().await;
+        let accepted = Accepted::new(instruction.to_string());
+        {
+            let mut log = log.lock().await;
+            let _ = log.append(accepted.queued());
+        }
+        inner.opening = Some(accepted);
+    }
+
+    /// Loop side: the first prompt is going out. Answers the id of the
+    /// instruction it carries, when a person's instruction opened the session.
+    pub async fn opening_sent(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .await
+            .opening
+            .take()
+            .map(|opening| opening.id)
+    }
+
+    /// Stops accepting and hands back what was accepted and never sent, in the
+    /// order it was accepted: the opening instruction first, when its prompt
+    /// never went out. One lock, so nothing can be accepted after the account
+    /// is taken.
+    pub async fn close_unsent(&self) -> Vec<Accepted> {
+        let mut inner = self.inner.lock().await;
+        inner.accepting = false;
+        let mut unsent: Vec<Accepted> = inner.opening.take().into_iter().collect();
+        unsent.extend(inner.items.drain(..));
+        self.signal.notify_one();
+        unsent
     }
 
     /// Loop side: take the next queued instruction if there is one, WITHOUT
@@ -180,7 +248,7 @@ impl InstructionQueue {
     ///
     /// A cancelled session still closes here, unchanged: cancelling ends a
     /// session, and no queued turn runs after it.
-    pub async fn try_take(&self) -> Option<String> {
+    pub async fn try_take(&self) -> Option<Accepted> {
         let mut inner = self.inner.lock().await;
         if inner.cancelled {
             inner.accepting = false;
@@ -232,13 +300,12 @@ impl InstructionQueue {
         if !inner.accepting || inner.cancelled {
             return None;
         }
+        let accepted = Accepted::new(instruction);
         {
             let mut log = log.lock().await;
-            let _ = log.append(SessionEventKind::InstructionQueued {
-                instruction: instruction.clone(),
-            });
+            let _ = log.append(accepted.queued());
         }
-        inner.items.push_back(instruction);
+        inner.items.push_back(accepted);
         inner.interrupted = true;
         let position = inner.items.len();
         self.signal.notify_one();
@@ -249,7 +316,12 @@ impl InstructionQueue {
     /// record of an interruption names what relayed it, and naming it must not
     /// be what consumes it.
     pub async fn peek(&self) -> Option<String> {
-        self.inner.lock().await.items.front().cloned()
+        self.inner
+            .lock()
+            .await
+            .items
+            .front()
+            .map(|accepted| accepted.text.clone())
     }
 
     /// Whether an interruption is in flight, WITHOUT consuming it.
@@ -531,6 +603,24 @@ impl SessionRegistry {
             log,
         });
         Some(queue)
+    }
+
+    /// Records the instruction of a person that opens a session, before its
+    /// agent is launched. A session that does not accept direction records
+    /// nothing: its first prompt is its flow's, not a person's.
+    pub async fn opened_with(&self, session_id: &str, instruction: &str) {
+        if let Some((queue, log)) = self.direct_target(session_id).await {
+            queue.open_with(instruction, &log).await;
+        }
+    }
+
+    /// Closes a session's queue and hands back what it accepted and never
+    /// sent. Empty for a session that accepts no direction, or that is gone.
+    pub async fn unsent(&self, session_id: &str) -> Vec<Accepted> {
+        match self.direct_target(session_id).await {
+            Some((queue, _)) => queue.close_unsent().await,
+            None => Vec::new(),
+        }
     }
 
     /// The queue and log of a session that accepts direction, when it is still
@@ -921,6 +1011,82 @@ impl SessionRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Scenario: El arranque falla y el mensaje consta
+    // Scenario: Lo encolado al detener consta como no enviado
+    #[tokio::test]
+    async fn what_a_queue_accepted_and_never_sent_is_handed_back_in_order() {
+        let dir = std::env::temp_dir().join(format!("meltemi-queue-unsent-{}", std::process::id()));
+        let log = Arc::new(Mutex::new(
+            SessionLog::create(&dir, "k", "s").expect("a log"),
+        ));
+        let registry = SessionRegistry::default();
+        registry
+            .register("s", vec!["mock".into()], "/repo".into())
+            .await;
+        let queue = registry
+            .enable_direction("s", log.clone())
+            .await
+            .expect("a queue");
+
+        registry.opened_with("s", "the one that opened it").await;
+        queue
+            .enqueue("second".into(), &log)
+            .await
+            .expect("accepted");
+        queue.enqueue("third".into(), &log).await.expect("accepted");
+
+        // The opening instruction is not in the line of the next turns: the
+        // first prompt is composed by whoever opened the session.
+        assert_eq!(queue.peek().await.as_deref(), Some("second"));
+
+        let unsent = registry.unsent("s").await;
+        let texts: Vec<&str> = unsent.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(texts, ["the one that opened it", "second", "third"]);
+        // Each goes by the id its record carries.
+        let path = log.lock().await.path().to_path_buf();
+        let recorded: Vec<String> = std::fs::read_to_string(path)
+            .expect("the log")
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("JSON"))
+            .filter(|event| event["type"] == "instruction_queued")
+            .map(|event| event["payload"]["id"].as_str().expect("an id").to_string())
+            .collect();
+        let ids: Vec<String> = unsent.iter().map(|a| a.id.clone()).collect();
+        assert_eq!(recorded, ids);
+
+        // The account closed the queue: nothing is accepted after it, and
+        // nothing is handed back twice.
+        assert_eq!(queue.enqueue("late".into(), &log).await, None);
+        assert!(registry.unsent("s").await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_opening_instruction_whose_prompt_went_out_is_not_unsent() {
+        let dir = std::env::temp_dir().join(format!("meltemi-queue-sent-{}", std::process::id()));
+        let log = Arc::new(Mutex::new(
+            SessionLog::create(&dir, "k", "s").expect("a log"),
+        ));
+        let registry = SessionRegistry::default();
+        registry
+            .register("s", vec!["mock".into()], "/repo".into())
+            .await;
+        let queue = registry
+            .enable_direction("s", log.clone())
+            .await
+            .expect("a queue");
+        registry.opened_with("s", "go").await;
+        let id = queue.opening_sent().await.expect("the prompt names it");
+        assert!(!id.is_empty());
+        assert_eq!(
+            queue.opening_sent().await,
+            None,
+            "only the first prompt carries it"
+        );
+        assert!(registry.unsent("s").await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The state the registry reports to `session/list`, for the one session.
     async fn listed(registry: &SessionRegistry, session_id: &str) -> Option<SessionState> {
@@ -1439,7 +1605,7 @@ mod tests {
             .await
             .expect("the permit survived the gap: no wake-up was lost");
         assert_eq!(
-            queue.try_take().await.as_deref(),
+            queue.try_take().await.map(|next| next.text).as_deref(),
             Some("llegue justo entonces"),
             "and the work is there when the boundary looks again"
         );

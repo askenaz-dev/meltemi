@@ -15,7 +15,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 - [x] 1.2 `agent_session_opened` en el contrato y en el log, la nota en el índice al
   abrir, y el índice reconstruido que lo conserva (D1); casos de conformidad y e2e de
   turno fallido, caída del daemon e índice borrado
-- [ ] 1.3 La instrucción que abre un tramo se registra al abrirlo; `prompt_sent` nombra
+- [x] 1.3 La instrucción que abre un tramo se registra al abrirlo; `prompt_sent` nombra
   su instrucción; `instruction_unsent` al cerrar con cola (D6); conformidad y e2e de
   arranque fallido y de detener con dos encoladas
 - [ ] 1.4 `error` con `phase` y `cause` (D7), con pruebas sobre el proveedor simulado

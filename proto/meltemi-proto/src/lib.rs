@@ -2696,6 +2696,13 @@ pub enum SessionEventKind {
     PromptSent {
         /// The prompt text.
         text: String,
+        /// The `id` of the `InstructionQueued` this prompt carries. The prompt
+        /// is not what the person wrote — references are expanded into it and
+        /// notes are added — so the two are paired by this, never by comparing
+        /// texts (conversacion-que-continua design D6). Absent when no
+        /// instruction of a person is behind the prompt.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        instruction_id: Option<String>,
     },
     /// `@` references in a prompt were expanded; records the paths and injected
     /// byte counts so the delivered context is reconstructable
@@ -2959,9 +2966,30 @@ pub enum SessionEventKind {
     /// (session/direct). It is dispatched as a later `PromptSent` when the turn
     /// in progress concludes; recording it before dispatch makes remote steering
     /// auditable even if the daemon dies before the queue drains.
+    ///
+    /// The instruction that OPENS a session is recorded the same way, before
+    /// its agent is launched: accepted is accepted, whatever happens to the
+    /// launch (conversacion-que-continua design D6).
     InstructionQueued {
         /// The instruction text that will become the session's next prompt.
         instruction: String,
+        /// What the `PromptSent` or the `InstructionUnsent` of this
+        /// instruction names it by.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+    },
+    /// The session ended with an accepted instruction that never went to the
+    /// agent (conversacion-que-continua design D6). One per instruction, in
+    /// the order they were accepted. Nothing sends it later on its own.
+    InstructionUnsent {
+        /// The instruction as the person wrote it, whole.
+        instruction: String,
+        /// The `id` of its `InstructionQueued`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
+        /// Why the session ended without sending it: the reason of the
+        /// `SessionEnded` that follows.
+        reason: String,
     },
     /// A human edit applied through the daemon (edit-surface traceability):
     /// the file relative to its tree, and the session active on the tree at

@@ -1771,6 +1771,7 @@ fn session_events_conform() {
         },
         SessionEventKind::PromptSent {
             text: "Complete the proposal".into(),
+            instruction_id: None,
         },
         SessionEventKind::RefsExpanded {
             expansions: vec![RefExpansion {
@@ -2049,6 +2050,7 @@ fn session_events_conform() {
         },
         SessionEventKind::InstructionQueued {
             instruction: "also add a dark theme".into(),
+            id: None,
         },
         SessionEventKind::HumanEdit {
             file: "src/lib.rs".into(),
@@ -2077,6 +2079,7 @@ fn session_events_conform() {
             session_id: "sess-1".into(),
             event: event(SessionEventKind::PromptSent {
                 text: "hello".into(),
+                instruction_id: None,
             }),
         },
     );
@@ -2144,6 +2147,121 @@ mod conversacion_que_continua {
                 agent_session_id: "agent-1".into(),
                 supports_load: false,
             })
+        );
+    }
+
+    // Scenario: El prompt nombra su instrucción aunque el texto cambie
+    #[test]
+    fn an_accepted_instruction_has_an_id_and_its_prompt_names_it() {
+        let queued = event(SessionEventKind::InstructionQueued {
+            instruction: "read @notes.md".into(),
+            id: Some("3f2a".into()),
+        });
+        assert_conforms("session-event", "sessionEvent", &queued);
+        let sent = event(SessionEventKind::PromptSent {
+            text: "read @notes.md\n\n<notes.md>\nremember the milk\n</notes.md>".into(),
+            instruction_id: Some("3f2a".into()),
+        });
+        assert_conforms("session-event", "sessionEvent", &sent);
+        assert_eq!(
+            serde_json::to_value(&sent).unwrap()["payload"]["instructionId"],
+            serde_json::to_value(&queued).unwrap()["payload"]["id"],
+            "the pairing is by id: the texts differ by design"
+        );
+
+        // Omitted, both are byte for byte what they were before the fields.
+        let unnamed = event(SessionEventKind::InstructionQueued {
+            instruction: "also add a dark theme".into(),
+            id: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&unnamed).unwrap(),
+            line(
+                "instruction_queued",
+                json!({ "instruction": "also add a dark theme" })
+            )
+        );
+        let flow = event(SessionEventKind::PromptSent {
+            text: "Complete the proposal".into(),
+            instruction_id: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&flow).unwrap(),
+            line("prompt_sent", json!({ "text": "Complete the proposal" }))
+        );
+        // And a log written before them is read as it always was.
+        let older: SessionEvent = serde_json::from_value(line(
+            "instruction_queued",
+            json!({ "instruction": "also add a dark theme" }),
+        ))
+        .expect("a queued instruction without an id");
+        assert_eq!(older, unnamed);
+        let older: SessionEvent = serde_json::from_value(line(
+            "prompt_sent",
+            json!({ "text": "Complete the proposal" }),
+        ))
+        .expect("a prompt without an instruction");
+        assert_eq!(older, flow);
+
+        // An id that names nothing is a broken record, not an unknown one.
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "instruction_queued",
+                json!({ "instruction": "x", "id": "" }),
+            ),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line("prompt_sent", json!({ "text": "x", "instructionId": "" })),
+        );
+    }
+
+    // Scenario: El arranque falla y el mensaje consta
+    // Scenario: Lo encolado al detener consta como no enviado
+    #[test]
+    fn what_was_accepted_and_never_sent_is_on_record_with_its_text_and_why() {
+        let unsent = event(SessionEventKind::InstructionUnsent {
+            instruction: "find out why the build is slow".into(),
+            id: Some("3f2a".into()),
+            reason: "error".into(),
+        });
+        assert_conforms("session-event", "sessionEvent", &unsent);
+        assert_eq!(
+            serde_json::to_value(&unsent).unwrap(),
+            line(
+                "instruction_unsent",
+                json!({
+                    "instruction": "find out why the build is slow",
+                    "id": "3f2a",
+                    "reason": "error"
+                })
+            )
+        );
+        // The text and the reason are the event.
+        for broken in [
+            json!({ "instruction": "x" }),
+            json!({ "reason": "error" }),
+            json!({ "instruction": "x", "reason": "" }),
+            json!({ "instruction": "x", "reason": "error", "id": "" }),
+        ] {
+            assert_rejected(
+                "session-event",
+                "sessionEvent",
+                &line("instruction_unsent", broken),
+            );
+        }
+        // An empty instruction is still a text somebody sent.
+        assert_conforms(
+            "session-event",
+            "sessionEvent",
+            &event(SessionEventKind::InstructionUnsent {
+                instruction: String::new(),
+                id: None,
+                reason: "lever_refused".into(),
+            }),
         );
     }
 }
