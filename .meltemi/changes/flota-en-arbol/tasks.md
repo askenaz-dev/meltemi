@@ -28,7 +28,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 
 ## 2. Escritorio
 
-- [ ] 2.1 Módulo puro `fleet-tree.ts`, que sustituye a `fleet-groups.ts`: nodos, la
+- [x] 2.1 Módulo puro `fleet-tree.ts`, que sustituye a `fleet-groups.ts`: nodos, la
   predeterminada, el grupo «Sin instalar», las huérfanas y el orden (D1, D3, D6).
   Pruebas con `node --test`, incluido el catálogo sin ningún agente instalado
 - [ ] 2.2 Módulo puro del recorrido con teclado de un `treegrid` (D1): una prueba por
