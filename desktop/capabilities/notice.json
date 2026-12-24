@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "notice",
+  "description": "The notice popup: a small window that says something is waiting while the main window is behind another. It may only listen for the event that hands it what to show. No window, webview, plugin, fs, shell or network permission: what it asks of the host goes through the app's own commands, and it never talks to the daemon.",
+  "windows": ["notice"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

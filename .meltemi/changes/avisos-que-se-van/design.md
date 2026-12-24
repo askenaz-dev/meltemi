@@ -298,6 +298,32 @@ más cercano a su intención. Cada punto dice qué se hizo y por qué.
 - La vida elegida se guarda en el almacenamiento de la webview, igual que el idioma.
   El compañero no tiene un archivo de estado propio en su anfitrión.
 
+**La ventana emergente**
+
+- Se implementó como la midió Windows (`docs/research/ventana-emergente-de-avisos.md`).
+  macOS y Linux usan el mismo código y nadie los midió todavía.
+- La ventana es un espejo. Los avisos de fuera y sus plazos viven en la webview
+  principal, en un segundo tablero con las mismas reglas que el de dentro. El
+  anfitrión coloca la ventana y lleva mensajes: no compone texto y no tiene reloj.
+- La ventana emergente tiene su propia página (`popup.html`) y un permiso propio en
+  `desktop/capabilities/notice.json`, que solo deja escuchar un evento.
+- Su creación es un comando asíncrono. En Windows, crear una ventana desde un comando
+  síncrono bloquea la aplicación.
+- La colocación resta el marco invisible que Windows deja alrededor de una ventana
+  sin decoración. Sin eso el aviso queda fuera de su margen, y por una cantidad
+  distinta a cada escala.
+- Donde el sistema coloca él mismo las ventanas (Wayland) se usa la notificación del
+  sistema, y Ajustes lo dice. La regla lee el entorno; no se ejecutó en Wayland.
+- Con la notificación del sistema, pulsarla no abre la sesión: el complemento de
+  notificaciones no entrega la pulsación en escritorio. Queda dicho en la nota de
+  investigación, y resuelve una de las dudas de «Lo que no se verificó».
+- «Probar aviso» muestra también la ventana emergente, aunque Meltemi esté al frente.
+  Es un ensayo: si esperara a que la ventana perdiera el foco no enseñaría nada.
+- No se lee si el sistema está en presentación, en pantalla completa o en horas de
+  silencio (tarea 3.5). En Windows se puede, con `SHQueryUserNotificationState`, pero
+  hace falta la crate `windows` como dependencia directa o una declaración `unsafe`,
+  y el diseño no nombra ninguna. Queda para una decisión del mantenedor.
+
 **Pruebas**
 
 - El escenario `polish-browser.mjs` fallaba a veces antes de este cambio, con «The

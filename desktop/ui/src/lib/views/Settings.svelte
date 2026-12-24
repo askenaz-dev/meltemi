@@ -12,9 +12,11 @@
     machines,
     noticesBlocked,
     notify,
+    popupUnplaceable,
     probeMachine,
     pushNotice,
     readNoticesBlocked,
+    readPopupPlaceable,
     rehearseOutside,
     refreshIdentity,
     refreshMachines,
@@ -162,6 +164,10 @@
   // without asking them for anything.
   $effect(() => {
     if (category === "settings-notices") void readNoticesBlocked();
+  });
+  // And whether this system lets the app place its own popup at all.
+  $effect(() => {
+    if (category === "settings-notices") void readPopupPlaceable();
   });
 
   /**
@@ -596,6 +602,11 @@
           {/each}
         </div>
       </div>
+      <!-- Where the system places every window itself, the app has no popup to
+           offer: it says so, and that the system's notification stands in. -->
+      {#if noticeChoice.medium === "popup" && $popupUnplaceable}
+        <p class="hint warn" role="status">{$t("settings.notify.popup.unplaceable")}</p>
+      {/if}
       <!-- Silence is declared with its remedy, never faked: the system said it
            will not deliver, and the person reads it where they choose the way. -->
       {#if $noticesBlocked}

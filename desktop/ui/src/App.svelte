@@ -28,7 +28,7 @@
     viewedSession,
   } from "./lib/stores";
   import { loadUiState, setLastView, uiState } from "./lib/ui-state";
-  import { closeTray, openTray, trayOpen, type NoticeTarget } from "./lib/notices";
+  import { closeTray, openTray, outside, trayOpen, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
@@ -269,9 +269,28 @@
         pending: 0,
         title: get(t)("window.title", {}),
       }).catch(() => {});
+      // The person is back: the popup closes, and what is left to see is in
+      // the tray (avisos-que-se-van D6).
+      outside.reset();
     };
     window.addEventListener("focus", onFocus);
     cleanups.push(Promise.resolve(() => window.removeEventListener("focus", onFocus)));
+
+    // The notice popup is a mirror of this webview: what a person does on it
+    // comes back here, where the notices and their clocks live. Following one
+    // leads to what it names, like a notice of the corner does.
+    cleanups.push(
+      listen<number>("notice:go", (event) => {
+        const followed = get(outside.tray).find((notice) => notice.id === event.payload);
+        outside.reset();
+        if (followed?.target) goToNotice(followed.target);
+      }),
+      listen<number>("notice:dismiss", (event) => outside.dismissNotice(event.payload)),
+      listen<boolean>("notice:hold", (event) => {
+        if (event.payload) outside.holdNotices();
+        else outside.releaseNotices();
+      }),
+    );
 
     // New versions: the host asks only when the automatic check is on and the
     // last answer is more than a day old; otherwise it answers from memory

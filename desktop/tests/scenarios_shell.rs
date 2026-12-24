@@ -7842,6 +7842,161 @@ fn an_ending_session_is_read_once_more() {
     );
 }
 
+// Scenario: La ventana emergente no roba el foco
+// Scenario: Se cierra sola
+// Scenario: Pulsarla trae la sesión
+// Scenario: Doce permisos, una ventana
+#[test]
+fn the_popup_outside_the_window_keeps_the_focus_where_it_was_and_leads_to_the_session() {
+    // What the popup shows and for how long is executed by `popup-sheet.test.ts`,
+    // over the same board of notices the window uses for its own corner.
+    let cases = read("desktop/ui/tests/popup-sheet.test.ts");
+    for case in [
+        "twelve permissions of one session are one card of the popup, with its count",
+        "the popup shows three notices at most and counts the rest",
+        "a card of the popup lasts what a notice lasts, and a hand on it stops the clock",
+        "the sheet carries words and never a way to decide",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+    let module = read("desktop/ui/src/lib/notices.ts");
+    assert!(
+        module.contains("export const outside: NoticeBoard = createBoard();"),
+        "the popup has a board of its own, made like the one inside the window"
+    );
+
+    // The window: created unfocused and unfocusable, always on top and out of
+    // the taskbar, and never shown before its page measured what it shows.
+    // That those four words keep the focus where it was is measured in
+    // `docs/research/ventana-emergente-de-avisos.md`.
+    let host = read("desktop/src/popup.rs");
+    let build = host
+        .split("fn build(app: &tauri::AppHandle)")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("how the popup is created");
+    for word in [
+        ".focused(false)",
+        ".focusable(false)",
+        ".always_on_top(true)",
+        ".skip_taskbar(true)",
+        ".decorations(false)",
+        ".visible(false)",
+    ] {
+        assert!(
+            build.contains(word),
+            "the popup is created with `{word}`: {build}"
+        );
+    }
+    assert!(
+        host.contains("pub async fn notice_popup_show("),
+        "the popup is created from an asynchronous command: a synchronous one deadlocks on Windows"
+    );
+    let research = read("docs/research/ventana-emergente-de-avisos.md");
+    assert!(
+        research.contains("¿Toma el foco al mostrarse? | **No**")
+            && research.contains("¿Y al ocultarse y volver a mostrarse con otro tamaño? | **No**"),
+        "the measurement the popup rests on is written down"
+    );
+
+    // One popup for every notice: the main webview mirrors its board to it,
+    // and hides it when the last one left. The clocks never leave the webview.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(
+        stores.contains("outside.notices.subscribe(mirrorOutside),"),
+        "what is live outside the window is what the popup shows"
+    );
+    let mirror = stores
+        .split("function mirrorOutside(live: readonly Notice[]): void {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("the mirror of the popup");
+    assert!(
+        mirror.contains("void invoke(\"notice_popup_hide\")")
+            && mirror.contains("void invoke(\"notice_popup_show\", { corner: noticeSettings(state).corner, sheet })"),
+        "the popup is shown in the chosen corner and hidden when nothing is left: {mirror}"
+    );
+    assert!(
+        !host.contains("sleep") && !host.contains("Duration"),
+        "the host keeps no clock of its own"
+    );
+    // The pointer on the popup stops the same clocks, and a notice closed
+    // there leaves the same board.
+    let app = app();
+    for wiring in [
+        "listen<boolean>(\"notice:hold\", (event) => {",
+        "if (event.payload) outside.holdNotices();",
+        "else outside.releaseNotices();",
+        "listen<number>(\"notice:dismiss\", (event) => outside.dismissNotice(event.payload)),",
+    ] {
+        assert!(
+            app.contains(wiring),
+            "the shell listens to the popup: {wiring}"
+        );
+    }
+
+    // Following it brings the app to the front, minimized or not, and the
+    // shell opens what the notice names: the question, when one waits.
+    let front = host
+        .split("pub fn front(app: &tauri::AppHandle) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("how the app comes to the front");
+    let unminimize = front
+        .find("main.unminimize()")
+        .expect("it leaves the taskbar");
+    let focus = front.find("main.set_focus()").expect("it takes the focus");
+    assert!(
+        unminimize < focus && front.contains("main.show()"),
+        "a minimized window is restored before it is given the focus: {front}"
+    );
+    let activate = host
+        .split("pub fn notice_popup_activate(app: tauri::AppHandle, id: u64) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("what following a notice of the popup does");
+    assert!(
+        activate.contains("front(&app);")
+            && activate.contains("app.emit_to(\"main\", \"notice:go\", id)"),
+        "the popup hands the notice back to the shell and decides nothing: {activate}"
+    );
+    let followed = app
+        .split("listen<number>(\"notice:go\", (event) => {")
+        .nth(1)
+        .and_then(|rest| rest.split("}),").next())
+        .expect("what the shell does with a followed notice");
+    assert!(
+        followed.contains("if (followed?.target) goToNotice(followed.target);"),
+        "a followed notice leads where a notice of the corner leads: {followed}"
+    );
+    assert!(
+        stores.contains("? { type: \"session\", sessionId: moment.sessionId, ask: moment.reason === \"permission\" }"),
+        "and one about a permission leads to its question"
+    );
+
+    // The main window coming back closes the popup, from both sides.
+    assert!(
+        app.contains("outside.reset();")
+            && read("desktop/src/lib.rs")
+                .contains("tauri::WindowEvent::Focused(true) => popup::hide(&closer),"),
+        "the popup closes when the main window has the focus again"
+    );
+    // The popup's page has no words of its own and no way to decide.
+    let page = read("desktop/ui/src/Popup.svelte");
+    for absent in [
+        "$t(",
+        "decidePending",
+        "PermissionAsk",
+        "permission/decide",
+        "daemon_request",
+    ] {
+        assert!(
+            !page.contains(absent),
+            "the popup's page reaches for `{absent}`"
+        );
+    }
+}
+
 // Scenario: Ir a responder deja el foco en la pregunta
 // Scenario: El aviso no decide
 #[test]

@@ -8,8 +8,19 @@ import { invoke } from "@tauri-apps/api/core";
 import { conn, onIncoming, request } from "./daemon";
 // Imported, not only re-exported below: `export … from` creates no local
 // binding, so the push handlers in this module need the name in scope.
-import { amendNotice, notify, pushNotice, visitSession, withdrawNotice } from "./notices";
-import { t } from "./i18n";
+import {
+  amendNotice,
+  notify,
+  outside,
+  pushNotice,
+  visitSession,
+  withdrawNotice,
+  type Notice,
+  type NoticeKind,
+  type NoticeTarget,
+} from "./notices";
+import { popupSheet } from "./popup-sheet";
+import { locale, t } from "./i18n";
 import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
 import { classOn, noticeSettings, type NoticeClass } from "./notice-settings";
@@ -301,14 +312,104 @@ export async function readNoticesBlocked(): Promise<void> {
 }
 
 /**
+ * Whether the app cannot place a popup of its own on this system —Wayland, for
+ * one— and so uses the system's notification instead. Settings says it, with
+ * what that changes: there the system decides the corner and the duration.
+ */
+export const popupUnplaceable = writable(false);
+let popupAsked: Promise<boolean> | null = null;
+
+/** Asks the host, once, whether it can place the popup. */
+function canPopup(): Promise<boolean> {
+  popupAsked ??= invoke<boolean>("notice_popup_supported")
+    .catch(() => false)
+    .then((can) => {
+      popupUnplaceable.set(!can);
+      return can;
+    });
+  return popupAsked;
+}
+
+/** Asks whether the popup can be placed, for the settings to say when it cannot. */
+export async function readPopupPlaceable(): Promise<void> {
+  await canPopup();
+}
+
+/** What is said outside the window, as the popup's board keeps it. */
+interface Outside {
+  kind: NoticeKind;
+  key: string;
+  title: string;
+  body: string;
+  count?: number;
+  target?: NoticeTarget;
+}
+
+/**
+ * Says something outside the window by the way the person chose: the app's own
+ * popup, the system's notification, or nothing. Where the app cannot place a
+ * window of its own, the system's notification is the way out (avisos-que-se-van
+ * D6). Answers whether something was handed over, and never pretends it was.
+ */
+async function sayOutside(said: Outside): Promise<boolean> {
+  const { medium } = noticeSettings(get(uiState));
+  if (medium === "none") return false;
+  if (medium === "popup" && (await canPopup())) {
+    outside.notify({
+      kind: said.kind,
+      key: said.key,
+      text: said.title,
+      detail: said.body,
+      count: said.count,
+      target: said.target,
+    });
+    return true;
+  }
+  return sayThroughSystem(said);
+}
+
+/**
  * Says a notice outside the window by the way the person chose, whether or not
  * the window is in front: the rehearsal of the settings. Answers whether
  * something was handed over.
  */
 export async function rehearseOutside(notice: { title: string; body: string }): Promise<boolean> {
-  const { medium } = noticeSettings(get(uiState));
-  if (medium === "system") return sayThroughSystem(notice);
-  return false;
+  return sayOutside({ kind: "waiting", key: "sample", ...notice });
+}
+
+/** The class a moment is said as, outside the window. */
+const KIND_OF: Record<Reason, NoticeKind> = {
+  permission: "waiting",
+  gate: "waiting",
+  expired: "expired",
+  turn: "turn",
+  session: "failed",
+};
+
+/**
+ * Hands the popup what it has to show, or hides it when nothing is left. The
+ * popup is a mirror: the notices and their clocks stay in this webview.
+ */
+function mirrorOutside(live: readonly Notice[]): void {
+  if (live.length === 0) {
+    void invoke("notice_popup_hide").catch(() => {});
+    return;
+  }
+  const say = get(t);
+  const state = get(uiState);
+  const sheet = popupSheet(
+    live,
+    {
+      app: say("window.title"),
+      label: say("notices.title"),
+      close: say("notices.dismiss"),
+      go: (kind) =>
+        say(kind === "waiting" ? "notices.go.answer" : kind === "turn" ? "notices.go.open" : "notices.go.see"),
+      more: (count) => say("notices.more", { n: count }),
+    },
+    { lang: get(locale), theme: state.theme ?? "system" },
+  );
+  void invoke("notice_popup_show", { corner: noticeSettings(state).corner, sheet }).catch(() => {});
 }
 
 /**
@@ -826,7 +927,19 @@ export function startIncomingRouter(
       subject: moment.subject,
       sessionId: moment.sessionId,
     };
-    await sayThroughSystem(plan.notice);
+    // One notice per session and class outside too, renewed with its count.
+    await sayOutside({
+      kind: KIND_OF[moment.reason],
+      key: `${moment.reason}:${moment.sessionId ?? moment.subject ?? ""}`,
+      title: plan.notice.title,
+      body: plan.notice.body,
+      count: moment.count,
+      target: moment.sessionId
+        ? { type: "session", sessionId: moment.sessionId, ask: moment.reason === "permission" }
+        : moment.reason === "gate" && moment.subject
+          ? { type: "gate", change: moment.subject }
+          : undefined,
+    });
   };
 
   // A gate that starts waiting is said once, inside and outside; one that
@@ -959,6 +1072,8 @@ export function startIncomingRouter(
     viewedSession.subscribe((sessionId) => {
       if (sessionId) visitSession(sessionId);
     }),
+    // What is live outside the window is what the popup shows.
+    outside.notices.subscribe(mirrorOutside),
   ];
 
   const unlisten = onIncoming((message) => {

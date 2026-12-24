@@ -40,11 +40,23 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
     no medidos: hace falta una máquina de cada uno.
 - [ ] 3.2 La ventana emergente: una sola, hasta tres avisos, vida y pausa, cierre al
   volver el foco (D6); permisos de `desktop/capabilities/` al mínimo
+  - Sin marcar: hecha y medida en Windows, donde no toma el foco, queda encima y no
+    sale en la barra de tareas. Falta medirla en macOS y en Linux, y que una persona
+    pase el puntero por ella y vuelva a Meltemi para ver la pausa y el cierre.
 - [ ] 3.3 Colocación por esquina y por monitor, con escalas de 100 %, 150 % y 200 %
+  - Sin marcar: `popup::origin` tiene pruebas a 100 %, 150 % y 200 % y con un monitor
+    que no es el primero. Medida en Windows a 250 % en un solo monitor, en las dos
+    esquinas. Falta medirla a las otras escalas y con un segundo monitor.
 - [ ] 3.4 La salida a la notificación del sistema donde no se puede colocar, y el
   ajuste que la elige; el texto de fuera no lleva título ni instrucción
+  - Sin marcar: el ajuste elige el medio, el texto de fuera nombra al agente y al
+    proyecto, y `popup::can_place` manda a la notificación del sistema en Wayland.
+    Esa salida tiene pruebas y nadie la ejecutó en un escritorio Wayland.
 - [ ] 3.5 No mostrarla cuando el sistema declara presentación, pantalla completa u
   horas de silencio, donde 3.1 diga que se puede leer
+  - Sin hacer: en Windows se puede leer, pero pide la crate `windows` como
+    dependencia directa o una declaración `unsafe`, y el diseño no nombra ninguna.
+    En macOS y en Linux no se midió. Necesita una decisión del mantenedor.
 
 ## 4. Ir a lo que espera
 
@@ -52,6 +64,9 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
   su regla de transición y su interruptor (D5)
 - [ ] 4.2 Activar un aviso, de dentro o de fuera, abre la sesión con el foco en la
   pregunta (D7); prueba con la ventana minimizada
+  - Sin marcar: hecho de dentro y de fuera. La prueba con la ventana minimizada
+    necesita que una persona pulse la ventana emergente: Windows solo deja pasar al
+    frente a quien recibió la última entrada del usuario.
 
 ## 5. Terminal y teléfono
 
