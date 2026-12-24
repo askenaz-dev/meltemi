@@ -1737,7 +1737,6 @@ mod continued_lane {
     }
 
     #[tokio::test]
-    #[ignore = "open: finding 1 of the review"]
     async fn continuing_a_lane_forgets_that_the_project_asked_for_the_question_back() {
         // Scenario: Pedir que las internas pregunten devuelve la pregunta
         //
@@ -1747,9 +1746,17 @@ mod continued_lane {
         // read from the lane's own folder (`resume_with_instruction`), where
         // the project's file is not — it was never committed, or it was
         // written after the lane was cut — and the same tool passes.
+        //
+        // Changed after the review. The probe made the scripted agent an own
+        // adapter through a registry of the user's, and watched its tool pass.
+        // No registry a file names makes anybody own any more, so the scripted
+        // agent always asks and that proves nothing. What is watched instead
+        // is what the session says of itself while its request waits: that the
+        // project's file is why it asks. And the project's other request to be
+        // asked, about reads, which was lost on the same path before this
+        // change existed: the continued lane reads a file of its own tree, and
+        // a person has to be asked.
         let tag = "review-lane";
-        // The user's side: which agent, and a catalog in which its pilot layer
-        // travels with Meltemi. Nothing of the repository's says either.
         let home = meltemid::test_state::base(tag).join("config");
         std::fs::create_dir_all(&home).expect("the user's configuration");
         let registry = home.join("registry.toml");
@@ -1757,7 +1764,7 @@ mod continued_lane {
             &registry,
             format!(
                 "version = \"review\"\n\n[[agents]]\nid = \"own-agent\"\nname = \"Own agent\"\n\
-                 level = 1\nbin = '{}'\nacp-args = ['--load-session']\nbundled = true\n",
+                 level = 1\nbin = '{}'\nacp-args = ['--load-session']\n",
                 mock()
             ),
         )
@@ -1771,7 +1778,8 @@ mod continued_lane {
         )
         .expect("the user's file");
 
-        // The project: committed, and then its own configuration, which asks.
+        // The project: committed, and then its own configuration, which asks
+        // about internal tools and about reads.
         let root = std::env::temp_dir().join(format!("meltemi-review-lane-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".meltemi/changes/dark-mode")).expect("a project");
@@ -1791,7 +1799,7 @@ mod continued_lane {
         git(&root, &["commit", "-q", "-m", "init"]);
         std::fs::write(
             root.join(".meltemi/config.toml"),
-            "[permissions]\ninternal-tools = \"ask\"\n",
+            "[permissions]\ninternal-tools = \"ask\"\nproject-reads = \"ask\"\n",
         )
         .expect("the project's configuration");
         let root_text = root.display().to_string();
@@ -1823,7 +1831,8 @@ mod continued_lane {
         )
         .await;
 
-        // 1. At the project's root the tool waits for a person, as asked.
+        // 1. At the project's root the tool waits for a person, and the
+        // session says the project's file is why.
         let started = ask(
             &peer,
             methods::SESSION_START,
@@ -1832,7 +1841,6 @@ mod continued_lane {
         .await;
         let request = waiting(&peer).await;
         assert_eq!(request["sessionId"], started["sessionId"]);
-        assert_eq!(request["internal"], true, "{request:#}");
         assert_eq!(
             internal_tools(&peer, &started["sessionId"]).await,
             "ask_config"
@@ -1878,21 +1886,29 @@ mod continued_lane {
             lane.replace('\\', "/").contains("/.meltemi/worktrees/"),
             "the lane never became resumable: {lane:?}"
         );
+        assert!(
+            !Path::new(&lane).join(".meltemi/config.toml").exists(),
+            "the project's configuration was never committed, so the lane does not hold it"
+        );
 
-        // 3. The lane is continued with the same tool.
+        // 3. The lane is continued: with the same tool, and with a read of a
+        // file of its own tree.
+        let readme = Path::new(&lane).join("README.md").display().to_string();
+        let instruction = format!("{INTERNAL}\nREAD: {readme}");
         let continuing = {
             let peer = peer.clone();
             let params = json!({
-                "projectRoot": lane, "sessionId": lane_session, "instruction": INTERNAL,
+                "projectRoot": lane, "sessionId": lane_session, "instruction": instruction,
             });
             tokio::spawn(async move { peer.request(methods::SESSION_DIRECT, &params).await })
         };
-        let mut asked = false;
+        let mut said = Vec::new();
+        let mut asked = Vec::new();
         for _ in 0..800 {
             if let Some(request) = queue(&peer).await.first() {
-                asked = true;
+                said.push(internal_tools(&peer, &request["sessionId"]).await);
+                asked.push(request["tool"].clone());
                 answer(&peer, request, "reject").await;
-                break;
             }
             if continuing.is_finished() {
                 break;
@@ -1915,10 +1931,17 @@ mod continued_lane {
             .output();
         let _ = std::fs::remove_dir_all(&root);
 
-        assert!(
-            asked,
+        assert_eq!(
+            said.first(),
+            Some(&json!("ask_config")),
             "the project asks for the question back, the lane was dispatched under that, and \
-             continued it granted the tool without asking: {decided:#?}"
+             continued it no longer says so: {said:?} {decided:#?}"
+        );
+        assert_eq!(
+            asked,
+            [json!("other"), json!("read")],
+            "and the project asks about reads too: continued, the lane read a file of its tree \
+             without asking anybody: {decided:#?}"
         );
     }
 }

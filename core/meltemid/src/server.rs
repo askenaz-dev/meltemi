@@ -2810,7 +2810,14 @@ async fn resume_with_instruction(
     let owner = crate::worktrees::owning_project(&project_root);
     crate::projects::touch(&state.data_dir, owner.as_deref().unwrap_or(&project_root));
 
-    let config = crate::config::Config::load(&state.config_dir, Some(&project_root));
+    // A lane is configured by its project, as it was when it was dispatched and
+    // as its rules are read below: what the project asks to be asked about is
+    // in the project's file, which the lane's folder may not hold at all — it
+    // was never committed, or it was written after the lane was cut.
+    let config = crate::config::Config::load(
+        &state.config_dir,
+        Some(owner.as_deref().unwrap_or(&project_root)),
+    );
     let previous = crate::forge::marker(&state.data_dir, &project_key, &record.session_id);
     let forge = if previous.try_exists().map_err(RpcError::internal)? {
         crate::forge::Launch::new(

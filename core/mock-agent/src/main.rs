@@ -24,6 +24,9 @@
 //! `INTERNAL-QUESTION: <words>` line is the same call with no way to refuse it.
 //! The mock vouching for itself is the point: whose word is taken is the
 //! daemon's to decide.
+//!
+//! And `READ: <absolute path>` lines: for each, the agent asks to read that
+//! file, as a real agent's tool call would, and reads nothing.
 
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, ConfigOptionUpdate, ContentBlock, ContentChunk, Cost,
@@ -35,7 +38,7 @@ use agent_client_protocol::schema::v1::{
     SessionConfigSelectOption, SessionId, SessionMode, SessionModeId, SessionModeState,
     SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
-    TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, UsageUpdate,
+    TextContent, ToolCallLocation, ToolCallUpdate, ToolCallUpdateFields, ToolKind, UsageUpdate,
 };
 use agent_client_protocol::{Agent, Client, ConnectionTo, Result, Stdio};
 use std::sync::Mutex;
@@ -649,7 +652,34 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
             format!("answering with {}", chosen_option(&chosen)),
         );
     }
-    let asked_only = !commands.is_empty() || !internals.is_empty() || !questions.is_empty();
+    // 1e. A request to read each `READ:` file of the prompt.
+    let reads = lines_of(prompt, "READ:");
+    for path in &reads {
+        let request = RequestPermissionRequest::new(
+            session_id.clone(),
+            ToolCallUpdate::new(
+                "read-file",
+                ToolCallUpdateFields::new()
+                    .kind(ToolKind::Read)
+                    .title(format!("Read: {path}"))
+                    .locations(vec![ToolCallLocation::new(path)])
+                    .raw_input(serde_json::json!({ "path": path })),
+            ),
+            vec![
+                PermissionOption::new(ALLOW_OPTION, "Allow", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+        );
+        let decision = cx.send_request(request).block_task().await;
+        let said = if granted(&decision) {
+            "read"
+        } else {
+            "did not read"
+        };
+        say(cx, &session_id, format!("{said} `{path}`"));
+    }
+    let asked_only =
+        !commands.is_empty() || !internals.is_empty() || !questions.is_empty() || !reads.is_empty();
     if asked_only && proposal_path(prompt).is_none() {
         return;
     }
