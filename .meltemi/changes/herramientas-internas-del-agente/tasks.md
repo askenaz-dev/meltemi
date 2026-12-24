@@ -19,7 +19,7 @@ El 5 no se abre hasta cerrar el 4: hasta entonces nada deja de preguntar.
 
 ## 2. Motor y contrato
 
-- [ ] 2.1 Los hechos de la petición leen la marca `_meta.meltemi.internal`, y
+- [x] 2.1 Los hechos de la petición leen la marca `_meta.meltemi.internal`, y
   `decide` la concede en su paso, con procedencia `internal` (D3, D4). Pruebas de la
   tabla entera de D4 en `core/meltemid/tests/governance.rs`
 - [ ] 2.2 La sesión sabe por el catálogo si su piloto es un adaptador de Meltemi;

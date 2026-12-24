@@ -328,6 +328,7 @@ pub async fn handle_session_start(
             mode,
             restorable: checkpoint_ref.is_some(),
             reads_ask: config.project_reads_ask,
+            ..Default::default()
         },
     );
     if let Some(until) = full_until {

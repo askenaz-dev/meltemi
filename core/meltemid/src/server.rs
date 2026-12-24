@@ -1241,6 +1241,7 @@ pub(crate) async fn dispatch_worktree(
             mode,
             restorable,
             reads_ask: config.project_reads_ask,
+            ..Default::default()
         },
     );
 
@@ -2942,6 +2943,7 @@ async fn resume_with_instruction(
             // No restore point is taken for the continuation.
             restorable: false,
             reads_ask: config.project_reads_ask,
+            ..Default::default()
         },
     );
 

@@ -241,3 +241,48 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
 4. Revisión independiente (grupo 4). Sin ella no se abre la siguiente.
 5. El adaptador afirma su lista (grupo 5). Aquí deja de preguntar.
 6. Documentación y sesión real (grupo 6).
+
+## Lo que la implementación precisó
+
+**Motor (grupo 2).**
+
+- «No trae comando ni ruta» se comprueba sobre todo lo que la llamada dice, no
+  solo sobre lo que el motor ya leía. El paso concede cuando los argumentos son
+  solo palabras: nombres de letras, cifras, `_` y `-`, separados por espacios y
+  comas, con un `+` delante o unidos por dos puntos (`select:Read,Edit`,
+  `+slack send`). Es una lista de lo que pasa y no de lo que se rechaza: una
+  grafía en la que nadie pensó pregunta. Quedan fuera `/`, `\`, `.`, `~`, `$`,
+  `%`, las comillas, el disco (`C:`), el puerto (`host:8080`) y la dirección
+  (`https://…`, `ejemplo.com`).
+- Se leen todos los argumentos, también los que el resto del motor deja fuera
+  por ser «lo que la llamada escribe o dice» (`query`, `pattern`, `prompt`) y
+  los que están más hondo de donde se buscan rutas. De una herramienta que no
+  fuera lo que su marca dice, nadie sabe qué argumento es cuál.
+- Un argumento que se llama como los agentes llaman a un archivo, a un comando o
+  a una dirección (`path`, `file_path`, `paths`, `command`, `cmd`, `script`,
+  `args`, `url`, `uri` y los demás que el motor ya conocía) pregunta, valga lo
+  que valga y a cualquier profundidad.
+- Una palabra que es el nombre de algo que hay en la raíz del árbol de la sesión
+  pregunta: un nombre sin carpeta es un archivo donde trabaja el agente. Una
+  búsqueda de `ToolSearch` por la palabra `docs` pregunta en un proyecto que
+  tiene `docs/`. Lo mismo lo que va delante de dos puntos, que donde los
+  archivos tienen flujos es el archivo al que pertenece el flujo.
+- Lo que el motor no puede leer entero pregunta: argumentos sin nombres (un
+  texto o una lista a secas), más de 128 textos, uno de más de 8192 bytes o más
+  de ocho niveles.
+- La llamada solo puede mostrar sus argumentos como texto. Con un cambio de
+  archivo, un terminal, un enlace o un lugar (`locations`) se decide como lo que
+  trae.
+- La clase tiene que ser `other` o faltar. D3 dice que la clase no cambia; el
+  motor lo exige: una llamada marcada que declara otra clase (`execute`,
+  `fetch`, `edit`, `read`, `think`, `switch_mode`) se decide como esa clase.
+- Sin árbol no hay concesión: si la raíz de la sesión no se resuelve, o no es
+  una carpeta que exista, pregunta.
+- La marca es el booleano `true` en `_meta.meltemi.internal` de la llamada. Un
+  texto que diga «true», un número o el mismo nombre en otro sitio no lo son.
+- «Sin preguntas» sigue concediendo por su propia regla y con su nombre. Cuando
+  una persona pide parar el turno, decide el modo al que la sesión vuelve.
+- Las pruebas de la tabla de D4 están en `core/meltemid/tests/internal_tools.rs`
+  y no en `tests/governance.rs`, que comprueba los documentos de gobernanza de
+  la comunidad. Las de cada camino en que el motor no puede saber están donde
+  se leen los hechos, en `core/meltemid/src/permissions.rs`.

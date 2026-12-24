@@ -610,6 +610,7 @@ async fn run_turn(
             crate::tree::SessionTree::new(project_root, Some(&state.config_dir))
                 .keeping(&state.data_dir),
             rules,
+            crate::governance::Internals::default(),
         ),
         pending: state.pending.clone(),
         forge: None,

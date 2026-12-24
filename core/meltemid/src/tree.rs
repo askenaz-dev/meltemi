@@ -112,6 +112,27 @@ impl SessionTree {
         &self.root
     }
 
+    /// Whether the tree is somewhere: its root resolves, and is a folder that
+    /// is there now. Of one that is not, nobody knows where the agent works,
+    /// and so nobody can say that a call names nothing there.
+    #[must_use]
+    pub fn is_somewhere(&self) -> bool {
+        self.real_root.as_deref().is_some_and(Path::is_dir)
+    }
+
+    /// Whether something in the tree goes by a name written with no folder: the
+    /// whole of it, or what stands before a colon, which is the file a stream
+    /// belongs to where files have streams.
+    ///
+    /// It is asked of the words of a call that says it names no file
+    /// (herramientas-internas-del-agente D4). A link is something even when
+    /// what it points at is not there, so it is not followed.
+    #[must_use]
+    pub fn holds(&self, name: &str) -> bool {
+        let there = |name: &str| std::fs::symlink_metadata(self.root.join(name)).is_ok();
+        there(name) || name.split_once(':').is_some_and(|(file, _)| there(file))
+    }
+
     /// Locates a path an agent named. `None` when it is relative or cannot
     /// be resolved, and then nothing may be asserted about it.
     #[must_use]
