@@ -47,7 +47,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 2.7 Una sola palabra (D2): Flota, compositor, sesiones, consumo, carrera y
   Ajustes, en español y en inglés. Prueba en `desktop/tests/scenarios_shell.rs` que
   lee los dos catálogos y falla con las palabras viejas, con su lista de excepciones
-- [ ] 2.8 Estados vacíos (Pantallas 6) y la fila que invita a añadir. Prueba de
+- [x] 2.8 Estados vacíos (Pantallas 6) y la fila que invita a añadir. Prueba de
   navegador de cada uno
 
 ## 3. TUI, CLI y Android

@@ -109,6 +109,11 @@
       setExpanded(row, !row.expanded);
       return;
     }
+    // The invitation has no detail: what it opens is what it invites to.
+    if (row.node.kind === "invite") {
+      startAdding(row.node.owner, row.key);
+      return;
+    }
     panelTakesFocus = true;
     selectedKey = row.key;
   }
@@ -274,8 +279,17 @@
       });
   });
 
+  /**
+   * Whether the catalog has answered once. Until it has, an empty list is a
+   * wait and not a fact: "the catalog brings no agent" is only said when the
+   * daemon said so.
+   */
+  let answered = $state($fleet.length > 0);
+
   $effect(() => {
-    void refreshFleet().catch(() => {});
+    void refreshFleet()
+      .catch(() => {})
+      .finally(() => (answered = true));
   });
 
   async function refresh() {
@@ -726,7 +740,11 @@
 
 <div class="wrap">
   <div class="main">
-    {#if $fleet.length === 0}
+    {#if $fleet.length === 0 && !answered}
+      <Skeleton rows={4} />
+    {:else if $fleet.length === 0}
+      <!-- The catalog itself is empty: a registry replaced by one with no
+           entries. Said as that, with the way to look again. -->
       <EmptyState glyph="fleet" title={$t("fleet.empty.title")} hint={$t("fleet.empty.hint")}>
         <button disabled={refreshing} onclick={() => void refresh()}>
           <Icon name="refresh" size={14} />
@@ -755,6 +773,11 @@
           </span>
         </button>
       </div>
+      {#if tree.installed === 0}
+        <!-- Nothing is installed: said in words above the catalog, which is
+             shown open below so the screen teaches the next step (design D6). -->
+        <p class="none" role="status">{$t("fleet.none")}</p>
+      {/if}
       <!-- A tree of rows with cells: `treegrid`, as the WAI-ARIA pattern itself
            builds it, on a table. One tab stop — the row the keyboard is on —
            and the arrows walk the rows in sight (design D1). -->
@@ -773,6 +796,7 @@
             <tr
               data-key={row.key}
               class:under={row.level === 2}
+              class:group={node.kind === "group"}
               aria-level={row.level}
               aria-posinset={row.position}
               aria-setsize={row.setSize}
@@ -896,6 +920,29 @@
                       {$t("fleet.config.use")}
                     </button>
                   {/if}
+                </td>
+              {:else}
+                <!-- An agent with nothing but its default: the row says what
+                     another configuration is for, and offers it (Pantallas 6). -->
+                <td role="gridcell">
+                  <span class="who">
+                    <span class="twisty" aria-hidden="true"></span>
+                    <span class="invite">{$t("fleet.config.invite")}</span>
+                  </span>
+                </td>
+                <td role="gridcell"></td>
+                <td role="gridcell">
+                  <button
+                    class="ghost"
+                    data-row-control
+                    tabindex={row.key === activeKey ? 0 : -1}
+                    onclick={(event) => {
+                      event.stopPropagation();
+                      startAdding(node.owner, row.key);
+                    }}
+                  >
+                    <Icon name="plus" size={14}/>{$t("fleet.config.add")}
+                  </button>
                 </td>
               {/if}
             </tr>
@@ -1036,8 +1083,19 @@
   .fleetTools { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: var(--fs-dense); }
   .fleetTools .summary { margin: 0; font-size: var(--fs-body); color: var(--text-muted); }
   .fleetTools button { color: var(--text-muted); }
-  table.tree :is(th, td):last-child { text-align: right; white-space: nowrap; }
-  table.tree td:last-child button + button { margin-left: var(--sp-1); }
+  /* Fixed columns: the tree keeps its shape when the panel opens beside it in
+     a small window. A name is cut with an ellipsis, a state wraps, and the
+     actions wrap inside their cell — nothing is pushed out of sight. */
+  table.tree { table-layout: fixed; }
+  table.tree th:nth-child(1) { width: 44%; }
+  table.tree th:nth-child(2) { width: 20%; }
+  table.tree :is(th, td):last-child { text-align: right; }
+  table.tree td:last-child {
+    padding-block: var(--sp-1);
+  }
+  table.tree td:last-child button {
+    margin: 2px 0 2px var(--sp-1);
+  }
   table.tree tbody tr { cursor: pointer; }
   /* The focus is drawn on the cells: an outline on a table row is not painted
      by every webview this surface runs in, and a row that has the keyboard and
@@ -1080,6 +1138,10 @@
   tr.under .name {
     font-weight: 400;
   }
+  /* A group is named by a phrase, and a phrase wraps rather than being cut. */
+  tr.group .name {
+    white-space: normal;
+  }
   .names {
     display: grid;
     min-width: 0;
@@ -1097,10 +1159,17 @@
     display: inline-flex;
     gap: var(--sp-1);
     align-items: baseline;
-    white-space: nowrap;
   }
   .state.warn {
     color: var(--warn);
+  }
+  .invite {
+    color: var(--text-faint);
+    font-size: var(--fs-dense);
+  }
+  .none {
+    margin: 0 0 var(--sp-3);
+    color: var(--text-muted);
   }
   .count {
     color: var(--text-muted);
@@ -1214,6 +1283,18 @@
     color: var(--text-muted);
   }
   details.tech > :not(summary) {
+    margin-top: var(--sp-2);
+  }
+  /* A label over its value: an identifier or a variable gets the whole width
+     of the panel and is not cut in two. */
+  details.tech dl {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  details.tech dt {
+    font-size: var(--fs-caption);
+  }
+  details.tech dd + dt {
     margin-top: var(--sp-2);
   }
   .pathRow {

@@ -922,3 +922,105 @@ fn a_configuration_is_named_the_same_in_every_view() {
         ],
     );
 }
+
+// ---- the empty states --------------------------------------------------------
+
+// Scenario: La invitación es una fila con su acción
+// Scenario: Sin ninguno instalado el grupo se ve abierto
+#[test]
+fn every_empty_state_of_the_fleet_has_its_words_and_its_action() {
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    let tree = tree_markup(&fleet);
+
+    // An agent with nothing but its default ends with a row that says what
+    // another is for and offers it as a control of the row — reachable like
+    // any other, and opening the same form.
+    let invitation = tree
+        .rsplit_once("{:else}")
+        .map(|(_, rest)| rest)
+        .expect("the last kind of row is the invitation");
+    assert!(
+        invitation.contains("{$t(\"fleet.config.invite\")}")
+            && invitation.contains("data-row-control")
+            && invitation.contains("startAdding(node.owner, row.key);")
+            && invitation.contains("{$t(\"fleet.config.add\")}"),
+        "the invitation is a row with its own control: {invitation}"
+    );
+    assert!(
+        fleet.contains(
+            "if (row.node.kind === \"invite\") {\n      startAdding(row.node.owner, row.key);"
+        ),
+        "Enter on the invitation opens what it invites to"
+    );
+    assert_cases(
+        "fleet-tree.test.ts",
+        "../src/lib/fleet-tree.ts",
+        &["an agent with nothing but its default ends with the invitation, which is not one more"],
+    );
+
+    // Nothing installed: the view says it in words, the control that runs the
+    // detection again stays, and the group below is born open — which the
+    // tested module decides, under a key of its own.
+    assert!(
+        fleet.contains("{#if tree.installed === 0}")
+            && fleet.contains("<p class=\"none\" role=\"status\">{$t(\"fleet.none\")}</p>"),
+        "with nothing installed the view says so"
+    );
+    let tools = fleet
+        .split("<div class=\"fleetTools\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</div>").next())
+        .expect("the header of the fleet");
+    assert!(
+        tools.contains("onclick={() => void refresh()}")
+            && tools.contains("{$t(\"fleet.refresh\")}"),
+        "the detection can be run again from the header, whatever is installed"
+    );
+    assert!(
+        read("desktop/ui/src/lib/fleet-tree.ts")
+            .contains("if (node.group === \"notInstalled\") return tree.installed === 0;"),
+        "the group of agents that are not installed is born open when it is all there is"
+    );
+
+    // An empty catalog is said as that, and only once the daemon has answered:
+    // before, an empty list is a wait.
+    assert!(
+        fleet.contains("{#if $fleet.length === 0 && !answered}\n      <Skeleton")
+            && fleet.contains("{:else if $fleet.length === 0}"),
+        "an empty list is a wait until the catalog has answered"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for said in [
+        "\"fleet.none\": \"Ningún agente instalado. Meltemi maneja los CLI oficiales que ya tienes.\"",
+        "\"fleet.none\": \"No agent is installed. Meltemi drives the official CLIs you already have.\"",
+        "\"fleet.config.invite\": \"Añade otra: la del trabajo, una personal.\"",
+        "\"fleet.config.invite\": \"Add another: the one for work, a personal one.\"",
+        "\"fleet.empty.title\": \"El catálogo no trae ningún agente.\"",
+        "\"fleet.empty.title\": \"The catalog brings no agent.\"",
+    ] {
+        assert!(
+            messages.contains(said),
+            "the catalog no longer says: {said}"
+        );
+    }
+
+    let browser = read("desktop/ui/tests/fleet-browser.mjs");
+    for witness in [
+        "An agent with only its default does not invite to add another",
+        "The invitation is not the row that ends the agent, under its default",
+        "The invitation was counted as a configuration",
+        "The control of the invitation cannot be reached with Tab",
+        "Enter on the invitation did not open the form",
+        "With nothing installed the group was not shown open",
+        "The group is not born open when it is all there is",
+        "The view does not say that nothing is installed",
+        "With nothing installed the detection cannot be run again",
+        "An empty catalog is not said as one",
+        "An empty catalog offers no way to look again",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}

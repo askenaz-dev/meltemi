@@ -526,6 +526,56 @@ try {
     "agent:claude-code": false, "group:not-installed": false, "group:orphans": true,
   }), "The host was not given what to remember: " + JSON.stringify(saved.fleetFolds));
 
+  // --- an agent with nothing but its default invites to add another --------------
+  const remount = async (next) => {
+    await unmount(view);
+    agents = next;
+    view = mount(Fleet, { target: root, props: { onStart() {} } });
+  };
+  const refreshButton = () => [...root.querySelectorAll("button")].find((node) => node.textContent.includes("Refrescar la detección"));
+  await remount([claude, ...absent]);
+  await until(() => grid() && row("Claude Code") && !row("Codex CLI"), "The fleet did not follow the catalog");
+  row("Claude Code").focus();
+  key(document.activeElement, "ArrowRight");
+  const invitation = () => rowsNow().find((node) => node.textContent.includes("Añade otra: la del trabajo, una personal."));
+  await until(() => invitation(), "An agent with only its default does not invite to add another");
+  assert(JSON.stringify(names().slice(0, 2)) === JSON.stringify(["Claude Code", "Predeterminada"])
+    && rowsNow()[2] === invitation() && told(invitation()) === "2 2 2 -",
+    "The invitation is not the row that ends the agent, under its default: " + told(invitation()));
+  assert(row("Claude Code").textContent.includes("1 configuración") && !row("Claude Code").textContent.includes("configuraciones"),
+    "The invitation was counted as a configuration, or one was said in the plural");
+  assert(invitation().querySelector("button")?.textContent.trim() === "Añadir configuración", "The invitation has no control of its own");
+  invitation().focus();
+  await until(() => invitation().querySelector("button").tabIndex === 0, "The control of the invitation cannot be reached with Tab");
+  key(invitation(), "Enter");
+  await until(() => dialog()?.querySelector("h2").textContent === "Nueva configuración de Claude Code", "Enter on the invitation did not open the form");
+  key(document.activeElement, "Escape");
+  await until(() => !dialog() && document.activeElement === invitation(), "Cancelling did not give the keyboard back to the invitation");
+  invitation().querySelector("button").click();
+  await until(() => dialog(), "The control of the invitation did not open the form");
+  key(document.activeElement, "Escape");
+  await until(() => !dialog(), "Escape did not close the form");
+
+  // --- nothing installed: the group is open and the view says so ------------------
+  await remount(absent);
+  await until(() => grid() && row("Gemini CLI") && !row("Claude Code"), "With nothing installed the group was not shown open");
+  assert(told(row("Sin instalar")) === "1 1 1 true", "The group is not born open when it is all there is: " + told(row("Sin instalar")));
+  assert(rowsNow().length === 9 && row("Sin instalar").textContent.includes("8"), "The eight agents that are not installed are not all in sight");
+  assert(root.querySelector(".none")?.textContent.trim() === "Ningún agente instalado. Meltemi maneja los CLI oficiales que ya tienes.",
+    "The view does not say that nothing is installed");
+  assert(row("Gemini CLI").textContent.includes("Cómo instalarlo"), "An agent that is not installed does not offer how to install it");
+  let asked = sent("fleet/list").length;
+  refreshButton().click();
+  await until(() => sent("fleet/list").length > asked, "With nothing installed the detection cannot be run again");
+
+  // --- an empty catalog ---------------------------------------------------------
+  await remount([]);
+  await until(() => root.querySelector(".empty h2")?.textContent === "El catálogo no trae ningún agente.", "An empty catalog is not said as one");
+  assert(!grid(), "An empty catalog drew an empty tree");
+  asked = sent("fleet/list").length;
+  refreshButton().click();
+  await until(() => sent("fleet/list").length > asked, "An empty catalog offers no way to look again");
+
   await unmount(view);
   document.getElementById("result").textContent = "FLEET-BROWSER-PASS";
 } catch (error) {

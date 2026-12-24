@@ -247,9 +247,8 @@ const es = {
   "fleet.level.verified": "verificado",
   "fleet.level.verifiedWith": "verificado con {version}",
   "fleet.source.custom": "propio",
-  "fleet.empty.title": "Sin agentes detectados",
-  "fleet.empty.hint":
-    "Meltemi dirige los binarios oficiales que ya tienes (BYO-agent). Instala tu agente CLI o declara uno propio en la config del proyecto ([[fleet.custom]]).",
+  "fleet.empty.title": "El catálogo no trae ningún agente.",
+  "fleet.empty.hint": "Meltemi maneja los CLI oficiales que ya tienes. Instala el de tu agente, o declara uno propio en la configuración del proyecto ([[fleet.custom]]).",
 
   "palette.placeholder": "Sesión, cambio o método…",
   "palette.work": "Trabajo",
@@ -802,6 +801,8 @@ const es = {
   "fleet.config.remove.title": "Quitar «{name}»",
   "fleet.config.remove.message": "Deja de aparecer en la flota. La carpeta con la sesión del CLI no se borra.",
   "fleet.config.removed": "Configuración «{name}» quitada. Su carpeta queda en {dir}",
+  "fleet.none": "Ningún agente instalado. Meltemi maneja los CLI oficiales que ya tienes.",
+  "fleet.config.invite": "Añade otra: la del trabajo, una personal.",
   // flota-en-arbol: end.
   "work.error": "No se pudo iniciar la conversación. Consulta el registro para ver el diagnóstico.",
   "work.details": "Detalles de la sesión",
@@ -1543,9 +1544,8 @@ const en: Record<MessageKey, string> = {
   "fleet.level.verified": "verified",
   "fleet.level.verifiedWith": "verified with {version}",
   "fleet.source.custom": "custom",
-  "fleet.empty.title": "No agents detected",
-  "fleet.empty.hint":
-    "Meltemi drives the official binaries you already have (BYO-agent). Install your CLI agent or declare a custom one in the project config ([[fleet.custom]]).",
+  "fleet.empty.title": "The catalog brings no agent.",
+  "fleet.empty.hint": "Meltemi drives the official CLIs you already have. Install your agent's, or declare one of your own in the project's configuration ([[fleet.custom]]).",
 
   "palette.placeholder": "Session, change or method…",
   "palette.work": "Work",
@@ -2098,6 +2098,8 @@ const en: Record<MessageKey, string> = {
   "fleet.config.remove.title": "Remove “{name}”",
   "fleet.config.remove.message": "It stops appearing in the fleet. The folder with the CLI's session is not deleted.",
   "fleet.config.removed": "Configuration “{name}” removed. Its folder stays at {dir}",
+  "fleet.none": "No agent is installed. Meltemi drives the official CLIs you already have.",
+  "fleet.config.invite": "Add another: the one for work, a personal one.",
   // flota-en-arbol: end.
   "work.error": "Could not start the conversation. Check the log for details.",
   "work.details": "Session details",
