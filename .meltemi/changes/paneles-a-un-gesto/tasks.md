@@ -16,7 +16,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 1.4 Pestaña Registro; el conmutador sale de la cabecera (D5)
 - [x] 1.5 Pestaña Archivos: árbol, búsqueda y lector de solo lectura con lo que ya usa
   el Editor (D4)
-- [ ] 1.6 Catálogo de mensajes en español e inglés; retirar `panel-dividido` de
+- [x] 1.6 Catálogo de mensajes en español e inglés; retirar `panel-dividido` de
   `.meltemi/changes/` con su nota en `docs/plan-de-cambios.md` (P1)
 
 ## 2. Los cambios de una sesión

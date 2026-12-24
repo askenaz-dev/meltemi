@@ -953,9 +953,6 @@ const es = {
   "event.usage_update": "contexto usado",
   "conv.denied": "denegado",
   "conv.allowed": "concedido",
-  "conv.reading.conversation": "Conversación",
-  "conv.reading.log": "Log de operador",
-  "conv.reading.hint": "Alternar entre conversación y registro técnico",
   "conv.events": "{n} eventos",
   "conv.permissionStale": "esta petición ya no está pendiente",
 
@@ -2297,9 +2294,6 @@ const en: Record<MessageKey, string> = {
   "event.usage_update": "context used",
   "conv.denied": "denied",
   "conv.allowed": "allowed",
-  "conv.reading.conversation": "Conversation",
-  "conv.reading.log": "Operator log",
-  "conv.reading.hint": "Switch between conversation and technical log",
   "conv.events": "{n} events",
   "conv.permissionStale": "this request is no longer pending",
 

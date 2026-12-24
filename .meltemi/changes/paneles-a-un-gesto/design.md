@@ -310,6 +310,14 @@ No contradice D3: lo precisa.
   quedan fuera. Los límites de la lectura son los del Editor: 2 MiB y UTF-8.
 - **Seguir una ruta lleva el foco al lector.**
 
+**Catálogo y retirada (tarea 1.6).**
+
+- Los textos del panel van en un solo bloque al final de cada idioma, bajo
+  `panel.*`. Los tres de `conv.reading.*`, del conmutador que salió, se retiran.
+- La carpeta `.meltemi/changes/panel-dividido` se retira. Su nota en
+  `docs/plan-de-cambios.md` queda para el cierre (tarea 5.5): ese archivo lo edita
+  quien ordena el plan. `segunda-ventana` aún dice que depende de ella.
+
 ## Riesgos
 
 | Riesgo | Mitigación |
