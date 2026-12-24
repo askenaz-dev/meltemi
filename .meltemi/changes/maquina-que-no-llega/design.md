@@ -54,6 +54,14 @@ sobre la capacidad de las máquinas macOS arm64. La ejecución quedó con
 Cada intento que terminó, también los relanzados a mano, hizo arrancar una
 ejecución de Release, que se omitió por no ser `success`.
 
+El 2026-12-15 había pasado dentro de Release, y se encontró al revisar esta
+change. `release gates (macos-latest)` no tuvo máquina en dos intentos y
+`package & checksums (macos-latest)` en el tercero; el cuarto publicó, dos horas
+y doce minutos después del primero. Los otros gates no se cancelaron: terminaron
+bien veinte minutos más tarde, y lo que dependía de ellos quedó omitido. La
+ejecución terminó `failure` las tres veces. Un trabajo omitido llega con
+`runner_id` y `runner_name` nulos; uno sin máquina, con 0 y la cadena vacía.
+
 ### Qué dice la documentación de GitHub (leída el 2026-12-23)
 
 - Etiquetas estándar de macOS para repositorios públicos: en arm64,
@@ -79,9 +87,12 @@ ejecución de Release, que se omitió por no ser `success`.
    capacidad. No se probó ninguna.
 2. Si al terminar un relanzamiento hecho con el token del flujo GitHub emite
    `workflow_run`. De eso depende que Release arranque sola después (D8).
-3. Qué conclusión recibe una ejecución de Release cuando `gates` de macOS no
-   tiene máquina y `fail-fast` cancela a sus hermanos. No ha ocurrido.
-4. Si los relanzamientos automáticos generan correos al mantenedor.
+3. Si el token del flujo puede relanzar con el permiso de escribir
+   ejecuciones. La documentación leída solo nombra los permisos de los tokens
+   personales, y el ensayo de D10 no ejerce el relanzamiento.
+4. Si relanzar una ejecución la hace entrar otra vez en su grupo de
+   concurrencia. D3 supone que sí, que es lo prudente.
+5. Si los relanzamientos automáticos generan correos al mantenedor.
 
 ## Opciones comparadas
 
@@ -120,7 +131,7 @@ assets requeridos de `automatic-release.mjs`.
 
 ### D1 — Relanzar, no rodear
 
-Se elige B. Las tres fechas tienen la misma forma: el código estaba bien y
+Se elige B. Las cuatro fechas tienen la misma forma: el código estaba bien y
 faltó una máquina. Lo proporcional es repetir la petición, que es lo que ya se
 hace a mano, y no cambiar lo que se construye ni lo que se promete para esquivar
 una falta de capacidad de un tercero. C se vuelve a proponer con datos si el
@@ -132,7 +143,8 @@ son ese registro.
 Un trabajo cuenta solo si se cumplen las tres cosas:
 
 1. terminó `cancelled` y no ejecutó ningún paso;
-2. no tiene máquina asignada (`runner_id` 0 o nulo, `runner_name` vacío);
+2. no tiene máquina asignada (`runner_id` 0 o nulo y `runner_name` vacío o
+   nulo; un campo que la API no envió no prueba nada);
 3. una anotación suya de nivel `failure` contiene «not acquired by Runner».
 
 La tercera depende de un texto de GitHub. Es deliberado: un trabajo que una
@@ -151,12 +163,19 @@ evento:
 - terminó con `conclusion: failure` (una cancelada por una persona, o por un
   push más nuevo en Build, termina `cancelled` y no se toca);
 - al menos un trabajo de su último intento cumple D2;
-- ningún trabajo terminó `failure` ni `timed_out`. Un hermano cancelado por
-  `fail-fast` no cuenta como fallo propio.
+- todo otro trabajo terminó `success` o `skipped`. Relanzar los trabajos
+  fallidos relanza todo lo que no pasó, así que esta es la condición que hace
+  cierto que un trabajo que ejecutó un paso nunca se relanza desde aquí. En las
+  ejecuciones reales del 2026-12-15 y del 2026-12-23 se cumple: los hermanos de
+  un trabajo sin máquina no se cancelan;
+- si es de Build, su commit sigue siendo la punta de `main`. Build cancela la
+  ejecución en curso de su rama, así que relanzar una antigua cancelaría la más
+  nueva. Se pregunta dónde está `main` antes de esperar y después.
 
-No se exige que el commit siga siendo la punta de `main`: cada push publica su
-propia versión, y abandonar el relanzamiento de un commit anterior es lo que
-dejó sin existir la v0.2.41.
+Para CI y Release no se exige que el commit siga siendo la punta de `main`:
+hacen cola detrás de una ejecución más nueva y no cancelan nada, cada push
+publica su propia versión, y abandonar el relanzamiento de un commit anterior es
+lo que dejó sin existir la v0.2.41.
 
 ### D4 — Cuánto y cuándo
 
@@ -198,11 +217,17 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: retry-${{ github.event.workflow_run.id || inputs.run_id }}
+  group: retry-${{ github.event_name }}-${{ github.event.workflow_run.id || inputs.run_id }}
+  queue: max
 jobs:
   rerun:
     name: re-run what no runner took
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(fromJSON('["push", "workflow_run", "workflow_dispatch"]'), github.event.workflow_run.event))
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -215,13 +240,22 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
-          REPORT_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
+          REPORT_ONLY: ${{ github.event_name != 'workflow_run' }}
           RETRY_WAITS_MINUTES: "0 0 0 45 45 45 45 45 45 45"
         run: node scripts/rerun-unacquired.mjs
 ```
 
-- Usa el código de la rama por defecto (`github.workflow_sha`), como
-  `authorize` en Release: nunca el del commit que disparó.
+- Usa el código del commit desde el que corre el flujo (`github.workflow_sha`),
+  nunca el de la ejecución examinada. Para una ejecución que terminó es la rama
+  por defecto; para un lanzamiento a mano es la referencia lanzada, y el script
+  rehúsa toda la que no sea `main`.
+- El job no arranca para una pull request ni para un fork cuya rama también se
+  llame `main`: lo dice su condición, y el script lo vuelve a comprobar por la
+  API.
+- Las examinaciones de una misma ejecución van en fila y ninguna se descarta;
+  un ensayo a mano tiene su propio grupo y no desplaza a ninguna.
+- El script escribe solo cuando `REPORT_ONLY` es la palabra `false`: cualquier
+  otro valor, o su ausencia, es un ensayo.
 - El número de ejecución entra por una variable de entorno, no interpolado en
   un comando.
 - No nombra ningún secreto y no corre en ningún entorno. Los entornos `release`
@@ -239,17 +273,23 @@ Escribe en el resumen de su ejecución, siempre:
   real, no es de `main`, alguien ya la relanzó, se agotó el cupo);
 - los trabajos sin máquina, por su nombre, con el texto de la anotación.
 
+Lo que GitHub dijo de cada trabajo va al resumen y no al log, donde el runner
+lee órdenes.
+
 Cuando el cupo se agota, además falla, con un mensaje que nombra la ejecución y
-dice que la publicación de ese commit espera a un relanzamiento a mano. Ese
-fallo es el aviso: se ve en la lista de Actions y en la marca del commit. No se
-abre ningún issue ni se llama a ningún servicio: pediría otro permiso de
-escritura para decir lo mismo.
+dice que espera a un relanzamiento a mano. También falla, y lo deja escrito, si
+no pudo leer la ejecución o si GitHub rehusó el relanzamiento. Ese fallo es el
+aviso: se ve en la lista de Actions. No queda en la marca del commit examinado,
+porque un flujo de `workflow_run` se asocia a la punta de `main`. No se abre
+ningún issue ni se llama a ningún servicio: pediría otro permiso de escritura
+para decir lo mismo.
 
 ### D7 — La regla en un script con pruebas
 
 `scripts/rerun-unacquired.mjs`, Node sin paquetes, con dos funciones puras:
-`unacquired(job, annotations)` (D2) y `decide(run, jobs, annotations, policy)`
-(D3 y D4), que devuelve la acción y su razón. Lo que habla con la API queda
+`unacquired(job, annotations)` (D2) y
+`decide(run, jobs, annotations, repository, waits, tip)` (D3 y D4), que devuelve
+la acción y su razón. Lo que habla con la API queda
 aparte y fino. Las pruebas usan como fixtures las respuestas reales del
 2026-12-23 y una por cada rama de la decisión, y corren en CI junto a las de
 `automatic-release.mjs`.
@@ -275,12 +315,15 @@ existe.
 publican elevan permisos. El job nuevo eleva uno y no publica. El requisito
 pasa a admitir exactamente esa excepción: un job que relanza trabajos que
 ninguna máquina tomó puede tener el permiso de escribir ejecuciones, ningún
-otro de escritura, ningún secreto y ningún entorno. Un test lo fija por
-nombre, como ya se fija el job que firma el APK.
+otro de escritura, ningún secreto y ningún entorno. Un test fija el flujo
+entero, salvo sus comentarios: disparadores, condición, permisos, pasos y cupo.
+Cambiar el flujo exige cambiar ese texto en el mismo commit.
 
 Con ese permiso el token podría también cancelar o borrar ejecuciones. El
-script no lo hace y el test fija que solo llama al relanzamiento de trabajos
-fallidos.
+script no lo hace, y el test fija que llama a GitHub en cinco lugares, cuatro
+que leen y uno que relanza los trabajos fallidos, y que no tiene otra forma de
+salir a la red. Es una búsqueda de palabras: detiene un cambio descuidado. Uno
+escrito para esconderse se detiene leyendo el diff.
 
 ### D10 — Ensayo sin efecto
 
@@ -300,6 +343,9 @@ de GitHub, que ya existe.
   un día malo. Es el precio de no esperar a una persona.
 - **Un runner ocupado esperando.** Hasta cinco horas y cuarto en el peor día.
 - **Depende de un texto de GitHub.** Si cambia, se vuelve al día de hoy.
+- **Un Build relanzado puede cancelar a uno más nuevo** si un push llega en el
+  instante entre leer dónde está `main` y relanzar. La ventana es de segundos;
+  el build cancelado termina `cancelled` y no se relanza solo.
 - **No resuelve un día sin máquinas más largo que el cupo.** Lo dice al
   agotarse.
 
@@ -310,3 +356,27 @@ de GitHub, que ya existe.
   cambios, porque mira trabajos, no nombres.
 - `release-automatica-main` D4 ya garantiza que relanzar Release termina la
   misma versión. Esta change se apoya en eso y no lo toca.
+
+## Lo que cambió la revisión independiente
+
+Una revisión sin acceso a este diseño leyó el código antes del merge. Ocho
+hallazgos, ninguno bloqueante, todos atendidos:
+
+1. **El test de control no fijaba lo que decía.** Un segundo permiso con un
+   comentario al lado, un secreto por índice o un segundo paso lo dejaban en
+   verde. Ahora fija el flujo entero y las cinco llamadas del script (D9).
+2. **Un trabajo cancelado que había ejecutado pasos se relanzaba** junto al que
+   no tuvo máquina. Se permitía por un supuesto que los datos desmienten: los
+   hermanos no se cancelan. Ahora todo otro trabajo debe haber pasado (D3).
+3. **Relanzar un Build antiguo cancelaba el más nuevo.** Ahora solo se relanza
+   el de la punta de `main` (D3).
+4. **El job arrancaba para la pull request de un fork** cuya rama se llamara
+   `main`, y solo el script lo detenía. Ahora también lo detiene su condición.
+5. **Un ensayo a mano podía descartar una examinación pendiente.** Ahora van en
+   fila y el ensayo tiene grupo propio (D5).
+6. **El script escribía si faltaba `REPORT_ONLY`**, contaba un campo ausente
+   como «sin máquina» y fallaba sin resumen ante un error de la API.
+7. **Dos pruebas no podían fallar** y las dos formas de cancelar usaban un solo
+   dato inventado. Se dice qué prueba cada una y se agregaron las dos formas.
+8. **Cinco frases decían lo que el código no hacía**, entre ellas que el caso de
+   Release «no ha ocurrido»: había ocurrido el 2026-12-15.

@@ -10,9 +10,12 @@ mismo commit y sin cambiar lo que ejecuta. Un trabajo SHALL contar como no
 tomado solo si no ejecutó ningún paso, no tiene máquina asignada y la
 plataforma lo declara en las anotaciones del propio trabajo; ante cualquier
 duda el pipeline MUST NOT relanzar. El pipeline MUST NOT relanzar un trabajo
-que ejecutó algún paso, ni una ejecución en la que algún trabajo falló o agotó
-su tiempo, ni una ejecución cancelada, ni una ejecución de otra rama o de otro
-repositorio. Los relanzamientos SHALL tener un máximo y unas esperas declarados
+que ejecutó algún paso: SHALL relanzar una ejecución solo si todo otro trabajo
+suyo terminó con éxito o fue omitido. MUST NOT relanzar una ejecución
+cancelada, ni una ejecución de otra rama o de otro repositorio. WHERE relanzar
+una ejecución cancelaría otra más nueva de su misma rama, el pipeline SHALL
+relanzarla solo mientras su commit siga siendo la punta de la rama principal.
+Los relanzamientos SHALL tener un máximo y unas esperas declarados
 en el propio pipeline, y los relanzamientos hechos por una persona SHALL contar
 en ese máximo. Cada decisión SHALL quedar escrita en la ejecución que la tomó,
 con la ejecución examinada, el intento, los trabajos sin máquina y la razón.
@@ -33,8 +36,13 @@ firma.
 - **AND** SHALL dejar escrita la razón
 
 #### Scenario: Un fallo real junto a un trabajo sin máquina no se relanza
-- **IF** en la misma ejecución un trabajo no fue tomado y otro falló o agotó su tiempo
+- **IF** en la misma ejecución un trabajo no fue tomado y otro no terminó con éxito ni fue omitido
 - **THEN** el pipeline SHALL NOT relanzar la ejecución
+- **AND** SHALL nombrar el trabajo que no pasó
+
+#### Scenario: Un build que ya no es el último no se relanza
+- **IF** la ejecución es de un flujo que cancela la ejecución en curso de su rama y su commit ya no es la punta de la rama principal
+- **THEN** el pipeline SHALL NOT relanzarla
 
 #### Scenario: Una ejecución cancelada no se relanza
 - **IF** la ejecución terminó cancelada, por una persona o por una ejecución más nueva
@@ -74,6 +82,7 @@ firma.
 - **WHEN** una persona lanza el examen a mano sobre una ejecución
 - **THEN** el pipeline SHALL escribir qué haría
 - **AND** SHALL NOT relanzar nada
+- **AND** SHALL relanzar solo cuando se le pide de forma expresa, nunca por omisión
 
 ## MODIFIED Requirements
 

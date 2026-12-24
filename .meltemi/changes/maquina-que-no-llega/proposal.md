@@ -16,8 +16,8 @@ seguidas entre las 19:51 y las 23:37 UTC. La anotación de GitHub en el trabajo
 dice «The job was not acquired by Runner of type hosted even after multiple
 attempts», con un aviso de capacidad limitada en las máquinas macOS arm64. Su
 página de estado no registró ningún incidente. Linux, Windows, Android y
-`cargo-deny` pasaron. Ya había ocurrido el 2026-11-03 y el 2026-12-07; esas
-veces bastó relanzar a mano una vez.
+`cargo-deny` pasaron. Ya había ocurrido el 2026-11-03, el 2026-12-07 y el
+2026-12-15; esas veces bastó relanzar a mano, una vez o tres.
 
 Tres cosas hacen que esto cueste más de lo que parece:
 
@@ -46,9 +46,13 @@ persona esté mirando.
 - **Qué cuenta como «ninguna máquina lo tomó»**: el trabajo no ejecutó ningún
   paso, no tiene máquina asignada y la propia anotación de GitHub dice que no
   fue adquirido. Con cualquier duda, no se relanza: el fallo queda como hoy.
-- **Un trabajo que ejecutó aunque sea un paso nunca se relanza solo.** Un test
-  que falla de verdad, un gate rojo o un tiempo agotado siguen siendo de una
-  persona.
+- **Un trabajo que ejecutó aunque sea un paso nunca se relanza solo.** La
+  ejecución se relanza solo si todo otro trabajo pasó o fue omitido, así que un
+  test que falla de verdad, un gate rojo o un tiempo agotado siguen siendo de
+  una persona.
+- **Un Build solo se relanza mientras su commit sea la punta de `main`.** Build
+  cancela la ejecución en curso de su rama, y relanzar uno antiguo cancelaría
+  el más nuevo.
 - **Con límite y con espera**: diez relanzamientos como máximo por ejecución,
   tres seguidos y siete más a razón de uno por hora, unas ocho horas en total.
   Los relanzamientos hechos a mano gastan del mismo cupo.
@@ -129,7 +133,8 @@ Tomadas el 2026-12-23, las cuatro como se recomendaba:
 
 1. **El cupo y el plazo**: diez relanzamientos en unas ocho horas.
 2. **Build incluido**, para que el commit de `main` no quede con una marca
-   roja que no significa nada.
+   roja que no significa nada. La revisión independiente lo acotó: solo
+   mientras ese commit sea la punta de `main` (design D3).
 3. **Las pull requests del propio repositorio quedan fuera** de esta change.
 4. **Al agotar el cupo, solo el fallo visible del flujo**, sin abrir issues ni
    avisar a ningún servicio.

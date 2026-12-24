@@ -35,6 +35,12 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
   escenario «El job que relanza solo puede relanzar»: un solo permiso de
   escritura, ningún secreto, ningún entorno, ninguna llamada que lance, cancele
   o borre una ejecución
+- [x] 2.4 Cerrar lo que encontró la revisión independiente (design, «Lo que
+  cambió la revisión independiente»): todo otro trabajo debe haber pasado, un
+  Build solo se relanza en la punta de `main`, la condición del job excluye
+  forks y pull requests, las examinaciones van en fila, el script escribe solo
+  si se le pide, y el test de control fija el flujo entero — escenario «Un
+  build que ya no es el último no se relanza»
 
 ## 3. Documentación
 
