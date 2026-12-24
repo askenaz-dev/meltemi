@@ -2,7 +2,7 @@
 <script lang="ts">
   import { locale, t } from "../i18n";
   import { relativeTime } from "../time";
-  import { dismissAllNotices, dismissNotice, holdNotice, notices, releaseNotice } from "../stores";
+  import { dismissNotice, holdNotices, notices, releaseNotices } from "../stores";
   import Icon from "./Icon.svelte";
 
   /** Visible cap: older notices collapse into a counter with history. */
@@ -21,12 +21,11 @@
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <div
         class="notice tone-{notice.tone}"
-        class:transient={notice.tone === "info"}
         role="status"
-        onmouseenter={() => holdNotice(notice.id)}
-        onmouseleave={() => releaseNotice(notice.id, notice.tone)}
-        onfocusin={() => holdNotice(notice.id)}
-        onfocusout={() => releaseNotice(notice.id, notice.tone)}
+        onmouseenter={holdNotices}
+        onmouseleave={releaseNotices}
+        onfocusin={holdNotices}
+        onfocusout={releaseNotices}
       >
         <span class="text">{notice.text}</span>
         <time class="at" datetime={new Date(notice.at).toISOString()}>
@@ -42,7 +41,6 @@
         <button class="link" onclick={() => (expanded = !expanded)}>
           {expanded ? $t("notices.collapse") : $t("notices.more", { n: hidden })}
         </button>
-        <button class="link" onclick={dismissAllNotices}>{$t("notices.dismissAll")}</button>
       </div>
     {/if}
   </div>

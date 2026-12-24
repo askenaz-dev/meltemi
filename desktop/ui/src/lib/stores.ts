@@ -260,12 +260,12 @@ let announceGate: (change: string) => void = () => {};
 // the stores.
 export {
   NOTICE_TTL_MS,
-  dismissAllNotices,
   dismissNotice,
-  holdNotice,
+  holdNotices,
   notices,
+  notify,
   pushNotice,
-  releaseNotice,
+  releaseNotices,
   type Notice,
 } from "./notices";
 

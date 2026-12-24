@@ -4530,32 +4530,43 @@ fn the_fleet_reads_by_agent_and_by_subscription() {
     }
 }
 
-// Scenario: La confirmación se retira sola
-// Scenario: El error se queda hasta que alguien lo retira
+// Scenario: El error también se va
+// Scenario: La vida se elige
+// Scenario: Quien lo necesita quita el límite
 // Scenario: Nada desaparece bajo la mano que iba a leerlo
 #[test]
-fn a_notice_expires_only_when_letting_it_go_is_safe() {
+fn every_notice_has_a_life_and_the_person_chooses_it() {
     // The policy is executed by `desktop/ui/tests/notices.test.ts`; this pins
     // that the cases exist there and that the surface routes through it.
     let tests = read("desktop/ui/tests/notices.test.ts");
     for case in [
-        "an informational notice retires on its own, and can be retired sooner",
-        "a warning or an error has no clock at all",
-        "holding a transient notice stops its clock, and leaving restarts it",
+        "an error leaves the corner when its life is over, like any other notice",
+        "a notice that confirms nothing lasts the life the person chose",
+        "the life rules from the next notice on",
+        "with the life switched off a notice stays until the person closes it",
+        "a confirmation keeps its short, fixed term whatever the life",
+        "a hand on one notice stops the clock of every visible one, and leaving restarts them",
+        "the class and the session are what make two notices the same one",
     ] {
         assert!(tests.contains(case), "the executed case is missing: {case}");
     }
 
     let module = read("desktop/ui/src/lib/notices.ts");
-    // Only the informational tone gets a clock — asserted at both call sites,
-    // because a clock minted on release would be just as wrong as one minted on
-    // push, and the bug would only show after a hover.
-    assert_eq!(
-        module
-            .matches("if (tone === \"info\") schedule(id);")
-            .count(),
-        2,
-        "the tone gate guards both the push and the release"
+    // One place says how long each class lasts: the confirmation's fixed term
+    // and the life the person chose for everything else. No class is left
+    // without a clock, which is what the rule this replaced did to an error.
+    assert!(
+        module.contains("return kind === \"info\" ? NOTICE_TTL_MS : lifeSeconds * 1000;"),
+        "the class decides between the fixed term and the chosen life"
+    );
+    assert!(
+        module.contains("export const NOTICE_LIVES = [10, 15, 20, 0] as const;")
+            && module.contains("export const DEFAULT_LIFE_S = 10;"),
+        "ten, fifteen or twenty seconds, or until closed; ten when nothing was chosen"
+    );
+    assert!(
+        module.contains("if (held || life === 0) return;"),
+        "a held region and a life switched off are the two cases with no clock"
     );
     assert!(
         module.contains("clearTimeout") && module.contains("timers.delete(id)"),
@@ -4571,11 +4582,11 @@ fn a_notice_expires_only_when_letting_it_go_is_safe() {
         "no notice clock lives in a component that unmounts"
     );
     assert!(
-        component.contains("onmouseenter={() => holdNotice(notice.id)}")
-            && component.contains("onmouseleave={() => releaseNotice(notice.id, notice.tone)}")
-            && component.contains("onfocusin=")
-            && component.contains("onfocusout="),
-        "pointer AND focus hold the notice open: a keyboard reader is a reader"
+        component.contains("onmouseenter={holdNotices}")
+            && component.contains("onmouseleave={releaseNotices}")
+            && component.contains("onfocusin={holdNotices}")
+            && component.contains("onfocusout={releaseNotices}"),
+        "pointer AND focus hold every notice open: a keyboard reader is a reader"
     );
 }
 

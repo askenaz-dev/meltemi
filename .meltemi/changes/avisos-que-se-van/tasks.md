@@ -5,7 +5,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 1. Avisos que flotan y se van
 
-- [ ] 1.1 `notices.ts`: todo aviso tiene vida, con la clase y la sesión como clave de
+- [x] 1.1 `notices.ts`: todo aviso tiene vida, con la clase y la sesión como clave de
   renovación; la confirmación conserva sus 6 s; la pausa alcanza a todos los visibles
   (design D1, D2, D5), con pruebas unitarias de cada plazo
 - [ ] 1.2 `Notices.svelte` sale del flujo: región flotante en la esquina elegida, por
