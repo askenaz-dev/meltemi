@@ -367,6 +367,13 @@ impl InstructionQueue {
     }
 }
 
+/// The rules of a session, kept between two stretches of its conversation.
+struct KeptRules {
+    /// The stretch they were kept from: the last one this daemon ran.
+    stretch: String,
+    rules: Vec<meltemi_proto::PermissionRule>,
+}
+
 /// What a session opts into when it accepts remote direction: the queue the
 /// loop drains and the log handle `session/direct` audits through.
 struct Direction {
@@ -520,6 +527,10 @@ pub struct SessionRegistry {
     /// Defaulted for tests, which publish into a hub nobody listens to and are
     /// right not to care. The daemon wires the shared one at construction.
     events: crate::events::EventHub,
+    /// The rules a person made for each conversation, between its stretches
+    /// (conversacion-que-continua design D8). Here and nowhere else: not in
+    /// the log, not in the index, not in any file. They end with the daemon.
+    kept_rules: Arc<std::sync::Mutex<HashMap<String, KeptRules>>>,
     /// Whose turn it is to open the next stretch of each conversation. Two
     /// instructions that reach a paused conversation at once must not launch
     /// two processes that load the same session of the agent: the second waits
@@ -536,7 +547,65 @@ impl SessionRegistry {
         Self {
             inner: Arc::default(),
             events,
+            kept_rules: Arc::default(),
             openings: Arc::default(),
+        }
+    }
+
+    /// Keeps the rules of the session a stretch ended with, for the next
+    /// stretch of its conversation. A stretch that ends with none keeps none:
+    /// a rule a person took back does not come back.
+    ///
+    /// Only what was made in this daemon's lifetime is ever here. Nothing is
+    /// read back from a log or a file: a line that names a rule grants
+    /// nothing (permission-rules, "Una regla decidida rige desde ya").
+    pub async fn keep_session_rules(
+        &self,
+        session_id: &str,
+        rules: Vec<meltemi_proto::PermissionRule>,
+    ) {
+        let Some(conversation) = self.conversation_of(session_id).await else {
+            return;
+        };
+        let mut kept = self
+            .kept_rules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if rules.is_empty() {
+            kept.remove(&conversation);
+        } else {
+            kept.insert(
+                conversation,
+                KeptRules {
+                    stretch: session_id.to_string(),
+                    rules,
+                },
+            );
+        }
+    }
+
+    /// Hands the next stretch of a conversation the rules of its session: the
+    /// ones the stretch it continues ended with, and only when this daemon is
+    /// the one that ran that stretch. They are taken, not copied: from here on
+    /// they live in the new stretch, which keeps them again when it ends.
+    ///
+    /// A conversation whose last stretch is not the one these rules were kept
+    /// from gets none, and they are dropped: what the files say the
+    /// conversation is does not decide what is granted.
+    #[must_use]
+    pub fn take_session_rules(
+        &self,
+        conversation_id: &str,
+        continued: &str,
+    ) -> Vec<meltemi_proto::PermissionRule> {
+        let kept = self
+            .kept_rules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(conversation_id);
+        match kept {
+            Some(kept) if kept.stretch == continued => kept.rules,
+            _ => Vec::new(),
         }
     }
 
@@ -1163,6 +1232,104 @@ mod tests {
         assert_eq!(queue.enqueue("late".into(), &log).await, None);
         assert!(registry.unsent("s").await.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn session_rule(command: &str) -> meltemi_proto::PermissionRule {
+        meltemi_proto::PermissionRule {
+            effect: meltemi_proto::PermissionRuleEffect::Allow,
+            tool: Some("execute".into()),
+            exact: false,
+            command_prefix: Some(command.into()),
+            path_prefix: None,
+            scope: meltemi_proto::PermissionRuleScope::Session,
+        }
+    }
+
+    // Scenario: La regla de sesión sobrevive a la pausa
+    // Scenario: La regla de sesión no sobrevive al daemon
+    #[tokio::test]
+    async fn the_rules_of_a_session_are_kept_for_the_stretch_that_continues_it_and_no_other() {
+        let registry = SessionRegistry::default();
+        let rule = session_rule("npm test");
+
+        // The first stretch of a conversation ends with a rule of its session.
+        registry
+            .register("first", vec!["mock".into()], "/repo".into())
+            .await;
+        registry
+            .keep_session_rules("first", vec![rule.clone()])
+            .await;
+        registry.deregister("first").await;
+
+        // A stretch that claims to continue something else gets nothing, and
+        // asking under the wrong name is not a way to keep trying: what a file
+        // says a conversation is does not decide what is granted.
+        assert!(registry.take_session_rules("other", "first").is_empty());
+        assert!(
+            registry
+                .take_session_rules("first", "not-the-last")
+                .is_empty(),
+            "only the stretch this daemon ran last is continued with them"
+        );
+        assert!(
+            registry.take_session_rules("first", "first").is_empty(),
+            "and a mismatch drops them: they are not there for the next to ask"
+        );
+
+        // Kept again, the stretch that continues it takes them, once.
+        registry
+            .register("first", vec!["mock".into()], "/repo".into())
+            .await;
+        registry
+            .keep_session_rules("first", vec![rule.clone()])
+            .await;
+        registry.deregister("first").await;
+        assert_eq!(
+            registry.take_session_rules("first", "first"),
+            vec![rule.clone()]
+        );
+        assert!(registry.take_session_rules("first", "first").is_empty());
+
+        // The second stretch, of the same conversation, keeps them under the
+        // conversation when it ends, and names itself as the one to continue.
+        registry
+            .register("second", vec!["mock".into()], "/repo".into())
+            .await;
+        registry.set_conversation("second", "first").await;
+        registry
+            .keep_session_rules("second", vec![rule.clone()])
+            .await;
+        registry.deregister("second").await;
+        assert!(registry.take_session_rules("first", "first").is_empty());
+        registry
+            .register("second", vec!["mock".into()], "/repo".into())
+            .await;
+        registry.set_conversation("second", "first").await;
+        registry
+            .keep_session_rules("second", vec![rule.clone()])
+            .await;
+        assert_eq!(
+            registry.take_session_rules("first", "second"),
+            vec![rule.clone()]
+        );
+
+        // A stretch that ends with none keeps none: a rule a person took back
+        // does not come back.
+        registry
+            .keep_session_rules("second", vec![rule.clone()])
+            .await;
+        registry.keep_session_rules("second", Vec::new()).await;
+        assert!(registry.take_session_rules("first", "second").is_empty());
+
+        // A session the registry does not hold keeps nothing, and another
+        // daemon — another registry — has none of this one's.
+        registry
+            .keep_session_rules("gone", vec![rule.clone()])
+            .await;
+        assert!(registry.take_session_rules("gone", "gone").is_empty());
+        registry.keep_session_rules("second", vec![rule]).await;
+        let restarted = SessionRegistry::default();
+        assert!(restarted.take_session_rules("first", "second").is_empty());
     }
 
     #[tokio::test]

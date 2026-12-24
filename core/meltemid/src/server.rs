@@ -3045,6 +3045,16 @@ pub(crate) async fn open_stretch(
             reads_ask: config.project_reads_ask,
         },
     );
+    // The rules a person made for this conversation still govern, while this
+    // daemon is the one that ran the stretch being continued. They come from
+    // its memory: no log and no file gives one back (conversacion-que-continua
+    // D8).
+    for rule in state
+        .sessions
+        .take_session_rules(conversation_id, &record.session_id)
+    {
+        governance.add(&rule);
+    }
 
     let edit_scope = state.edits.enter(&project_root, &session_id, log.clone());
     // How the answer names what happened: the agent remembers only when its
