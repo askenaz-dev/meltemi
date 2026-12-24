@@ -265,8 +265,9 @@ No contradice D3: lo precisa.
   vuelve a la sesión, no a la lista.
 - **La misma lectura que el tablero**: una fila por archivo con signo, cuentas y
   palabra; `j`/`k` recorren, las flechas panean, y el archivo en foco abre su diff bajo
-  su fila con el mismo tope de 80 líneas y la cuenta de las que quedan. El diff de un
-  archivo se pide la primera vez que el foco cae en él.
+  su fila, con el tope de 80 líneas del tablero o las que quepan en pantalla, y la
+  cuenta de las que quedan. El diff de un archivo se pide la primera vez que el foco
+  cae en él.
 - **Se actualiza con `r`.** No se actualiza sola al terminar una herramienta, que es
   lo que D3 pide a la pestaña del escritorio: el shell no vigila el flujo de la sesión
   desde esta vista.
