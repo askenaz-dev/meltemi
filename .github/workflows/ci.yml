@@ -78,7 +78,7 @@ jobs:
       # Pure surface logic (fuzzy matching, entity identity) under Node's own
       # test runner: no test framework dependency.
       - name: Automatic release behavior tests
-        run: node --test scripts/automatic-release.test.mjs
+        run: node --test scripts/automatic-release.test.mjs scripts/rerun-unacquired.test.mjs
 
       - name: Desktop frontend tests
         run: npm test --prefix desktop/ui

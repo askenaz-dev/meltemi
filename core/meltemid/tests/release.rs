@@ -1464,3 +1464,284 @@ fn android_publication_requires_verification_when_enabled() {
         "vars.MELTEMI_SIGN_ANDROID != 'on' && needs.verify-android-signature.result == 'skipped'"
     ));
 }
+
+#[test]
+fn the_job_that_reruns_can_only_rerun() {
+    // Scenario: El job que relanza solo puede relanzar
+    // The path with no person in it gains one job that raises a permission and
+    // publishes nothing (maquina-que-no-llega D9). What it may do is pinned
+    // here whole, comments aside: its triggers, its one job, its permissions,
+    // its two steps and its bound. A second permission, a secret, another step
+    // or a looser condition cannot enter without changing this text too.
+    let root = repo_root();
+    let wf = read(&root, ".github/workflows/retry.yml");
+    let effective: Vec<&str> = wf
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.trim_start().starts_with('#'))
+        .collect();
+    let pinned = r#"name: Retry
+on:
+  workflow_run:
+    workflows: [CI, Build, Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run to examine. A dispatch reports and never re-runs
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: retry-${{ github.event_name }}-${{ github.event.workflow_run.id || inputs.run_id }}
+  queue: max
+jobs:
+  rerun:
+    name: re-run what no runner took
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(fromJSON('["push", "workflow_run", "workflow_dispatch"]'), github.event.workflow_run.event))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+      checks: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Examine the run, wait, and re-run what no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          REPORT_ONLY: ${{ github.event_name != 'workflow_run' }}
+          RETRY_WAITS_MINUTES: "0 0 0 45 45 45 45 45 45 45"
+        run: node scripts/rerun-unacquired.mjs"#;
+    assert_eq!(
+        effective.join("\n"),
+        pinned,
+        "retry.yml changed. What the workflow that re-runs may do is pinned \
+         whole here: change both together, and say why in a change"
+    );
+
+    // What the pinned text holds, by name, so a reader of it knows what to
+    // look for and a careless edit of both fails on the promise it broke.
+    let writes: Vec<&str> = effective
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| line.contains("write"))
+        .collect();
+    assert_eq!(
+        writes,
+        ["actions: write"],
+        "the job that re-runs raises the permission to write runs and no other"
+    );
+    assert!(
+        !pinned.contains("secrets"),
+        "the workflow that re-runs names no secret"
+    );
+    assert!(
+        !pinned.contains("environment"),
+        "the workflow that re-runs runs in no environment"
+    );
+    assert!(
+        !pinned.contains("pull_request") && !pinned.contains("schedule"),
+        "only a run of main that ended, or a person, starts the workflow that re-runs"
+    );
+    let steps = effective
+        .iter()
+        .filter(|line| line.trim_start().starts_with("- "))
+        .count();
+    assert_eq!(
+        steps, 2,
+        "its job checks out the trusted code and runs the tested script"
+    );
+
+    // The single exception stays single: outside the release path, no other
+    // workflow raises a write permission.
+    for (name, text) in workflows(&root) {
+        if name == "release.yml" || name == "retry.yml" {
+            continue;
+        }
+        assert!(
+            !executable_lines(&text).contains("write"),
+            "{name} raises a write permission; only the jobs that publish and \
+             the job that re-runs may"
+        );
+    }
+
+    // The script has one way out, the release script's `api`, here called
+    // `request`; it calls it in five places, four that read and one that
+    // re-runs the failed jobs of the run it examined. This catches a plain or
+    // careless edit. Code written to hide what it does is caught by reading the
+    // diff, not by a search for words.
+    let script = read(&root, "scripts/rerun-unacquired.mjs");
+    let code: String = script
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let imports: Vec<&str> = code
+        .lines()
+        .filter(|line| line.starts_with("import "))
+        .collect();
+    assert_eq!(
+        imports,
+        [
+            "import { appendFileSync } from 'node:fs';",
+            "import { resolve } from 'node:path';",
+            "import { setTimeout as sleep } from 'node:timers/promises';",
+            "import { pathToFileURL } from 'node:url';",
+            "import { api } from './automatic-release.mjs';",
+        ],
+        "the script that re-runs imports nothing that reaches a network or a shell"
+    );
+    let methods: Vec<&str> = code
+        .match_indices("request(repository, ")
+        .map(|(at, found)| {
+            code[at + found.len()..]
+                .split(',')
+                .next()
+                .unwrap_or_default()
+        })
+        .collect();
+    assert_eq!(
+        methods,
+        ["'GET'", "'GET'", "'GET'", "'GET'", "'POST'"],
+        "the script that re-runs reads in four places and writes in one"
+    );
+    assert_eq!(
+        code.matches("request(").count(),
+        methods.len(),
+        "every call to GitHub names its repository and its method in the open"
+    );
+    assert_eq!(
+        code.matches("api(").count(),
+        0,
+        "and none goes around `request`"
+    );
+    for endpoint in [
+        "request(repository, 'GET', `actions/runs/${runId}`)",
+        "request(repository, 'GET', `actions/runs/${runId}/jobs?filter=latest&per_page=100&page=${page}`)",
+        "request(repository, 'GET', `check-runs/${job.id}/annotations`)",
+        "request(repository, 'GET', 'git/ref/heads/main')",
+        "request(repository, 'POST', `actions/runs/${runId}/rerun-failed-jobs`)",
+    ] {
+        assert!(
+            code.contains(endpoint),
+            "the script that re-runs calls `{endpoint}`"
+        );
+    }
+    for forbidden in [
+        "import(",
+        "require(",
+        "fetch",
+        "http",
+        "child_process",
+        "exec",
+        "spawn",
+        "eval(",
+        "Function(",
+        "globalThis",
+        "GH_TOKEN",
+        "GITHUB_TOKEN",
+        "DELETE",
+        "PATCH",
+        "PUT",
+        "/cancel",
+        "dispatches",
+        "approve",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "the script that re-runs must not contain `{forbidden}`"
+        );
+    }
+    // And it writes only when told so in one exact word.
+    assert!(code.contains("const reportOnly = env.REPORT_ONLY !== 'false';"));
+
+    // Its tests run in CI beside the release script's.
+    let ci = read(&root, ".github/workflows/ci.yml");
+    assert!(ci.contains("scripts/rerun-unacquired.test.mjs"));
+}
+
+#[test]
+fn the_rule_that_reruns_is_proven_by_its_own_tests() {
+    // Scenario: Un trabajo sin máquina se relanza
+    // Scenario: Un trabajo que ejecutó un paso no se relanza
+    // Scenario: Un fallo real junto a un trabajo sin máquina no se relanza
+    // Scenario: Una ejecución cancelada no se relanza
+    // Scenario: Un build que ya no es el último no se relanza
+    // Scenario: Sin la declaración de la plataforma no se relanza
+    // Scenario: Otra rama u otro repositorio no se relanzan
+    // Scenario: El máximo agotado se declara
+    // Scenario: Un relanzamiento hecho por una persona cuenta
+    // Scenario: Si alguien ya la relanzó no se relanza otra vez
+    // Scenario: Cada decisión queda escrita
+    // Scenario: El ensayo no relanza
+    // The rule is a script, and its proof is that script's own tests under
+    // Node's runner, as with the release script. This test holds the link: CI
+    // runs them, each scenario still has its test there, and the proofs the
+    // rule asks for are still in the code. «La publicación sigue al
+    // relanzamiento que termina en verde» is left out on purpose: whether
+    // GitHub starts the release after such a re-run is seen only when it
+    // happens (maquina-que-no-llega D8, task 4.3).
+    let root = repo_root();
+    let ci = read(&root, ".github/workflows/ci.yml");
+    assert!(
+        ci.contains(
+            "node --test scripts/automatic-release.test.mjs scripts/rerun-unacquired.test.mjs"
+        ),
+        "CI runs the tests of the rule that re-runs"
+    );
+    let tests = read(&root, "scripts/rerun-unacquired.test.mjs");
+    for scenario in [
+        "Un trabajo sin máquina se relanza",
+        "Un trabajo que ejecutó un paso no se relanza",
+        "Un fallo real junto a un trabajo sin máquina no se relanza",
+        "Una ejecución cancelada no se relanza",
+        "Un build que ya no es el último no se relanza",
+        "Sin la declaración de la plataforma no se relanza",
+        "Otra rama u otro repositorio no se relanzan",
+        "El máximo agotado se declara",
+        "Un relanzamiento hecho por una persona cuenta",
+        "Si alguien ya la relanzó no se relanza otra vez",
+        "Cada decisión queda escrita",
+        "El ensayo no relanza",
+    ] {
+        assert!(
+            tests.contains(&format!("// Scenario: {scenario}\ntest(")),
+            "the scenario «{scenario}» has its test in scripts/rerun-unacquired.test.mjs"
+        );
+    }
+    let script = read(&root, "scripts/rerun-unacquired.mjs");
+    for proof in [
+        // The three things a job must show to count as never taken.
+        "job.conclusion === 'cancelled'",
+        "job.steps.length === 0",
+        "(job.runner_id === 0 || job.runner_id === null)",
+        "(job.runner_name === '' || job.runner_name === null)",
+        "note?.annotation_level === 'failure'",
+        "export const NOT_ACQUIRED = 'not acquired by Runner';",
+        // The run it may touch, and what stops it.
+        "run.head_branch !== 'main'",
+        "run.conclusion !== 'failure'",
+        "!['success', 'skipped'].includes(job.conclusion)",
+        "tip !== run.head_sha",
+        "attempt > waits.length",
+        // After the wait the run is read again, and a report never writes.
+        "seen.run.run_attempt !== attempt",
+        "verdict.action === 'rerun' && !reportOnly",
+    ] {
+        assert!(
+            script.contains(proof),
+            "the rule that re-runs still checks `{proof}`"
+        );
+    }
+}

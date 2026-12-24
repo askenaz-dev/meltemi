@@ -2051,6 +2051,28 @@ números, así que la prueba seguía una sesión terminada horas antes. Ahora ca
 usa una carpeta nueva, y las de más de un día se borran solas. 150 corridas de
 `e2e_permisos` sin fallos en el equipo donde fallaban 3 de 35.
 
+### `maquina-que-no-llega` — abierta, aprobada e implementada el 2026-12-23, vía completa
+
+Nace de un merge que no se publicó: GitHub no le dio máquina de macOS al CI de `main`
+en cuatro intentos, cada uno cancelado tras quince minutos en cola sin ejecutar un
+paso. Ya había pasado el 2026-11-03, el 2026-12-07 y el 2026-12-15. Una release
+necesita esa máquina cuatro veces seguidas, y cuando falta nada lo dice: la ejecución
+se ve fallida y la publicación se omite. Un flujo nuevo, `Retry`, relanza solo y con
+límite los trabajos que ninguna máquina tomó, y nunca uno que ejecutó algún paso.
+Enmienda un control: es el único job que eleva un permiso sin publicar, y un test fija
+el flujo entero. No resuelve un día entero sin máquinas: agotado el cupo, falla y lo
+dice. Una revisión independiente antes del merge encontró ocho huecos, todos cerrados
+(design, «Lo que cambió la revisión independiente»).
+
+Queda por observar la primera vez que ocurra de verdad, sobre todo si la publicación
+arranca sola tras un relanzamiento hecho por el propio flujo. Hasta entonces la change
+no se archiva.
+
+Quedan nombradas `descarga-de-macos-con-su-arquitectura`: lo publicado para macOS es
+solo arm64 y la documentación dice «macOS 13+» sin más, así que un Mac con Intel recibe
+un binario que no corre. Y `imagen-de-macos-fijada`: `macos-latest` cambia de imagen
+sin un commit de este repositorio.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |
