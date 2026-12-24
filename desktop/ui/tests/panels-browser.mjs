@@ -10,13 +10,15 @@ import App from "../src/App.svelte";
 import { setLocale } from "../src/lib/i18n";
 import "../src/app.css";
 import {
-  FRONT, LATER, LOG, OTHER, all, area, ask, assert, box, button, chord, composer, edge, field,
-  front, inPanel, items, logged, menu, narrow, one, openConversation, overlaps, panel, pause, plus,
-  press, pushed, root, tabs, talk, until, words, world,
+  FRONT, LATER, LOG, OTHER, TEAM, TEAM_LANES, all, area, ask, assert, box, button, chord, composer,
+  edge, field, front, inPanel, items, logged, menu, narrow, one, openConversation, overlaps, panel,
+  pause, plus, press, pushed, root, tabs, talk, until, words, workTogether, world,
 } from "./panels-fixture.mjs";
 
 try {
   setLocale("es");
+  // Two of the conversations are one work with two agents.
+  await workTogether(OTHER, LATER);
   const app = mount(App, { target: root });
   await openConversation("Migrar la cola de avisos");
   await until(() => words(talk()).includes("Voy a leer"), "The conversation did not read its log");
@@ -250,6 +252,59 @@ try {
   world.changes[FRONT] = everything;
   refresh();
   await until(() => fileRow("src/lib/notices.ts"), "The list did not come back on a refresh");
+
+  // --- what runs besides the turn: the header counts it and leads to Tasks --------
+  const tally = () => all("header .tools button.tasks")[0];
+  const tasksTab = () => one('[data-side-panel] [role="tabpanel"]:not([hidden])');
+  const worker = (task) => [...tasksTab().querySelectorAll("li.worker")].find((line) => words(line).includes(task));
+  assert(!tally(), "A session with nothing running besides its turn shows a count");
+  plus("[data-side-panel]").click();
+  await until(() => menu(), "The panel's own control did not open its menu");
+  items().find((item) => words(item).includes("Tareas")).click();
+  await until(() => front() === "Tareas" && words(tasksTab()).includes("Esta sesión no tiene nada corriendo aparte de su turno."),
+    "An empty tasks tab does not say that nothing else is running");
+  // A coordinator launches two workers, and a message waits for the turn.
+  world.lead[FRONT] = TEAM;
+  world.lanes = TEAM_LANES;
+  await logged(FRONT, "lead_worker", { id: "w-1" });
+  await logged(FRONT, "instruction_queued", { instruction: "Después, revisa la bandeja." });
+  await until(() => tally() && words(tally()) === "3 tareas", "The header does not count what runs besides the turn");
+  // Between the header and the conversation there is nothing else.
+  assert(one(".session > section > header").nextElementSibling === one(".transcript"),
+    "Something sits between the header and the conversation");
+  assert(!talk().querySelector('[aria-label="Lead Agent"]'), "The coordinator's team takes room in the conversation's column");
+  // The count leads to the tab, wherever the panel was.
+  panel().querySelector('button[aria-label="Cerrar el panel"]').click();
+  await until(() => !panel(), "The panel did not close before following the count");
+  tally().click();
+  await until(() => panel() && front() === "Tareas" && inPanel(), "Activating the count did not open the panel on Tasks");
+  await until(() => worker("Mover la bandeja") && worker("Probar los avisos"), "The workers a coordinator launched are not in Tasks");
+  assert(words(tasksTab().querySelector(".head")) === "2 trabajadores · 1 mensaje en cola", `The tab does not sum what it holds: ${words(tasksTab().querySelector(".head"))}`);
+  const running = words(worker("Mover la bandeja"));
+  assert(running.startsWith("▸") && running.includes("En curso") && running.includes("codex-cli") && running.includes("meltemi/avisos-bandeja"),
+    `A worker does not say its state in a glyph and a word, its agent and its branch: ${running}`);
+  const waiting = words(worker("Probar los avisos"));
+  assert(waiting.startsWith("◌") && waiting.includes("En cola") && waiting.includes("claude-code"), `A waiting worker does not say so: ${waiting}`);
+  assert(world.asked.includes("worktree/list"), "The branch of a worker is not the one of its worktree");
+  // A worker that runs can be opened and stopped; one that waits has no session yet.
+  assert(button("Abrir sesión", worker("Mover la bandeja")) && !button("Abrir sesión", worker("Probar los avisos")),
+    "A worker is not offered to open by having a session");
+  assert(!button("Detener", worker("Probar los avisos")), "A worker that is not running is offered to stop");
+  button("Detener", worker("Mover la bandeja")).click();
+  await until(() => world.notified.some(([method, params]) => method === "session/cancel" && params.sessionId === OTHER),
+    "Stopping a worker did not cancel its own session's turn");
+  assert(!world.notified.some(([, params]) => params.sessionId === FRONT), "Stopping a worker stopped the coordinator");
+  // The message that waits, as it was written; sent, it leaves the queue.
+  const queue = words(tasksTab());
+  assert(queue.includes("En cola · 1") && queue.includes("Después, revisa la bandeja.") && queue.includes("Se envían cuando termine el turno"),
+    "A message that waits for the turn is not in Tasks");
+  await logged(FRONT, "prompt_sent", { text: "Después, revisa la bandeja." });
+  await until(() => !words(tasksTab()).includes("En cola · 1") && words(tally()) === "2 tareas", "A message that was sent is still counted as waiting");
+  // The team is done: nothing runs, and the header says nothing.
+  world.lead[FRONT] = { ...TEAM, running: false, workers: TEAM.workers.map((item) => ({ ...item, status: "completed" })) };
+  await logged(FRONT, "lead_worker", { id: "w-2" });
+  await until(() => !tally() && words(worker("Mover la bandeja")).includes("Completada"), "A finished team is still counted as running");
+  assert(words(worker("Mover la bandeja")).startsWith("✓"), "A finished worker does not say so with its glyph");
   chord("L", { shiftKey: true });
   await until(() => front() === "Registro" && inPanel(), "The chord of the log did not come back to it");
 
@@ -360,6 +415,9 @@ try {
   tabOf("Registro").focus();
   press(tabOf("Registro"), "Delete");
   await until(() => !tabOf("Registro") && panel(), "Delete on a tab did not close it");
+  assert(panel().contains(document.activeElement), "Closing a tab from the keyboard lost the focus");
+  tabOf("Tareas").parentElement.querySelector("button.x").click();
+  await until(() => !tabOf("Tareas"), "The X of a tab did not close it");
   chord("D", { shiftKey: true });
   await until(() => front() === "Cambios", "The chord of the changes did not bring them to the front");
   const kept = (id = FRONT) => world.saved.sidePanels?.find((entry) => entry.id === id);
@@ -392,10 +450,23 @@ try {
   tabOf("Cambios").parentElement.querySelector("button.x").click();
   await until(() => !panel() && !kept(OTHER), "A conversation whose last tab was closed is still remembered");
 
+  // --- the participants of a work with several agents are in Tasks ----------------
+  const others = () => all("header .tools button.tasks")[0];
+  await until(() => others() && words(others()) === "1 tarea", "The other participant of the work is not counted in the header");
+  others().click();
+  await until(() => panel() && front() === "Tareas" && tasksTab().querySelectorAll(".participants li").length === 2,
+    "The participants of a work with several agents are not in Tasks");
+  assert(words(tasksTab().querySelector(".head")) === "2 participantes", "The tab does not say how many take part");
+  const mates = [...tasksTab().querySelectorAll(".participants li")];
+  const self = mates.find((mate) => mate.getAttribute("aria-current") === "true");
+  const mate = mates.find((mate) => mate !== self);
+  assert(self && words(self).includes("esta sesión") && !self.querySelector("button"), "The tab does not say which participant is the one on screen");
+  assert(words(mate).includes("activa") && words(mate).includes("Seguir con los avisos"), `A participant does not say its state and what it is: ${words(mate)}`);
+  assert(!tasksTab().querySelector("li.worker"), "A session that coordinates nobody lists workers");
+
   // --- a conversation with several stretches is compared from any of them --------
-  press(one("main"), "Escape");
-  await until(() => button("Seguir con los avisos"), "Escape did not go back to the list from the other conversation");
-  button("Seguir con los avisos").click();
+  // The other participant is opened from the tab.
+  button("Abrir sesión", mate).click();
   await until(() => all(".session").length === 1 && field() && words(talk()).includes("Sigo donde lo dejamos"), "The later stretch did not open");
   chord("D", { shiftKey: true });
   const stretch = () => changesTab()?.querySelector("select");

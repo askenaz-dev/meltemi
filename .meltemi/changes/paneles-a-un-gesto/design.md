@@ -345,6 +345,27 @@ No contradice D3: lo precisa.
 - **El menú no lleva cuentas** («Cambios · 7 archivos»): pedirlas costaría una
   comparación por cada sesión que se abre.
 
+**Tareas (tarea 4.1).**
+
+- **«Quitar» un mensaje de la cola no se puede hacer hoy.** El daemon encola una
+  instrucción y la envía al terminar el turno; no tiene método ni evento para
+  retirarla. Darle esa capacidad es contrato nuevo (método, evento del registro
+  apend-only, paridad en TUI, CLI y Android) y D6 no la decidió. La pestaña muestra
+  la cola como se escribió y dice que se envía al terminar el turno, **sin control
+  de quitar**: no se dibuja uno que no hace nada. El escenario «Un mensaje en cola
+  se quita desde Tareas» queda sin prueba y la tarea 4.1, sin marcar.
+- **La cuenta de la cabecera** suma los trabajadores que no han terminado, los otros
+  participantes vivos y los mensajes en cola. Con cero no se dibuja.
+- **La rama de un trabajador** es la del worktree que se le dio (`worktree/list`); un
+  trabajador sin worktree, o con uno que el proyecto no lista, no dice rama.
+- **«Detener» un trabajador** cancela el turno de su sesión (`session/cancel`), como
+  «Cancelar» en el compositor, y solo se ofrece a uno en curso con sesión propia. En
+  el escritorio no pide confirmación; detener al coordinador sí, como antes.
+- **Los participantes** se listan con su estado; el otro se abre desde ahí. El
+  selector de participante de la cabecera se retira con ella (tarea 4.2).
+- **El equipo se sigue desde la sesión** (`lead/status` al conectar y con cada evento
+  `lead_*`), para que la cuenta exista con el panel cerrado.
+
 **Catálogo y retirada (tarea 1.6).**
 
 - Los textos del panel van en un solo bloque al final de cada idioma, bajo

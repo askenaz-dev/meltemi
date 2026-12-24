@@ -43,6 +43,9 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 - [ ] 4.1 Pestaña Tareas con trabajadores, participantes y cola; `LeadPanel.svelte`
   deja de ser una franja (D6)
+  - Hecho: la pestaña con los tres, la cuenta de la cabecera y la franja retirada.
+  - Falta: «Quitar» un mensaje de la cola. El daemon no tiene esa capacidad y este
+    cambio no la decide (design, «Lo que la implementación precisó»).
 - [ ] 4.2 La cabecera en una fila: lo que sobra pasa al menú de la conversación y a la
   pestaña Sesión (D7); prueba al ancho mínimo
 - [ ] 4.3 La hoja Tareas del compañero (D8)

@@ -6,6 +6,7 @@
 import { tick } from "svelte";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
+import { scopeKey } from "../src/lib/work-groups";
 
 export const FRONT = "11111111-0149-44ba-a0f1-b2728a81bc33";
 export const OTHER = "22222222-0149-44ba-a0f1-b2728a81bc33";
@@ -138,6 +139,11 @@ export const world = {
   compared: [],
   /** What was sent to a session as an instruction. */
   sent: [],
+  /** The team of each session that coordinates one, and the project's worktrees. */
+  lead: {},
+  lanes: [],
+  /** What the daemon was told without waiting for an answer: [method, params]. */
+  notified: [],
   /** What the surface put on the clipboard. */
   copied: [],
 };
@@ -182,6 +188,7 @@ mockIPC((command, args) => {
     return { matches, truncated: false };
   }
   if (command === "open_with") { world.opened.push([args.file, args.line ?? null]); return "code"; }
+  if (command === "daemon_notify") { world.notified.push([args.method, args.params]); return null; }
   if (command !== "daemon_request") return null;
   const { method, params } = args;
   world.asked.push(method);
@@ -192,7 +199,10 @@ mockIPC((command, args) => {
   if (method === "fleet/list") return { agents: [] };
   if (method === "forge/profiles") return [];
   if (method === "lead/list") return { sessions: [] };
-  if (method === "lead/status") return { enabled: false, workers: [], questions: [], running: false, stopping: false };
+  if (method === "lead/status") {
+    return world.lead[params.sessionId] ?? { enabled: false, workers: [], questions: [], running: false, stopping: false };
+  }
+  if (method === "worktree/list") return { worktrees: world.lanes };
   if (method === "permission/pending") return { pending: world.queue };
   if (method === "session/log") {
     const log = LOGS[params.sessionId] ?? LOG;
@@ -271,4 +281,25 @@ export async function openConversation(title) {
   await until(() => button(title), "The sessions did not load");
   button(title).click();
   await until(() => field() && words(talk()).length > 0, "The session in front has no conversation");
+}
+
+/** A coordinator's team: one worker at it in a worktree of its own, one waiting. */
+export const TEAM = {
+  enabled: true, running: true, stopping: false, questions: [],
+  limits: { depth: 2, parallel: 3, attempts: 2 },
+  workers: [
+    { id: "w-1", task: "Mover la bandeja a la barra", agent: "codex-cli", status: "running", sessionId: OTHER,
+      worktree: "/meltemi-ide/.meltemi/worktrees/avisos-bandeja", depth: 1 },
+    { id: "w-2", task: "Probar los avisos en el teléfono", agent: "claude-code", status: "queued", depth: 1 },
+  ],
+};
+export const TEAM_LANES = [
+  { change: "avisos", task: "bandeja", branch: "meltemi/avisos-bandeja", path: "/meltemi-ide/.meltemi/worktrees/avisos-bandeja" },
+];
+
+/** Makes these sessions one work with several agents, as the surface remembers
+    it. To be called before the shell is mounted: it is read as it starts. */
+export async function workTogether(...ids) {
+  const scope = await scopeKey("pipe", "/meltemi-ide");
+  world.stored = { ...world.stored, workGroups: { [scope]: [...(world.stored.workGroups?.[scope] ?? []), ids] } };
 }

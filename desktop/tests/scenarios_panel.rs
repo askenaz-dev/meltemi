@@ -1056,3 +1056,175 @@ fn a_conversation_with_several_stretches_is_compared_from_any_of_them() {
         "The diff was not asked from the stretch chosen",
     ]);
 }
+
+// ---- what runs besides the turn -------------------------------------------------
+
+const TASKS_UNIT: &str = "desktop/ui/tests/session-tasks.test.ts";
+
+fn panel_tasks() -> String {
+    read("desktop/ui/src/lib/components/PanelTasks.svelte")
+}
+
+fn lead_panel() -> String {
+    read("desktop/ui/src/lib/components/LeadPanel.svelte")
+}
+
+// Scenario: Los trabajadores se ven en Tareas
+#[test]
+fn the_workers_of_a_coordinator_are_listed_in_the_tasks_tab() {
+    executed_in(
+        TASKS_UNIT,
+        "Los trabajadores se ven en Tareas",
+        "a worker says its state in a glyph and a word, and its branch is its worktree's",
+    );
+    // The team is the coordinator's own account, followed by the session and
+    // handed to the tab; the tab asks only for the worktrees, to name a branch.
+    assert!(
+        read("desktop/ui/src/lib/lead-status.ts")
+            .contains("await request<LeadStatus>(\"lead/status\", scope)"),
+        "the team is asked for by contract"
+    );
+    let detail = detail();
+    assert!(
+        detail.contains("return followLead({ sessionId, projectRoot: root }, (status) => {")
+            && detail.contains("{:else if id === \"tasks\"}")
+            && detail.contains("<PanelTasks"),
+        "the session follows its team and draws it as a tab of its panel"
+    );
+    let tab = panel_tasks();
+    assert!(
+        tab.contains("<LeadPanel {sessionId} {projectRoot} {lead} {lanes} {onOpenSession} />")
+            && tab.contains(
+                "request<{ worktrees: Lane[] }>(\"worktree/list\", { projectRoot: root })"
+            ),
+        "the tab lists the team, with the project's worktrees"
+    );
+    // Each worker: its state in a glyph and a word, its agent and its branch,
+    // and opening and stopping.
+    let team = lead_panel();
+    let row = team
+        .split("<li class=\"worker\"")
+        .nth(1)
+        .expect("a worker is a line")
+        .split("</li>")
+        .next()
+        .expect("the line closes");
+    for part in [
+        "<span class=\"glyph\" aria-hidden=\"true\">{workerGlyph(state)}</span>",
+        "<span class=\"state\">{word ? $t(word) : state}</span>",
+        "?.displayName ?? worker.agent}</span>",
+        "{#if branch}<code class=\"branch\" title={worker.worktree}>{branch}</code>{/if}",
+        "}}>{$t(\"lead.openWorker\")}</button>",
+        "{#if stoppable(worker)}",
+        "onclick={() => void stopWorker(worker)}>{$t(\"panel.tasks.stopWorker\")}</button>",
+    ] {
+        assert!(row.contains(part), "a worker's line carries {part}");
+    }
+    // Stopping a worker cancels its own session's turn, and nobody else's.
+    assert!(
+        team.contains(
+            "await invoke(\"daemon_notify\", { method: \"session/cancel\", params: { sessionId: worker.sessionId } });"
+        ),
+        "a worker is stopped as any turn is"
+    );
+    // The participants of a work with several agents, and what waits.
+    assert!(
+        tab.contains("<ul class=\"participants\">")
+            && tab.contains("<StatusBadge state={member.state} />")
+            && tab.contains("<ol class=\"queue\">"),
+        "the tab also lists the participants and the queue"
+    );
+    assert!(
+        tab.contains("<p class=\"empty\">{$t(\"panel.tasks.empty\")}</p>"),
+        "and says so when nothing else is running"
+    );
+    driven(&[
+        "The workers a coordinator launched are not in Tasks",
+        "A worker does not say its state in a glyph and a word, its agent and its branch",
+        "A waiting worker does not say so",
+        "The branch of a worker is not the one of its worktree",
+        "A worker that is not running is offered to stop",
+        "Stopping a worker did not cancel its own session's turn",
+        "Stopping a worker stopped the coordinator",
+        "A message that waits for the turn is not in Tasks",
+        "A message that was sent is still counted as waiting",
+        "The participants of a work with several agents are not in Tasks",
+        "The tab does not say which participant is the one on screen",
+        "An empty tasks tab does not say that nothing else is running",
+    ]);
+}
+
+// Scenario: La conversación empieza bajo la cabecera
+#[test]
+fn nothing_sits_between_the_header_and_the_conversation() {
+    let detail = detail();
+    // The team is not drawn in the conversation's column any more.
+    let column = detail
+        .split("<section aria-label={$t(\"sessions.detail.transcript\")}>")
+        .nth(1)
+        .expect("the conversation's column")
+        .split("</section>")
+        .next()
+        .expect("the column closes");
+    assert!(
+        !column.contains("<LeadPanel") && !detail.contains("import LeadPanel"),
+        "the coordinator's team is not a strip over the conversation"
+    );
+    // After the header comes the conversation; only the word that the session
+    // is gone may stand between them.
+    let after = column
+        .split("</header>")
+        .nth(1)
+        .expect("what follows the header");
+    let next = after.trim_start();
+    assert!(
+        next.starts_with("{#if gone}"),
+        "what follows the header is the conversation, or the word that it is gone: {}",
+        &next[..next.len().min(80)]
+    );
+    // The team's own component no longer bounds its height as a strip did.
+    assert!(
+        !lead_panel().contains("max-height: 35vh"),
+        "the team is read in a tab, not in a strip with a height of its own"
+    );
+    driven(&[
+        "Something sits between the header and the conversation",
+        "The coordinator's team takes room in the conversation's column",
+    ]);
+}
+
+// Scenario: La cuenta lleva a la pestaña
+#[test]
+fn the_count_in_the_header_opens_the_panel_on_tasks() {
+    executed_in(
+        TASKS_UNIT,
+        "La cuenta lleva a la pestaña",
+        "the header counts what runs besides the turn, and nothing that has ended",
+    );
+    let detail = detail();
+    let header = detail
+        .split("<header>")
+        .nth(1)
+        .expect("the header")
+        .split("</header>")
+        .next()
+        .expect("the header closes");
+    assert!(
+        header.contains("{#if tasks > 0}")
+            && header.contains("onclick={() => void showTab(\"tasks\")}")
+            && header.contains("$t(\"panel.tasks.count.many\", { n: tasks })"),
+        "the header shows the count, and activating it opens Tasks"
+    );
+    assert!(
+        detail.contains("workers: (lead?.workers ?? []).filter(workerRuns).length,")
+            && detail.contains("queued: queued.length,"),
+        "it counts the workers that run, the other participants alive and what waits"
+    );
+    driven(&[
+        "A session with nothing running besides its turn shows a count",
+        "The header does not count what runs besides the turn",
+        "Activating the count did not open the panel on Tasks",
+        "A finished team is still counted as running",
+        "The other participant of the work is not counted in the header",
+    ]);
+}

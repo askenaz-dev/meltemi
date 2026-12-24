@@ -101,7 +101,7 @@ export const TOGGLE_CHORD: Chord = { key: "b", alt: true };
 const KNOWN_TABS: readonly PanelTab[] = ["changes", "files", "log", "tasks", "session"];
 
 /** What this installation can show in the panel. */
-export const PANEL_TABS: readonly PanelTab[] = ["changes", "files", "log"];
+export const PANEL_TABS: readonly PanelTab[] = ["changes", "files", "log", "tasks"];
 
 export function isPanelTab(value: unknown): value is PanelTab {
   return typeof value === "string" && (KNOWN_TABS as readonly string[]).includes(value);

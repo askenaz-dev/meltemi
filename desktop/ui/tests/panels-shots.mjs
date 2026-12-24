@@ -8,7 +8,8 @@ import Mobile from "../src/Mobile.svelte";
 import { setLocale } from "../src/lib/i18n";
 import "../src/app.css";
 import {
-  FRONT, button, items, menu, openConversation, panel, plus, root, talk, until, words, world,
+  FRONT, LATER, TEAM, TEAM_LANES, button, items, logged, menu, openConversation, panel, plus, root,
+  talk, until, words, workTogether, world,
 } from "./panels-fixture.mjs";
 
 const query = new URLSearchParams(location.search);
@@ -69,9 +70,19 @@ async function reach() {
     }
     return;
   }
+  if (state === "tasks") await workTogether(FRONT, LATER);
   mount(App, { target: root });
   await openConversation(state === "changes-no-point" ? "Crear tres agentes" : "Migrar la cola de avisos");
-  if (state === "menu") {
+  if (state === "tasks") {
+    // A coordinator with two workers, another participant, and a message that waits.
+    world.lead[FRONT] = TEAM;
+    world.lanes = TEAM_LANES;
+    await logged(FRONT, "lead_worker", { id: "w-1" });
+    await logged(FRONT, "instruction_queued", { instruction: "Después, revisa la bandeja." });
+    await until(() => root.querySelector("header .tools button.tasks"), "The header did not count the tasks");
+    root.querySelector("header .tools button.tasks").click();
+    await until(() => panel()?.querySelector("li.worker code.branch"), "The tasks did not list the workers");
+  } else if (state === "menu") {
     plus("header").click();
     await until(() => menu(), "The menu did not open");
   } else if (state === "log" || state === "over") {

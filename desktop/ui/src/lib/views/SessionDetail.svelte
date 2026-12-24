@@ -34,7 +34,9 @@
     setSidePanelWidth,
     uiState,
   } from "../ui-state";
+  import { followLead } from "../lead-status";
   import { logLine as lineOf } from "../log-line";
+  import { queuedOf, taskTotal, workerRuns, type LeadStatus } from "../session-tasks";
   import { editsEnded, mentioned } from "../session-changes";
   import {
     PANEL_DEFAULT_PX,
@@ -64,7 +66,6 @@
   import { tailLog } from "../log-tail";
   import { elapsedClock, lifeSignal } from "../turn-signal";
   import ForgeSession from "../components/ForgeSession.svelte";
-  import LeadPanel from "../components/LeadPanel.svelte";
   import AutonomyMenu from "../components/AutonomyMenu.svelte";
   import Avatar from "../components/Avatar.svelte";
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
@@ -73,6 +74,7 @@
   import PanelChanges from "../components/PanelChanges.svelte";
   import PanelFiles from "../components/PanelFiles.svelte";
   import PanelMenu from "../components/PanelMenu.svelte";
+  import PanelTasks from "../components/PanelTasks.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
   import SidePanel from "../components/SidePanel.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
@@ -710,6 +712,30 @@
     const earlier = (started?.payload as { resumedFrom?: unknown } | undefined)?.resumedFrom;
     return typeof earlier === "string" ? earlier : null;
   });
+  // ---- what runs besides the turn -------------------------------------------
+
+  /** The team of a session that coordinates one; null for any other. */
+  let lead = $state<LeadStatus | null>(null);
+  $effect(() => {
+    const root = projectRoot;
+    if (!root || $conn.state !== "connected") return;
+    // A session that changes state may have gained or lost its team.
+    void session?.state;
+    return followLead({ sessionId, projectRoot: root }, (status) => {
+      lead = status;
+    });
+  });
+  /** The messages that wait for the turn to end, in the order they will go. */
+  const queued = $derived(queuedOf(conversation));
+  /** Everything the session has running besides its turn: what its header counts. */
+  const tasks = $derived(
+    taskTotal({
+      workers: (lead?.workers ?? []).filter(workerRuns).length,
+      participants: members.filter((member) => member.sessionId !== sessionId && isLive(member.state)).length,
+      queued: queued.length,
+    }),
+  );
+
   /** Takes a file's path to the composer, where it waits to be sent or not. */
   async function mention(path: string) {
     draft = mentioned(draft, path);
@@ -1366,6 +1392,13 @@
           <Icon name="search" size={14} />
         </button>
       {/if}
+      {#if tasks > 0}
+        <!-- What runs besides the turn, counted: the way to the tab that lists it. -->
+        <button class="ghost tasks" title={$t("panel.tab.tasks")} onclick={() => void showTab("tasks")}>
+          <Icon name="tasks" size={14} />
+          {tasks === 1 ? $t("panel.tasks.count.one") : $t("panel.tasks.count.many", { n: tasks })}
+        </button>
+      {/if}
       {#if !panel.open}
         <!-- The way into the panel while it is closed; open, its strip carries
              the same control. -->
@@ -1402,9 +1435,6 @@
     </div>
   {/if}
   </header>
-  {#if projectRoot}
-    <LeadPanel {sessionId} {projectRoot} {onOpenSession} />
-  {/if}
 
   {#if gone}
     <p class="danger" role="alert">{$t("sessions.detail.goneAfterReconnect")}</p>
@@ -1859,6 +1889,16 @@
             {edits}
             {continues}
             onMention={(path) => void mention(path)}
+          />
+        {:else if id === "tasks"}
+          <PanelTasks
+            {sessionId}
+            {projectRoot}
+            shown={active && panel.open && panel.front === "tasks"}
+            {lead}
+            participants={members}
+            {queued}
+            {onOpenSession}
           />
         {:else if id === "files" && projectRoot}
           <PanelFiles

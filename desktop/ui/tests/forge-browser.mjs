@@ -221,12 +221,17 @@ try {
   allSessions.set([...sessions]);
   const activeLead = mount(SessionDetail, {target:leadTarget, props:{sessionId:"lead", onOpenSession(id) {opened=id;}}});
   await settled();
+  // The team is read beside the conversation, in the Tasks tab of the session's
+  // panel: the header counts what runs and leads there (paneles-a-un-gesto D6).
+  assert(!leadTarget.textContent.includes("Delegated tasks"), "The coordinator's team still takes room over the conversation");
+  button(leadTarget, "1 task").click();
+  await settled();
   assert(leadTarget.textContent.includes("Delegated tasks") && leadTarget.textContent.includes("Running"),
     "The coordinator transcript did not show its worker");
   workerState = "completed";
   await emit("daemon:incoming", { method:"session/event", params:{ sessionId:"lead", event:{type:"lead_worker"} } });
   await settled();
-  assert(leadTarget.querySelector('aside[aria-label="Lead Agent"]').textContent.includes("Completed"),
+  assert(leadTarget.querySelector('section[aria-label="Lead Agent"]').textContent.includes("Completed"),
     "The worker's completed state did not reach the panel");
   button(leadTarget, "Open session").click();
   await settled();
