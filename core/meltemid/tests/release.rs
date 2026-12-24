@@ -1584,3 +1584,74 @@ fn the_job_that_reruns_can_only_rerun() {
     let ci = read(&root, ".github/workflows/ci.yml");
     assert!(ci.contains("scripts/rerun-unacquired.test.mjs"));
 }
+
+#[test]
+fn the_rule_that_reruns_is_proven_by_its_own_tests() {
+    // Scenario: Un trabajo sin máquina se relanza
+    // Scenario: Un trabajo que ejecutó un paso no se relanza
+    // Scenario: Un fallo real junto a un trabajo sin máquina no se relanza
+    // Scenario: Una ejecución cancelada no se relanza
+    // Scenario: Sin la declaración de la plataforma no se relanza
+    // Scenario: Otra rama u otro repositorio no se relanzan
+    // Scenario: El máximo agotado se declara
+    // Scenario: Un relanzamiento hecho por una persona cuenta
+    // Scenario: Si alguien ya la relanzó no se relanza otra vez
+    // Scenario: Cada decisión queda escrita
+    // Scenario: El ensayo no relanza
+    // The rule is a script, and its proof is that script's own tests under
+    // Node's runner, as with the release script. This test holds the link: CI
+    // runs them, each scenario still has its test there, and the proofs the
+    // rule asks for are still in the code. «La publicación sigue al
+    // relanzamiento que termina en verde» is left out on purpose: whether
+    // GitHub starts the release after such a re-run is seen only when it
+    // happens (maquina-que-no-llega D8, task 4.3).
+    let root = repo_root();
+    let ci = read(&root, ".github/workflows/ci.yml");
+    assert!(
+        ci.contains(
+            "node --test scripts/automatic-release.test.mjs scripts/rerun-unacquired.test.mjs"
+        ),
+        "CI runs the tests of the rule that re-runs"
+    );
+    let tests = read(&root, "scripts/rerun-unacquired.test.mjs");
+    for scenario in [
+        "Un trabajo sin máquina se relanza",
+        "Un trabajo que ejecutó un paso no se relanza",
+        "Un fallo real junto a un trabajo sin máquina no se relanza",
+        "Una ejecución cancelada no se relanza",
+        "Sin la declaración de la plataforma no se relanza",
+        "Otra rama u otro repositorio no se relanzan",
+        "El máximo agotado se declara",
+        "Un relanzamiento hecho por una persona cuenta",
+        "Si alguien ya la relanzó no se relanza otra vez",
+        "Cada decisión queda escrita",
+        "El ensayo no relanza",
+    ] {
+        assert!(
+            tests.contains(&format!("// Scenario: {scenario}\ntest(")),
+            "the scenario «{scenario}» has its test in scripts/rerun-unacquired.test.mjs"
+        );
+    }
+    let script = read(&root, "scripts/rerun-unacquired.mjs");
+    for proof in [
+        // The three things a job must show to count as never taken.
+        "job.conclusion === 'cancelled'",
+        "job.steps.length === 0",
+        "!job.runner_id && !job.runner_name",
+        "note?.annotation_level === 'failure'",
+        "export const NOT_ACQUIRED = 'not acquired by Runner';",
+        // The run it may touch, and what stops it.
+        "run.head_branch !== 'main'",
+        "run.conclusion !== 'failure'",
+        "['failure', 'timed_out'].includes(job.conclusion)",
+        "attempt > waits.length",
+        // After the wait the run is read again, and a report never writes.
+        "seen.run.run_attempt !== attempt",
+        "verdict.action === 'rerun' && !reportOnly",
+    ] {
+        assert!(
+            script.contains(proof),
+            "the rule that re-runs still checks `{proof}`"
+        );
+    }
+}
