@@ -36,7 +36,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 2.3 `Fleet.svelte` como `treegrid`: roles, nivel, posición y `aria-expanded`;
   una sola parada de tabulador; lo plegado se guarda en las preferencias
   (`desktop/src/uistate.rs`). Prueba de navegador sobre un daemon simulado
-- [ ] 2.4 Diálogo «Nueva configuración»: nombre libre, identificador en vivo con
+- [x] 2.4 Diálogo «Nueva configuración»: nombre libre, identificador en vivo con
   `dryRun`, error junto al campo con `aria-describedby`, botón que no nace
   desactivado y texto que se conserva (D4, D5). Pruebas de módulo y de navegador
 - [ ] 2.5 Panel de un agente: la frase, las capas, el nivel y «Detalle técnico» con

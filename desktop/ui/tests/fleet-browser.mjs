@@ -7,6 +7,8 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import Fleet from "../src/lib/views/Fleet.svelte";
 import { setLocale } from "../src/lib/i18n";
 import { loadUiState } from "../src/lib/ui-state";
+import { notices } from "../src/lib/notices";
+import { get } from "svelte/store";
 import "../src/app.css";
 
 const BINARY = "C:\\Users\\ana.garcia\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe";
@@ -24,7 +26,6 @@ const claude = {
 const codex = {
   id: "codex-cli", displayName: "Codex CLI", source: "registry", integrationLevel: 2,
   mcpSupport: true, detected: false, configured: false, installState: "adapter_missing",
-  authContextVar: "CODEX_HOME",
   remedy: "The ACP adapter is missing: install it and refresh.",
   remedyCommand: "npm install -g @zed-industries/codex-acp",
   legalStatus: "tolerated", legalNote: "The adapter is a community project.",
@@ -69,9 +70,44 @@ mockIPC((command, args) => {
   const { method, params } = args;
   calls.push({ method, params });
   if (method === "fleet/list") return { registryVersion: "2026-10-28", agents };
+  if (method === "subscription/link") return link(params);
   if (method === "harness/effective") return { rules: [] };
   return {};
 }, { shouldMockEvents: true });
+
+/** What the fake daemon refuses with: the prose, and the reason as data. */
+function refuse(reason, field, detail) {
+  throw {
+    code: 2005, message: "subscription refused", kind: "subscription_refused", detail,
+    remedy: "Choose a different name.",
+    subscriptionRefused: field ? { reason, field } : { reason },
+  };
+}
+/** `subscription/link`, with the rules this scenario needs and no others. */
+function link({ agent, label, contextVar, dryRun }) {
+  const name = (label ?? "").trim();
+  if (!name) refuse("label_empty", "label", "the configuration has no name");
+  if (name === "Reservado") refuse("label_reserved_for_teams", "label", "the name is reserved for teams");
+  if (agent === "codex-cli" && !contextVar) refuse("context_var_required", "contextVar", "codex-cli needs a valid provider context variable");
+  if (contextVar && !/^[A-Z][A-Z0-9_]*$/.test(contextVar)) refuse("context_var_invalid", "contextVar", "not a provider context variable");
+  if (agents.some((row) => row.underlyingAgent === agent && row.displayName.toLowerCase() === name.toLowerCase())) {
+    refuse("label_taken", "label", "the agent already has a configuration called that");
+  }
+  const id = name.toLowerCase().replaceAll(" ", "-");
+  const answer = {
+    profile: id, agent, label: name,
+    gesture: {
+      var: "CLAUDE_CONFIG_DIR", value: "C:\\data\\subscriptions\\" + id, hint: "claude login",
+      posix: `CLAUDE_CONFIG_DIR='/data/subscriptions/${id}' claude login`,
+      powershell: `$env:CLAUDE_CONFIG_DIR = 'C:\\data\\subscriptions\\${id}'; claude login`,
+    },
+  };
+  if (name === "Vieja") answer.reusesContextDir = true;
+  if (dryRun) return { ...answer, dryRun: true };
+  agents = [...agents, profile(id, name, agent, "managed")];
+  return answer;
+}
+const links = () => calls.filter(({ method }) => method === "subscription/link").map(({ params }) => params);
 
 const root = document.getElementById("session");
 function assert(check, message) { if (!check) throw Error(message); }
@@ -83,6 +119,11 @@ async function until(predicate, message) {
     await pause(20);
   }
   throw Error(message);
+}
+function write(field, text) {
+  field.focus();
+  field.value = text;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 function key(target, name, props = {}) {
   const event = new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...props });
@@ -200,6 +241,94 @@ try {
   rowsNow()[1].querySelector("td:last-child button").click();
   assert(started === "claude-code", "Using the default did not start with the agent itself: " + started);
   assert(!row("Personal").querySelector("td:last-child button"), "A configuration of an agent that cannot be launched offered to be used");
+
+  // --- a new configuration: the name, its identifier, and what is refused --------
+  const dialog = () => document.querySelector('[role="dialog"]');
+  const field = (id) => dialog().querySelector("#" + id);
+  const error = (id) => dialog().querySelector("#" + id + "-error")?.textContent.trim();
+  const create = () => [...dialog().querySelectorAll("button")].find((node) => node.textContent.trim() === "Crear");
+  const add = row("Claude Code").querySelector("td:last-child button");
+  assert(add.textContent.trim() === "Añadir configuración", "An installed agent does not offer to add a configuration");
+  add.click();
+  await until(() => dialog(), "Adding a configuration did not open its form");
+  assert(dialog().getAttribute("aria-modal") === "true"
+    && dialog().querySelector("h2").textContent === "Nueva configuración de Claude Code", "The form does not say what it creates");
+  await until(() => document.activeElement === field("fleet-new-name"), "The name did not take the keyboard");
+  assert(dialog().querySelectorAll("input").length === 1, "An agent that declares its variable was asked for more than a name");
+  assert(dialog().textContent.includes("Acceso: cuenta."), "The form does not say how the configuration signs in");
+  assert(!create().disabled, "The button was born disabled");
+
+  // Pressed with nothing written: the form says what is missing, by the field.
+  create().click();
+  await until(() => error("fleet-new-name") === "Escribe un nombre.", "Sending without a name did not say what is missing");
+  assert(field("fleet-new-name").getAttribute("aria-invalid") === "true", "The empty field is not marked as invalid");
+  assert(field("fleet-new-name").getAttribute("aria-describedby").split(" ").includes("fleet-new-name-error"),
+    "The message is not tied to its field for a screen reader");
+  assert(document.activeElement === field("fleet-new-name"), "The keyboard did not go to the field in question");
+  assert(links().length === 0, "An empty name was sent to the daemon");
+
+  // The identifier is the daemon's, and it is shown before anything exists.
+  write(field("fleet-new-name"), "Cuenta del trabajo");
+  await until(() => dialog().querySelector(".help code")?.textContent === "cuenta-del-trabajo",
+    "The identifier was not shown before creating");
+  assert(!dialog().querySelector("#fleet-new-name-error"), "A refusal outlived the text it was about");
+  assert(links().length > 0 && links().every((sent) => sent.dryRun === true && sent.label && !("name" in sent)),
+    "Something other than a query was sent while writing: " + JSON.stringify(links()));
+  assert(!row("Cuenta del trabajo"), "Something was created before the press");
+  write(field("fleet-new-name"), "Vieja");
+  await until(() => dialog().querySelector(".reuses"), "The form did not say that a folder would be reused");
+  assert(dialog().querySelector(".reuses").textContent.includes("Se reutiliza"), "The reuse is not said in words");
+
+  // A name the agent already has: said beside the field, in this language,
+  // and what was written stays.
+  write(field("fleet-new-name"), "Trabajo");
+  create().click();
+  await until(() => error("fleet-new-name") === "Claude Code ya tiene una configuración llamada «Trabajo».",
+    "The refusal was not said beside its field in the language of the interface: " + error("fleet-new-name"));
+  assert(field("fleet-new-name").value === "Trabajo", "What was written was lost");
+  assert(field("fleet-new-name").getAttribute("aria-invalid") === "true", "The refused field is not marked as invalid");
+  assert(dialog(), "A refusal closed the form");
+  // A reason this build has no words for: the daemon's own, in the same place.
+  write(field("fleet-new-name"), "Reservado");
+  create().click();
+  await until(() => error("fleet-new-name")?.includes("the name is reserved for teams"),
+    "An unknown reason was not shown with the daemon's text beside its field");
+
+  // Created: listed under its agent, announced, with the keyboard on its row
+  // and its sign-in command one gesture from copied.
+  write(field("fleet-new-name"), "Cuenta del trabajo");
+  field("fleet-new-name").form.requestSubmit();
+  await until(() => !dialog() && row("Cuenta del trabajo"), "The new configuration was not listed under its agent");
+  assert(told(row("Cuenta del trabajo")) === "2 2 4 -", "The new row is not among its agent's configurations: " + told(row("Cuenta del trabajo")));
+  assert(links().at(-1).label === "Cuenta del trabajo" && !links().at(-1).dryRun && !("name" in links().at(-1)),
+    "The configuration was not created by its free name: " + JSON.stringify(links().at(-1)));
+  assert(calls.filter(({ method }) => method === "fleet/list").length >= 2, "The catalog was not read again");
+  assert(get(notices).some((notice) => notice.text === "Configuración «Cuenta del trabajo» creada"), "Creating was not announced");
+  await until(() => focused() === "Cuenta del trabajo", "The focus did not go to the new row");
+  await until(() => root.querySelector("aside")?.textContent.includes("claude login"), "The sign-in command is not in the panel of what was created");
+  assert(root.querySelectorAll('aside .command button[aria-label="Copiar el comando"]').length === 2,
+    "The sign-in command is not one gesture from copied, in both shells");
+  assert(focused() === "Cuenta del trabajo", "The panel took the keyboard from the new row");
+  key(document.activeElement, "Escape");
+  await until(() => !root.querySelector("aside"), "Escape did not close the panel");
+
+  // An agent that declares no variable is asked for the provider's.
+  row("Codex CLI").querySelector("td:last-child button").click();
+  await until(() => dialog(), "The form did not open on the second agent");
+  assert(dialog().querySelectorAll("input").length === 2 && field("fleet-new-var"), "The provider's variable was not asked for");
+  assert(dialog().querySelector("#fleet-new-var-help").textContent.includes("su documentación"), "The form does not say what the variable is for");
+  write(field("fleet-new-name"), "Cliente");
+  create().click();
+  await until(() => error("fleet-new-var") === "Escribe la variable que el proveedor documenta.", "The missing variable was not said beside its field");
+  assert(document.activeElement === field("fleet-new-var"), "The keyboard did not go to the variable");
+  write(field("fleet-new-var"), "codex_home");
+  create().click();
+  await until(() => error("fleet-new-var")?.startsWith("La variable va en mayúsculas"), "A malformed variable was not said beside its field");
+  assert(field("fleet-new-name").value === "Cliente" && field("fleet-new-var").value === "codex_home", "A refusal emptied the form");
+  key(field("fleet-new-var"), "Escape");
+  await until(() => !dialog(), "Escape did not close the form");
+  await until(() => focused() === "Codex CLI", "Cancelling did not give the keyboard back to the agent's row");
+  assert(!row("Cliente"), "A cancelled form created something");
 
   // --- what was folded is how the tree comes back -------------------------------
   row("Claude Code").focus();

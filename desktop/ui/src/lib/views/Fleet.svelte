@@ -1,4 +1,25 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
+<script module lang="ts">
+  import { writable } from "svelte/store";
+
+  /** How to sign in to a configuration: the two lines the daemon composed. */
+  interface Login {
+    powershell: string;
+    posix: string;
+    /** The agent declares no variable: the lines only set the folder. */
+    manual: boolean;
+  }
+
+  /**
+   * The sign-in commands of the configurations created in this run of the
+   * app, by identifier. Kept beyond the view — the login is the one thing the
+   * person still has to do after creating one, and leaving the Fleet must not
+   * lose it — and never written anywhere: the daemon composes it when it
+   * creates, and the catalog never repeats a path.
+   */
+  const logins = writable<Record<string, Login>>({});
+</script>
+
 <script lang="ts">
   import { tick } from "svelte";
   import { t } from "../i18n";
@@ -24,6 +45,7 @@
   import { setFleetFold, uiState } from "../ui-state";
   import Avatar from "../components/Avatar.svelte";
   import Drawer from "../components/Drawer.svelte";
+  import FleetConfigDialog, { type CreatedConfig } from "../components/FleetConfigDialog.svelte";
   import EmptyState from "../components/EmptyState.svelte";
   import Skeleton from "../components/Skeleton.svelte";
   import Icon from "../components/Icon.svelte";
@@ -82,6 +104,7 @@
       setExpanded(row, !row.expanded);
       return;
     }
+    panelTakesFocus = true;
     selectedKey = row.key;
   }
 
@@ -234,58 +257,52 @@
     }
   }
 
-  /** The link being composed on the selected entry, and the gesture the last
-      link answered with — kept until another entry is selected, because the
-      login is the one thing the user still has to run. */
-  let linkName = $state("");
-  let contextVar = $state("");
-  let linkField: HTMLInputElement | undefined = $state();
+  /** The agent a configuration is being added to, and the row that asked. */
+  let adding: { agent: FleetAgent; from: string } | null = $state(null);
+  /**
+   * Whether the panel takes the keyboard when it opens. It does when the
+   * person opens it; it does not when a configuration has just been created,
+   * because then the focus belongs on the new row.
+   */
+  let panelTakesFocus = $state(true);
 
-  async function addAccount(agent: string) {
-    selectedKey = `agent:${agent}`;
-    await tick();
-    linkField?.focus();
+  function startAdding(agent: FleetAgent, from: string) {
+    adding = { agent, from };
   }
-  let linking = $state(false);
-  let gesture: { profile: string; powershell: string; posix: string } | null = $state(null);
 
-  $effect(() => {
-    // Selecting another entry drops the composed state.
-    void selectedId;
-    linkName = contextVar = "";
-    gesture = null;
-  });
+  function cancelAdding() {
+    const from = adding?.from;
+    adding = null;
+    if (from) void focusRow(from);
+  }
 
-  /** Links a subscription on the selected entry (vincular-suscripciones D5):
-      the daemon writes the profile and answers with the login gesture it
-      never runs — shown here, copyable, the user's to execute. */
-  async function linkSubscription() {
-    if (!selected || !linkName.trim() || (!selected.authContextVar && !contextVar.trim()) || linking) return;
-    linking = true;
+  /**
+   * A configuration was created (design D4, Pantallas 2): say so, list it
+   * under its agent without reloading anything, put the keyboard on its row
+   * and open its panel beside it — where the command to sign in to it is, one
+   * gesture away from copied.
+   */
+  async function created(config: CreatedConfig) {
+    const agent = adding?.agent;
+    adding = null;
+    logins.update((known) => ({
+      ...known,
+      [config.id]: { powershell: config.powershell, posix: config.posix, manual: config.manual },
+    }));
+    pushNotice($t("fleet.new.created", { name: config.name }), "info");
     try {
-      const result = await request<{
-        profile: string;
-        gesture: { powershell: string; posix: string };
-      }>("subscription/link", {
-        agent: selected.id, name: linkName.trim(),
-        ...(!selected.authContextVar ? { contextVar: contextVar.trim() } : {}),
-      });
-      gesture = {
-        profile: result.profile,
-        powershell: result.gesture.powershell,
-        posix: result.gesture.posix,
-      };
-      linkName = "";
-      pushNotice($t("fleet.link.done", { profile: result.profile }), "info");
       await refreshFleet();
     } catch (raw) {
-      const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
-      const detail = e?.detail ? `: ${e.detail}` : "";
-      const remedy = e?.remedy ? ` — ${e.remedy}` : "";
-      pushNotice(`${e?.message ?? String(raw)}${detail}${remedy}`, "danger");
-    } finally {
-      linking = false;
+      const e = raw as { message?: string };
+      pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
     }
+    // The new row hangs from its agent: an agent the person folded is opened,
+    // or the row that was just made could not be seen.
+    if (agent) setFleetFold(`agent:${agent.id}`, true);
+    const key = `config:${config.id}`;
+    panelTakesFocus = false;
+    selectedKey = key;
+    await focusRow(key);
   }
 
   /** Unlinks the selected profile row. The context directory is deliberately
@@ -310,49 +327,6 @@
   }
 
 </script>
-
-{#snippet linkForm(manual: boolean)}
-  <div class="linkBox">
-    <span class="layersTitle">{$t(manual ? "fleet.addProfile" : "fleet.link.title")}</span>
-    <form class="linkForm" onsubmit={(event) => {
-      event.preventDefault();
-      void linkSubscription();
-    }}>
-      <input
-        type="text"
-        bind:this={linkField}
-        bind:value={linkName}
-        placeholder={$t("fleet.link.placeholder")}
-        aria-label={$t("fleet.link.placeholder")}
-      />
-      {#if manual}
-        <input bind:value={contextVar} placeholder={$t("fleet.link.contextVar")}
-          aria-label={$t("fleet.link.contextVar")} spellcheck="false" />
-      {/if}
-      <button disabled={linking || !linkName.trim() || (manual && !contextVar.trim())}>
-        {$t("fleet.link.action")}
-      </button>
-    </form>
-    {#if gesture}
-      <p class="hint">{$t(manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", { profile: gesture.profile })}</p>
-      <div class="command">
-        <code>{gesture.powershell}</code>
-        <button class="ghost" aria-label={$t("fleet.copyCommand")}
-          onclick={() => void copyCommand(gesture!.powershell)}>
-          <Icon name="copy" size={13} />
-        </button>
-      </div>
-      <div class="command">
-        <code>{gesture.posix}</code>
-        <button class="ghost" aria-label={$t("fleet.copyCommand")}
-          onclick={() => void copyCommand(gesture!.posix)}>
-          <Icon name="copy" size={13} />
-        </button>
-      </div>
-    {/if}
-  </div>
-{/snippet}
-
 
 <div class="wrap">
   <div class="main">
@@ -460,7 +434,7 @@
                       tabindex={row.key === activeKey ? 0 : -1}
                       onclick={(event) => {
                         event.stopPropagation();
-                        void addAccount(agent.id);
+                        startAdding(agent, row.key);
                       }}
                     >
                       <Icon name="plus" size={14}/>{$t("fleet.config.add")}
@@ -472,7 +446,7 @@
                       tabindex={row.key === activeKey ? 0 : -1}
                       onclick={(event) => {
                         event.stopPropagation();
-                        selectedKey = row.key;
+                        openRow(row);
                       }}
                     >
                       {$t(node.installed ? "fleet.howToFix" : "fleet.howToInstall")}
@@ -536,7 +510,7 @@
   </div>
 
   {#if selected}
-    <Drawer label={selected.displayName} onClose={closePanel}>
+    <Drawer label={selected.displayName} takeFocus={panelTakesFocus} onClose={closePanel}>
       <div class="head">
         <Avatar id={selected.id} name={selected.displayName} size={32} />
         <div>
@@ -631,19 +605,39 @@
         </p>
       {/if}
 
-      {#if selected.authContextVar}
-        {@render linkForm(false)}
-      {:else if selected.source === "profile"}
+      {#if selected.source === "profile"}
+        {@const login = $logins[selected.id]}
+        {#if login}
+          <!-- The command to sign in, as the daemon composed it when it created
+               the configuration: shown, copyable, the person's to run. -->
+          <div class="linkBox">
+            <p class="hint">
+              {$t(login.manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", {
+                profile: selected.displayName,
+              })}
+            </p>
+            <div class="command">
+              <code>{login.powershell}</code>
+              <button class="ghost" aria-label={$t("fleet.copyCommand")}
+                onclick={() => void copyCommand(login.powershell)}>
+                <Icon name="copy" size={13} />
+              </button>
+            </div>
+            <div class="command">
+              <code>{login.posix}</code>
+              <button class="ghost" aria-label={$t("fleet.copyCommand")}
+                onclick={() => void copyCommand(login.posix)}>
+                <Icon name="copy" size={13} />
+              </button>
+            </div>
+          </div>
+        {/if}
         <div class="linkBox">
           <button onclick={() => void unlinkSubscription()}>
             {$t("fleet.unlink.action")}
           </button>
           <p class="hint">{$t("fleet.unlink.keeps")}</p>
         </div>
-      {:else}
-        <p class="hint">{$t("fleet.link.contextHint")}</p>
-        {@render linkForm(true)}
-        <p class="hint">{$t("fleet.link.manualHint")}</p>
       {/if}
 
       <!-- The harness this agent runs under, read only, with the layer each
@@ -700,6 +694,10 @@
     </Drawer>
   {/if}
 </div>
+
+{#if adding}
+  <FleetConfigDialog agent={adding.agent} onCreated={created} onCancel={cancelAdding} />
+{/if}
 
 <style>
   .harnessTitle {
@@ -914,13 +912,5 @@
     display: grid;
     gap: var(--sp-1);
     margin-block: var(--sp-2);
-  }
-  .linkForm {
-    display: flex;
-    gap: var(--sp-1);
-  }
-  .linkForm input {
-    flex: 1;
-    min-width: 0;
   }
 </style>

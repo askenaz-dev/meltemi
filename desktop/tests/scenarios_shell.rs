@@ -1681,79 +1681,13 @@ fn the_review_compares_competitors_and_acts_per_hunk_and_per_line() {
     );
 }
 
-// Scenario: Vincular desde la ficha del agente
-// Scenario: El gesto de login queda a un clic de copiar
-// Scenario: La entrada sin variable señala la vía manual
-#[test]
-fn the_agent_drawer_links_a_subscription_where_the_registry_declares_the_variable() {
-    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
-    // The flow is gated on the registry's own datum, never on a provider name.
-    assert!(
-        fleet.contains("{#if selected.authContextVar}"),
-        "linking is offered exactly where the variable is declared"
-    );
-    let link_box = fleet
-        .split("{#snippet linkForm(manual: boolean)}")
-        .nth(1)
-        .expect("shared link form")
-        .split("{/snippet}")
-        .next()
-        .expect("link form body");
-    let (automatic_fields, manual_fields) = link_box
-        .split_once("{#if manual}")
-        .expect("the provider variable is only requested for a manual profile");
-    assert_eq!(automatic_fields.matches("<input").count(), 1);
-    assert_eq!(manual_fields.matches("<input").count(), 1);
-    assert!(automatic_fields.contains("bind:value={linkName}"));
-    assert!(manual_fields.contains("bind:value={contextVar}"));
-    assert!(fleet.contains("{@render linkForm(false)}"));
-    assert!(fleet.contains("{@render linkForm(true)}"));
-    assert!(link_box.contains("(manual && !contextVar.trim())"));
-    // The request is the contract's, and the catalog re-reads without reload.
-    assert!(
-        fleet.contains("request<") && fleet.contains("\"subscription/link\""),
-        "the link goes through the contract"
-    );
-    let link_fn = fleet
-        .split("async function linkSubscription()")
-        .nth(1)
-        .expect("link action")
-        .split(
-            "
-  }",
-        )
-        .next()
-        .expect("body");
-    assert!(
-        link_fn.contains("await refreshFleet()"),
-        "the new row appears without reloading the app: {link_fn}"
-    );
-    // The gesture lands beside the copy action the fleet already has.
-    assert!(
-        link_box.contains("{#if gesture}")
-            && link_box.contains("copyCommand(gesture!.powershell)")
-            && link_box.contains("copyCommand(gesture!.posix)"),
-        "the login gesture is one click from copied, in both shells"
-    );
-    // No declared variable: the manual path is named, not a dead control.
-    assert!(
-        fleet.contains("fleet.link.manualHint"),
-        "an entry without the variable points at the manual path"
-    );
-    let es = read("desktop/ui/src/lib/messages.ts");
-    assert!(
-        es.contains("config.toml") && es.contains("[[fleet.profile]]"),
-        "the manual hint names the real file and block"
-    );
-}
-
 // Scenario: Desvincular dice lo que no borra
 #[test]
 fn unlinking_from_the_drawer_says_the_context_stays() {
     let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
     // The unlink control lives on profile rows, beside the words that matter.
     assert!(
-        fleet.contains("{:else if selected.source === \"profile\"}")
+        fleet.contains("{#if selected.source === \"profile\"}")
             && fleet.contains("unlinkSubscription()")
             && fleet.contains("fleet.unlink.keeps"),
         "profile rows offer unlink with the it-stays declaration beside it"

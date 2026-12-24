@@ -332,3 +332,183 @@ fn what_the_person_folds_is_kept_with_the_other_preferences() {
         );
     }
 }
+
+// ---- a new configuration -----------------------------------------------------
+
+// Scenario: Añadir desde el nodo del agente
+// Scenario: El identificador se ve antes de crear
+// Scenario: El rehúso aparece junto a su campo y en el idioma de la interfaz
+// Scenario: Enviar sin nombre dice qué falta
+// Scenario: El comando de inicio de sesión queda a un gesto de copiar
+// Scenario: La entrada sin variable la pide en el formulario
+#[test]
+fn a_configuration_is_added_from_its_agent_with_a_free_name() {
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    let dialog = read("desktop/ui/src/lib/components/FleetConfigDialog.svelte");
+    let form = read("desktop/ui/src/lib/fleet-form.ts");
+
+    // The node of an installed agent offers it, and the form is a dialog of
+    // its own: the name is not a field squeezed into the detail panel.
+    let tree = tree_markup(&fleet);
+    assert!(
+        tree.contains("{#if node.installed}") && tree.contains("startAdding(agent, row.key);"),
+        "the row of an installed agent offers to add a configuration"
+    );
+    assert!(
+        fleet.contains(
+            "<FleetConfigDialog agent={adding.agent} onCreated={created} onCancel={cancelAdding} />"
+        ),
+        "adding opens the form"
+    );
+    assert!(
+        dialog.contains("role=\"dialog\"") && dialog.contains("aria-modal=\"true\""),
+        "the form is a modal dialog"
+    );
+
+    // One request, the contract's, by the free name: the identifier is never
+    // sent and never computed here — the daemon is the one place that derives
+    // it, and the form shows what the daemon answers to a query (design D4).
+    assert!(
+        dialog.contains("request<LinkAnswer>(\"subscription/link\", params(false))")
+            && dialog.contains("request<LinkAnswer>(\"subscription/link\", asked)"),
+        "creating and asking are the same contract method"
+    );
+    let params = dialog
+        .split("function params(dryRun: boolean): Record<string, unknown> {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }").next())
+        .expect("the request is built in one place");
+    assert!(
+        params.contains("label,")
+            && params.contains("...(dryRun ? { dryRun: true } : {})")
+            && !params.contains("name"),
+        "the form sends the name the person wrote, and never an identifier: {params}"
+    );
+    assert!(
+        dialog.contains("answer.dryRun === true")
+            && dialog.contains("{$t(\"fleet.new.id\")} <code>{preview.id}</code>")
+            && dialog.contains("{#if preview?.reuses}"),
+        "the identifier and the reuse of a folder are shown as the daemon answered them"
+    );
+    for source in [&dialog, &form] {
+        for derivation in ["toLowerCase", "normalize(", ".replace("] {
+            assert!(
+                !source.contains(derivation),
+                "the surface must not derive an identifier of its own: `{derivation}`"
+            );
+        }
+    }
+
+    // The variable is asked for exactly where the registry declares none.
+    assert!(
+        dialog.contains("const needsVar = $derived(!agent.authContextVar);")
+            && dialog.contains("{#if needsVar}")
+            && dialog.contains("{$t(\"fleet.new.var.help\")}"),
+        "an entry without its variable is asked for the provider's, and told what it is for"
+    );
+
+    // The button is never born disabled, and a refusal goes beside its field,
+    // tied to it for a screen reader, with what was written left in place.
+    assert!(
+        !dialog.contains("disabled=") && !dialog.contains("disabled}"),
+        "no control of the form is ever disabled"
+    );
+    for wiring in [
+        "aria-invalid={refusal?.field === \"label\" ? \"true\" : undefined}",
+        "? \"fleet-new-name-error fleet-new-name-help\"",
+        "<p class=\"error\" id=\"fleet-new-name-error\">",
+        "aria-invalid={refusal?.field === \"contextVar\" ? \"true\" : undefined}",
+        "<p class=\"error\" id=\"fleet-new-var-error\">",
+        "const missing = missingField({ label, contextVar, needsVar });",
+        "await show(readRefusal(raw));",
+    ] {
+        assert!(dialog.contains(wiring), "the form no longer has `{wiring}`");
+    }
+    assert_eq!(
+        dialog.matches("label = ").count() + dialog.matches("contextVar = ").count(),
+        2,
+        "the two fields are declared and never assigned again: nothing empties what was written"
+    );
+    assert_cases(
+        "fleet-form.test.ts",
+        "../src/lib/fleet-form.ts",
+        &[
+            "a refusal about a field goes beside that field, with its reason",
+            "a reason this build does not know is shown with the daemon's text, in its place",
+            "a press on an empty form says what is missing, beside its field",
+            "every reason with words here is a reason of the contract",
+        ],
+    );
+    // Every reason the form has words for has them in both languages.
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    let known = form
+        .split("export const KNOWN_REASONS = [")
+        .nth(1)
+        .and_then(|rest| rest.split("] as const;").next())
+        .expect("the reasons with words are listed");
+    let reasons: Vec<&str> = known
+        .split(',')
+        .map(|word| word.trim().trim_matches('"'))
+        .filter(|word| !word.is_empty())
+        .collect();
+    assert_eq!(reasons.len(), 9, "{reasons:?}");
+    for reason in reasons {
+        assert_eq!(
+            messages
+                .matches(&format!("\"fleet.refused.{reason}\":"))
+                .count(),
+            2,
+            "`{reason}` is said in both languages"
+        );
+    }
+
+    // Created: the catalog is read again, the keyboard goes to the new row and
+    // its panel carries the command to sign in, with the copy action.
+    let created = fleet
+        .split("async function created(config: CreatedConfig) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }\n").next())
+        .expect("what follows a creation is in one place");
+    assert!(
+        created.contains("await refreshFleet();")
+            && created.contains("$t(\"fleet.new.created\", { name: config.name })")
+            && created.contains("await focusRow(key);")
+            && created.contains("panelTakesFocus = false;"),
+        "a creation is announced, listed without reloading, and focused: {created}"
+    );
+    assert!(
+        fleet.contains("{@const login = $logins[selected.id]}")
+            && fleet.contains("copyCommand(login.powershell)")
+            && fleet.contains("copyCommand(login.posix)"),
+        "the sign-in command is one gesture from copied, in both shells"
+    );
+    assert!(
+        read("desktop/ui/src/lib/components/Drawer.svelte")
+            .contains("if (takeFocus) panel?.focus();"),
+        "the panel can open without taking the keyboard from the new row"
+    );
+
+    let browser = read("desktop/ui/tests/fleet-browser.mjs");
+    for witness in [
+        "An agent that declares its variable was asked for more than a name",
+        "The button was born disabled",
+        "Sending without a name did not say what is missing",
+        "The message is not tied to its field for a screen reader",
+        "The identifier was not shown before creating",
+        "Something was created before the press",
+        "The form did not say that a folder would be reused",
+        "The refusal was not said beside its field in the language of the interface",
+        "What was written was lost",
+        "An unknown reason was not shown with the daemon's text beside its field",
+        "The new configuration was not listed under its agent",
+        "The focus did not go to the new row",
+        "The sign-in command is not one gesture from copied, in both shells",
+        "The provider's variable was not asked for",
+        "The form does not say what the variable is for",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
