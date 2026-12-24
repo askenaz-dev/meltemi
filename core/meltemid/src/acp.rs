@@ -146,7 +146,9 @@ pub struct SessionOutcome {
     /// Why the session ended, when it was not simply the work running out.
     /// `None` means the ordinary completion the finalizer already reports;
     /// `Some` carries a stable English identifier the surfaces translate, never
-    /// a sentence (sesion-que-espera design D5).
+    /// a sentence (sesion-que-espera design D5): how its wait ended
+    /// (`idle_timeout`, `no_client`, `idle_disabled`), or who stopped it
+    /// (`user`, `idle_cap`, `daemon_stopped`; conversacion-que-continua D3).
     pub ended_reason: Option<String>,
     /// Whether the turn whose status this reports was declared empty
     /// (turno-vacio-es-error design D2, D3).
@@ -1003,18 +1005,21 @@ async fn drive(params: SessionParams, progress: Progress) -> anyhow::Result<Sess
         Closing::Ran(turns) => turns,
         Closing::LeverRefused(refusal) => return Ok(SessionRun::LeverRefused(refusal)),
     };
+    // Why it ended, when it was not simply the work running out. A wait that
+    // ended on its own says so. Otherwise, a session somebody stopped ends for
+    // whoever stopped it: a person, the cap of waiting sessions and the
+    // daemon's shutdown all cancel it the same way, and the record must not
+    // call all three `completed` (conversacion-que-continua design D3).
+    let ended_reason = match turns.idle_reason {
+        Some(reason) if reason != "cancelled" => Some(reason.to_string()),
+        _ => failures.0.stopped_by(&failures.1).await.map(str::to_string),
+    };
     Ok(SessionRun::Ran(SessionOutcome {
         status: turns.status,
         denied_permissions: denials.load(Ordering::Relaxed),
         supports_load: turns.supports_load,
         agent_session_id: turns.agent_session_id,
-        // "cancelled" is not carried here: cancelling already has its own
-        // recorded ending, and reporting it twice in two vocabularies is how a
-        // log starts disagreeing with itself.
-        ended_reason: turns
-            .idle_reason
-            .filter(|reason| *reason != "cancelled")
-            .map(str::to_string),
+        ended_reason,
         last_turn_empty: turns.last_turn_empty,
         empty_turns: turns.empty_turns,
         levers_applied: turns.levers_applied,

@@ -437,7 +437,20 @@ struct Entry {
     /// whoever closes the session writes it down (conversacion-que-continua
     /// design D7).
     failure: Option<crate::acp::Failure>,
+    /// Who told the session to stop, when somebody did: a person, the cap of
+    /// waiting sessions, or the daemon shutting down. All three cancel it the
+    /// same way, and its end has to say which one it was
+    /// (conversacion-que-continua design D3). The first to ask is the one that
+    /// stopped it.
+    stopped_by: Option<&'static str>,
 }
+
+/// A person stopped the session: `session/cancel`.
+pub const STOPPED_BY_USER: &str = "user";
+/// The cap of waiting sessions closed it, being the oldest wait.
+pub const STOPPED_BY_IDLE_CAP: &str = "idle_cap";
+/// The daemon was shut down.
+pub const STOPPED_BY_DAEMON: &str = "daemon_stopped";
 
 impl Entry {
     /// Moves the session into `state`, stamping when it got there.
@@ -543,6 +556,7 @@ impl SessionRegistry {
                 governed: None,
                 config: None,
                 failure: None,
+                stopped_by: None,
             },
         );
         self.announce(session_id).await;
@@ -608,6 +622,12 @@ impl SessionRegistry {
             log,
         });
         Some(queue)
+    }
+
+    /// Who told a session to stop, when somebody did. `None` for a session
+    /// nobody stopped, or that is gone.
+    pub async fn stopped_by(&self, session_id: &str) -> Option<&'static str> {
+        self.inner.lock().await.get(session_id)?.stopped_by
     }
 
     /// Keeps why a session's agent failed until its end is written. The first
@@ -830,9 +850,10 @@ impl SessionRegistry {
     /// the next instruction being taken.
     pub async fn cancel(&self, session_id: &str) -> bool {
         let queue = {
-            let guard = self.inner.lock().await;
-            match guard.get(session_id) {
+            let mut guard = self.inner.lock().await;
+            match guard.get_mut(session_id) {
                 Some(entry) => {
+                    entry.stopped_by.get_or_insert(STOPPED_BY_USER);
                     entry.cancelled.store(true, Ordering::SeqCst);
                     entry.cancel.notify_waiters();
                     entry.direction.as_ref().map(|d| d.queue.clone())
@@ -890,7 +911,7 @@ impl SessionRegistry {
         // announces itself through the cancellation it causes.
         self.announce(session_id).await;
 
-        let guard = self.inner.lock().await;
+        let mut guard = self.inner.lock().await;
         let mut idle: Vec<(std::time::Instant, String)> = guard
             .iter()
             .filter_map(|(id, entry)| entry.idle_since.map(|since| (since, id.clone())))
@@ -902,7 +923,9 @@ impl SessionRegistry {
         let (_, evicted) = idle.first()?.clone();
         // Cancelled, not merely un-marked: what is being reclaimed is the agent
         // subprocess, and only cancellation reaches the loop that holds it.
-        if let Some(entry) = guard.get(&evicted) {
+        if let Some(entry) = guard.get_mut(&evicted) {
+            // Not a person's gesture, and its end must not read as one.
+            entry.stopped_by.get_or_insert(STOPPED_BY_IDLE_CAP);
             entry.cancelled.store(true, Ordering::SeqCst);
             entry.cancel.notify_waiters();
             let queue = entry.direction.as_ref().map(|d| d.queue.clone());
@@ -948,7 +971,8 @@ impl SessionRegistry {
 
     /// Signals cancellation for every session (used by shutdown).
     pub async fn cancel_all(&self) {
-        for entry in self.inner.lock().await.values() {
+        for entry in self.inner.lock().await.values_mut() {
+            entry.stopped_by.get_or_insert(STOPPED_BY_DAEMON);
             entry.cancelled.store(true, Ordering::SeqCst);
             entry.cancel.notify_waiters();
         }
