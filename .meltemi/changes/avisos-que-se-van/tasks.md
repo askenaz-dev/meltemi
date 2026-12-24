@@ -35,6 +35,9 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
   encima y fuera de la barra de tareas, en Windows, macOS y Linux (X11 y Wayland), y
   el área de trabajo del monitor. Nota en `docs/research/` con lo que cada plataforma
   permite
+  - Sin marcar: la nota está en `docs/research/ventana-emergente-de-avisos.md` con
+    Windows medido el 2026-12-24. macOS y Linux están leídos en el código de Tauri y
+    no medidos: hace falta una máquina de cada uno.
 - [ ] 3.2 La ventana emergente: una sola, hasta tres avisos, vida y pausa, cierre al
   volver el foco (D6); permisos de `desktop/capabilities/` al mínimo
 - [ ] 3.3 Colocación por esquina y por monitor, con escalas de 100 %, 150 % y 200 %
