@@ -58,9 +58,9 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
   final: los diez pasos de `ci.yml` en su orden, 144 binarios, 1808 pruebas y
   ningún fallo. macOS y Linux no se corrieron en local: los corre la CI de la
   pull request
-- [ ] 4.2 Tras el merge, el ensayo de design D10 sobre la ejecución real del
+- [x] 4.2 Tras el merge, el ensayo de design D10 sobre la ejecución real del
   2026-12-23: el token lee lo que necesita y la regla la reconoce; evidencia en
-  `docs/qa/`
+  `docs/qa/2026-12-24-maquina-que-no-llega-ensayo.md`
 - [ ] 4.3 La primera vez que ocurra de verdad: anotar si se relanzó sola, si la
   publicación arrancó después (design D8, lo que no se sabe) y si llegaron
   correos; evidencia en `docs/qa/`. Hasta entonces el escenario «La publicación
