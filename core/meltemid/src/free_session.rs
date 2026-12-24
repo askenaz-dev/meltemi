@@ -330,7 +330,7 @@ pub async fn handle_session_start(
             reads_ask: config.project_reads_ask,
             internals: crate::governance::Internals {
                 own_adapter: resolved.own_adapter,
-                ..Default::default()
+                ask: config.internal_tools_ask,
             },
         },
     );

@@ -138,6 +138,9 @@ pub struct Config {
     /// `[permissions] project-reads = "ask"`: reading and searching inside the
     /// project ask too (permisos-sin-ruido D4).
     pub project_reads_ask: bool,
+    /// `[permissions] internal-tools = "ask"`: a tool that only organises the
+    /// agent's own work asks too (herramientas-internas-del-agente D4).
+    pub internal_tools_ask: bool,
     /// Diagnostics for invalid `[permissions]` values (default kept).
     pub permission_diagnostics: Vec<String>,
     /// `[sessions] idle-timeout`: seconds a session waits for its next
@@ -343,6 +346,9 @@ struct RawPermissions {
     /// `"allow"` (the default) or `"ask"`.
     #[serde(default, rename = "project-reads")]
     project_reads: Option<String>,
+    /// `"allow"` (the default) or `"ask"`.
+    #[serde(default, rename = "internal-tools")]
+    internal_tools: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -613,6 +619,18 @@ impl Config {
             Some("ask") => self.project_reads_ask = true,
             Some(other) => self.permission_diagnostics.push(format!(
                 "permissions.project-reads `{other}` is not recognized; use \"allow\" or \"ask\" \
+                 (default kept)"
+            )),
+        }
+        // The same in both directions: whoever does not want this grant takes
+        // it back, on their machine or for everybody who opens the project, and
+        // no file gives it to somebody who asked to be asked. A value nobody
+        // knows changes nothing: it is not read as a yes to either.
+        match raw.permissions.internal_tools.as_deref() {
+            None | Some("allow") => {}
+            Some("ask") => self.internal_tools_ask = true,
+            Some(other) => self.permission_diagnostics.push(format!(
+                "permissions.internal-tools `{other}` is not recognized; use \"allow\" or \"ask\" \
                  (default kept)"
             )),
         }
@@ -1250,6 +1268,74 @@ mod espera_humana_tests {
         let mut both = parse("[permissions]\nproject-reads = \"ask\"\n");
         both.apply(toml::from_str("[permissions]\nproject-reads = \"allow\"\n").expect("parses"));
         assert!(both.project_reads_ask);
+    }
+
+    /// The configuration as the daemon loads it for a project: the user's file
+    /// and the project's, each as it is on disk.
+    fn loaded(user: &str, project: &str) -> Config {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "meltemi-cfg-both-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let (home, root) = (dir.join("home"), dir.join("project"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(root.join(".meltemi")).unwrap();
+        std::fs::write(home.join("config.toml"), user).unwrap();
+        std::fs::write(root.join(".meltemi").join("config.toml"), project).unwrap();
+        let config = Config::load(&home, Some(&root));
+        std::fs::remove_dir_all(&dir).ok();
+        config
+    }
+
+    #[test]
+    fn the_agents_internal_tools_can_be_made_to_ask_and_not_to_stop_asking() {
+        // Scenario: Pedir que las internas pregunten devuelve la pregunta
+        const ASK: &str = "[permissions]\ninternal-tools = \"ask\"\n";
+        const ALLOW: &str = "[permissions]\ninternal-tools = \"allow\"\n";
+        // Nobody asks: it does not.
+        for (user, project) in [("", ""), (ALLOW, ""), ("", ALLOW), (ALLOW, ALLOW)] {
+            let config = loaded(user, project);
+            assert!(!config.internal_tools_ask, "{user:?} {project:?}");
+            assert!(config.permission_diagnostics.is_empty());
+        }
+        // The user's file asks, whatever the project's says: a project's
+        // configuration arrives with the repository, and it does not undo what
+        // the user decided for their machine.
+        for project in ["", ALLOW] {
+            assert!(loaded(ASK, project).internal_tools_ask, "{project:?}");
+        }
+        // The project's file asks, for everybody who opens it.
+        for user in ["", ALLOW] {
+            assert!(loaded(user, ASK).internal_tools_ask, "{user:?}");
+        }
+        assert!(loaded(ASK, ASK).internal_tools_ask);
+
+        // A value nobody knows is said, and changes nothing in either
+        // direction: it does not ask, and it does not take the question back.
+        for odd in ["never", "deny", "Ask", "ASK", "", "true"] {
+            let text = format!("[permissions]\ninternal-tools = \"{odd}\"\n");
+            for (user, project, asks) in [
+                (text.as_str(), "", false),
+                ("", text.as_str(), false),
+                (ASK, text.as_str(), true),
+                (text.as_str(), ASK, true),
+            ] {
+                let config = loaded(user, project);
+                assert_eq!(config.internal_tools_ask, asks, "{odd:?}");
+                assert_eq!(config.permission_diagnostics.len(), 1, "{odd:?}");
+                assert!(config.permission_diagnostics[0].contains("internal-tools"));
+            }
+        }
+        // Nor one that is not a text: the file is skipped whole, as any file
+        // that does not parse is, and it asks for nothing.
+        assert!(!loaded("[permissions]\ninternal-tools = true\n", "").internal_tools_ask);
+
+        // It is its own switch: the one for reads says nothing of it.
+        let reads = parse("[permissions]\nproject-reads = \"ask\"\n");
+        assert!(reads.project_reads_ask && !reads.internal_tools_ask);
+        assert!(!parse(ASK).project_reads_ask);
     }
 
     #[test]

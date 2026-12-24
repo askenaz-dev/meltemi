@@ -10,7 +10,8 @@
 //! - launched as the pilot layer of a catalog entry that declares it bundled,
 //!   the same request passes without reaching anybody, and the log says that it
 //!   passed for being internal;
-//! - in manual it reaches a person all the same;
+//! - in manual it reaches a person all the same, and so it does where the
+//!   user's configuration or the project's asks for the question back;
 //! - a marked request that names a path is decided as that path, and a marked
 //!   question is answered by a person, whoever pilots the session.
 
@@ -44,8 +45,17 @@ struct Bench {
     daemon: tokio::task::JoinHandle<()>,
 }
 
+/// The switch that gives the question back, as either file writes it.
+const ASK: &str = "[permissions]\ninternal-tools = \"ask\"\n";
+
 impl Bench {
     async fn new(tag: &str, pilot: Pilot) -> Self {
+        Self::configured(tag, pilot, "", "").await
+    }
+
+    /// The same, with what the user's configuration and the project's say
+    /// besides which agent runs.
+    async fn configured(tag: &str, pilot: Pilot, user: &str, project: &str) -> Self {
         // SAFETY: every test of this binary removes it and none sets it.
         unsafe {
             std::env::remove_var("MELTEMI_AGENT_COMMAND");
@@ -92,9 +102,13 @@ impl Bench {
         };
         std::fs::write(
             root.join(".meltemi/config.toml"),
-            format!("[agent]\n{agent}\n[fleet]\nregistry = '{registry}'\n"),
+            format!("[agent]\n{agent}\n[fleet]\nregistry = '{registry}'\n\n{project}"),
         )
         .expect("its configuration");
+        // The user's own file, where the daemon of this test will look for it.
+        let home = meltemid::test_state::base(&format!("internal-{tag}")).join("config");
+        std::fs::create_dir_all(&home).expect("the user's configuration folder");
+        std::fs::write(home.join("config.toml"), user).expect("the user's configuration");
 
         #[cfg(windows)]
         let endpoint = format!(
@@ -446,5 +460,51 @@ async fn a_marked_request_that_is_more_than_it_says_reaches_a_person() {
     assert_eq!(decision["decidedBy"], "client", "{decision:#}");
     bench.parked(&session).await;
     assert!(bench.said(&session, "answering with option-1").await);
+    bench.end();
+}
+
+#[tokio::test]
+async fn asking_for_the_question_back_gives_it_back_in_every_mode() {
+    // Scenario: Pedir que las internas pregunten devuelve la pregunta
+    for (tag, user, project) in [("project-asks", "", ASK), ("user-asks", ASK, "")] {
+        let bench = Bench::configured(tag, Pilot::Bundled, user, project).await;
+        let session = bench.start(INTERNAL, Some("autonomous")).await;
+        for (turn, mode) in [Some("autonomous"), Some("semi"), None, Some("manual")]
+            .into_iter()
+            .enumerate()
+        {
+            if turn > 0 {
+                bench.set(&session, mode).await;
+                bench.direct(&session, INTERNAL).await;
+            }
+            let request = bench.waiting().await;
+            assert_eq!(request["summary"], "FindTools", "{tag} {mode:?}");
+            bench.answer(&request, "allow").await;
+            let decision = bench.decided(&session, turn + 1).await;
+            assert_eq!(decision["decidedBy"], "client", "{tag} {mode:?}");
+            bench.parked(&session).await;
+        }
+        bench.end();
+    }
+}
+
+#[tokio::test]
+async fn a_value_nobody_knows_does_not_change_what_passes() {
+    // A switch with a word it does not have is said in the daemon's log and
+    // read as no switch: what passed still passes, and nothing else does.
+    let odd = "[permissions]\ninternal-tools = \"never\"\n";
+    let bench = Bench::configured("odd", Pilot::Bundled, odd, odd).await;
+    let session = bench.start(INTERNAL, None).await;
+    let decision = bench.decided(&session, 1).await;
+    assert_eq!(decision["rule"]["tool"], "internal", "{decision:#}");
+    bench.parked(&session).await;
+    bench.end();
+
+    let bench = Bench::configured("odd-pinned", Pilot::Pinned, odd, odd).await;
+    let session = bench.start(INTERNAL, Some("autonomous")).await;
+    let request = bench.waiting().await;
+    bench.answer(&request, "reject").await;
+    let decision = bench.decided(&session, 1).await;
+    assert_eq!(decision["decidedBy"], "client", "{decision:#}");
     bench.end();
 }

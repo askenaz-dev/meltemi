@@ -299,3 +299,8 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
 - El agente simulado gana dos líneas de guion: `INTERNAL: <palabras>` pide una
   herramienta sin clase que él mismo marca como interna, e
   `INTERNAL-QUESTION: <palabras>` hace lo mismo sin opción de rechazo.
+- El interruptor alcanza también a los flujos con postura fija: la autoría del
+  método concede una interna solo si nadie pidió la pregunta. Un valor que no es
+  `"allow"` ni `"ask"` deja un diagnóstico y no cambia nada en ninguna
+  dirección: ni pide la pregunta ni la quita. «Sin preguntas» no lo lee, igual
+  que no lee `project-reads`: concede por su propia regla.

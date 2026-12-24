@@ -612,7 +612,7 @@ async fn run_turn(
             rules,
             crate::governance::Internals {
                 own_adapter: resolved.own_adapter,
-                ..Default::default()
+                ask: config.internal_tools_ask,
             },
         ),
         pending: state.pending.clone(),

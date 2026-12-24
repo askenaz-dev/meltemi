@@ -25,7 +25,7 @@ El 5 no se abre hasta cerrar el 4: hasta entonces nada deja de preguntar.
 - [x] 2.2 La sesión sabe por el catálogo si su piloto es un adaptador de Meltemi;
   la marca de cualquier otro agente pregunta (D2). e2e con el agente simulado
   marcándose a sí mismo
-- [ ] 2.3 `[permissions] internal-tools = "ask"`, en el archivo del usuario o en el
+- [x] 2.3 `[permissions] internal-tools = "ask"`, en el archivo del usuario o en el
   del proyecto (D4), con pruebas de los dos y de un valor desconocido
 - [ ] 2.4 Contrato: `internal` en la entrada de la cola de pendientes. Esquema
   `proto/schemas/v1/permission.schema.json` y casos de conformidad, incluido el de

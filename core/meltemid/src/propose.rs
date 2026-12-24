@@ -224,7 +224,7 @@ pub async fn handle_propose(
             reads_ask: config.project_reads_ask,
             internals: crate::governance::Internals {
                 own_adapter: resolved.own_adapter,
-                ..Default::default()
+                ask: config.internal_tools_ask,
             },
             ..Default::default()
         },

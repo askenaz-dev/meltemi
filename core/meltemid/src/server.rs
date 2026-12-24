@@ -1243,7 +1243,7 @@ pub(crate) async fn dispatch_worktree(
             reads_ask: config.project_reads_ask,
             internals: crate::governance::Internals {
                 own_adapter: resolved.own_adapter,
-                ..Default::default()
+                ask: config.internal_tools_ask,
             },
         },
     );
@@ -2275,7 +2275,7 @@ async fn handle_sdd_implement(
                     reads_ask: config.project_reads_ask,
                     internals: crate::governance::Internals {
                         own_adapter: resolved.own_adapter,
-                        ..Default::default()
+                        ask: config.internal_tools_ask,
                     },
                     ..Default::default()
                 },
@@ -2978,7 +2978,7 @@ async fn resume_with_instruction(
             reads_ask: config.project_reads_ask,
             internals: crate::governance::Internals {
                 own_adapter,
-                ..Default::default()
+                ask: config.internal_tools_ask,
             },
         },
     );
