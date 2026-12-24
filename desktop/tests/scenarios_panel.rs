@@ -67,10 +67,15 @@ fn driven(witnesses: &[&str]) {
 /// Asserts the unit tests name each of these cases under its scenario.
 #[track_caller]
 fn executed(scenario: &str, case: &str) {
-    let unit = unit();
+    executed_in("desktop/ui/tests/side-panel.test.ts", scenario, case);
+}
+
+/// The same, for a case that lives in another file of executed tests.
+#[track_caller]
+fn executed_in(file: &str, scenario: &str, case: &str) {
     assert!(
-        unit.contains(&format!("// Scenario: {scenario}\ntest(\"{case}\"")),
-        "no executed case `{case}` for `{scenario}`"
+        read(file).contains(&format!("// Scenario: {scenario}\ntest(\"{case}\"")),
+        "no executed case `{case}` for `{scenario}` in {file}"
     );
 }
 
@@ -480,6 +485,7 @@ fn a_chord_opens_its_tab_and_gives_it_the_focus() {
         "and so does the palette"
     );
     driven(&[
+        "The chord of the changes did not open them with the focus",
         "The chord did not open the log with the focus in it",
         "Opening an entry did not give the focus to its tab",
         "The chord did not hide the panel",
@@ -521,6 +527,8 @@ fn the_same_chord_gives_the_focus_back_to_the_composer_and_closes_nothing() {
         "a tab is closed by its X or by Delete on it"
     );
     driven(&[
+        "The chord of the changes did not give the focus back to the composer",
+        "The chord of the changes closed its tab",
         "The same chord did not give the focus back to the composer",
         "The same chord closed the tab",
     ]);
@@ -753,5 +761,296 @@ fn a_path_in_a_tool_row_opens_in_the_files_tab() {
         "Activating a path in a tool row did not open the file in the files tab",
         "The path was not read as a file of the project",
         "Following a path left the conversation",
+    ]);
+}
+
+// ---- what the session changed --------------------------------------------------
+
+const CHANGES_UNIT: &str = "desktop/ui/tests/session-changes.test.ts";
+
+fn panel_changes() -> String {
+    read("desktop/ui/src/lib/components/PanelChanges.svelte")
+}
+
+// Scenario: La lista dice qué cambió y cuánto
+#[test]
+fn the_changes_tab_lists_each_file_with_its_kind_and_its_lines() {
+    executed_in(
+        CHANGES_UNIT,
+        "La lista dice qué cambió y cuánto",
+        "each kind of change has a sign and a word, and uncounted lines are never zero",
+    );
+    let tab = panel_changes();
+    // The list is the daemon's answer, asked by contract, and nothing the
+    // surface works out by itself.
+    assert!(
+        tab.contains("await request<SessionChanges>(\"session/changes\", {")
+            && !tab.contains("invoke("),
+        "the list comes from session/changes"
+    );
+    // Each line: a sign, the path, the word of its kind, and its lines.
+    let row = tab
+        .split("class=\"file\"")
+        .nth(1)
+        .expect("a line of the list")
+        .split("</button>")
+        .next()
+        .expect("the line closes");
+    for part in [
+        "<span class=\"sign\" aria-hidden=\"true\">{kindSign(entry.kind)}</span>",
+        "<span class=\"path\"><bdi>{entry.path}</bdi></span>",
+        "<span class=\"word\">{$t(kindWord(entry.kind))}</span>",
+        "<span class=\"plus\">+{counts.added}</span>",
+        "<span class=\"minus\">−{counts.removed}</span>",
+        "{$t(\"panel.changes.binary\")}",
+        "{$t(\"panel.changes.uncounted\")}",
+    ] {
+        assert!(row.contains(part), "a line of the list carries {part}");
+    }
+    // Since when it compares, and that it includes the person's own changes.
+    assert!(
+        tab.contains("$t(\"panel.changes.sinceTime\"")
+            && tab.contains("<p class=\"note\">{$t(\"panel.changes.note\")}</p>"),
+        "the tab says since when it compares and what that includes"
+    );
+    // It stages and commits nothing: there is no such control to find.
+    assert!(
+        !tab.contains("worktree/") && !tab.contains("checkpoint/"),
+        "the tab only reads"
+    );
+    driven(&[
+        "The changes tab does not list the files that changed",
+        "The list is not the daemon's answer for this session",
+        "A modified file does not say its kind in a sign and a word, and its lines",
+        "An added file does not say its kind in a sign and a word, and its lines",
+        "A binary file is shown with lines nobody counted",
+        "The head does not say how many files, how many lines and since when",
+        "The tab does not say that it includes what the person changed",
+        "The changes were asked for before anybody looked at them",
+    ]);
+}
+
+// Scenario: Elegir un archivo muestra su diff
+#[test]
+fn choosing_a_file_shows_its_diff_in_the_panel() {
+    executed_in(
+        CHANGES_UNIT,
+        "Elegir un archivo muestra su diff",
+        "the pane of a file shows its diff, or says why there is none",
+    );
+    let tab = panel_changes();
+    assert!(
+        tab.contains("await request<SessionDiff>(\"session/diff\", {")
+            && tab.contains("onclick={() => void read(entry.path)}"),
+        "choosing a line asks for that file's diff"
+    );
+    // The same grammar every other diff of the surface is read with.
+    assert!(
+        tab.contains("import { fileSections, hunksOf } from \"../diff\";"),
+        "the diff is read with the shared grammar"
+    );
+    // A diff over the bound, a binary file and a withheld one say so in words.
+    for sentence in [
+        "panel.changes.diff.cut",
+        "panel.changes.diff.binary",
+        "panel.changes.diff.secret",
+        "panel.changes.diff.none",
+        "panel.changes.diff.same",
+    ] {
+        assert!(tab.contains(sentence), "the pane can say {sentence}");
+    }
+    // From a file: the person's editor, the composer, the clipboard.
+    assert!(
+        tab.contains("await openWith(changes.tree, entry.path)")
+            && tab.contains("onclick={() => onMention(file.path)}")
+            && tab.contains("await navigator.clipboard.writeText(entry.path)"),
+        "a file can be opened outside, mentioned and copied"
+    );
+    driven(&[
+        "Choosing a file did not show its diff",
+        "The diff on screen is not the file's",
+        "The diff does not tell its added lines from its removed ones",
+        "The list does not say whose diff is on screen",
+        "Reading a diff left the session",
+        "A diff over the bound does not say so in words",
+        "A binary file does not say why it has no diff",
+        "A withheld file does not say why it has no diff",
+        "Copying did not put the file's path on the clipboard",
+        "The file was not handed to the person's editor",
+        "A file that was deleted is offered to an editor",
+    ]);
+}
+
+// Scenario: Una escritura nueva aparece sola
+#[test]
+fn a_file_the_agent_finished_writing_appears_without_a_refresh() {
+    executed_in(
+        CHANGES_UNIT,
+        "Una escritura nueva aparece sola",
+        "the list is out of date each time a tool that changes files ends",
+    );
+    // The session counts the tools that changed files and ended, and the tab
+    // asks again whenever that count grows while it is in front.
+    let detail = detail();
+    assert!(
+        detail.contains(
+            "editsEnded(events.map((line) => ({ type: line.kind, payload: line.payload })))"
+        ) && detail.contains("{edits}"),
+        "the session tells the tab how many writes have ended"
+    );
+    let tab = panel_changes();
+    let again = tab
+        .split("let answered = \"\";")
+        .nth(1)
+        .expect("the effect that asks")
+        .split("});")
+        .next()
+        .expect("its body");
+    assert!(
+        again.contains("if (!shown || $conn.state !== \"connected\") return;")
+            && again.contains("const wanted = `${asked}:${edits}`;")
+            && again.contains("void load();"),
+        "a tab in front asks again when a write has ended, and a hidden one does not"
+    );
+    // It never watches the disk and never polls.
+    assert!(
+        !tab.contains("setInterval") && !tab.contains("setTimeout"),
+        "the tab has no clock of its own"
+    );
+    // On demand too.
+    assert!(
+        tab.contains("aria-label={$t(\"common.refresh\")}")
+            && tab.contains("onclick={() => void load()}"),
+        "and the person can ask"
+    );
+    driven(&[
+        "The list was asked for again before the tool had ended",
+        "A file the agent finished writing did not appear without a refresh",
+        "A tool that only read made the list be asked for again",
+        "The refresh control did not ask again",
+    ]);
+}
+
+// Scenario: Sin punto de restauración se dice
+#[test]
+fn with_no_restore_point_the_desktop_lists_what_the_log_names_and_says_why() {
+    executed_in(
+        CHANGES_UNIT,
+        "Sin punto de restauración se dice",
+        "each reason for having no restore point has its own words",
+    );
+    let tab = panel_changes();
+    let said = tab
+        .split("<!-- No restore point: there is no diff, and the tab says why. -->")
+        .nth(1)
+        .expect("what the tab says with no restore point")
+        .split("</p>")
+        .next()
+        .expect("the sentence closes");
+    assert!(
+        said.contains("$t(\"panel.changes.noPoint\", { why: $t(whyNoPoint(changes.noPoint)) })")
+            && said.contains("$t(\"panel.changes.noPoint.listed\")")
+            && said.contains("$t(\"panel.changes.noPoint.none\")"),
+        "it says that there is no point, why, and where its list comes from"
+    );
+    // The five reasons of the contract, each with a sentence in both languages.
+    let catalog = read("desktop/ui/src/lib/messages.ts");
+    for reason in [
+        "not_a_git_repo",
+        "no_history",
+        "not_taken",
+        "gone",
+        "tree_gone",
+    ] {
+        assert_eq!(
+            catalog
+                .matches(&format!("\"panel.changes.why.{reason}\":"))
+                .count(),
+            2,
+            "the reason {reason} is said in Spanish and in English"
+        );
+    }
+    // It does not claim to compare: the note about the folder is the other branch.
+    assert!(
+        tab.contains("{#if changes.point}\n      <p class=\"note\">{$t(\"panel.changes.note\")}</p>\n    {:else}"),
+        "with no point the tab does not say it compares the folder"
+    );
+    driven(&[
+        "With no restore point the files the agent touched are not listed",
+        "With no restore point the tab does not say that there is no diff and why",
+        "The tab does not say where its list comes from",
+        "With no restore point the tab claims to compare the folder",
+        "A touched file claims lines nobody counted",
+        "A touched file does not say why it has no diff",
+        "A file with no restore point shows a diff",
+    ]);
+}
+
+// Scenario: Mencionar lleva la ruta al compositor
+#[test]
+fn mentioning_a_file_leaves_its_path_in_the_composer_and_sends_nothing() {
+    executed_in(
+        CHANGES_UNIT,
+        "Mencionar lleva la ruta al compositor",
+        "a mention adds the path to what is being written, and nothing else",
+    );
+    let detail = detail();
+    let mention = detail
+        .split("async function mention(path: string) {")
+        .nth(1)
+        .expect("the session's mention")
+        .split("\n  }")
+        .next()
+        .expect("its body");
+    assert!(
+        mention.contains("draft = mentioned(draft, path);") && mention.contains("field.focus();"),
+        "the path is added to the draft and the focus goes to the composer"
+    );
+    assert!(
+        !mention.contains("request(") && !mention.contains("send("),
+        "and nothing is sent"
+    );
+    driven(&[
+        "Mentioning a file did not leave its path in the composer",
+        "Mentioning a file sent something",
+    ]);
+}
+
+#[test]
+fn a_conversation_with_several_stretches_is_compared_from_any_of_them() {
+    // No scenario names it: design D3, "Varios tramos".
+    let unit = read(CHANGES_UNIT);
+    assert!(
+        unit.contains(
+            "test(\"the stretches of a conversation are the sessions that took a restore point\""
+        ),
+        "an executed case walks the conversation back"
+    );
+    let tab = panel_changes();
+    assert!(
+        tab.contains("{#if stretches.length > 1}") && tab.contains("$t(\"panel.changes.from\")"),
+        "the selector is drawn only when there is something to choose"
+    );
+    assert!(
+        tab.contains("const asked = $derived(from ?? sessionId);")
+            && tab.matches("sessionId: asked,").count() == 2,
+        "the list and the diff are asked from the stretch chosen"
+    );
+    // Nothing is read for a conversation that continues none, nor before the
+    // tab is looked at.
+    assert!(
+        tab.contains("if (!shown || !continues || !root || walked === sessionId) return;"),
+        "a conversation with one stretch is not walked"
+    );
+    assert!(
+        detail().contains("{continues}"),
+        "the session says what it continues"
+    );
+    driven(&[
+        "A conversation with one stretch offers to choose among several",
+        "A conversation with two stretches does not offer to compare from either",
+        "The comparison does not start from the latest stretch",
+        "Choosing the earlier stretch did not compare from its restore point",
+        "The diff was not asked from the stretch chosen",
     ]);
 }

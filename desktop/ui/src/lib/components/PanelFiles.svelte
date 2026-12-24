@@ -256,7 +256,7 @@
   {:else if file}
     <div class="reader">
       <div class="readerHead">
-        <code class="path" title={file.path}>{file.path}</code>
+        <code class="path" title={file.path}><bdi>{file.path}</bdi></code>
         <span class="actions">
           <button class="link" onclick={() => file && onOpenEditor(file.path, file.line ?? undefined)}>
             {$t("panel.files.openEditor")}
@@ -414,9 +414,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    /* The end of a path says more than its start. */
+    /* The end of a path says more than its start: it is cut at its
+       beginning, and written left to right as it is. */
     direction: rtl;
     text-align: left;
+  }
+  .path bdi {
+    direction: ltr;
   }
   .actions {
     flex: none;

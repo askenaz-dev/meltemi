@@ -34,6 +34,7 @@
     setSidePanelWidth,
     uiState,
   } from "../ui-state";
+  import { editsEnded, mentioned } from "../session-changes";
   import {
     PANEL_DEFAULT_PX,
     clampPanelWidth,
@@ -68,6 +69,7 @@
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
   import Markdown from "../components/Markdown.svelte";
+  import PanelChanges from "../components/PanelChanges.svelte";
   import PanelFiles from "../components/PanelFiles.svelte";
   import PanelMenu from "../components/PanelMenu.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
@@ -730,6 +732,29 @@
   function openInFiles(file: string, line?: number) {
     fileAsked = { file, line, nonce: (fileAsked?.nonce ?? 0) + 1 };
     setPanel(openPanelTab(panel, "files"));
+  }
+
+  // ---- what the session changed ------------------------------------------------
+
+  /** How many tools that change files have ended: the list of changes is out
+      of date each time this grows (design D3). */
+  const edits = $derived(
+    editsEnded(events.map((line) => ({ type: line.kind, payload: line.payload }))),
+  );
+
+  /** The session this one continues, when it says so as it starts. */
+  const continues = $derived.by(() => {
+    const started = events.find((line) => line.kind === "session_started");
+    const earlier = (started?.payload as { resumedFrom?: unknown } | undefined)?.resumedFrom;
+    return typeof earlier === "string" ? earlier : null;
+  });
+  /** Takes a file's path to the composer, where it waits to be sent or not. */
+  async function mention(path: string) {
+    draft = mentioned(draft, path);
+    await tick();
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(draft.length, draft.length);
   }
 
   function hidePanel() {
@@ -1864,6 +1889,15 @@
       {#snippet tab(id: PanelTab)}
         {#if id === "log"}
           {@render logTab()}
+        {:else if id === "changes"}
+          <PanelChanges
+            {sessionId}
+            {projectRoot}
+            shown={active && panel.open && panel.front === "changes"}
+            {edits}
+            {continues}
+            onMention={(path) => void mention(path)}
+          />
         {:else if id === "files" && projectRoot}
           <PanelFiles
             root={projectRoot}

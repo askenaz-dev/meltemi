@@ -10,9 +10,9 @@ import App from "../src/App.svelte";
 import { setLocale } from "../src/lib/i18n";
 import "../src/app.css";
 import {
-  FRONT, LOG, OTHER, all, area, ask, assert, box, button, chord, composer, edge, field, front,
-  inPanel, items, menu, narrow, one, openConversation, overlaps, panel, pause, plus, press, pushed,
-  root, tabs, talk, until, words, world,
+  FRONT, LATER, LOG, OTHER, all, area, ask, assert, box, button, chord, composer, edge, field,
+  front, inPanel, items, logged, menu, narrow, one, openConversation, overlaps, panel, pause, plus,
+  press, pushed, root, tabs, talk, until, words, world,
 } from "./panels-fixture.mjs";
 
 try {
@@ -147,6 +147,109 @@ try {
     "Activating a path in a tool row did not open the file in the files tab");
   assert(world.read.length === readBefore + 1 && world.read.at(-1) === "src/lib/notices.ts", "The path was not read as a file of the project");
   assert(words(talk()).includes("Voy a leer"), "Following a path left the conversation");
+
+  // --- the chord of the changes opens them, with the focus -----------------------
+  panel().querySelector('button[aria-label="Cerrar el panel"]').click();
+  await until(() => !panel(), "The panel did not close before the chord of the changes");
+  assert(world.compared.length === 0, "The changes were asked for before anybody looked at them");
+  field().focus();
+  chord("D", { shiftKey: true });
+  await until(() => panel() && front() === "Cambios" && inPanel(), "The chord of the changes did not open them with the focus");
+  chord("D", { shiftKey: true });
+  await until(() => document.activeElement === field(), "The chord of the changes did not give the focus back to the composer");
+  assert(panel() && front() === "Cambios", "The chord of the changes closed its tab");
+
+  // --- the list says what changed and how much -----------------------------------
+  const changesTab = () => one('[data-side-panel] [role="tabpanel"]:not([hidden])');
+  const fileRow = (name) => [...changesTab().querySelectorAll("button.file")].find((line) => line.dataset.path === name);
+  const patch = () => changesTab().querySelector(".patch");
+  const asks = () => world.compared.filter(([method]) => method === "session/changes").length;
+  const refresh = () => changesTab().querySelector('button[aria-label="Actualizar"]').click();
+  await until(() => fileRow("src/lib/notices.ts") && fileRow("src/lib/notice-place.ts"), "The changes tab does not list the files that changed");
+  assert(world.compared[0][0] === "session/changes" && world.compared[0][1] === FRONT, "The list is not the daemon's answer for this session");
+  const modified = words(fileRow("src/lib/notices.ts"));
+  assert(modified.startsWith("M ") && modified.includes("modificado") && modified.includes("+12") && modified.includes("−3"),
+    `A modified file does not say its kind in a sign and a word, and its lines: ${modified}`);
+  const added = words(fileRow("src/lib/notice-place.ts"));
+  assert(added.startsWith("A ") && added.includes("añadido") && added.includes("+48") && added.includes("−0"),
+    `An added file does not say its kind in a sign and a word, and its lines: ${added}`);
+  assert(words(fileRow("docs/avisos.md")).includes("renombrado") && words(fileRow("src/lib/tray.ts")).includes("borrado"),
+    "A renamed or deleted file does not say what it is");
+  assert(words(fileRow("assets/bell.png")).includes("binario") && !/[+−]\d/.test(words(fileRow("assets/bell.png"))),
+    "A binary file is shown with lines nobody counted");
+  const sum = words(changesTab().querySelector(".head"));
+  assert(sum.includes("6 archivos") && sum.includes("+61") && sum.includes("−44") && sum.includes("desde"),
+    `The head does not say how many files, how many lines and since when: ${sum}`);
+  assert(words(changesTab()).includes("Incluye lo que tú cambiaste en la carpeta desde entonces."),
+    "The tab does not say that it includes what the person changed");
+  assert(!changesTab().querySelector("select"), "A conversation with one stretch offers to choose among several");
+
+  // --- choosing a file shows its diff ---------------------------------------------
+  fileRow("src/lib/notices.ts").click();
+  await until(() => patch(), "Choosing a file did not show its diff");
+  assert(words(patch()).includes("+export function pushNotice(text: string") && words(patch()).includes("-export function pushNotice(text) {"),
+    "The diff on screen is not the file's");
+  assert(patch().querySelector(".row.add") && patch().querySelector(".row.del") && patch().querySelector(".row.hunk"),
+    "The diff does not tell its added lines from its removed ones");
+  assert(fileRow("src/lib/notices.ts").getAttribute("aria-current") === "true", "The list does not say whose diff is on screen");
+  assert(words(talk()).includes("Voy a leer") && !overlaps(box(talk()), box(panel())) && one(".session"),
+    "Reading a diff left the session");
+  // What cannot be shown is said in words, and so is a diff that was cut.
+  fileRow("src/lib/notice-place.ts").click();
+  await until(() => words(changesTab()).includes("El diff es demasiado grande: solo se muestra el principio."),
+    "A diff over the bound does not say so in words");
+  assert(patch() && words(patch()).includes("+// Where the notices float."), "A diff that was cut shows nothing of what was sent");
+  fileRow("assets/bell.png").click();
+  await until(() => words(changesTab()).includes("Es un archivo binario: no hay texto que mostrar."), "A binary file does not say why it has no diff");
+  fileRow(".env.local").click();
+  await until(() => words(changesTab()).includes("este archivo suele guardar secretos"), "A withheld file does not say why it has no diff");
+  assert(!patch(), "A file whose content was withheld shows a diff");
+
+  // --- from a file: mention it, copy its path, open it in the person's editor ----
+  fileRow("src/lib/notices.ts").click();
+  await until(() => patch(), "The diff did not come back");
+  const sentBefore = world.sent.length;
+  button("Mencionar", changesTab()).click();
+  await until(() => field().value.includes("src/lib/notices.ts") && document.activeElement === field(),
+    "Mentioning a file did not leave its path in the composer");
+  await pause(120);
+  assert(world.sent.length === sentBefore, "Mentioning a file sent something");
+  field().value = "";
+  field().dispatchEvent(new Event("input", { bubbles: true }));
+  changesTab().querySelector('button[aria-label="Copiar ruta"]').click();
+  await until(() => world.copied.at(-1) === "src/lib/notices.ts", "Copying did not put the file's path on the clipboard");
+  const openedBefore = world.opened.length;
+  button("Abrir en el editor", changesTab()).click();
+  await until(() => world.opened.length === openedBefore + 1 && world.opened.at(-1)[0] === "src/lib/notices.ts",
+    "The file was not handed to the person's editor");
+  fileRow("src/lib/tray.ts").click();
+  await until(() => button("Abrir en el editor", changesTab())?.disabled, "A file that was deleted is offered to an editor");
+
+  // --- a new write appears by itself ----------------------------------------------
+  const asked = asks();
+  const everything = world.changes[FRONT];
+  world.changes[FRONT] = { ...everything, total: 7, added: 70,
+    files: [...everything.files, { path: "src/lib/bandeja.ts", kind: "added", added: 9, removed: 0 }] };
+  await logged(FRONT, "agent_update", { update: { sessionUpdate: "tool_call", toolCallId: "t-9", kind: "edit", status: "in_progress",
+    title: "Write: /meltemi-ide/src/lib/bandeja.ts", locations: [{ path: "/meltemi-ide/src/lib/bandeja.ts" }] } });
+  await pause(200);
+  assert(asks() === asked, "The list was asked for again before the tool had ended");
+  await logged(FRONT, "agent_update", { update: { sessionUpdate: "tool_call_update", toolCallId: "t-9", status: "completed" } });
+  await until(() => fileRow("src/lib/bandeja.ts"), "A file the agent finished writing did not appear without a refresh");
+  assert(asks() === asked + 1, `One write made the list be asked for ${asks() - asked} times`);
+  assert(words(changesTab().querySelector(".head")).includes("7 archivos"), "The head did not follow the new write");
+  // A tool that only reads changes nothing, and asks nothing.
+  await logged(FRONT, "agent_update", { update: { sessionUpdate: "tool_call", toolCallId: "t-10", kind: "read", status: "completed", title: "Read: README.md" } });
+  await pause(200);
+  assert(asks() === asked + 1, "A tool that only read made the list be asked for again");
+  // On demand, and what an empty answer says.
+  world.changes[FRONT] = { ...everything, files: [], total: 0, added: 0, removed: 0 };
+  refresh();
+  await until(() => words(changesTab()).includes("Esta sesión no ha cambiado ningún archivo."), "A session that changed nothing does not say so");
+  assert(asks() === asked + 2 && !changesTab().querySelector("button.file") && !patch(), "The refresh control did not ask again");
+  world.changes[FRONT] = everything;
+  refresh();
+  await until(() => fileRow("src/lib/notices.ts"), "The list did not come back on a refresh");
   chord("L", { shiftKey: true });
   await until(() => front() === "Registro" && inPanel(), "The chord of the log did not come back to it");
 
@@ -251,20 +354,70 @@ try {
   await pushed("permission/changed", { pending: [] });
 
   // --- each conversation remembers its own panel --------------------------------
-  const kept = () => world.saved.sidePanels?.find((entry) => entry.id === FRONT);
-  await until(() => kept()?.open === true && kept().front === "log" && kept().tabs.join() === "files,log",
+  // Changes and Files open, with Changes in front: the log's tab is closed
+  // from the keyboard, with Delete on it.
+  const tabOf = (name) => all('[data-side-panel] [role="tab"]').find((tab) => words(tab) === name);
+  tabOf("Registro").focus();
+  press(tabOf("Registro"), "Delete");
+  await until(() => !tabOf("Registro") && panel(), "Delete on a tab did not close it");
+  chord("D", { shiftKey: true });
+  await until(() => front() === "Cambios", "The chord of the changes did not bring them to the front");
+  const kept = (id = FRONT) => world.saved.sidePanels?.find((entry) => entry.id === id);
+  await until(() => kept()?.open === true && kept().front === "changes" && kept().tabs.join() === "files,changes",
     "What the conversation has open was not remembered");
   press(one("main"), "Escape");
   await until(() => button("Crear tres agentes"), "Escape did not go back to the list");
   button("Crear tres agentes").click();
-  await until(() => all(".session").length === 1 && field(), "The other conversation did not open");
+  await until(() => all(".session").length === 1 && field() && words(talk()).includes("Empiezo por el plan"), "The other conversation did not open");
   assert(!panel(), "A conversation opened for the first time shows another one's panel");
+  assert(!kept(OTHER), "A conversation with no panel was remembered");
+
+  // --- with no restore point the tab says so, and lists what the log names -------
+  chord("D", { shiftKey: true });
+  await until(() => panel() && front() === "Cambios" && fileRow("notas/plan.md"), "With no restore point the files the agent touched are not listed");
+  const bare = words(changesTab());
+  assert(bare.includes("No hay punto de restauración: la carpeta no es un repositorio de git. Sin él no hay diff."),
+    `With no restore point the tab does not say that there is no diff and why: ${bare}`);
+  assert(bare.includes("Se listan los archivos que el agente tocó, según el registro."), "The tab does not say where its list comes from");
+  assert(!bare.includes("Incluye lo que tú cambiaste"), "With no restore point the tab claims to compare the folder");
+  const touched = words(fileRow("notas/plan.md"));
+  assert(touched.startsWith("? ") && touched.includes("tocado") && !/[+−]\d/.test(touched), `A touched file claims lines nobody counted: ${touched}`);
+  assert(!words(changesTab().querySelector(".head")).includes("desde"), "With no restore point the head says since when it compares");
+  fileRow("notas/plan.md").click();
+  await until(() => words(changesTab()).includes("No hay diff de este archivo: falta un punto de restauración con el que compararlo."),
+    "A touched file does not say why it has no diff");
+  assert(!patch(), "A file with no restore point shows a diff");
+  // Its last tab closed, the conversation has no panel to remember.
+  await until(() => kept(OTHER)?.open === true, "The panel of the other conversation was not remembered while it had one");
+  tabOf("Cambios").parentElement.querySelector("button.x").click();
+  await until(() => !panel() && !kept(OTHER), "A conversation whose last tab was closed is still remembered");
+
+  // --- a conversation with several stretches is compared from any of them --------
+  press(one("main"), "Escape");
+  await until(() => button("Seguir con los avisos"), "Escape did not go back to the list from the other conversation");
+  button("Seguir con los avisos").click();
+  await until(() => all(".session").length === 1 && field() && words(talk()).includes("Sigo donde lo dejamos"), "The later stretch did not open");
+  chord("D", { shiftKey: true });
+  const stretch = () => changesTab()?.querySelector("select");
+  await until(() => panel() && fileRow("src/lib/tray.ts") && stretch()?.options.length === 2,
+    "A conversation with two stretches does not offer to compare from either");
+  assert(stretch().value === LATER && words(changesTab().querySelector(".head")).includes("1 archivo"),
+    "The comparison does not start from the latest stretch");
+  assert(words(stretch().closest("label")).includes("Comparar desde"), "The selector has no name");
+  stretch().value = FRONT;
+  stretch().dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => fileRow("src/lib/notices.ts") && words(changesTab().querySelector(".head")).includes("6 archivos"),
+    "Choosing the earlier stretch did not compare from its restore point");
+  assert(world.compared.at(-1)[0] === "session/changes" && world.compared.at(-1)[1] === FRONT, "The earlier stretch was not the one asked about");
+  fileRow("src/lib/notices.ts").click();
+  await until(() => patch(), "The diff from the earlier stretch did not show");
+  assert(world.compared.at(-1)[1] === FRONT && world.compared.at(-1)[2] === "src/lib/notices.ts", "The diff was not asked from the stretch chosen");
+
   press(one("main"), "Escape");
   await until(() => button("Migrar la cola de avisos"), "Escape did not go back to the list again");
   button("Migrar la cola de avisos").click();
-  await until(() => panel() && tabs().join() === "Archivos,Registro" && front() === "Registro",
+  await until(() => panel() && tabs().join() === "Archivos,Cambios" && front() === "Cambios",
     "Coming back, the conversation did not show its panel as it was");
-  assert(!world.saved.sidePanels.some((entry) => entry.id === OTHER), "A conversation with no panel was remembered");
 
   // --- the Editor, from the reader: the one way out of the session ---------------
   chord("F", { shiftKey: true });

@@ -26,12 +26,23 @@ async function open(label) {
 try {
   setLocale("es");
   mount(App, { target: root });
-  await openConversation("Migrar la cola de avisos");
+  await openConversation(state === "changes-no-point" ? "Crear tres agentes" : "Migrar la cola de avisos");
   if (state === "menu") {
     plus("header").click();
     await until(() => menu(), "The menu did not open");
   } else if (state === "log" || state === "over") {
     await open("Registro");
+  } else if (state === "changes") {
+    await open("Cambios");
+    const row = () => [...panel().querySelectorAll("button.file")].find((line) => line.dataset.path === "src/lib/notices.ts");
+    await until(row, "The changes did not list their files");
+    row().click();
+    await until(() => panel().querySelector(".patch"), "The diff did not show");
+  } else if (state === "changes-no-point") {
+    await open("Cambios");
+    await until(() => panel().querySelector("button.file"), "The touched files were not listed");
+    panel().querySelector("button.file").click();
+    await until(() => panel().querySelector("[data-diff-state]"), "The file did not say why it has no diff");
   } else if (state === "files") {
     // The way a person gets there: a file named in the conversation.
     await until(() => button("src/lib/notices.ts", talk()), "The conversation did not name the file");

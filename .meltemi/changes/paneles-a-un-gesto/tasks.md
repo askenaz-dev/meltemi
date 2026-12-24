@@ -33,9 +33,9 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 3. Cambios en las superficies
 
-- [ ] 3.1 Pestaña Cambios en el escritorio: lista, diff, actualización al terminar una
+- [x] 3.1 Pestaña Cambios en el escritorio: lista, diff, actualización al terminar una
   herramienta, acciones por archivo y los tres estados vacíos (D3)
-- [ ] 3.2 El selector de tramo cuando la conversación tiene varios (D3)
+- [x] 3.2 El selector de tramo cuando la conversación tiene varios (D3)
 - [ ] 3.3 El compañero Android: el «+» de la cabecera y las hojas Cambios y Registro
   (D8); escenario en `npm run test:mobile-ui`
 

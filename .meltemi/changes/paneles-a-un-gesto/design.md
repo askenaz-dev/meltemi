@@ -310,6 +310,27 @@ No contradice D3: lo precisa.
   quedan fuera. Los límites de la lectura son los del Editor: 2 MiB y UTF-8.
 - **Seguir una ruta lleva el foco al lector.**
 
+**Cambios en el escritorio (tareas 3.1 y 3.2).**
+
+- **Cuándo pregunta.** Cuando la pestaña está al frente, cuando termina una herramienta
+  de clase editar, borrar o mover (terminada o fallida), y con «Actualizar». Una
+  pestaña que nadie mira no pregunta y se pone al día al volver al frente. Una orden
+  de terminal que escribe archivos no la actualiza: el registro no dice que escribió.
+- **Lo que no se contó no se muestra como cero**: «binario» o «sin contar».
+- **El diff del archivo se lee bajo la lista**, con las líneas ajustadas al ancho. La
+  línea `index …` no se muestra.
+- **Lo que no tiene diff lo dice con una frase**: binario, contenido retenido por el
+  nombre del archivo, sin punto de restauración, o igual que en el punto.
+- **«Abrir en el editor» no se ofrece** para un archivo borrado ni para uno tocado
+  fuera de la carpeta.
+- **Mencionar** añade la ruta a lo que se está escribiendo, entre comillas si lleva
+  espacios, y lleva el foco al compositor. No envía.
+- **El selector de tramo** aparece cuando más de un tramo de la conversación tomó su
+  propio punto. Se averigua leyendo el principio del registro de cada tramo, solo en
+  una conversación que continúa otra y hasta doce tramos. **Hoy no llega a verse**:
+  el daemon toma un punto por conversación y una continuación no toma el suyo. La
+  prueba de navegador lo ejerce con un registro que sí tiene dos.
+
 **Catálogo y retirada (tarea 1.6).**
 
 - Los textos del panel van en un solo bloque al final de cada idioma, bajo
