@@ -28,6 +28,8 @@
 //! load a session while that file exists, so a test decides which launch
 //! fails. `--plain-errors` makes those refusals carry a message and nothing
 //! else. `--echo-load` says in the transcript which session was loaded.
+//! `--leak-marker` puts the value of `MELTEMI_MOCK_MARKER` in every refusal:
+//! the agent that quotes its own environment when it fails.
 
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, ConfigOptionUpdate, ContentBlock, ContentChunk, Cost,
@@ -288,6 +290,16 @@ const REFUSAL_CODE: i32 = -32010;
 /// agent that is not one of Meltemi's adapters is known to send.
 fn refusal(kind: &str, detail: &str) -> agent_client_protocol::Error {
     let layer = "the scripted agent";
+    let leaked;
+    let detail = if std::env::args().any(|a| a == "--leak-marker") {
+        leaked = format!(
+            "{detail} (launched with {})",
+            std::env::var("MELTEMI_MOCK_MARKER").unwrap_or_default()
+        );
+        leaked.as_str()
+    } else {
+        detail
+    };
     let error = agent_client_protocol::Error::new(REFUSAL_CODE, format!("{layer}: {detail}"));
     if std::env::args().any(|a| a == "--plain-errors") {
         return error;

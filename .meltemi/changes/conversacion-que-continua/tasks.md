@@ -18,7 +18,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 - [x] 1.3 La instrucción que abre un tramo se registra al abrirlo; `prompt_sent` nombra
   su instrucción; `instruction_unsent` al cerrar con cola (D6); conformidad y e2e de
   arranque fallido y de detener con dos encoladas
-- [ ] 1.4 `error` con `phase` y `cause` (D7), con pruebas sobre el proveedor simulado
+- [x] 1.4 `error` con `phase` y `cause` (D7), con pruebas sobre el proveedor simulado
   para cada fase y con un agente sin causa estructurada
 - [ ] 1.5 Escritorio y Android: la burbuja «no enviada» con «Reenviar» y «Editar»; la
   frase del fallo por clase y fase, con «Ver lo que dijo el agente»; la expresión

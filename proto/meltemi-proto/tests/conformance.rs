@@ -2067,6 +2067,8 @@ fn session_events_conform() {
         SessionEventKind::Error {
             kind: "agent_spawn_failed".into(),
             detail: "No such file or directory".into(),
+            phase: None,
+            cause: None,
         },
     ];
     for kind in events {
@@ -2217,6 +2219,102 @@ mod conversacion_que_continua {
             "sessionEvent",
             &line("prompt_sent", json!({ "text": "x", "instructionId": "" })),
         );
+    }
+
+    // Scenario: La causa del adaptador llega entera
+    // Scenario: Un agente sin causa estructurada conserva su mensaje
+    // Scenario: El error dice en qué fase ocurrió
+    #[test]
+    fn an_error_says_its_phase_and_carries_its_cause() {
+        let whole = FailureCause {
+            kind: Some("provider_cli_not_launchable".into()),
+            layer: Some("the official `claude` CLI".into()),
+            detail: "the binary could not be launched".into(),
+            remedy: Some("Install the provider CLI and sign in.".into()),
+        };
+        // Every phase, with the cause an adapter gives.
+        for phase in FailurePhase::ALL {
+            let failed = event(SessionEventKind::Error {
+                kind: "agent_session_failed".into(),
+                detail: "acp session failed".into(),
+                phase: Some(phase),
+                cause: Some(whole.clone()),
+            });
+            assert_conforms("session-event", "sessionEvent", &failed);
+            assert_eq!(
+                serde_json::to_value(&failed).unwrap()["payload"]["phase"],
+                phase.as_str()
+            );
+        }
+        // An agent that gave a message and nothing else: the detail alone.
+        let plain = event(SessionEventKind::Error {
+            kind: "agent_session_failed".into(),
+            detail: "acp session failed".into(),
+            phase: Some(FailurePhase::Turn),
+            cause: Some(FailureCause {
+                detail: "Internal error: the provider gave up".into(),
+                ..FailureCause::default()
+            }),
+        });
+        assert_conforms("session-event", "sessionEvent", &plain);
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap()["payload"]["cause"],
+            json!({ "detail": "Internal error: the provider gave up" }),
+            "no class, layer or remedy is invented for it"
+        );
+
+        // Omitted, the event is byte for byte what it was before the fields,
+        // and a log written before them is read as it always was.
+        let bare = event(SessionEventKind::Error {
+            kind: "agent_spawn_failed".into(),
+            detail: "No such file or directory".into(),
+            phase: None,
+            cause: None,
+        });
+        let before = line(
+            "error",
+            json!({ "kind": "agent_spawn_failed", "detail": "No such file or directory" }),
+        );
+        assert_eq!(serde_json::to_value(&bare).unwrap(), before);
+        let older: SessionEvent = serde_json::from_value(before).expect("an error without a phase");
+        assert_eq!(older, bare);
+
+        // A phase that is not one, and a cause that says nothing, are refused.
+        let with = |phase: Value, cause: Value| {
+            line(
+                "error",
+                json!({ "kind": "k", "detail": "d", "phase": phase, "cause": cause }),
+            )
+        };
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &with(json!("stderr"), json!({ "detail": "d" })),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &with(json!("turn"), json!({ "kind": "k" })),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &with(json!("turn"), json!({ "detail": "d", "kind": "" })),
+        );
+        // The schema's phases are the type's, one for one.
+        let schema = schema_doc("session-event");
+        let listed = schema["$defs"]["sessionEvent"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["properties"]["type"]["const"] == "error")
+            .expect("the error event")["properties"]["payload"]["properties"]["phase"]["enum"]
+            .clone();
+        let known: Vec<Value> = FailurePhase::ALL
+            .iter()
+            .map(|phase| json!(phase.as_str()))
+            .collect();
+        assert_eq!(listed, Value::Array(known));
     }
 
     // Scenario: El arranque falla y el mensaje consta

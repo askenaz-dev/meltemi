@@ -214,11 +214,19 @@ pub async fn finalize_refused(ctx: &SessionContext<'_>) {
 /// record with no final status (a failed session is neither mislabeled
 /// interrupted nor advertised resumable), and deregister.
 pub async fn finalize_err(ctx: &SessionContext<'_>, kind: &str, detail: String) {
+    // Where it failed and why, as the agent gave it: whoever ran the session
+    // left the account when it happened (conversacion-que-continua design D7).
+    let failure = ctx.sessions.take_failure(ctx.session_id).await;
+    let (phase, cause) = failure.map_or((None, None), |failure| {
+        (Some(failure.phase), Some(failure.cause))
+    });
     append(
         ctx.log,
         SessionEventKind::Error {
             kind: kind.to_string(),
             detail,
+            phase,
+            cause,
         },
     )
     .await;

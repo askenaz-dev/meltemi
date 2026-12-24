@@ -748,7 +748,23 @@
               "required": ["kind", "detail"],
               "properties": {
                 "kind": { "type": "string" },
-                "detail": { "type": "string" }
+                "detail": { "type": "string" },
+                "phase": {
+                  "type": "string",
+                  "enum": ["launch", "handshake", "open", "turn", "exit"],
+                  "description": "Where in the session's life the failure happened. launch: the agent's process could not be started. handshake: it did not complete `initialize`. open: it did not open or load its session, or refused what was asked of it before the first prompt. turn: a prompt it had taken ended in an error. exit: its process ended before the session did. Absent in logs written before the field, and where the error is not a failure of the agent's session."
+                },
+                "cause": {
+                  "type": "object",
+                  "required": ["detail"],
+                  "description": "The cause as the agent gave it, not reworded: what one of Meltemi's adapters puts in the data of its refusal. An agent that gives a message and nothing else leaves that message as `detail`. Never the agent process's error output, and never a value of its environment. A surface shows it as text that was not translated.",
+                  "properties": {
+                    "kind": { "type": "string", "minLength": 1, "description": "The agent's own class of the failure, stable across surfaces." },
+                    "layer": { "type": "string", "minLength": 1, "description": "The piece the failure is about, as the agent names it." },
+                    "detail": { "type": "string", "description": "What happened, in the agent's words." },
+                    "remedy": { "type": "string", "minLength": 1, "description": "What the agent says a person can do about it." }
+                  }
+                }
               }
             }
           }

@@ -3042,7 +3042,75 @@ pub enum SessionEventKind {
         kind: String,
         /// Human-readable English detail.
         detail: String,
+        /// Where in the session's life the failure happened, when it is a
+        /// failure of the agent's session (conversacion-que-continua D7).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<FailurePhase>,
+        /// The cause as the agent gave it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cause: Option<FailureCause>,
     },
+}
+
+/// Where in a session's life its agent failed (conversacion-que-continua
+/// design D7). A surface words the failure by this and by the cause's kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailurePhase {
+    /// The agent's process could not be started.
+    Launch,
+    /// The agent did not complete `initialize`.
+    Handshake,
+    /// The agent did not open or load its session, or refused what was asked
+    /// of it before the first prompt.
+    Open,
+    /// A prompt the agent had taken ended in an error.
+    Turn,
+    /// The agent's process ended before the session did.
+    Exit,
+}
+
+impl FailurePhase {
+    /// Every phase, for the tests that must walk all of them.
+    pub const ALL: [Self; 5] = [
+        Self::Launch,
+        Self::Handshake,
+        Self::Open,
+        Self::Turn,
+        Self::Exit,
+    ];
+
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Launch => "launch",
+            Self::Handshake => "handshake",
+            Self::Open => "open",
+            Self::Turn => "turn",
+            Self::Exit => "exit",
+        }
+    }
+}
+
+/// The cause of a failure as the agent gave it, not reworded: what one of
+/// Meltemi's adapters puts in the data of its refusal. An agent that gives a
+/// message and nothing else leaves that message as the detail. It never
+/// carries the agent process's error output or a value of its environment.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailureCause {
+    /// The agent's own class of the failure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// The piece the failure is about, as the agent names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    /// What happened, in the agent's words.
+    pub detail: String,
+    /// What the agent says a person can do about it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remedy: Option<String>,
 }
 
 /// One expanded `@` reference: the path and how many bytes it injected (0 when

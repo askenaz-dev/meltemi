@@ -433,6 +433,10 @@ struct Entry {
     /// `None` — a session still starting, or one already over — is a refusal,
     /// not a wait: there is no live connection to carry the change.
     config: Option<LiveConfig>,
+    /// Why the agent's session failed, and where, from the moment it did until
+    /// whoever closes the session writes it down (conversacion-que-continua
+    /// design D7).
+    failure: Option<crate::acp::Failure>,
 }
 
 impl Entry {
@@ -538,6 +542,7 @@ impl SessionRegistry {
                 waiting: 0,
                 governed: None,
                 config: None,
+                failure: None,
             },
         );
         self.announce(session_id).await;
@@ -603,6 +608,19 @@ impl SessionRegistry {
             log,
         });
         Some(queue)
+    }
+
+    /// Keeps why a session's agent failed until its end is written. The first
+    /// account stands: the one closest to the failure is the one that knows.
+    pub async fn note_failure(&self, session_id: &str, failure: crate::acp::Failure) {
+        if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
+            entry.failure.get_or_insert(failure);
+        }
+    }
+
+    /// Takes the account of a session's failure, for the record of its end.
+    pub async fn take_failure(&self, session_id: &str) -> Option<crate::acp::Failure> {
+        self.inner.lock().await.get_mut(session_id)?.failure.take()
     }
 
     /// Records the instruction of a person that opens a session, before its

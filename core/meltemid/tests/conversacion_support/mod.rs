@@ -107,6 +107,52 @@ pub fn fixture(tag: &str, mock_args: &[&str]) -> PathBuf {
     root
 }
 
+/// A fixture whose fleet has one agent of its own, `scripted` — the scripted
+/// agent with `mock_args` — and one launch profile over it, `work`, with an
+/// environment of its own. The project's default agent is the scripted one
+/// with no arguments.
+pub fn fixture_with_profile(tag: &str, mock_args: &[&str], env: &[(&str, &str)]) -> PathBuf {
+    let root = fixture(tag, &[]);
+    write_profile(&root, mock_args, env);
+    root
+}
+
+/// Writes the registry and the configuration of [`fixture_with_profile`].
+pub fn write_profile(root: &Path, mock_args: &[&str], env: &[(&str, &str)]) {
+    let mock = workspace_bin("mock-agent")
+        .display()
+        .to_string()
+        .replace('\\', "/");
+    let args: Vec<String> = mock_args
+        .iter()
+        .map(|arg| format!("'{}'", arg.replace('\\', "/")))
+        .collect();
+    let registry = root.join(".meltemi").join("registry.toml");
+    std::fs::write(
+        &registry,
+        format!(
+            "version = \"conv-e2e\"\n[[agents]]\nid = \"scripted\"\nname = \"Scripted\"\nlevel = 1\n\
+             bin = \"mock-agent\"\nacp-args = [{}]\ncandidate-paths = ['{mock}']\n",
+            args.join(", ")
+        ),
+    )
+    .expect("the fixture's registry");
+    let env: Vec<String> = env
+        .iter()
+        .map(|(name, value)| format!("{name} = \"{value}\""))
+        .collect();
+    write_config(
+        root,
+        &format!(
+            "[agent]\ncommand = [{}]\n\n[fleet]\nregistry = '{}'\n\n\
+             [[fleet.profile]]\nname = \"work\"\nagent = \"scripted\"\nenv = {{ {} }}\n",
+            mock_command(&[]),
+            registry.display().to_string().replace('\\', "/"),
+            env.join(", ")
+        ),
+    );
+}
+
 /// Replaces the project's configuration.
 pub fn write_config(root: &Path, config: &str) {
     std::fs::write(root.join(".meltemi").join("config.toml"), config)

@@ -39,9 +39,10 @@ use agent_client_protocol::{AcpAgent, Agent, ByteStreams, Client, ConnectionTo};
 use meltemi_process::Scope;
 
 use meltemi_proto::{
-    LeverRefusal, LeverRefusalReason, PermissionDecidedBy, PermissionOption, PermissionOptionKind,
-    PermissionOutcome, PermissionRequestParams, PermissionRequestResult, PermissionTimeoutParams,
-    SessionEventKind, SessionState, TurnStatus, methods,
+    FailureCause, FailurePhase, LeverRefusal, LeverRefusalReason, PermissionDecidedBy,
+    PermissionOption, PermissionOptionKind, PermissionOutcome, PermissionRequestParams,
+    PermissionRequestResult, PermissionTimeoutParams, SessionEventKind, SessionState, TurnStatus,
+    methods,
 };
 
 use crate::config::WaitPolicy;
@@ -173,20 +174,169 @@ pub enum SessionRun {
     LeverRefused(LeverRefusal),
 }
 
+/// Why an agent's session failed, and where (conversacion-que-continua design
+/// D7). Kept by the session registry from the moment it happens, and written
+/// into the `error` event by whoever closes the session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    /// Where in the session's life it happened.
+    pub phase: FailurePhase,
+    /// The cause as the agent gave it.
+    pub cause: FailureCause,
+}
+
+/// How far a session has got, so that a failure can say where it happened.
+/// Shared between the task that drives the protocol and the one that watches
+/// the process.
+#[derive(Clone)]
+struct Progress(Arc<std::sync::atomic::AtomicU8>);
+
+impl Progress {
+    fn new() -> Self {
+        Self(Arc::new(std::sync::atomic::AtomicU8::new(0)))
+    }
+
+    fn reach(&self, phase: FailurePhase) {
+        let step = FailurePhase::ALL
+            .iter()
+            .position(|known| *known == phase)
+            .unwrap_or_default();
+        self.0.store(step as u8, Ordering::SeqCst);
+    }
+
+    fn phase(&self) -> FailurePhase {
+        FailurePhase::ALL
+            .get(usize::from(self.0.load(Ordering::SeqCst)))
+            .copied()
+            .unwrap_or(FailurePhase::Launch)
+    }
+}
+
+/// The most of an agent's text one field of a cause keeps. An agent can say
+/// anything, and a line of the log has to stay a line somebody can read.
+const MOST_OF_A_CAUSE: usize = 4096;
+
+/// The cause of a failure as the agent's error gave it.
+///
+/// One of Meltemi's adapters puts a kind, the layer, a detail and a remedy in
+/// the data of its refusal; they travel as they came. Any other agent leaves
+/// its message as the detail, with whatever its data says in words. Nothing
+/// is reworded, and no value of the agent's environment travels: one that
+/// turns up in the agent's text is blanked.
+fn cause_of(error: &agent_client_protocol::Error, secrets: &[String]) -> FailureCause {
+    let said = |key: &str| {
+        error
+            .data
+            .as_ref()
+            .and_then(|data| data.get(key))
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(|text| kept(text, secrets))
+    };
+    if let (Some(kind), Some(detail)) = (said("kind"), said("detail")) {
+        return FailureCause {
+            kind: Some(kind),
+            layer: said("layer"),
+            detail,
+            remedy: said("remedy"),
+        };
+    }
+    let more = match &error.data {
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(Value::Null) | None => None,
+        Some(data) => said("detail")
+            .or_else(|| said("message"))
+            .or_else(|| Some(data.to_string())),
+    };
+    let detail = match more {
+        Some(more) if !more.is_empty() => format!("{}: {more}", error.message),
+        _ => error.message.clone(),
+    };
+    FailureCause {
+        detail: kept(&detail, secrets),
+        ..FailureCause::default()
+    }
+}
+
+/// A failure the protocol did not word: the daemon's own account of it.
+fn plain_cause(detail: &str, secrets: &[String]) -> FailureCause {
+    FailureCause {
+        detail: kept(detail, secrets),
+        ..FailureCause::default()
+    }
+}
+
+/// A text of the agent as the log keeps it: bounded, and without any value of
+/// the environment the agent was launched with.
+fn kept(text: &str, secrets: &[String]) -> String {
+    let mut text = blanked(text, secrets);
+    if text.len() > MOST_OF_A_CAUSE {
+        let mut end = MOST_OF_A_CAUSE;
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        text.truncate(end);
+        text.push('…');
+    }
+    text
+}
+
+/// `text` with every value of the launch environment blanked. A value too
+/// short to be anything but a coincidence is left alone: blanking every `1`
+/// would say nothing and hide the rest.
+fn blanked(text: &str, secrets: &[String]) -> String {
+    let mut text = text.to_string();
+    for secret in secrets.iter().filter(|secret| secret.len() >= 6) {
+        if text.contains(secret.as_str()) {
+            text = text.replace(secret.as_str(), "[redacted]");
+        }
+    }
+    text
+}
+
 /// Runs one ACP turn end to end and returns the mapped stop reason and the
 /// count of denied permissions — or the lever refused before any turn.
 pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
     let governance = Arc::clone(&params.governance);
     let log = params.log.clone();
-    let run = drive(params).await;
+    let sessions = params.sessions.clone();
+    let session_id = params.meltemi_session_id.clone();
+    let secrets: Vec<String> = params.env.iter().map(|(_, value)| value.clone()).collect();
+    let progress = Progress::new();
+    let run = drive(params, progress.clone()).await;
     // However the agent's process ended — a clean exit, a failure to launch, a
     // protocol error — a stretch of `full` does not outlive it, and the log says
     // what it granted (modo-sin-preguntas D8).
     crate::full_mode::end_of_session(&governance, &log).await;
-    run
+    match run {
+        Ok(run) => Ok(run),
+        Err(error) => {
+            // No value of the agent's environment leaves in the account of a
+            // failure, whoever worded it (design D7).
+            let said = error.to_string();
+            let safe = blanked(&said, &secrets);
+            // A failure the protocol did not word — the process that would
+            // not start, a profile that could not be bound — still says where
+            // it happened. One the agent worded was noted when it arrived.
+            sessions
+                .note_failure(
+                    &session_id,
+                    Failure {
+                        phase: progress.phase(),
+                        cause: plain_cause(&safe, &[]),
+                    },
+                )
+                .await;
+            Err(if safe == said {
+                error
+            } else {
+                anyhow::anyhow!(safe)
+            })
+        }
+    }
 }
 
-async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
+async fn drive(params: SessionParams, progress: Progress) -> anyhow::Result<SessionRun> {
     let SessionParams {
         agent_command,
         project_root,
@@ -229,6 +379,10 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
         launch.add_server(&mut mcp_servers)?;
     }
     let session_end = (forge.clone(), meltemi_session_id.clone());
+    // Who a failure is reported to, and what must not travel with it.
+    let failures = (sessions.clone(), meltemi_session_id.clone());
+    let secrets: Vec<String> = env.iter().map(|(_, value)| value.clone()).collect();
+    let reached = progress.clone();
     let did_bind = Arc::new(AtomicBool::new(false));
     let bound = Arc::clone(&did_bind);
     let launch_ack = forge.clone();
@@ -374,6 +528,7 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
             async move |connection: ConnectionTo<Agent>| {
                 // Handshake: capture whether the agent supports session load, so
                 // resume is only offered honestly (sesiones-reanudables D3).
+                reached.reach(FailurePhase::Handshake);
                 let init = connection
                     .send_request(InitializeRequest::new(ProtocolVersion::V1))
                     .block_task()
@@ -394,6 +549,7 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                 // announces its modes by the older field and would otherwise
                 // look like an agent with nothing to offer
                 // (apagado-entero-y-modos design D6).
+                reached.reach(FailurePhase::Open);
                 let fail = |detail: &str| agent_client_protocol::Error::internal_error().data(json!(detail));
                 let meta = forge.as_ref().map(|launch| launch.meta());
                 if forge.is_some() && (!init.agent_capabilities.meta.as_ref().is_some_and(|m|
@@ -536,6 +692,7 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
                 // the SAME live agent session (control-remoto-asistido). A session
                 // that does not accept direction (no queue) runs exactly one turn —
                 // identical to the prior single-turn behavior.
+                reached.reach(FailurePhase::Turn);
                 let mut current_prompt = prompt;
                 // The instruction of a person this prompt carries, by the id
                 // its record goes by. The first prompt carries the one that
@@ -762,20 +919,52 @@ async fn drive(params: SessionParams) -> anyhow::Result<SessionRun> {
     // `biased` prefers the protocol, so the ordinary ending — the agent exiting
     // once the conversation is over — is never reported as an early exit.
     tokio::pin!(connecting);
-    let result = tokio::select! {
+    let (result, mut exited) = tokio::select! {
         biased;
-        Some(error) = bind_error_rx.recv() => Err(agent_client_protocol::Error::internal_error().data(json!(error))),
-        outcome = &mut connecting => outcome,
-        status = child.status() => Err(agent_client_protocol::Error::internal_error().data(
-            serde_json::json!({
-                "reason": "the agent process ended before the session did",
-                "status": match &status {
-                    Ok(status) => status.to_string(),
-                    Err(error) => error.to_string(),
-                },
-            }),
-        )),
+        Some(error) = bind_error_rx.recv() => (Err(agent_client_protocol::Error::internal_error().data(json!(error))), None),
+        outcome = &mut connecting => (outcome, None),
+        status = child.status() => {
+            let status = match &status {
+                Ok(status) => status.to_string(),
+                Err(error) => error.to_string(),
+            };
+            (Err(agent_client_protocol::Error::internal_error().data(
+                serde_json::json!({
+                    "reason": "the agent process ended before the session did",
+                    "status": status,
+                }),
+            )), Some(status))
+        }
     };
+
+    // Why it failed and where, as the agent gave it, noted while both are
+    // still in the hand (conversacion-que-continua design D7). A cause the
+    // agent worded is an answer, so it happened where the session had got to.
+    // Without one, a process that is already gone is what failed: the
+    // protocol only found out.
+    if let Err(error) = &result {
+        let cause = cause_of(error, &secrets);
+        if exited.is_none()
+            && cause.kind.is_none()
+            && let Ok(Some(status)) = child.try_status()
+        {
+            exited = Some(status.to_string());
+        }
+        let failure = match exited {
+            Some(status) if cause.kind.is_none() => Failure {
+                phase: FailurePhase::Exit,
+                cause: plain_cause(
+                    &format!("the agent process ended before the session did ({status})"),
+                    &secrets,
+                ),
+            },
+            _ => Failure {
+                phase: progress.phase(),
+                cause,
+            },
+        };
+        failures.0.note_failure(&failures.1, failure).await;
+    }
 
     // Whatever happened, the agent goes — and with it everything it launched.
     // Ending the scope is the half that reaches an intermediary's children;
@@ -1606,6 +1795,95 @@ fn map_stop_reason(reason: StopReason) -> TurnStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Scenario: La causa del adaptador llega entera
+    #[test]
+    fn a_cause_an_adapter_worded_travels_as_it_came() {
+        let refusal = agent_client_protocol::Error::new(
+            -32010,
+            "the official `claude` CLI: the binary could not be launched".to_string(),
+        )
+        .data(json!({
+            "kind": "provider_cli_not_launchable",
+            "layer": "the official `claude` CLI",
+            "detail": "the binary could not be launched",
+            "remedy": "Install the provider CLI and sign in.",
+        }));
+        assert_eq!(
+            cause_of(&refusal, &[]),
+            FailureCause {
+                kind: Some("provider_cli_not_launchable".into()),
+                layer: Some("the official `claude` CLI".into()),
+                detail: "the binary could not be launched".into(),
+                remedy: Some("Install the provider CLI and sign in.".into()),
+            }
+        );
+    }
+
+    // Scenario: Un agente sin causa estructurada conserva su mensaje
+    #[test]
+    fn an_error_with_only_a_message_keeps_the_message_as_the_detail() {
+        let bare = agent_client_protocol::Error::new(-32000, "Authentication required".to_string());
+        assert_eq!(
+            cause_of(&bare, &[]),
+            FailureCause {
+                detail: "Authentication required".into(),
+                ..FailureCause::default()
+            }
+        );
+        // What its data says in words is part of what it said.
+        let worded = agent_client_protocol::Error::internal_error().data(json!("boom"));
+        assert_eq!(cause_of(&worded, &[]).detail, "Internal error: boom");
+        // Data that is neither a refusal nor words is kept as it is written,
+        // and never read as a class.
+        let odd = agent_client_protocol::Error::internal_error().data(json!({ "code": 7 }));
+        let cause = cause_of(&odd, &[]);
+        assert_eq!(cause.kind, None);
+        assert_eq!(cause.detail, r#"Internal error: {"code":7}"#);
+        // A kind with no detail is not a cause an adapter words.
+        let half = agent_client_protocol::Error::internal_error().data(json!({ "kind": "x" }));
+        assert_eq!(cause_of(&half, &[]).kind, None);
+    }
+
+    #[test]
+    fn no_value_of_the_launch_environment_is_kept_and_the_text_is_bounded() {
+        let secrets = vec!["sk-live-0123456789".to_string(), "1".to_string()];
+        let leaked = agent_client_protocol::Error::internal_error().data(json!({
+            "kind": "provider_refused_session",
+            "layer": "launched with sk-live-0123456789",
+            "detail": "key sk-live-0123456789 was refused 1 time",
+            "remedy": "check sk-live-0123456789",
+        }));
+        let cause = cause_of(&leaked, &secrets);
+        let written = serde_json::to_string(&cause).expect("a cause");
+        assert!(!written.contains("sk-live-0123456789"), "{written}");
+        // A value too short to mean anything is left: blanking every `1`
+        // would hide the rest.
+        assert_eq!(cause.detail, "key [redacted] was refused 1 time");
+
+        let long = agent_client_protocol::Error::new(-32000, "é".repeat(MOST_OF_A_CAUSE));
+        let kept = cause_of(&long, &[]).detail;
+        assert!(
+            kept.len() <= MOST_OF_A_CAUSE + '…'.len_utf8(),
+            "{}",
+            kept.len()
+        );
+        assert!(kept.ends_with('…'));
+    }
+
+    #[test]
+    fn a_session_says_how_far_it_got() {
+        let progress = Progress::new();
+        assert_eq!(
+            progress.phase(),
+            FailurePhase::Launch,
+            "nothing was launched yet"
+        );
+        for phase in FailurePhase::ALL {
+            progress.reach(phase);
+            assert_eq!(progress.clone().phase(), phase);
+        }
+    }
 
     mod empty_turn {
         use super::*;
