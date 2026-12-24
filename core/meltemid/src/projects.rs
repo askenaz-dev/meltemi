@@ -554,6 +554,7 @@ mod tests {
                 effort: None,
                 source: None,
                 title: None,
+                stretch: crate::session_index::StretchFacts::default(),
             },
         )
         .expect("session record");

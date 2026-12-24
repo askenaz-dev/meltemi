@@ -121,6 +121,7 @@ mod tests {
             agent_command: vec!["mock-agent".into()],
             project_root: "C:\\repos\\fixture".into(),
             title: Some("Corregir el login".into()),
+            stretch: meltemi_proto::Stretch::default(),
         })
         .unwrap();
         log.append(SessionEventKind::PromptSent {

@@ -218,6 +218,12 @@ impl Daemon {
         }
     }
 
+    /// Where a daemon spawned under `state_tag` will keep its data, for the
+    /// tests that write what an earlier daemon left before starting one.
+    pub fn data_dir_of(state_tag: &str) -> PathBuf {
+        meltemid::test_state::base(&format!("conv-{state_tag}")).join("data")
+    }
+
     /// Where the daemon keeps the logs and the index of a project.
     pub fn sessions_dir(&self, root: &Path) -> PathBuf {
         meltemid::session_index::sessions_dir(&self.data_dir, &meltemid::paths::project_key(root))

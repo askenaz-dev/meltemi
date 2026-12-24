@@ -15,8 +15,52 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use meltemi_proto::{
-    AutonomyExit, AutonomyMode, FleetResolutionSource, SessionEvent, SessionEventKind, TurnStatus,
+    AutonomyExit, AutonomyMode, Continuity, FleetResolutionSource, SessionEvent, SessionEventKind,
+    TurnStatus,
 };
+
+/// What a record knows of its session as one stretch of a conversation
+/// (conversacion-que-continua design D2). Its fields are written beside the
+/// record's own, so a reader built before them reads the rest as it always did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StretchFacts {
+    /// The conversation the session is a stretch of: the id of its first
+    /// stretch. Absent in a record written before conversations existed; the
+    /// fold then follows `resumed_from` to the root of the chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    /// How the session continues the stretch before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<Continuity>,
+}
+
+impl StretchFacts {
+    /// The first stretch of a conversation of its own.
+    #[must_use]
+    pub fn first(session_id: &str) -> Self {
+        Self {
+            conversation_id: Some(session_id.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// Takes from `later` whatever it knows.
+    fn learn(&mut self, later: Self) {
+        if later.conversation_id.is_some() {
+            self.conversation_id = later.conversation_id;
+        }
+        if later.continuity.is_some() {
+            self.continuity = later.continuity;
+        }
+    }
+
+    /// Takes from the log whatever the index never said.
+    fn fill(&mut self, from_log: Self) {
+        self.conversation_id = self.conversation_id.take().or(from_log.conversation_id);
+        self.continuity = self.continuity.or(from_log.continuity);
+    }
+}
 
 /// One session's persisted metadata (one JSON line in `index.jsonl`). A start
 /// record has no end fields; the end record is complete, so a last-wins fold
@@ -83,6 +127,9 @@ pub struct SessionRecord {
     /// (titulo-de-sesion design D2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The session as a stretch of its conversation.
+    #[serde(flatten)]
+    pub stretch: StretchFacts,
 }
 
 /// Serde default for the level field (level 1).
@@ -278,6 +325,7 @@ fn fill_from_log(known: &mut SessionRecord, from_log: SessionRecord) {
     known.profile = known.profile.take().or(from_log.profile);
     known.source = known.source.or(from_log.source);
     known.title = known.title.take().or(from_log.title);
+    known.stretch.fill(from_log.stretch);
 }
 
 /// Notes in the index, beside a session's log, the agent session that log has
@@ -350,6 +398,7 @@ fn merge_into(folded: &mut BTreeMap<String, SessionRecord>, record: SessionRecor
             if record.effort.is_some() {
                 existing.effort = record.effort;
             }
+            existing.stretch.learn(record.stretch);
         }
     }
 }
@@ -394,6 +443,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
     let mut effort = None;
     let mut agent_session_id = None;
     let mut supports_load = false;
+    let mut stretch = StretchFacts::default();
 
     for line in contents.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(event) = serde_json::from_str::<SessionEvent>(line) else {
@@ -409,8 +459,13 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                 project_root: root,
                 title: name,
                 mode: declared,
+                stretch: stands,
                 ..
             } => {
+                // Which conversation it is a stretch of, and how it continues
+                // it: the log says so too (conversacion-que-continua D2).
+                stretch.conversation_id = stands.conversation_id;
+                stretch.continuity = stands.continuity;
                 resumed_from = parent;
                 agent_command = cmd;
                 project_root = root;
@@ -508,6 +563,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         mode,
         model,
         effort,
+        stretch,
     })
 }
 
@@ -553,6 +609,7 @@ mod tests {
             profile: None,
             source: None,
             title: None,
+            stretch: StretchFacts::default(),
         }
     }
 

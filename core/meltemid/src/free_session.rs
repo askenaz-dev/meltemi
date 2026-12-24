@@ -195,6 +195,8 @@ pub async fn handle_session_start(
         agent_command: agent_command.clone(),
         project_root: project_root.display().to_string(),
         title: title.clone(),
+        // The first stretch of a conversation of its own (conversacion-que-continua D2).
+        stretch: meltemi_proto::Stretch::first(&session_id),
     });
     // Which binary ran, and why that one: a reconstruction from the log alone
     // must recover the agent and its subscription, so the free session records
@@ -261,6 +263,7 @@ pub async fn handle_session_start(
             effort: resolved.effort.clone(),
             source: Some(resolved.source),
             title: title.clone(),
+            stretch: crate::session_index::StretchFacts::first(&session_id),
         },
     );
 

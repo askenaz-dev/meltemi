@@ -153,6 +153,8 @@ pub async fn finalize_ok(ctx: &SessionContext<'_>, outcome: SessionOutcome) -> F
             source: ctx.source,
             // The fold keeps the title the opening record set (design D4).
             title: None,
+            // And which conversation the session is a stretch of.
+            stretch: crate::session_index::StretchFacts::default(),
         },
     );
     ctx.sessions.deregister(ctx.session_id).await;
@@ -205,6 +207,8 @@ pub async fn finalize_refused(ctx: &SessionContext<'_>) {
             source: ctx.source,
             // The fold keeps the title the opening record set (design D4).
             title: None,
+            // And which conversation the session is a stretch of.
+            stretch: crate::session_index::StretchFacts::default(),
         },
     );
     ctx.sessions.deregister(ctx.session_id).await;
@@ -260,6 +264,8 @@ pub async fn finalize_err(ctx: &SessionContext<'_>, kind: &str, detail: String) 
             source: ctx.source,
             // The fold keeps the title the opening record set (design D4).
             title: None,
+            // And which conversation the session is a stretch of.
+            stretch: crate::session_index::StretchFacts::default(),
         },
     );
     ctx.sessions.deregister(ctx.session_id).await;

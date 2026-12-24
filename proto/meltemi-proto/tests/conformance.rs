@@ -837,6 +837,9 @@ fn session_list_and_log_conform() {
         profile: Some("work".into()),
         // And what the session is about (titulo-de-sesion D3).
         title: Some("Corregir el login del portal".into()),
+        // And the conversation it is a stretch of (conversacion-que-continua).
+        conversation_id: Some("sess-0".into()),
+        continuity: Some(Continuity::Resumed),
     };
     assert_conforms("session-list", "sessionInfo", &info);
     // An interrupted session has no end and is not resumable.
@@ -1758,6 +1761,7 @@ fn session_events_conform() {
             agent_command: vec!["mock-agent".into()],
             project_root: "C:\\repos\\fixture".into(),
             title: Some("Corregir el login del portal".into()),
+            stretch: Stretch::continuing("grandparent", Continuity::Resumed),
         },
         // The same event without a title: what a dispatched lane writes, and
         // what every session recorded before titles existed looks like.
@@ -1768,6 +1772,7 @@ fn session_events_conform() {
             agent_command: vec!["mock-agent".into()],
             project_root: "C:\\repos\\fixture".into(),
             title: None,
+            stretch: Stretch::default(),
         },
         SessionEventKind::PromptSent {
             text: "Complete the proposal".into(),
@@ -2219,6 +2224,140 @@ mod conversacion_que_continua {
             "sessionEvent",
             &line("prompt_sent", json!({ "text": "x", "instructionId": "" })),
         );
+    }
+
+    /// A start event as a flow wrote it before conversations existed.
+    fn started(stretch: Stretch) -> SessionEvent {
+        event(SessionEventKind::SessionStarted {
+            resumed_from: None,
+            mode: None,
+            session_id: "sess-1".into(),
+            agent_command: vec!["mock-agent".into()],
+            project_root: "/repo".into(),
+            title: None,
+            stretch,
+        })
+    }
+
+    // Scenario: Tres tramos declaran una conversación
+    // Scenario: Una cadena anterior al cambio es una conversación
+    #[test]
+    fn a_session_says_which_conversation_it_is_a_stretch_of() {
+        // The first stretch names itself; the next ones name it and say how
+        // they continue it, in each of the three ways there are.
+        assert_conforms(
+            "session-event",
+            "sessionEvent",
+            &started(Stretch::first("sess-1")),
+        );
+        for continuity in Continuity::ALL {
+            let continued = started(Stretch::continuing("sess-0", continuity));
+            assert_conforms("session-event", "sessionEvent", &continued);
+            let payload = &serde_json::to_value(&continued).unwrap()["payload"];
+            // Beside the other fields of the event, not nested under a name.
+            assert_eq!(payload["conversationId"], "sess-0");
+            assert_eq!(payload["continuity"], continuity.as_str());
+            assert!(payload.get("stretch").is_none(), "{payload}");
+        }
+        // The schema's ways of continuing are the type's, one for one.
+        let schema = schema_doc("session-event");
+        let listed = schema["$defs"]["sessionEvent"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["properties"]["type"]["const"] == "session_started")
+            .expect("the start event")["properties"]["payload"]["properties"]["continuity"]["enum"]
+            .clone();
+        let known: Vec<Value> = Continuity::ALL
+            .iter()
+            .map(|continuity| json!(continuity.as_str()))
+            .collect();
+        assert_eq!(listed, Value::Array(known.clone()));
+        assert_eq!(
+            schema_doc("session-list")["$defs"]["sessionInfo"]["properties"]["continuity"]["enum"],
+            Value::Array(known),
+            "and the listing's are the same"
+        );
+
+        // Naming no conversation, the event is byte for byte what it was, and a
+        // log written before conversations existed reads as naming none: its
+        // conversation is then the root of its `resumedFrom` chain.
+        let before = line(
+            "session_started",
+            json!({ "sessionId": "sess-1", "agentCommand": ["mock-agent"], "projectRoot": "/repo" }),
+        );
+        assert_eq!(
+            serde_json::to_value(started(Stretch::default())).unwrap(),
+            before
+        );
+        let older: SessionEvent = serde_json::from_value(before).expect("a start without one");
+        assert_eq!(older, started(Stretch::default()));
+        let chained: SessionEvent = serde_json::from_value(line(
+            "session_started",
+            json!({
+                "sessionId": "sess-2", "resumedFrom": "sess-1",
+                "agentCommand": ["mock-agent"], "projectRoot": "/repo"
+            }),
+        ))
+        .expect("a resumed start without one");
+        assert!(matches!(
+            chained.kind,
+            SessionEventKind::SessionStarted { stretch, .. } if stretch == Stretch::default()
+        ));
+
+        // A conversation with no name, or a way of continuing that is not one.
+        for broken in [
+            json!({ "conversationId": "" }),
+            json!({ "continuity": "forked" }),
+        ] {
+            let mut instance = serde_json::to_value(started(Stretch::default())).unwrap();
+            for (key, value) in broken.as_object().unwrap() {
+                instance["payload"][key] = value.clone();
+            }
+            assert_rejected("session-event", "sessionEvent", &instance);
+        }
+    }
+
+    // Scenario: El listado por sesión no cambia
+    #[test]
+    fn the_listing_by_session_names_each_sessions_conversation() {
+        let stretch = SessionInfo {
+            mode: None,
+            model: None,
+            effort: None,
+            session_id: "sess-2".into(),
+            agent_command: vec!["mock-agent".into()],
+            project_root: "/repo".into(),
+            state: SessionState::Ended,
+            level: 1,
+            final_status: Some(TurnStatus::Completed),
+            started_at: TS.into(),
+            ended_at: Some(TS.into()),
+            resumable: true,
+            agent_id: None,
+            profile: None,
+            title: None,
+            conversation_id: Some("sess-1".into()),
+            continuity: Some(Continuity::Retried),
+        };
+        assert_conforms("session-list", "sessionInfo", &stretch);
+        let encoded = serde_json::to_value(&stretch).unwrap();
+        assert_eq!(encoded["conversationId"], "sess-1");
+        assert_eq!(encoded["continuity"], "retried");
+
+        // What a daemon built before the fields answers is still read, and an
+        // entry that names neither is byte for byte what it was.
+        let mut before = encoded.clone();
+        before.as_object_mut().unwrap().remove("conversationId");
+        before.as_object_mut().unwrap().remove("continuity");
+        let older: SessionInfo = serde_json::from_value(before.clone()).expect("an older entry");
+        assert_eq!(older.conversation_id, None);
+        assert_eq!(older.continuity, None);
+        assert_eq!(serde_json::to_value(&older).unwrap(), before);
+
+        let mut unnamed = encoded;
+        unnamed["conversationId"] = json!("");
+        assert_rejected("session-list", "sessionInfo", &unnamed);
     }
 
     // Scenario: La causa del adaptador llega entera

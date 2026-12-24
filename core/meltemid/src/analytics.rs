@@ -855,6 +855,7 @@ mod tests {
             profile: profile.map(String::from),
             source: None,
             title: None,
+            stretch: crate::session_index::StretchFacts::default(),
         }
     }
 

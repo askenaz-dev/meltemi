@@ -89,6 +89,7 @@ fn the_registry_rebuilds_itself_from_the_session_index() {
             profile: None,
             source: None,
             title: None,
+            stretch: meltemid::session_index::StretchFacts::default(),
         },
     )
     .expect("index record");
@@ -127,6 +128,7 @@ fn a_session_without_a_profile_reports_no_profile_at_all() {
             profile: None,
             source: None,
             title: None,
+            stretch: meltemid::session_index::StretchFacts::default(),
         },
     )
     .expect("index record");

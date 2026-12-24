@@ -1082,6 +1082,8 @@ pub(crate) async fn dispatch_worktree(
         agent_command: agent_command.clone(),
         project_root: worktree.display().to_string(),
         title: None,
+        // The first stretch of a conversation of its own (conversacion-que-continua D2).
+        stretch: meltemi_proto::Stretch::first(&session_id),
     });
     let _ = log.append(SessionEventKind::AgentResolved {
         // Only what travelled by flag (modelo-por-opcion-anunciada D6).
@@ -1128,6 +1130,7 @@ pub(crate) async fn dispatch_worktree(
             effort,
             source: Some(resolved.source),
             title: None,
+            stretch: crate::session_index::StretchFacts::first(&session_id),
         }
     };
     let _ = crate::session_index::append(
@@ -2154,6 +2157,8 @@ async fn handle_sdd_implement(
         // `sdd/implement` deploys over a change's tasks; no sentence opened it,
         // and the change and task are what name its work (design D2).
         title: None,
+        // The first stretch of a conversation of its own (conversacion-que-continua D2).
+        stretch: meltemi_proto::Stretch::first(&session_id),
     });
     // Record which binary/source ran — never the env values (§2) — and only
     // the levers that travelled by flag (modelo-por-opcion-anunciada D6).
@@ -2398,7 +2403,11 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
 
     let mut infos: Vec<SessionInfo> = Vec::new();
     for key in keys {
-        for record in crate::session_index::records_for_project(&state.data_dir, &key) {
+        let records = crate::session_index::records_for_project(&state.data_dir, &key);
+        // Still one entry per session; each says which conversation it is a
+        // stretch of (conversacion-que-continua D2).
+        let conversations = crate::conversation::ids(&records);
+        for record in records {
             let session_state = match live.get(&record.session_id) {
                 Some(&live_state) => live_state,
                 None if record.ended_at.is_some() => SessionState::Ended,
@@ -2427,6 +2436,11 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
                 mode,
                 model: record.model.clone(),
                 effort: record.effort.clone(),
+                conversation_id: conversations.get(&record.session_id).cloned(),
+                continuity: record.stretch.continuity.or(record
+                    .resumed_from
+                    .as_ref()
+                    .map(|_| meltemi_proto::Continuity::Resumed)),
             });
         }
     }
@@ -2849,6 +2863,17 @@ async fn resume_with_instruction(
         env = launch.env;
     }
     let session_id = uuid::Uuid::new_v4().to_string();
+    // The new session is one more stretch of the conversation it continues
+    // (conversacion-que-continua D2).
+    let conversation_id = crate::conversation::find(
+        &state.data_dir,
+        Some(&record.project_root),
+        &record.session_id,
+    )
+    .map_or_else(
+        || record.session_id.clone(),
+        |(_, conversation)| conversation.id,
+    );
     let reg = state
         .sessions
         .register(
@@ -2875,6 +2900,10 @@ async fn resume_with_instruction(
         project_root: record.project_root.clone(),
         // The same conversation continues, so it keeps its name (design D5).
         title: record.title.clone(),
+        stretch: meltemi_proto::Stretch::continuing(
+            &conversation_id,
+            meltemi_proto::Continuity::Resumed,
+        ),
     });
     if crate::session_index::ended_in_full(&state.data_dir, &project_key, &record.session_id) {
         // Said in the log, so that every surface can say it: this conversation
@@ -2928,6 +2957,10 @@ async fn resume_with_instruction(
             // And continues the same conversation, so it keeps its name rather
             // than deriving a second one from the continuation (design D5).
             title: record.title.clone(),
+            stretch: crate::session_index::StretchFacts {
+                conversation_id: Some(conversation_id.clone()),
+                continuity: Some(meltemi_proto::Continuity::Resumed),
+            },
         },
     );
 

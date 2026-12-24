@@ -561,6 +561,18 @@ pub struct SessionInfo {
     /// The effort that effectively governed, on the same terms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The conversation this session is a stretch of: the id of its first
+    /// stretch. A session that continues none names itself, and a chain of
+    /// `resumedFrom` written before conversations existed is the conversation
+    /// of its root. Absent only from a daemon built before the field
+    /// (conversacion-que-continua design D2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    /// How this session continues the stretch before it; absent for a first
+    /// stretch. A session resumed before the field existed is `resumed`:
+    /// loading the agent's session was the only way to continue there was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<Continuity>,
 }
 
 /// A front-matter value of a harness piece, in the two shapes that exist.
@@ -2679,6 +2691,11 @@ pub enum SessionEventKind {
         /// (modos-de-autonomia design D3).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         mode: Option<AutonomyMode>,
+        /// Where this session stands in its conversation: it is one stretch
+        /// of it (conversacion-que-continua design D2). Its fields travel
+        /// beside the others, not nested.
+        #[serde(flatten)]
+        stretch: Stretch,
     },
     /// Explicitly enabled a Lead Agent on this session.
     LeadStarted {},
@@ -3050,6 +3067,76 @@ pub enum SessionEventKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<FailureCause>,
     },
+}
+
+/// How a stretch continues its conversation (conversacion-que-continua design
+/// D2, D5). A surface draws the separator between two stretches with it, and
+/// must not call the second or the third a resumption: only `resumed` means
+/// the agent remembers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Continuity {
+    /// The agent's own session was loaded: the agent remembers.
+    Resumed,
+    /// No stretch had opened a session of the agent: it was started again, as
+    /// the first time.
+    Retried,
+    /// A new session of the same agent, opened with a report of the record.
+    HandedOff,
+}
+
+impl Continuity {
+    /// Every way of continuing, for the tests that must walk all of them.
+    pub const ALL: [Self; 3] = [Self::Resumed, Self::Retried, Self::HandedOff];
+
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Resumed => "resumed",
+            Self::Retried => "retried",
+            Self::HandedOff => "handed_off",
+        }
+    }
+}
+
+/// Where a session stands in its conversation (conversacion-que-continua
+/// design D2). A session is one stretch of a conversation: a process, an agent
+/// session and a log that only grows. What lasts is the conversation.
+///
+/// Every field is absent in a log written before conversations existed. Such
+/// a session belongs to the conversation of the root of its `resumedFrom`
+/// chain, without any migration.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Stretch {
+    /// The conversation this session is a stretch of: the id of its first
+    /// stretch. A session that continues none names itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    /// How it continues the stretch before it. Absent for a first stretch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<Continuity>,
+}
+
+impl Stretch {
+    /// The first stretch of a conversation of its own.
+    #[must_use]
+    pub fn first(session_id: &str) -> Self {
+        Self {
+            conversation_id: Some(session_id.to_string()),
+            ..Self::default()
+        }
+    }
+
+    /// A stretch that continues `conversation_id`.
+    #[must_use]
+    pub fn continuing(conversation_id: &str, continuity: Continuity) -> Self {
+        Self {
+            conversation_id: Some(conversation_id.to_string()),
+            continuity: Some(continuity),
+        }
+    }
 }
 
 /// Where in a session's life its agent failed (conversacion-que-continua

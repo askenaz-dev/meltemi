@@ -28,7 +28,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 
 ## 2. La conversación en el contrato
 
-- [ ] 2.1 `conversationId` y `continuity` en `session_started`, en el índice y en
+- [x] 2.1 `conversationId` y `continuity` en `session_started`, en el índice y en
   `session/list`; la raíz de las cadenas `resumedFrom` ya escritas (D2); conformidad y
   pruebas del plegado, incluida una cadena ramificada
 - [ ] 2.2 Motivos propios `idle_cap`, `user` y `daemon_stopped` en `session_ended`

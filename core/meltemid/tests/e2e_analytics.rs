@@ -134,6 +134,7 @@ fn synthetic_session(
             profile: profile.map(String::from),
             source: None,
             title: None,
+            stretch: meltemid::session_index::StretchFacts::default(),
         },
     )
     .expect("index record");
@@ -146,6 +147,7 @@ fn synthetic_session(
         agent_command: vec![agent.into()],
         project_root: project_root.display().to_string(),
         title: None,
+        stretch: meltemi_proto::Stretch::default(),
     })
     .expect("start");
     log.append(SessionEventKind::AgentResolved {
