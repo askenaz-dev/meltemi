@@ -66,19 +66,27 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 
 ## 4. Documentación
 
-- [ ] 4.1 `docs/agentes.md` y `docs/es/agentes.md`: el árbol, el nombre libre y el
+- [x] 4.1 `docs/agentes.md` y `docs/es/agentes.md`: el árbol, el nombre libre y el
   identificador, con la palabra «configuración»; `docs/referencia-cli.md` y su par;
   `docs/ux/design-system.md`, con el patrón del árbol y el detalle técnico
 - [ ] 4.2 `docs/plan-de-cambios.md`: este cambio, y `flota-ampliada` como viable tras él
+  — **sin hacer**: varias changes en curso tocan ese archivo a la vez y lo actualiza
+  quien las coordina, al fusionarlas; la implementación de esta no lo toca
 
 ## 5. Cierre
 
 - [ ] 5.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
-  escenarios enlazados
+  escenarios enlazados — **sin cerrar**: los gates de CI se corrieron en el árbol
+  final (2026-12-24, Windows); `validate` y `verify` son comandos del método y
+  quedan para el cierre, con un daemon aislado
 - [ ] 5.2 Con la instalación real: crear «Test» en Claude Code desde el escritorio,
   verlo bajo su agente en la TUI y en `meltemi fleet`, renombrarlo, abrir una sesión
   con él y quitarlo. La sesión muestra el nombre en el escritorio y en el teléfono.
-  Nota en `docs/qa/`
+  Nota en `docs/qa/` — **sin hacer**: pide la instalación real, un CLI de agente con
+  sesión iniciada, una persona y un teléfono
 - [ ] 5.3 Recorrer el árbol solo con teclado, y con NVDA en Windows y VoiceOver en
   macOS: nivel, posición y plegado se anuncian. Tema claro y oscuro, 1024 y 1280 px.
-  Lo que falle se corrige con su prueba. Nota en `docs/qa/`
+  Lo que falle se corrige con su prueba. Nota en `docs/qa/` — **sin hacer**: pide
+  una persona con NVDA en Windows y con VoiceOver en macOS. El recorrido con
+  teclado y los dos temas están en la prueba de navegador y en las capturas; el
+  lector de pantalla no se probó

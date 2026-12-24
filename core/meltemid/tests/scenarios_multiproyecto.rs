@@ -200,9 +200,10 @@ fn the_registry_orders_by_recency_and_keeps_the_first_sighting() {
 fn the_guide_shows_two_accounts_of_the_same_agent() {
     let guide = read("docs/agentes.md");
     let section = guide
-        .split("## Multiple accounts and subscriptions")
+        // The section is named after the one word now (flota-en-arbol D2).
+        .split("## Several configurations of one agent")
         .nth(1)
-        .expect("the guide has a multi-subscription section");
+        .expect("the guide has a section on several configurations of one agent");
     // Two profiles of the SAME underlying agent, named differently.
     let profiles: Vec<&str> = section
         .lines()

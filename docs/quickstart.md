@@ -44,7 +44,7 @@ In **Settings → Appearance**, choose the theme, language, text size and spacin
 **Meltemi account → Sign in** opens GitHub or Google sign-in on the official
 identity site. Use **Manage account** to review your web sessions. The session
 stays in the browser. Local work needs no account. For Claude Code and Codex,
-sign in through the official CLI and use **Fleet → Configure** to manage profiles.
+sign in through the official CLI and use **Fleet** to add configurations to an agent.
 
 ## 2. Check it worked
 

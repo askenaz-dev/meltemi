@@ -269,6 +269,15 @@ sesión.
 - Que 268 px basten para el panel cuando `configuracion-con-lo-suyo` lo llene.
 - La tecla de la TUI para desplegar. `i` es un ejemplo: se elige una libre.
 
+Tras la implementación (2026-12-24) sigue sin verificarse:
+
+- El árbol con un lector de pantalla, y el foco dibujado en las celdas en
+  WKWebView y WebKitGTK: las pruebas de navegador corren en Chromium.
+- El recorrido con la instalación real, un CLI con sesión iniciada y el teléfono
+  (tarea 5.2). Ninguna prueba ejecuta un CLI de agente ni inicia sesión.
+- Las pruebas en macOS y Linux: los gates se corrieron en Windows.
+- Que una carpeta `con` falle al crearse en Windows: se evita sin probarlo.
+
 ## Lo que la implementación precisó
 
 Lo que el diseño no decía y hubo que decidir al escribir el código. Nada de esto
@@ -386,6 +395,16 @@ cambia una decisión de arriba.
   habría hecho de `profileLabel` algo que solo el escritorio consume (§4). La
   salida humana de `meltemi sessions` no lista la configuración, ni antes ni
   ahora; bajo `--json` el campo viaja.
+
+**Documentación (grupo 4)**
+
+- **La sección de la guía se llama «Varias configuraciones de un agente»** (antes
+  «Varias cuentas y suscripciones»), y el ejemplo de `config.toml` gana `label`.
+  La prueba que la localizaba por su título sigue al título nuevo.
+- **La guía de inicio decía «Flota → Configurar»**, un botón que D2 retira: dice
+  ahora que en Flota se añaden configuraciones a un agente.
+- **`docs/plan-de-cambios.md` no se tocó** (tarea 4.2): lo actualiza quien coordina
+  las changes en curso.
 
 ## Riesgos
 
