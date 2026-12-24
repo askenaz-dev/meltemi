@@ -142,6 +142,12 @@ Successful CI for a push to `main` starts automatic publication of that exact so
 exist before packaging finishes; use a published release with its required assets. Automatic
 release notes describe source changes and do not claim that a manual acceptance test was run.
 
+A release is built on GitHub's Windows, macOS and Linux runners, and it is published only with
+all three. When GitHub hands no runner to a job, the pipeline runs that job again by itself, a
+bounded number of times over some hours, so a release can appear hours after its push. Nothing
+is published in parts: until then, the latest published release stays the latest. The runs of
+the `Retry` workflow say what was run again and why.
+
 ## Repudiating a release
 
 A published release is immutable. The recovery procedure is to publish the next version and to
