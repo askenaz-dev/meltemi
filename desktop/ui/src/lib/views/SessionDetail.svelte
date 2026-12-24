@@ -27,7 +27,25 @@
   import { scopeKey, membersOf } from "../work-groups";
   import { sendAct } from "../send-key";
   import { sessionFailure } from "../session-failure";
-  import { linkParticipant, uiState } from "../ui-state";
+  import {
+    inheritPanel,
+    linkParticipant,
+    rememberPanel,
+    setSidePanelWidth,
+    uiState,
+  } from "../ui-state";
+  import {
+    PANEL_DEFAULT_PX,
+    clampPanelWidth,
+    closePanelTab,
+    fitsBeside,
+    offeredEntries,
+    openPanelTab,
+    panelOf,
+    togglePanel,
+    type PanelMemory,
+    type PanelTab,
+  } from "../side-panel";
   import Home from "./Home.svelte";
   import type { SessionInfo } from "../stores";
   import {
@@ -49,7 +67,9 @@
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
   import Markdown from "../components/Markdown.svelte";
+  import PanelMenu from "../components/PanelMenu.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
+  import SidePanel from "../components/SidePanel.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
 
   let {
@@ -142,12 +162,9 @@
   // Replaced, never mutated: the whole log lives here, and observing each field
   // of each event would cost more than drawing it (pantalla-quieta D3).
   let lines: Line[] = $state.raw([]);
-  /**
-   * Which reading is on screen. The log is the truth and the conversation is a
-   * view of it (design D4), so the switch is always here and neither reading
-   * ever drops an event.
-   */
-  let reading: "conversation" | "log" = $state("conversation");
+  // The log is the truth and the conversation is a view of it (design D4).
+  // The conversation is what this column reads; the log is read beside it, in
+  // the panel, and neither reading ever drops an event (paneles-a-un-gesto D5).
   let showTimestamps = $state(true);
   let expanded: Record<number, boolean> = $state({});
   /** The turns being read as the agent wrote them, without their formatting. */
@@ -208,6 +225,8 @@
   }
   function followParticipant(id: string) {
     linkParticipant(scope, sessionId, id);
+    // The conversation goes on in another session, and its panel with it.
+    inheritPanel(sessionId, id);
     participantDialog?.close();
     if (active) onOpenSession(id);
   }
@@ -619,24 +638,179 @@
     lastTop = top;
   }
 
-  /**
-   * Switches reading without losing where the user was. Following the tail
-   * keeps following it; a reader parked in the middle comes back to the same
-   * offset rather than to the top, because a switch is a change of lens and not
-   * a reload.
-   */
-  async function switchReading(
-    next: "conversation" | "log" = reading === "log" ? "conversation" : "log",
-  ) {
-    if (next === reading) return;
-    const wasAtBottom = atBottom;
-    const offset = scroller?.scrollTop ?? 0;
-    reading = next;
-    await tick();
-    if (!scroller) return;
-    if (wasAtBottom) scroller.scrollTo({ top: scroller.scrollHeight });
-    else scroller.scrollTop = offset;
+  // ---- the side panel ------------------------------------------------------
+
+  /** The session's whole area: what the conversation and the panel share. */
+  let areaEl: HTMLDivElement | undefined = $state();
+  /** The last width the area really had: a tab behind another measures zero. */
+  let area = $state(0);
+  // Measured on the next frame, never inside the observer: what it decides
+  // changes the layout that is being observed.
+  $effect(() => {
+    if (!areaEl) return;
+    const whole = areaEl;
+    let frame = 0;
+    const read = () => {
+      const width = whole.clientWidth;
+      if (width > 0 && width !== area) area = width;
+    };
+    const watch = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(read);
+    });
+    watch.observe(whole);
+    // The window's own resize is read at once: it is the usual reason.
+    window.addEventListener("resize", read);
+    read();
+    return () => {
+      cancelAnimationFrame(frame);
+      watch.disconnect();
+      window.removeEventListener("resize", read);
+    };
+  });
+
+  /** What this conversation remembers of its panel. It is born closed. */
+  const panel = $derived(panelOf($uiState.sidePanels, sessionId));
+  /** What this installation can show in it. */
+  const panelEntries = offeredEntries();
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+
+  /** Where the two minimums do not fit, the panel sits over the conversation. */
+  const over = $derived(area > 0 && !fitsBeside(area));
+  /** The width as its edge left it, for the whole application. */
+  let panelWidth = $state($uiState.sidePanelWidth ?? PANEL_DEFAULT_PX);
+  /** What is drawn is what the area admits: a narrow one borrows the room. */
+  const shownWidth = $derived(clampPanelWidth(panelWidth, area));
+
+  function setPanel(next: PanelMemory) {
+    rememberPanel(sessionId, next);
   }
+
+  function panelBody(tab: PanelTab): HTMLElement | null {
+    return areaEl?.querySelector<HTMLElement>(`[id="ppanel-${sessionId}-${tab}"]`) ?? null;
+  }
+
+  function focusInPanel(): boolean {
+    const side = areaEl?.querySelector("[data-side-panel]");
+    return !!side && side.contains(document.activeElement);
+  }
+
+  /** Back to where one writes; with no field, to the conversation itself. */
+  function focusWriting() {
+    if (field) field.focus();
+    else scroller?.focus();
+  }
+
+  /**
+   * Opens a tab and gives it the focus. Asked for again with the focus already
+   * in it, the focus goes back to the composer and the tab stays: closing is
+   * its own gesture (design D2).
+   */
+  async function showTab(tab: PanelTab) {
+    const body = panelBody(tab);
+    if (panel.open && panel.front === tab && body?.contains(document.activeElement)) {
+      focusWriting();
+      return;
+    }
+    setPanel(openPanelTab(panel, tab));
+    await tick();
+    const shown = panelBody(tab);
+    (shown?.querySelector<HTMLElement>("[data-panel-focus]") ?? shown)?.focus({ preventScroll: true });
+  }
+
+  function hidePanel() {
+    const inside = focusInPanel();
+    setPanel({ ...panel, open: false });
+    if (inside) focusWriting();
+  }
+
+  async function closeTabOf(tab: PanelTab) {
+    const inside = focusInPanel();
+    const next = closePanelTab(panel, tab);
+    setPanel(next);
+    if (!inside) return;
+    await tick();
+    if (!next.open || !next.front) focusWriting();
+    else areaEl?.querySelector<HTMLElement>(`[data-tab="${next.front}"]`)?.focus();
+  }
+
+  function onPanelWidth(px: number, settled: boolean) {
+    panelWidth = px;
+    // Remembered on release and never mid-drag, like the sidebar's.
+    if (settled) setSidePanelWidth(px);
+  }
+
+  // The chords, the "View" menu and the palette ask the session in front.
+  $effect(() => {
+    if (!active) return;
+    const asked = (event: Event) => {
+      const what = (event as CustomEvent<PanelTab | "toggle">).detail;
+      if (what === "toggle") {
+        const inside = focusInPanel();
+        setPanel(togglePanel(panel, panelEntries[0].id as PanelTab));
+        if (inside) focusWriting();
+      } else if (panelEntries.some((entry) => entry.id === what)) {
+        void showTab(what);
+      }
+    };
+    window.addEventListener("meltemi:panel", asked);
+    return () => window.removeEventListener("meltemi:panel", asked);
+  });
+
+  // Over the conversation, Escape closes the panel. Whatever is open on top of
+  // it — a menu, a dialog, the palette — closes first and by itself.
+  $effect(() => {
+    if (!active || !panel.open || !over) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (document.querySelector('[role="menu"], dialog[open], [aria-modal="true"]')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      hidePanel();
+    };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
+  });
+
+  /** Beside the conversation, Escape inside the panel goes back to writing. */
+  function onPanelKeys(event: KeyboardEvent) {
+    if (event.key !== "Escape" || event.defaultPrevented || over) return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusWriting();
+  }
+
+  // Where the panel sits when it is over the conversation: exactly the
+  // conversation's own room, measured, so the composer and a question that
+  // waits in it are never under it.
+  let overBox = $state({ top: 0, right: 0, bottom: 0, left: 0 });
+  $effect(() => {
+    if (!over || !panel.open || !areaEl || !scroller) return;
+    const whole = areaEl;
+    const room = scroller;
+    let frame = 0;
+    const measure = () => {
+      const a = whole.getBoundingClientRect();
+      const r = room.getBoundingClientRect();
+      if (a.width === 0) return;
+      const next = { top: r.top - a.top, right: a.right - r.right, bottom: a.bottom - r.bottom, left: r.left - a.left };
+      if (next.top !== overBox.top || next.right !== overBox.right ||
+          next.bottom !== overBox.bottom || next.left !== overBox.left) overBox = next;
+    };
+    const watch = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    });
+    watch.observe(whole);
+    watch.observe(room);
+    window.addEventListener("resize", measure);
+    measure();
+    return () => {
+      cancelAnimationFrame(frame);
+      watch.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  });
 
   function jumpDown() {
     scroller?.scrollTo({ top: scroller.scrollHeight });
@@ -1021,6 +1195,86 @@
   </span>
 {/snippet}
 
+<!-- The session's area: the conversation, and beside it the panel when the
+     person opened one. The area measures itself, and that is what decides
+     whether the two fit side by side. -->
+<div
+  class="session"
+  class:beside={panel.open && !over}
+  bind:this={areaEl}
+  style:--over-top="{overBox.top}px"
+  style:--over-right="{overBox.right}px"
+  style:--over-bottom="{overBox.bottom}px"
+  style:--over-left="{overBox.left}px"
+>
+<!-- The session's log, read beside the conversation: the same lines the
+     conversation is a view of, with what was received counted on screen. -->
+{#snippet logTab()}
+  <div class="tabHead">
+    <strong>{$t("panel.log.title")}</strong>
+    <!-- What the log holds is what was received: the invariant is not a claim
+         in a design note, it is something the user can count. -->
+    <span class="faint count total">{$t("conv.events", { n: String(events.length) })}</span>
+    <span class="tabActions">
+      <button
+        class="ghost times"
+        aria-pressed={showTimestamps}
+        onclick={() => (showTimestamps = !showTimestamps)}
+      >
+        {$t("transcript.timestamps")}
+      </button>
+      <button
+        class="ghost copyAll"
+        aria-label={$t("transcript.copyAll")}
+        title={$t("transcript.copyAll")}
+        onclick={() => void copyAll()}
+      >
+        <Icon name="copy" size={14} />
+        <span class="label">{$t("transcript.copyAll")}</span>
+      </button>
+    </span>
+  </div>
+  <div class="logList" role="log" aria-label={$t("panel.log.title")} data-panel-focus tabindex="-1">
+    {#each lines as line (line.id)}
+      {@const style = EVENT_STYLE[line.kind] ?? { glyph: "·", tone: "faint" }}
+      <div
+        class="line tone-{style.tone}"
+        data-line={line.id}
+        class:cut={line.cut}
+        class:hit={matches.has(line.id)}
+        class:current={matchList[matchAt] === line.id}
+      >
+        {#if showTimestamps && line.ts}
+          <span class="ts faint" title={absoluteTime(line.ts, $locale)}>{clockTime(line.ts)}</span>
+        {/if}
+        <span class="glyph" aria-hidden="true">{style.glyph}</span>
+        <span class="kind">{line.kind}</span>
+        <span class="text">
+          {expanded[line.id] && line.full ? line.full : line.text}
+        </span>
+        {#if line.full && line.full !== line.text}
+          <button
+            class="link expand"
+            onclick={() => (expanded[line.id] = !expanded[line.id])}
+          >
+            {expanded[line.id] ? $t("transcript.collapse") : $t("transcript.expand")}
+          </button>
+        {/if}
+        <button
+          class="link copyOne"
+          aria-label={$t("transcript.copyLine")}
+          onclick={() => void copyLine(line)}
+        >
+          <Icon name="copy" size={11} />
+        </button>
+      </div>
+    {/each}
+    {#if lines.length === 0}
+      <p class="faint empty">{$t("transcript.empty")}</p>
+    {/if}
+  </div>
+{/snippet}
+
 <section aria-label={$t("sessions.detail.transcript")}>
   <header>
   <div class="row">
@@ -1095,49 +1349,27 @@
           onclick={() => stepMatch(1)}>↓</button
         >
       {:else}
-        <!-- Searching highlights lines of the operator log, so opening it goes
-             there: the alternative is a field that finds matches the reading on
-             screen cannot show, which is a control that quietly does nothing. -->
+        <!-- Searching highlights lines of the operator log, so opening it opens
+             the log beside the conversation: the alternative is a field that
+             finds matches nothing on screen can show, which is a control that
+             quietly does nothing. The field keeps the focus: one is typing. -->
         <button
           class="ghost"
           aria-label={$t("transcript.search")}
+          title={$t("transcript.search")}
           onclick={() => {
             searchOpen = true;
-            void switchReading("log");
+            setPanel(openPanelTab(panel, "log"));
           }}
         >
           <Icon name="search" size={14} />
         </button>
       {/if}
-      <button
-        class="ghost"
-        aria-pressed={reading === "log"}
-        title={$t("conv.reading.hint")}
-        onclick={() => void switchReading()}
-      >
-        {reading === "log" ? $t("conv.reading.log") : $t("conv.reading.conversation")}
-      </button>
-      {#if reading === "log"}
-        <!-- What the log holds is what was received: the invariant is not a claim
-             in a design note, it is something the user can count. -->
-        <span class="faint count total">{$t("conv.events", { n: String(events.length) })}</span>
-        <button
-          class="ghost times"
-          aria-pressed={showTimestamps}
-          onclick={() => (showTimestamps = !showTimestamps)}
-        >
-          {$t("transcript.timestamps")}
-        </button>
+      {#if !panel.open}
+        <!-- The way into the panel while it is closed; open, its strip carries
+             the same control. -->
+        <PanelMenu entries={panelEntries} {mac} onOpen={(tab) => void showTab(tab)} />
       {/if}
-      <button
-        class="ghost copyAll"
-        aria-label={$t("transcript.copyAll")}
-        title={$t("transcript.copyAll")}
-        onclick={() => void copyAll()}
-      >
-        <Icon name="copy" size={14} />
-        <span class="label">{$t("transcript.copyAll")}</span>
-      </button>
     </div>
   </div>
   {#if session}
@@ -1177,18 +1409,20 @@
     <p class="danger" role="alert">{$t("sessions.detail.goneAfterReconnect")}</p>
   {/if}
 
+  <!-- Under a panel that sits over it, the conversation is still there and is
+       not reachable: nothing takes the focus behind what covers it. -->
   <div
     class="transcript"
-    class:log={reading === "log"}
     bind:this={scroller}
     onscroll={onScroll}
     role="log"
     aria-live="polite"
+    tabindex="-1"
+    inert={panel.open && over}
   >
   <!-- What the end pin measures: the box above keeps its height while this one
        grows inside it. -->
   <div bind:this={content}>
-    {#if reading === "conversation"}
       {#each conversation as item, at (item.id)}
         {#if item.kind === "human"}
           <div class="turn human arrive">
@@ -1379,45 +1613,6 @@
       {#if conversation.length === 0 && signal.kind === "none"}
         <p class="faint empty">{$t("transcript.empty")}</p>
       {/if}
-    {:else}
-      {#each lines as line (line.id)}
-      {@const style = EVENT_STYLE[line.kind] ?? { glyph: "·", tone: "faint" }}
-      <div
-        class="line tone-{style.tone}"
-        data-line={line.id}
-        class:cut={line.cut}
-        class:hit={matches.has(line.id)}
-        class:current={matchList[matchAt] === line.id}
-      >
-        {#if showTimestamps && line.ts}
-          <span class="ts faint" title={absoluteTime(line.ts, $locale)}>{clockTime(line.ts)}</span>
-        {/if}
-        <span class="glyph" aria-hidden="true">{style.glyph}</span>
-        <span class="kind">{line.kind}</span>
-        <span class="text">
-          {expanded[line.id] && line.full ? line.full : line.text}
-        </span>
-        {#if line.full && line.full !== line.text}
-          <button
-            class="link expand"
-            onclick={() => (expanded[line.id] = !expanded[line.id])}
-          >
-            {expanded[line.id] ? $t("transcript.collapse") : $t("transcript.expand")}
-          </button>
-        {/if}
-        <button
-          class="link copyOne"
-          aria-label={$t("transcript.copyLine")}
-          onclick={() => void copyLine(line)}
-        >
-          <Icon name="copy" size={11} />
-        </button>
-      </div>
-      {/each}
-      {#if lines.length === 0}
-        <p class="faint empty">{$t("transcript.empty")}</p>
-      {/if}
-    {/if}
   </div>
   </div>
 
@@ -1624,6 +1819,34 @@
   {/if}
 </section>
 
+{#if panel.open}
+  <!-- svelte-ignore a11y_no_static_element_interactions -->
+  <div class="panelHost" class:over onkeydown={onPanelKeys}>
+    <SidePanel
+      host={sessionId}
+      tabs={panel.tabs}
+      front={panel.front}
+      {over}
+      width={shownWidth}
+      {area}
+      entries={panelEntries}
+      {mac}
+      onFront={(tab) => setPanel({ ...panel, front: tab })}
+      onOpen={(tab) => void showTab(tab)}
+      onCloseTab={(tab) => void closeTabOf(tab)}
+      onHide={hidePanel}
+      onWidth={onPanelWidth}
+    >
+      {#snippet tab(id: PanelTab)}
+        {#if id === "log"}
+          {@render logTab()}
+        {/if}
+      {/snippet}
+    </SidePanel>
+  </div>
+{/if}
+</div>
+
 {#if session && composing}
   <dialog bind:this={participantDialog} aria-label={$t(variant ? "work.variant" : "work.add")} onclose={() => { composing = false; }}>
     <button class="ghost dismiss" aria-label={$t("common.close")} onclick={() => participantDialog?.close()}>×</button>
@@ -1650,6 +1873,97 @@
 {/if}
 
 <style>
+  /* The session's area. The conversation takes what the panel leaves, and the
+     panel takes the width its edge was left at. Nothing here animates: opening,
+     closing and resizing the panel change the layout at once. */
+  .session {
+    display: flex;
+    height: 100%;
+    min-height: 0;
+    min-width: 0;
+    position: relative;
+    /* Where the conversation's room is inside the area, in px: measured, and
+       read by the panel when it sits over it. */
+    --over-top: 0px;
+    --over-right: 0px;
+    --over-bottom: 0px;
+    --over-left: 0px;
+  }
+  .session > section {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .panelHost {
+    display: flex;
+    flex: none;
+    min-height: 0;
+  }
+  /* Where the two do not fit side by side the panel takes the conversation's
+     own room, and only that: the header stays, and so does the composer with
+     whatever it is asking. */
+  .panelHost.over {
+    position: absolute;
+    z-index: 2;
+    top: var(--over-top);
+    right: var(--over-right);
+    bottom: var(--over-bottom);
+    left: var(--over-left);
+  }
+  .panelHost.over > :global(.sidePanel) {
+    position: static;
+    flex: 1 1 auto;
+    border: 1px solid var(--hair);
+    border-radius: var(--radius-panel);
+    overflow: hidden;
+  }
+  /* The head of a tab of the panel: what it is and what can be done with it. */
+  .tabHead {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    min-height: var(--row-h);
+    padding: var(--sp-1) var(--sp-3);
+    border-bottom: 1px solid var(--hair);
+    font-size: var(--fs-dense);
+    color: var(--text-muted);
+  }
+  .tabHead strong {
+    color: var(--text);
+    font-weight: 500;
+  }
+  .tabActions {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+  }
+  .tabActions button {
+    font-size: var(--fs-caption);
+    gap: var(--sp-1);
+  }
+  /* The operator log is monospaced because it is data. */
+  .logList {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+    padding: var(--sp-2) 0;
+    font-family: var(--font-mono);
+    font-size: var(--fs-dense);
+    background: var(--surface);
+  }
+  .logList:focus-visible {
+    outline-offset: -2px;
+  }
+  /* In a column this narrow a long payload goes under its line's head rather
+     than being squeezed beside it. */
+  .logList .line {
+    flex-wrap: wrap;
+  }
+  .logList .line .text {
+    flex: 1 1 28ch;
+    min-width: 0;
+  }
   .line.current {
     outline: 1px solid var(--focus);
     outline-offset: -1px;
@@ -1763,28 +2077,21 @@
   .count {
     font-size: var(--fs-caption);
   }
+  /* The conversation is prose and is read in the UI face. */
   .transcript {
     flex: 1 1 0;
     overflow: auto;
-    background: var(--surface);
+    background: var(--bg);
     border: 1px solid var(--hair);
-    border-radius: var(--radius-panel);
+    border-inline-color: transparent;
     padding: var(--sp-2) 0;
-    font-size: var(--fs-dense);
-    min-height: 0;
-  }
-  /* The operator log is monospaced because it is data; the conversation is
-     prose and is read in the UI face. */
-  .transcript:not(.log) {
+    padding-inline: max(0px, (100% - 980px) / 2);
     font-size: var(--fs-body);
     line-height: 1.55;
-    background: var(--bg);
-    border-inline-color: transparent;
-    border-radius: 0;
-    padding-inline: max(0px, (100% - 980px) / 2);
+    min-height: 0;
   }
-  .transcript.log {
-    font-family: var(--font-mono);
+  .transcript:focus-visible {
+    outline-offset: -2px;
   }
   .turn {
     font-size: var(--fs-body);

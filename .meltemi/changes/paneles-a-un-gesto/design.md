@@ -274,6 +274,31 @@ No contradice D3: lo precisa.
 - Las palabras de la vista viven en su módulo, en los dos idiomas y con su prueba de
   que no falta ninguna, y no en el catálogo general del shell.
 
+**El panel y su menú (tareas 1.1 a 1.4).**
+
+- **Encima, el panel ocupa el sitio de la conversación y nada más.** La cabecera de la
+  sesión y el compositor siguen a la vista: una pregunta de permiso que espera nunca
+  queda debajo. La conversación tapada no recibe el foco.
+- **Esc cierra el panel cuando tapa la conversación.** Al lado, Esc dentro del panel
+  devuelve el foco al compositor y no cierra nada. Si hay un menú o un diálogo
+  abierto, Esc es suyo primero.
+- **Los avisos no se mueven.** Siguen flotando en su esquina, por encima del panel
+  como por encima de la conversación, y siguen sin tapar el compositor ni una
+  pregunta. Abrir el panel no los desplaza.
+- **Buscar abre el Registro.** La búsqueda de la cabecera resalta líneas del registro,
+  así que abre esa pestaña al lado en vez de cambiar la lectura.
+- **«Marcas de tiempo» y «Copiar todo» van en la cabecera de la pestaña Registro**, que
+  es sobre lo que actúan. D7 las mandaba al «menú de la conversación», que no existe.
+- **Una conversación que continúa en otra sesión se lleva su panel.**
+- **La tira del panel no se desplaza**: cada pestaña cede su nombre antes que su icono,
+  y son pocas. La regla del sistema de diseño no deja ocultar una barra de
+  desplazamiento sin dar otro modo de recorrerla.
+- **El menú ofrece lo que la instalación tiene.** Terminal y Chat lateral conservan su
+  sitio y su acorde en la lista, y no se dibujan ni responden hasta que lleguen sus
+  cambios.
+- **Sin conversación al frente**, las entradas del menú «Ver» se muestran desactivadas
+  y la paleta no las ofrece.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

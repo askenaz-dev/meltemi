@@ -5,15 +5,15 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 1. El panel y su menú
 
-- [ ] 1.1 El panel lateral en `SessionDetail.svelte`: dos columnas a demanda, mínimos,
+- [x] 1.1 El panel lateral en `SessionDetail.svelte`: dos columnas a demanda, mínimos,
   borde ajustable con puntero y teclado, y el modo «encima» (design D1); pruebas de
   medidas a 900, 1280 y 1600 px
-- [ ] 1.2 Estado: ancho global y pestañas por conversación en `ui-state.ts` y
+- [x] 1.2 Estado: ancho global y pestañas por conversación en `ui-state.ts` y
   `desktop/src/uistate.rs`, acotado a 50 conversaciones y con lectura de un archivo
   anterior (D1)
-- [ ] 1.3 El menú «+», sus acordes, las entradas del menú «Ver» y de la paleta, y la
+- [x] 1.3 El menú «+», sus acordes, las entradas del menú «Ver» y de la paleta, y la
   guarda de los atajos de una tecla dentro del panel (D2); pruebas de teclado
-- [ ] 1.4 Pestaña Registro; el conmutador sale de la cabecera (D5)
+- [x] 1.4 Pestaña Registro; el conmutador sale de la cabecera (D5)
 - [ ] 1.5 Pestaña Archivos: árbol, búsqueda y lector de solo lectura con lo que ya usa
   el Editor (D4)
 - [ ] 1.6 Catálogo de mensajes en español e inglés; retirar `panel-dividido` de
