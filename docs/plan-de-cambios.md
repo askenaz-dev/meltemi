@@ -2051,6 +2051,47 @@ números, así que la prueba seguía una sesión terminada horas antes. Ahora ca
 usa una carpeta nueva, y las de más de un día se borran solas. 150 corridas de
 `e2e_permisos` sin fallos en el equipo donde fallaban 3 de 35.
 
+### El diseño completo — catorce changes abiertas el 2026-12-19, aprobadas el 2026-12-21 y el 2026-12-24
+
+El mantenedor pidió «el diseño completo de todo» y añadió dos cosas al replanteo: un
+menú que abra una terminal y un chat lateral junto a la conversación, y avisos que
+aparecen en una esquina y se cierran solos. Cada change nace con sus cuatro artefactos y
+ninguna tenía código. Maqueta de todas: `docs/ux/mockups/meltemi-completo.html`. Lo que
+cada una pregunta al mantenedor está en la tabla «Decisiones del mantenedor» de su design,
+y las 72 preguntas juntas, en `docs/research/diseno-completo-2026-12-19.md`.
+
+| Change | Vía | Qué cambia | Preguntas | Enmienda o retira |
+|---|---|---|---|---|
+| `modo-sin-preguntas` | completa | Un cuarto modo, «Sin preguntas»: concede todo salvo lo denegado por escrito, los archivos de reglas de Meltemi y las preguntas del agente. Por turno o por sesión, con advertencia y con su cuenta al terminar | 7 | **Constitución §3** (`enmienda.md`); «Bypass no existirá» de `modos-de-autonomia` |
+| `herramientas-internas-del-agente` | completa | Las herramientas que no tocan nada fuera del CLI, como `ToolSearch`, dejan de preguntar | 4 | — |
+| `reglas-de-un-repositorio-ajeno` | completa | Un `allow` que trae un repositorio no rige hasta que la persona lo acepta en su equipo | 4 | — |
+| `carpeta-protegida-a-la-vista` | rápida | Se dice cuándo la carpeta está bajo el acceso controlado de Windows. Verificado el 2026-12-19 que se lee sin elevar | 4 | — |
+| `avisos-que-se-van` | completa | Todo aviso flota en una esquina, vive 10, 15 o 20 s y se va; lo que se fue queda en una bandeja. Fuera de la ventana, una emergente propia que lleva a la sesión | 7 | «Avisos transitorios y avisos que se quedan» de `gui-shell` |
+| `conversacion-que-continua` | completa | La conversación es lo que dura: tramos, pausa, retomar al escribir, compositor que nunca se bloquea, causa real del fallo | 6 | «Informar que terminó» de `gui-shell` y `tui-shell` |
+| `paneles-a-un-gesto` | completa | Un panel junto a la conversación y un menú «+»: Cambios, Archivos, Registro, Tareas y Sesión. El daemon gana los cambios de una sesión | 5 | Retira `panel-dividido` |
+| `terminal-en-el-panel` | completa | Una terminal de la persona en el panel del escritorio. El agente no la usa | 4 | La enmienda de rumbo de `abrir-con-lo-tuyo` (pendiente 6), nunca firmada |
+| `chat-lateral` | completa | Una segunda conversación al lado, que nace con contexto y pregunta antes de tocar | 5 | Toma lo que `bifurcar-y-traspasar` dejó fuera |
+| `barra-de-trabajo` | completa | Una sola franja, la barra lateral con proyectos y conversaciones, los destinos en un riel, «Método» en vez de «Proyecto» | 6 | El reparto ajustable y la sección «Abiertas» de la barra |
+| `flota-en-arbol` | completa | Agente → configuraciones; un solo nombre, «configuración»; nombre libre | 4 | — |
+| `entrar-desde-la-flota` | completa | Un botón lanza el inicio de sesión del CLI oficial, con ventana privada | 6 | «Login compuesto y jamás ejecutado» de `fleet-catalog` |
+| `configuracion-con-lo-suyo` | completa | Harness, valores por defecto y acceso por clave de API declarada, por configuración | 6 | La guarda D4 de `adaptadores-propios-acp` |
+| `sesion-a-medida` | completa | Servidores MCP y skills elegibles por sesión | 4 | La decisión del 11 de diciembre de que las skills llegan solo por un perfil de Forge |
+
+**Orden propuesto.** 1. `modo-sin-preguntas`, en cuanto el mantenedor firme, con
+`herramientas-internas-del-agente` a su lado. 2. `avisos-que-se-van`, que no depende de
+nada. 3. `conversacion-que-continua`, de la que dependen la barra y el chat lateral.
+4. `paneles-a-un-gesto` y `terminal-en-el-panel`. 5. `chat-lateral`. 6. `barra-de-trabajo`.
+7. `flota-en-arbol` y `entrar-desde-la-flota`, juntas. 8. `configuracion-con-lo-suyo`.
+9. `sesion-a-medida`. `reglas-de-un-repositorio-ajeno` y `carpeta-protegida-a-la-vista`
+entran cuando haya hueco: no dependen de las demás.
+
+**Lo que hay que cuidar al cruzarlas.** `modo-sin-preguntas` y
+`herramientas-internas-del-agente` modifican el mismo requisito de `permission-rules`: la
+que se archive segunda rehace su delta sobre el texto vigente. El informe de traspaso de
+`conversacion-que-continua` y el resumen de `chat-lateral` son una sola pieza del daemon.
+El tipo de acceso de una configuración se llama «Cuenta» o «Clave de API» en las cuatro
+changes de flota y configuración.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |

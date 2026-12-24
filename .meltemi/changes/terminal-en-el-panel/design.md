@@ -1,0 +1,158 @@
+# Design — terminal-en-el-panel
+
+Maqueta: `docs/ux/mockups/meltemi-completo.html`, pantalla «Panel lateral», pestaña
+«Terminal».
+
+## Decisiones del mantenedor
+
+Aprobadas por el mantenedor el 2026-12-24, con las recomendaciones de la tabla: pidió
+implementar «todos los features y las mejoras visuales que nos faltan», sin detenerse
+en cada pregunta.
+
+| | Pregunta | Recomendación |
+|---|---|---|
+| P1 | En septiembre propusiste escribir en el rumbo que Meltemi no lleva terminal integrada (`abrir-con-lo-tuyo`). No lo firmaste. ¿Se retira esa enmienda? | **Sí**. Se sustituye por una frontera más precisa: la terminal es de la persona y el agente no la usa (D1) |
+| P2 | ¿Dónde corre el shell: en la aplicación de escritorio o en el daemon? | **En la aplicación**. En el daemon sería una consola remota por el puente (D2) |
+| P3 | ¿Aceptas dos dependencias nuevas para esto? | **Sí**: `portable-pty` y `xterm.js`. Las dos declaran licencia MIT; se comprueba en la primera tarea (D3) |
+| P4 | ¿Lo que se escribe en la terminal queda en el registro de la sesión? | **No**. Es trabajo de la persona, y su salida puede llevar secretos (D1) |
+
+## D1 — La terminal es de la persona
+
+Tres reglas, que son la frontera del cambio:
+
+1. **El agente no escribe en ella ni la lee.** No hay verbo del contrato, ni
+   herramienta, ni evento que la alcance. El shell corre en el proceso del
+   escritorio; el agente habla con el daemon. No se añade ningún puente entre ambos.
+2. **Lo tecleado no pasa por el proxy de permisos.** El proxy gobierna lo que pide
+   un agente. La persona no se pide permiso a sí misma.
+3. **No queda en el registro de la sesión.** El registro dice lo que hizo la sesión
+   gobernada. Mezclar ahí lo que tecleó la persona lo haría menos fiable, y la
+   salida de una terminal lleva con frecuencia tokens y contraseñas.
+
+La pestaña lo dice la primera vez que se abre, en una línea que se descarta: «Esta
+terminal es tuya. Lo que escribas no pasa por los permisos de Meltemi ni queda en el
+registro de la sesión».
+
+El único camino de la terminal a la conversación es un gesto: seleccionar texto y
+pulsar «Enviar al compositor». El texto entra como una cita en el compositor, sin
+enviarse, y la persona decide.
+
+**Lo que se retira de `abrir-con-lo-tuyo`.** Su enmienda decía «ni una terminal
+integrada». Se sustituye, sin tocar el rumbo, por esta frontera en la spec
+`gui-shell`. El rumbo sigue diciendo que Meltemi no es un editor de propósito
+general, y esto no lo contradice.
+
+## D2 — Corre en el escritorio
+
+El lado Rust de la aplicación (`desktop/src/`) lanza el shell en un pseudoterminal y
+lo conecta a la webview por los canales de Tauri. El daemon no participa.
+
+Consecuencias, todas buscadas:
+
+- La constitución §4 no obliga a nada: el daemon no gana una capacidad.
+- La §3 no se toca: no hay superficie nueva en el daemon ni en el puente remoto.
+- La terminal muere con la ventana. Cerrar la aplicación con una terminal abierta
+  pide confirmación.
+- El teléfono no la tiene.
+
+**Alternativa descartada**: el pseudoterminal en el daemon. Sobreviviría al cierre y
+se vería desde el teléfono, pero daría a cada dispositivo enlazado una consola en el
+equipo, sin proxy. Es justo lo contrario de lo que el producto promete.
+
+## D3 — Dos dependencias, justificadas (§10)
+
+| Dependencia | Para qué | Licencia | Por qué esta |
+|---|---|---|---|
+| `portable-pty` (Rust) | Abrir un pseudoterminal en las tres plataformas, con ConPTY en Windows | MIT | Es la pieza de pseudoterminal de WezTerm, mantenida y con Windows como plataforma real. Escribir ConPTY y `forkpty` a mano es código inseguro que habría que mantener |
+| `@xterm/xterm` y `@xterm/addon-fit` (webview) | Interpretar las secuencias de la terminal y pintarlas | MIT | Es el emulador que usan VS Code y la mayoría de las aplicaciones de escritorio. Un emulador propio no pasaría `vim` ni `htop` |
+
+Las versiones se fijan al implementar y pasan por `cargo-deny` y por la auditoría de
+licencias del paquete de la interfaz. ConPTY existe desde Windows 10 1809, que es el
+mínimo que Meltemi ya declara.
+
+El emulador se empaqueta con la aplicación. La webview sigue sin cargar nada remoto.
+
+## D4 — Qué shell y dónde
+
+| Plataforma | Por defecto |
+|---|---|
+| Windows | `pwsh` si está instalado; si no, `powershell.exe` |
+| macOS y Linux | el de la variable `SHELL`; si falta, `/bin/sh` |
+
+- La carpeta inicial es el árbol de la sesión: su worktree o la raíz del proyecto.
+- El entorno es el de la persona, sin las variables internas de Meltemi, con
+  `TERM=xterm-256color` y `TERM_PROGRAM=meltemi`.
+- El shell se cambia en Ajustes, de ámbito usuario. **Nunca se lee de `.meltemi/` de
+  un proyecto**: un repositorio clonado no puede decidir qué programa se lanza.
+
+## D5 — Comportamiento
+
+- **Varias.** Cada terminal es una pestaña del panel, hasta cuatro por ventana.
+- **Abierta por un gesto, con su comando.** Otra pantalla del escritorio puede abrir
+  una terminal con un comando ya escrito cuando la persona lo pide: es el caso de
+  «Iniciar sesión» de `entrar-desde-la-flota`, que hoy prevé la terminal de fuera.
+  Quien lo lanza sigue siendo la persona, con su clic. Un agente o el daemon, nunca.
+- **Historial.** 5.000 líneas en memoria por terminal. Nada en disco.
+- **Cerrar.** La X de la pestaña termina el shell y lo que cuelgue de él. Si hay un
+  proceso corriendo, pide confirmación.
+- **Teclado.** Ctrl+` abre la terminal y alterna el foco con el compositor. Dentro
+  de la terminal, todas las teclas son suyas salvo ese acorde y Ctrl+Alt+B: Esc no
+  cierra nada y los dígitos no cambian de vista.
+- **Copiar y pegar.** Ctrl+Mayús+C y Ctrl+Mayús+V en Windows y Linux, Cmd+C y Cmd+V
+  en macOS. Pegar varias líneas pide confirmación, mostrándolas.
+- **Portapapeles.** Un programa no puede escribir en el portapapeles por secuencias
+  de escape.
+- **Enlaces.** Ctrl+clic abre una URL en el navegador de la persona.
+- **Tema.** Los colores salen de los tokens del design system, en claro y en oscuro.
+  La fuente es la monoespaciada de la interfaz.
+- **Tamaño.** La terminal se ajusta al panel cuando este cambia de ancho.
+
+## D6 — Accesibilidad
+
+- El modo de lector de pantalla del emulador se activa con la preferencia del
+  sistema.
+- El foco entra y sale con teclado, sin trampa: Ctrl+` siempre vuelve al compositor.
+- El cursor no parpadea con `prefers-reduced-motion`.
+
+## Pantallas
+
+**Pestaña Terminal**: rótulo «Terminal» o «Terminal 2» · carpeta en la cabecera del
+panel («meltemi-ide · main») · la terminal · con texto seleccionado, «Enviar al
+compositor» y «Copiar».
+
+**Primera vez**: «Esta terminal es tuya. Lo que escribas no pasa por los permisos de
+Meltemi ni queda en el registro de la sesión.» · «Entendido».
+
+**Pegar varias líneas**: «Vas a pegar 6 líneas en la terminal» · las líneas ·
+«Pegar» · «Cancelar».
+
+**Cerrar con algo corriendo**: «Hay un proceso en marcha en esta terminal. Cerrarla
+lo termina.» · «Cerrar» · «Cancelar».
+
+**Ajustes › Herramientas**: «Shell de la terminal» con su valor y «Restablecer».
+
+## Lo que no se verificó
+
+- Que `portable-pty` y las versiones actuales de `xterm.js` pasen las auditorías de
+  licencias y de avisos del repositorio. Es la primera tarea.
+- Si se puede saber, en las tres plataformas, que un shell tiene un proceso
+  corriendo para pedir confirmación al cerrar. Si no se puede, se confirma siempre.
+- El rendimiento del emulador en WKWebView y en WebKitGTK con mucha salida.
+- Que ConPTY termine todo el árbol de procesos al cerrar. El crate
+  `core/meltemi-process` ya lo resuelve para los agentes y se reutiliza.
+
+## Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| Se entiende que la terminal está gobernada | La línea de la primera vez y la documentación; no hay registro ni permisos que la nombren |
+| Alguien propone después que el agente la use | La frontera está en la spec, en lenguaje normativo, con su escenario |
+| Un proyecto clonado cambia el shell | El ajuste es solo de usuario |
+| Pegar algo dañino sin verlo | Confirmación al pegar varias líneas |
+| La dependencia deja de mantenerse | Está aislada en un módulo del escritorio; el daemon no depende de ella |
+| Queda un proceso huérfano | Cierre del árbol de procesos con `meltemi-process`, con prueba en Windows |
+
+## Entregas
+
+1. Medición y dependencias. 2. La terminal en el panel. 3. Enviar al compositor,
+ajuste del shell y documentación.
