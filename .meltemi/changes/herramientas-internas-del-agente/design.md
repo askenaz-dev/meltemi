@@ -1,0 +1,243 @@
+# Design — herramientas-internas-del-agente
+
+Maqueta: `docs/ux/mockups/meltemi-completo.html`.
+
+## Decisiones del mantenedor
+
+Aprobadas por el mantenedor el 2026-12-24, con las recomendaciones de la tabla: pidió
+implementar «todos los features y las mejoras visuales que nos faltan», sin detenerse
+en cada pregunta.
+
+| | Pregunta | Recomendación |
+|---|---|---|
+| P1 | ¿Una herramienta interna pasa sin preguntar en todos los modos salvo «Pregunta todo»? | **Sí** (D4). Preguntar por ella no protege nada y gasta la atención del comando siguiente |
+| P2 | ¿Salir del modo plan del CLI cuenta como interna? El encargo lo da como ejemplo | **No**. Presenta un plan para que la persona lo apruebe: es una pregunta del agente, y esas las contesta una persona (D5). Entrar en modo plan sí, si la medida lo confirma |
+| P3 | ¿La lista vive solo en el adaptador, sin archivo que la persona o un proyecto puedan ampliar? | **Sí** (D2). Un archivo sería una regla sin ruta ni comando, y un repositorio clonado podría traerla. Para lo demás está la propuesta `regla-por-herramienta` |
+| P4 | ¿Un interruptor devuelve la pregunta, como `project-reads`? | **Sí** (D4). Quien no quiera esta concesión la apaga en su configuración, y un proyecto también puede |
+
+## D1 — Interna es lo que solo organiza el trabajo del propio CLI
+
+Una herramienta es interna cuando cumple las cinco condiciones:
+
+1. No lee ni escribe archivos del usuario. El estado que el CLI guarda de sí mismo
+   en su carpeta no cuenta.
+2. No ejecuta comandos ni lanza procesos.
+3. No sale a la red.
+4. No cambia lo que el agente tiene permitido. Lo que descubra o prepare sigue
+   pasando por el proxy, llamada a llamada.
+5. Sus argumentos no nombran una ruta, un comando ni una dirección.
+
+La quinta es la que se puede comprobar en cada petición, y el daemon la comprueba
+(D4). Las otras cuatro se comprueban una vez por herramienta y por versión del
+CLI, midiendo (D6).
+
+**Alternativa descartada**: definirla por descarte, «lo que no es archivo, comando
+ni red». Es lo que hace hoy `other`, y ahí caben las herramientas MCP.
+
+## D2 — Lo afirma el adaptador, con una lista cerrada de nombres exactos
+
+Cada adaptador de Meltemi lleva la lista de su CLI en una constante, junto a la
+tabla que ya clasifica por nombre
+(`core/meltemi-adapters/src/claude/mapping.rs:552-561`). La comparación es de
+igualdad. No hay prefijos, patrones ni mayúsculas indiferentes. Una prueba fija la
+lista y falla si crece sin su nota de medida.
+
+El adaptador **no decide**. Sigue preguntando al proxy por toda llamada, porque
+«una compuerta con una lista de herramientas sería una compuerta con una lista de
+formas de saltarla» (`core/meltemi-adapters/src/claude/gate.rs:60-63`). Solo
+añade un hecho a la petición.
+
+El daemon no guarda nombres de herramientas de ningún proveedor (§5). Recibe un
+hecho, «interna», y decide con él.
+
+**Nada que el agente diga de sí mismo cuenta.** Un agente que habla ACP por su
+cuenta escribe él mismo sus peticiones. El daemon honra la marca solo cuando el
+piloto de la sesión es una capa que el catálogo declara `bundled`, que hoy son
+los dos adaptadores propios (`core/meltemid/data/fleet-registry.toml:141, 166`).
+De cualquier otro agente, la marca se ignora y la petición pregunta.
+
+**Alternativa descartada**: la lista en el daemon, casando el título de la
+llamada. El daemon aprendería nombres de un proveedor, y el título es texto para
+mostrar: lleva el nombre y a veces un argumento
+(`core/meltemi-adapters/src/claude/mapping.rs:346-355`).
+
+**Alternativa descartada**: la lista en un archivo de configuración. Ver P3.
+
+## D3 — Viaja como una marca junto a la clase, y la clase no cambia
+
+La petición de permiso lleva `_meta.meltemi.internal: true` en su llamada. `_meta`
+es el punto de extensión que ACP reserva, y los adaptadores ya escriben ahí bajo
+la clave `meltemi` (`core/meltemi-adapters/src/claude/surface.rs:110-121`). La
+clase de la llamada sigue siendo `other`.
+
+**Alternativa descartada**: la clase `think` de ACP, que el protocolo define como
+razonamiento o planificación interna. Dos razones. La clase es una pista para
+elegir un icono, y cualquier agente la declara a su gusto. Y cambiar la clase de
+`other` a `think` haría que un `deny` escrito para `other` dejara de alcanzar
+estas llamadas: un `deny` conserva su alcance.
+
+**Alternativa descartada**: que el gancho del adaptador conteste «permitido» sin
+consultar. No habría decisión en el registro, «Pregunta todo» no preguntaría, y el
+adaptador pasaría a tener opinión.
+
+## D4 — Pasa después de las reglas y del modo, salvo en «Pregunta todo»
+
+`Governance::decide` gana un paso, entre lo que el modo concede por lista y la
+lectura contenida (`core/meltemid/src/governance.rs:175-203`):
+
+1. `deny` escrito: se deniega. 2. Archivo de reglas o de configuración de
+Meltemi: pregunta. 3. «Pregunta todo»: pregunta. 4. `allow` de la persona:
+concede. 5. Lo que el modo concede por lista. 6. **Herramienta interna:
+concede.** 7. Lectura contenida. 8. Pregunta.
+
+El paso 6 concede cuando se cumple todo esto: el piloto es un adaptador de
+Meltemi (D2); la petición trae la marca; no trae comando ni ruta alguna; y la
+configuración no pide que pregunte. Una petición marcada que trae un comando o una
+ruta se decide como lo que trae. Es la regla de `permisos-sin-ruido` D2: cuenta lo
+que la petición trae, no lo que dice ser.
+
+| Petición | Pregunta todo | Según tus reglas | Edita solo | Autónomo |
+|---|---|---|---|---|
+| Herramienta interna de la lista | pregunta | **pasa** | **pasa** | **pasa** |
+| La misma, con un `deny` escrito que la alcanza | deniega | deniega | deniega | deniega |
+| La misma, con `internal-tools = "ask"` | pregunta | pregunta | pregunta | pregunta |
+| Marcada, pero con un comando o una ruta | pregunta | como comando o ruta | igual | igual |
+| Marcada por un agente sin adaptador de Meltemi | pregunta | pregunta | pregunta | pregunta |
+| Herramienta que el adaptador no conoce | pregunta | pregunta | pregunta | pregunta |
+| Pregunta del agente a la persona | la contesta la persona en todos los modos |
+
+En negrita, lo que cambia. «Sin preguntas», el modo de `modo-sin-preguntas`, la
+concede por su propia regla y no necesita esta.
+
+**Procedencia.** El registro anota la decisión con `internal` en el lugar de la
+regla, como ya hace con `mode:semi` y `read:project`
+(`core/meltemid/src/governance.rs:336-350`). La petición se anota antes, con su
+título, así que el par dice qué herramienta fue y por qué pasó.
+
+**El interruptor.** `[permissions] internal-tools = "ask"` devuelve la pregunta.
+Basta con que lo pida uno de los dos archivos, el del usuario o el del proyecto,
+como `project-reads`. Un proyecto puede restringir y no puede relajar.
+
+**Los flujos con postura fija.** Explorar deniega todo y seguirá denegando
+también esto. La autoría del método la concede, como ya concede la lectura.
+
+**Sin cliente conectado.** La concesión ocurre antes de escalar, como la de una
+regla. No espera a nadie.
+
+**En «Pregunta todo».** La petición llega a la persona y la cola dice que es
+interna (`internal: true` en la entrada), para que la superficie lo explique. No se
+ofrece regla, por la razón de siempre: ahí ninguna regla concede.
+
+## D5 — Lo que parece interno y no lo es
+
+| Parece interno | Por qué pregunta |
+|---|---|
+| Lanzar un subagente | Arranca otro agente que hará llamadas propias, y gasta. Lo gobierna `delegacion-gobernada` |
+| Cargar una skill | Mete instrucciones nuevas en el agente, y pueden venir del repositorio |
+| Cualquier herramienta MCP | Es código de un tercero fuera del CLI. Su nombre no dice lo que hace |
+| Las preguntas del agente a la persona | No piden permiso: piden una respuesta. Ya van por su propio camino (`core/meltemid/src/acp.rs:1194-1209`) |
+| Salir del modo plan | Entrega un plan para que alguien lo apruebe. Concederla sola sería aprobar el plan sin leerlo (P2) |
+| Consultar o detener un comando en segundo plano | El adaptador ya las clasifica como ejecución (`mapping.rs:556`) |
+| Guardar notas o memoria en un archivo | Escribe un archivo |
+| Una herramienta que el CLI estrenó la semana pasada | Nadie la midió. Lo desconocido pregunta |
+
+Una herramienta MCP no puede entrar en la lista aunque su servidor la llame
+`ToolSearch`, si el CLI antepone `mcp__<servidor>__` a todas. Es un supuesto
+sobre el CLI: la tarea 1.2 lo mide antes de que nada se encienda.
+
+## D6 — La lista se mide con el CLI real
+
+| Adaptador | Herramienta | Estado |
+|---|---|---|
+| Claude | `ToolSearch` | Vista el 2026-12-19 con Claude Code 2.1.336: pide permiso, clase `other`, sin comando ni ruta. Falta observar que no toca nada (tarea 1.1) |
+| Claude | La lista de tareas del CLI | Por medir: nombre exacto y efecto |
+| Claude | Entrar en modo plan | Por medir |
+| Claude | Salir del modo plan | Por medir. Recomendación: fuera de la lista (P2) |
+| Codex | Ninguna | El adaptador solo releva dos aprobaciones, la de un comando y la de un cambio de archivos (`core/meltemi-adapters/src/codex/requests.rs:44-46`). Por medir con el CLI real que nada más llega |
+
+Medir una candidata es: anotar la versión del CLI; hacer que el agente la use;
+guardar la petición tal como llega al proxy; y observar el proceso mientras corre,
+para ver qué archivos abre, qué procesos lanza y qué conexiones hace. Entra en la
+lista si cumple D1 entera. La nota de la medida va a `docs/qa/` y la lista la cita.
+
+Una versión nueva del CLI puede cambiar lo que hace una herramienta con el mismo
+nombre. La lista vale para las versiones medidas, y `docs/agentes.md` las nombra.
+
+## Pantallas
+
+**La fila de la herramienta, en la conversación** (escritorio y Android). Donde
+hoy dice «sin preguntar: lectura del proyecto», para estas dice:
+
+> ToolSearch · sin preguntar: herramienta interna de Claude Code
+
+**El menú de autonomía del compositor.** Cambian dos de los cuatro textos:
+
+| Modo | Texto |
+|---|---|
+| Pregunta todo | También lo que tus reglas permiten y las herramientas internas del agente. |
+| Según tus reglas | Leer el proyecto y las herramientas internas del agente pasan. Lo demás, lo que digan tus reglas. |
+| Edita solo | Además, editar archivos del proyecto. *(sin cambio)* |
+| Autónomo | Además, borrar y mover lo que se puede restaurar. Un comando sin regla sigue preguntando. *(sin cambio)* |
+
+**La pregunta, en «Pregunta todo»** (compositor, bandeja y teléfono, que
+comparten componente):
+
+> **Claude Code quiere usar una herramienta interna**
+> ToolSearch
+> Organiza su propio trabajo: no toca tus archivos, no ejecuta comandos y no sale
+> a la red.
+> `1` Permitir una vez · `4` Rechazar
+
+**TUI.** La bandeja dice `herramienta interna` junto al nombre. La conversación
+dice `sin preguntar: herramienta interna`.
+
+**CLI**, en inglés como el resto de su salida:
+
+```
+$ meltemi rules s-1
+autonomy: rules · 1 rule
+  1  allow tool execute, the command `npm test` and no other until this session ends
+internal tools of the agent pass without asking
+```
+
+En «Pregunta todo» la última línea es `internal tools of the agent ask (manual)`.
+Con el interruptor, `… ask (internal-tools = "ask")`. `meltemi permissions` añade
+`internal tool` a la entrada.
+
+Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
+
+## Lo que no se verificó
+
+- La lista más allá de `ToolSearch`. No se midió qué herramientas de este tipo
+  anuncia Claude Code 2.1.336, ni sus nombres.
+- Que `ToolSearch` no toque nada. La nota del smoke lo dice por lo que la
+  herramienta declara; nadie observó el proceso.
+- Que el CLI anteponga el nombre del servidor a toda herramienta MCP, y que un
+  gancho, un plugin o una skill no puedan registrar una herramienta con nombre
+  propio. El código solo muestra que así llegaron las que se vieron
+  (`desktop/ui/src/lib/event-words.ts:55`).
+- Cómo llega una herramienta interna usada por un subagente. El gancho cubre toda
+  llamada, pero no se midió con qué nombre.
+- Codex con el CLI real.
+- Si denegar las internas en explorar estorba al agente.
+- macOS y Linux.
+
+## Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| Una herramienta de la lista cambia de efecto en una versión nueva del CLI | La lista vale para versiones medidas; la conformidad de versión vigente avisa de una nueva; el interruptor la apaga |
+| Una herramienta ajena llega con el nombre de una interna | Igualdad exacta; tarea 1.2 lo mide; la revisión independiente lo ataca |
+| La marca concede algo con efecto | El daemon no la honra si la petición trae comando o ruta, ni fuera de un adaptador propio |
+| Un adaptador falso en el `PATH` marca lo que quiera | No añade confianza: de ese mismo binario depende ya toda la compuerta |
+| La persona no sabe qué pasa sin preguntar | Cada fila lo dice, el menú lo dice, `meltemi rules` lo dice y la lista está en la documentación |
+| El texto de «Modos de autonomía» se modifica aquí y en `modo-sin-preguntas` | El segundo en archivarse parte del texto del primero |
+
+## Entregas
+
+1. La medida (grupo 1). No cambia el producto.
+2. Motor y contrato (grupo 2). Ningún adaptador marca todavía: nada cambia.
+3. Superficies (grupo 3). Dicen la procedencia cuando exista.
+4. Revisión independiente (grupo 4). Sin ella no se abre la siguiente.
+5. El adaptador afirma su lista (grupo 5). Aquí deja de preguntar.
+6. Documentación y sesión real (grupo 6).
