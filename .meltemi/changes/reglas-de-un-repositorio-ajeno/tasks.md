@@ -18,7 +18,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
 - [x] 1.3 La aceptación en `<config>/accepted-rules/`: una regla es sus cinco
   campos; leer, aceptar, dejar, retirar y limpiar las que ya no están (D2, D3), con
   pruebas de reordenar, cambiar un campo, mover el proyecto y un worktree de tarea
-- [ ] 1.4 Esa carpeta no la concede ninguna regla ni modo, por ninguno de sus
+- [x] 1.4 Esa carpeta no la concede ninguna regla ni modo, por ninguno de sus
   nombres (D3), con pruebas en las tres plataformas junto a las de `tree.rs`
 - [ ] 1.5 Crear una regla de proyecto al decidir la deja aceptada; una igual a una
   que espera la acepta sin duplicarla; el fallo al guardar se dice (D4), con e2e en

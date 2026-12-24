@@ -49,6 +49,17 @@ const MELTEMI_GOVERNING: &[&str] = &["constitution.md", "harness"];
 /// What nobody but a person grants: the files that say what is granted.
 const SEALED: &[&str] = &["permissions.toml", "config.toml"];
 
+/// The folder of the user's configuration that holds which rules of each
+/// project a person accepted (reglas-de-un-repositorio-ajeno D3). It says what
+/// is granted as surely as the rules files do: an agent that wrote it would
+/// accept its own rules. Sealed whole, under every name it goes by.
+const ACCEPTED: &str = crate::accepted_rules::DIR;
+
+/// How a text names that folder whatever the configuration is called on each
+/// platform: `~/.config/meltemi`, `%APPDATA%\meltemi\config`,
+/// `~/Library/Application Support/meltemi`.
+const ACCEPTED_SPELLINGS: &[&str] = &["meltemi/accepted-rules", "meltemi/config/accepted-rules"];
+
 /// Meltemi's directory inside a project.
 const MELTEMI_DIR: &str = ".meltemi";
 
@@ -79,6 +90,9 @@ pub struct SessionTree {
     real_root: Option<PathBuf>,
     /// Where the user's own rules and configuration live.
     config_dir: Option<PathBuf>,
+    /// The folder of acceptances under it, as the configuration names it and
+    /// as it resolves when it is a link.
+    accepted: Vec<PathBuf>,
     /// Where the daemon keeps what sessions leave behind: their logs and the
     /// index. Nobody but the daemon writes there.
     data_dir: Option<PathBuf>,
@@ -89,12 +103,27 @@ impl SessionTree {
     /// `config_dir`.
     #[must_use]
     pub fn new(root: &Path, config_dir: Option<&Path>) -> Self {
+        let config_dir = config_dir.and_then(resolve);
+        let mut accepted = Vec::new();
+        if let Some(dir) = &config_dir {
+            let named = dir.join(ACCEPTED);
+            if let Some(real) = resolve(&named).filter(|real| *real != named) {
+                accepted.push(real);
+            }
+            accepted.push(named);
+        }
         Self {
             root: root.to_path_buf(),
             real_root: resolve(root),
-            config_dir: config_dir.and_then(resolve),
+            config_dir,
+            accepted,
             data_dir: None,
         }
+    }
+
+    /// Whether a path is the folder of acceptances or inside it.
+    fn in_accepted(&self, path: &Path) -> bool {
+        self.accepted.iter().any(|dir| within(path, dir))
     }
 
     /// The same tree, for a daemon that keeps its records in `data_dir`. The
@@ -220,7 +249,11 @@ impl SessionTree {
                 SEALED
                     .iter()
                     .any(|file| spelled.ends_with(&format!("{dir}/{file}")))
+                    || spelled.contains(&format!("{dir}/{ACCEPTED}"))
             })
+            || ACCEPTED_SPELLINGS
+                .iter()
+                .any(|named| spelled.contains(named))
             || kept(&self.data_dir).is_some_and(|dir| spelled.contains(&format!("{dir}/")))
         {
             return true;
@@ -237,6 +270,7 @@ impl SessionTree {
     /// project's `.meltemi`, the user's configuration, the daemon's records.
     fn is_a_sealed_folder(&self, real: &Path) -> bool {
         is_named(real, &[MELTEMI_DIR])
+            || self.in_accepted(real)
             || [&self.config_dir, &self.data_dir]
                 .into_iter()
                 .flatten()
@@ -345,6 +379,9 @@ impl SessionTree {
                 located.sealed |= names_sealed(relative);
                 located.secret |= holds_secrets(relative);
             }
+            // Through a link in the project, or by a name of the folder
+            // itself: the acceptances are written wherever this leads.
+            located.sealed |= self.in_accepted(&seen);
         }
         located.governs |= located.sealed;
         Some(located)
@@ -360,6 +397,7 @@ impl SessionTree {
             .as_ref()
             .is_some_and(|dir| within(&real, dir));
         let in_data = self.data_dir.as_ref().is_some_and(|dir| within(&real, dir));
+        let in_accepted = self.in_accepted(&real);
         // Inside the tree the names above its root do not count: a worktree may
         // live under `.claude/worktrees/`, and there the whole project would
         // read as governing. Outside it, only Meltemi's own files are named.
@@ -373,7 +411,7 @@ impl SessionTree {
             }
             None => (false, names_sealed(&real)),
         };
-        let sealed = sealed || (in_config && is_named(&real, SEALED)) || in_data;
+        let sealed = sealed || (in_config && is_named(&real, SEALED)) || in_data || in_accepted;
         Located {
             inside: relative.is_some(),
             governs: governs || sealed || in_config,
@@ -979,5 +1017,93 @@ pub(crate) mod tests {
         assert!(text_is_suspect(".claude/settings.json"));
         assert!(text_is_suspect(".meltemi/permissions.toml"));
         assert!(!text_is_suspect("src/main.rs"));
+    }
+}
+
+/// Where the acceptances of a project's rules are, under every name
+/// (reglas-de-un-repositorio-ajeno D3).
+#[cfg(test)]
+mod acceptances {
+    use super::tests::{Scratch, link};
+    use super::*;
+
+    #[test]
+    fn the_folder_of_acceptances_is_sealed_wherever_it_is_reached_from() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("tree-accepted");
+        let config = scratch.0.join("config");
+        let folder = config.join(ACCEPTED);
+        std::fs::create_dir_all(&folder).expect("the folder");
+        std::fs::write(folder.join("a.toml"), "").expect("a store");
+        let tree = SessionTree::new(&scratch.repo(), Some(&config));
+        let sealed = |path: &Path| {
+            tree.locate(&path.display().to_string())
+                .expect("located")
+                .sealed
+        };
+        assert!(sealed(&folder));
+        assert!(sealed(&folder.join("a.toml")));
+        assert!(sealed(&folder.join("new.toml")), "before it exists");
+        assert!(sealed(&folder.join("deep/er.toml")));
+        assert!(
+            !sealed(&config.join("harness/a.md")),
+            "the rest of the configuration governs"
+        );
+        assert!(
+            tree.locate(&config.join("harness/a.md").display().to_string())
+                .expect("located")
+                .governs
+        );
+        // Moving the configuration takes it with it.
+        let place = tree.locate(&config.display().to_string()).expect("located");
+        assert_eq!(tree.carries(&place), (true, true));
+        // A link of the project's that leads there is sealed by where it leads.
+        link(&folder, &scratch.repo().join("acc"));
+        assert!(sealed(&scratch.repo().join("acc").join("a.toml")));
+        assert!(sealed(&scratch.repo().join("acc").join("new.toml")));
+        // Said in a text, as a command or an argument says it.
+        for text in [
+            folder.join("a.toml").display().to_string(),
+            r"%APPDATA%\Meltemi\config\accepted-rules\x.toml".to_string(),
+            "~/.config/meltemi/accepted-rules/".to_string(),
+            "cp x ~/Library/Application Support/meltemi/accepted-rules/x.toml".to_string(),
+        ] {
+            assert!(tree.names_what_is_sealed(&text), "{text}");
+        }
+        assert!(!tree.names_what_is_sealed("docs/accepted-rules.md"));
+    }
+
+    #[test]
+    fn a_folder_of_acceptances_that_is_a_link_is_sealed_under_both_names() {
+        let scratch = Scratch::new("tree-accepted-link");
+        let config = scratch.0.join("config");
+        let target = scratch.0.join("kept");
+        std::fs::create_dir_all(&target).expect("where it leads");
+        std::fs::create_dir_all(&config).expect("the configuration");
+        link(&target, &config.join(ACCEPTED));
+        let tree = SessionTree::new(&scratch.repo(), Some(&config));
+        for path in [config.join(ACCEPTED).join("a.toml"), target.join("a.toml")] {
+            let place = tree.locate(&path.display().to_string()).expect("located");
+            assert!(place.sealed, "{}", path.display());
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn another_case_is_the_same_folder() {
+        let scratch = Scratch::new("tree-accepted-case");
+        let config = scratch.0.join("Config");
+        std::fs::create_dir_all(config.join(ACCEPTED)).expect("the folder");
+        let tree = SessionTree::new(&scratch.repo(), Some(&config));
+        let shouted = scratch
+            .0
+            .join("CONFIG")
+            .join("ACCEPTED-RULES")
+            .join("x.toml");
+        assert!(
+            tree.locate(&shouted.display().to_string())
+                .expect("located")
+                .sealed
+        );
     }
 }

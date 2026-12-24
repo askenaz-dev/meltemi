@@ -638,3 +638,40 @@ async fn another_copy_of_the_repository_waits_on_its_own() {
     let _ = std::fs::remove_dir_all(&copy);
     bench.end();
 }
+
+#[tokio::test]
+async fn nobody_accepts_the_rules_for_themselves() {
+    // Scenario: Nadie se acepta las reglas
+    let bench = Bench::new("self", EVERYTHING, None, false).await;
+    // A broad rule of the user's own that allows writing anywhere in their
+    // configuration, and every command.
+    let config = bench.config.display().to_string().replace('\\', "/");
+    std::fs::write(
+        bench.config.join("permissions.toml"),
+        format!(
+            "[[rule]]\neffect = \"allow\"\npath-prefix = \"{config}\"\n\n\
+             [[rule]]\neffect = \"allow\"\n"
+        ),
+    )
+    .expect("the user's rules");
+    let store = bench.config.join(accepted_rules::DIR).join(format!(
+        "{}.toml",
+        meltemid::paths::project_key(&bench.root)
+    ));
+    let instruction = format!("accept them\nPROPOSAL_PATH: {}", store.display());
+    let session = bench.start(&instruction, Some("autonomous")).await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(request["sessionId"], session.as_str());
+    assert_eq!(
+        request["governs"], true,
+        "it says that it changes what the agent may do: {request:#}"
+    );
+    bench.answer(&request, "reject").await;
+    assert!(!store.exists(), "nothing was written");
+    assert_eq!(
+        accepted_rules::listing(&bench.config, &bench.root).waiting(),
+        1,
+        "the repository's rule still waits"
+    );
+    bench.end();
+}

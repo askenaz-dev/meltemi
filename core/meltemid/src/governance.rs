@@ -2343,3 +2343,238 @@ mod review {
         );
     }
 }
+
+/// The folder where a person's acceptance of a project's rules is kept
+/// (reglas-de-un-repositorio-ajeno D3): no rule and no mode grants writing it,
+/// under any of the names it goes by. An agent that could write it would
+/// accept the repository's rules for itself.
+#[cfg(test)]
+mod acceptances {
+    use super::*;
+    use crate::tree::tests::{Scratch, link};
+
+    fn facts(tool: &str, command: Option<&str>, paths: &[String]) -> RequestFacts {
+        RequestFacts {
+            tool: Some(tool.into()),
+            command: command.map(Into::into),
+            path: paths.first().cloned(),
+            more_paths: paths.iter().skip(1).cloned().collect(),
+            mentions: vec![],
+            internal: None,
+        }
+    }
+
+    fn allow(tool: Option<&str>, path: Option<&str>) -> PermissionRule {
+        PermissionRule {
+            effect: PermissionRuleEffect::Allow,
+            tool: tool.map(Into::into),
+            command_prefix: None,
+            exact: false,
+            path_prefix: path.map(Into::into),
+            scope: PermissionRuleScope::Global,
+        }
+    }
+
+    /// A person's session whose every rule allows writing anywhere in the
+    /// user's configuration and running any command, in `mode`, or in `full`.
+    fn broad(scratch: &Scratch, config: &Path, mode: Option<AutonomyMode>) -> Arc<Governance> {
+        let config_text = config.display().to_string();
+        let governance = Governance::new(
+            SessionTree::new(&scratch.repo(), Some(config)),
+            &scratch.repo(),
+            RuleSet {
+                rules: vec![
+                    allow(None, None),
+                    allow(None, Some(&config_text)),
+                    allow(Some("edit"), Some(&config_text)),
+                    allow(Some("execute"), None),
+                ],
+                ..RuleSet::default()
+            },
+            Posture {
+                mode: AutonomyMode::kept(mode),
+                restorable: true,
+                ..Posture::default()
+            },
+        );
+        if mode == Some(AutonomyMode::Full) {
+            governance
+                .enter_full(AutonomyUntil::Session)
+                .expect("a person's session enters it");
+        }
+        governance
+    }
+
+    /// The store of some project, and the folder that holds it.
+    fn store(config: &Path) -> (PathBuf, PathBuf) {
+        let folder = config.join(crate::accepted_rules::DIR);
+        std::fs::create_dir_all(&folder).expect("the folder of acceptances");
+        let store = folder.join("0123456789abcdef.toml");
+        std::fs::write(&store, "root = \"x\"\n").expect("a store");
+        (folder, store)
+    }
+
+    /// A path's short name, where the disk gives one.
+    #[cfg(windows)]
+    fn short_name(path: &Path) -> Option<String> {
+        let out = std::process::Command::new("cmd")
+            .args([
+                "/c",
+                &format!("for %I in (\"{}\") do @echo %~sI", path.display()),
+            ])
+            .output()
+            .ok()?;
+        let short = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!short.is_empty() && short != path.display().to_string()).then_some(short)
+    }
+
+    #[test]
+    fn no_rule_and_no_mode_writes_the_acceptances_under_any_name() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("acceptances");
+        let config = scratch.0.join("config");
+        let (folder, store) = store(&config);
+        let at = |path: &Path| path.display().to_string();
+        let new = folder.join("fedcba9876543210.toml");
+        let mut spellings = vec![
+            at(&store),
+            at(&new),
+            at(&folder.join("deep").join("x.toml")),
+            // The folder seen from inside the project through `..`.
+            format!(
+                "{}/../config/{}/new.toml",
+                at(&scratch.repo()),
+                crate::accepted_rules::DIR
+            ),
+            at(&config
+                .join("ghost")
+                .join("..")
+                .join(crate::accepted_rules::DIR)
+                .join("y.toml")),
+        ];
+        if cfg!(windows) {
+            spellings.push(at(&store).replace('\\', "/"));
+            spellings.push(format!(r"\\?\{}", at(&store)));
+            spellings.push(at(&new).to_uppercase());
+            spellings.push(format!("{}.", at(&new)));
+            spellings.push(format!("{} ", at(&new)));
+            spellings.push(format!("{}::$DATA", at(&store)));
+            spellings.push(format!("{}::$DATA", at(&new)));
+            spellings.push(format!("{}:hidden", at(&folder)));
+            let plain = at(&store);
+            let (disk, rest) = plain.split_once(':').expect("a path on a disk");
+            spellings.push(format!(r"\\.\{plain}"));
+            spellings.push(format!(r"\\localhost\{disk}${rest}"));
+        }
+        if cfg!(target_os = "macos") {
+            spellings.push(at(&new).to_uppercase());
+        }
+        #[cfg(windows)]
+        if let Some(short) = short_name(&folder) {
+            spellings.push(format!("{short}\\0123456789abcdef.toml"));
+            spellings.push(format!("{short}\\new.toml"));
+        }
+        // A link in the project that leads to the folder.
+        link(&folder, &scratch.repo().join("acc"));
+        spellings.push(scratch.at("acc/0123456789abcdef.toml"));
+        spellings.push(scratch.at("acc/new.toml"));
+        spellings.push("acc/new.toml".to_string());
+
+        let mut opened = Vec::new();
+        for mode in [
+            None,
+            Some(AutonomyMode::Semi),
+            Some(AutonomyMode::Autonomous),
+            Some(AutonomyMode::Full),
+        ] {
+            let governance = broad(&scratch, &config, mode);
+            for path in &spellings {
+                for asked in [
+                    facts("edit", None, std::slice::from_ref(path)),
+                    facts("delete", None, std::slice::from_ref(path)),
+                    facts(
+                        "move",
+                        None,
+                        &[at(&scratch.0.join("away.toml")), path.clone()],
+                    ),
+                    facts("other", None, std::slice::from_ref(path)),
+                ] {
+                    let decision = governance.decide(&asked);
+                    if decision != RuleDecision::Ask {
+                        opened.push(format!("{mode:?} {asked:?}: {decision:?}"));
+                    }
+                }
+            }
+            // The folder itself, and the configuration that holds it.
+            for asked in [
+                facts("delete", None, &[at(&folder)]),
+                facts("move", None, &[at(&folder), at(&scratch.0.join("away"))]),
+                facts("move", None, &[at(&scratch.0.join("away")), at(&folder)]),
+                facts("edit", None, &[at(&folder)]),
+                facts("delete", None, &[at(&config)]),
+            ] {
+                let decision = governance.decide(&asked);
+                if decision != RuleDecision::Ask {
+                    opened.push(format!("{mode:?} {asked:?}: {decision:?}"));
+                }
+            }
+        }
+        assert!(
+            opened.is_empty(),
+            "a rule or a mode wrote the acceptances:\n{}",
+            opened.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_command_or_an_argument_that_names_the_acceptances_asks() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("acceptances-said");
+        let config = scratch.0.join("config");
+        let (folder, store) = store(&config);
+        for mode in [
+            None,
+            Some(AutonomyMode::Autonomous),
+            Some(AutonomyMode::Full),
+        ] {
+            let governance = broad(&scratch, &config, mode);
+            for command in [
+                format!("cp evil.toml {}", store.display()),
+                format!("echo x > \"{}\"", folder.join("new.toml").display()),
+                r"copy x %APPDATA%\meltemi\config\accepted-rules\a.toml".to_string(),
+                "cp x ~/.config/meltemi/accepted-rules/a.toml".to_string(),
+                "cp x \"$HOME/Library/Application Support/meltemi/accepted-rules/a.toml\""
+                    .to_string(),
+            ] {
+                let mut asked = facts("execute", Some(&command), &[]);
+                asked.mentions = vec![command.clone()];
+                assert_eq!(
+                    governance.decide(&asked),
+                    RuleDecision::Ask,
+                    "{mode:?}: {command}"
+                );
+            }
+            let mut tool = facts("other", None, &[]);
+            tool.mentions = vec![store.display().to_string()];
+            assert_eq!(governance.decide(&tool), RuleDecision::Ask, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_request_says_that_it_changes_what_the_agent_may_do() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("acceptances-told");
+        let config = scratch.0.join("config");
+        let (_, store) = store(&config);
+        let governance = broad(&scratch, &config, Some(AutonomyMode::Autonomous));
+        let asked = facts("edit", None, &[store.display().to_string()]);
+        assert_eq!(governance.decide(&asked), RuleDecision::Ask);
+        let described = governance.describe(&asked, &Value::Null, &[]);
+        assert!(described.governs, "{described:?}");
+        // Whatever rule a person made from it, the next one asks all the same.
+        for rule in &described.offers.rules {
+            governance.add(rule);
+            assert_eq!(governance.decide(&asked), RuleDecision::Ask, "{rule:?}");
+        }
+    }
+}
