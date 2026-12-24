@@ -3959,8 +3959,8 @@ fn subscription_link_and_unlink_conform() {
         "linkParams",
         &SubscriptionLinkParams {
             agent: "provider-a".into(),
-            name: "work".into(),
-            context_var: None,
+            name: Some("work".into()),
+            ..Default::default()
         },
     );
     let gesture = LoginGesture {
@@ -3979,6 +3979,9 @@ fn subscription_link_and_unlink_conform() {
             profile: "work".into(),
             agent: "provider-a".into(),
             gesture,
+            label: None,
+            reuses_context_dir: false,
+            dry_run: false,
         },
     );
     assert_conforms(
@@ -4016,6 +4019,200 @@ fn subscription_link_and_unlink_conform() {
             "agent": "provider-a",
             "gesture": { "var": "", "value": "x", "hint": "h", "posix": "p", "powershell": "w" }
         }),
+    );
+}
+
+/// What `subscription/link` required and answered before free names
+/// (vincular-suscripciones), frozen here: the older side of every case below.
+fn link_contract_before_free_names(def: &str) -> jsonschema::Validator {
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": format!("#/$defs/{def}"),
+        "$defs": {
+            "linkParams": {
+                "type": "object",
+                "required": ["agent", "name"],
+                "properties": {
+                    "agent": { "type": "string", "minLength": 1 },
+                    "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+                    "contextVar": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,79}$" }
+                }
+            },
+            "loginGesture": {
+                "type": "object",
+                "required": ["var", "value", "hint", "posix", "powershell"]
+            },
+            "linkResult": {
+                "type": "object",
+                "required": ["profile", "agent", "gesture"],
+                "properties": {
+                    "profile": { "type": "string", "minLength": 1 },
+                    "agent": { "type": "string", "minLength": 1 },
+                    "gesture": { "$ref": "#/$defs/loginGesture" }
+                }
+            }
+        }
+    });
+    jsonschema::options()
+        .build(&schema)
+        .expect("the frozen contract compiles")
+}
+
+fn link_gesture() -> LoginGesture {
+    LoginGesture {
+        var: "PROVIDER_CONTEXT_DIR".into(),
+        value: "/home/u/.local/share/meltemi/subscriptions/cuenta-del-trabajo".into(),
+        hint: "provider login".into(),
+        posix: "PROVIDER_CONTEXT_DIR='/home/u/ctx' provider login".into(),
+        powershell: "$env:PROVIDER_CONTEXT_DIR = '/home/u/ctx'; provider login".into(),
+    }
+}
+
+/// A configuration is linked by a free name, and the identifier is the daemon's
+/// to derive (flota-en-arbol design D4). `name` is still the identifier, and it
+/// is still accepted alone.
+// Scenario: El contrato conserva sus nombres
+#[test]
+fn a_configuration_is_linked_by_a_free_name_or_by_its_identifier() {
+    // The free name alone, as a new surface sends it.
+    let by_label = SubscriptionLinkParams {
+        agent: "provider-a".into(),
+        label: Some("Cuenta del trabajo".into()),
+        ..Default::default()
+    };
+    assert_conforms("subscription", "linkParams", &by_label);
+    let wire = serde_json::to_value(&by_label).unwrap();
+    assert!(
+        wire.get("name").is_none() && wire.get("dryRun").is_none(),
+        "what was not chosen is not sent: {wire}"
+    );
+
+    // The query that creates nothing, and the name with the identifier fixed.
+    assert_conforms(
+        "subscription",
+        "linkParams",
+        &SubscriptionLinkParams {
+            dry_run: true,
+            ..by_label.clone()
+        },
+    );
+    assert_conforms(
+        "subscription",
+        "linkParams",
+        &SubscriptionLinkParams {
+            name: Some("trabajo".into()),
+            ..by_label.clone()
+        },
+    );
+
+    // Quotes, a backslash, accents and an emoji are a name; a line break, an
+    // empty string and sixty-one characters are not.
+    for label in [r#"El "equipo" de C:\trabajo"#, "Ñandú 2 🚀", "it's mine"] {
+        assert_conforms(
+            "subscription",
+            "linkParams",
+            &json!({ "agent": "provider-a", "label": label }),
+        );
+    }
+    for bad in ["", "dos\nlíneas", "tab\tulado", &"x".repeat(61)] {
+        assert_rejected(
+            "subscription",
+            "linkParams",
+            &json!({ "agent": "provider-a", "label": bad }),
+        );
+    }
+    assert_conforms(
+        "subscription",
+        "linkParams",
+        &json!({ "agent": "provider-a", "label": "ñ".repeat(60) }),
+    );
+    // Neither a name nor an identifier is not a link.
+    assert_rejected(
+        "subscription",
+        "linkParams",
+        &json!({ "agent": "provider-a" }),
+    );
+
+    // The answer says the identifier, the name, and what it found.
+    let answer = SubscriptionLinkResult {
+        profile: "cuenta-del-trabajo".into(),
+        agent: "provider-a".into(),
+        gesture: link_gesture(),
+        label: Some("Cuenta del trabajo".into()),
+        reuses_context_dir: true,
+        dry_run: true,
+    };
+    assert_conforms("subscription", "linkResult", &answer);
+    let wire = serde_json::to_value(&answer).unwrap();
+    assert_eq!(wire["reusesContextDir"], true);
+    assert_eq!(wire["dryRun"], true);
+    let created = SubscriptionLinkResult {
+        reuses_context_dir: false,
+        dry_run: false,
+        ..answer
+    };
+    let wire = serde_json::to_value(&created).unwrap();
+    assert!(
+        wire.get("dryRun").is_none() && wire.get("reusesContextDir").is_none(),
+        "a real link of a fresh directory says neither: {wire}"
+    );
+}
+
+/// The two directions of an upgrade that does not happen everywhere at once.
+// Scenario: Un cliente anterior sigue vinculando con el identificador
+// Scenario: El contrato conserva sus nombres
+#[test]
+fn linking_holds_between_a_client_and_a_daemon_of_different_ages() {
+    // An older client against this daemon: what it sends is still a link, and
+    // it reads here as the identifier with no free name.
+    let from_older = json!({ "agent": "provider-a", "name": "work" });
+    assert!(link_contract_before_free_names("linkParams").is_valid(&from_older));
+    assert_conforms("subscription", "linkParams", &from_older);
+    let read: SubscriptionLinkParams = serde_json::from_value(from_older).unwrap();
+    assert_eq!(read.name.as_deref(), Some("work"));
+    assert_eq!(read.label, None);
+    assert!(!read.dry_run, "an older client never asks without doing");
+
+    // And what this daemon answers still has everything that client requires.
+    let answer = serde_json::to_value(SubscriptionLinkResult {
+        profile: "work".into(),
+        agent: "provider-a".into(),
+        gesture: link_gesture(),
+        label: Some("work".into()),
+        reuses_context_dir: true,
+        dry_run: false,
+    })
+    .unwrap();
+    assert!(
+        link_contract_before_free_names("linkResult").is_valid(&answer),
+        "the answer keeps profile, agent and gesture: {answer}"
+    );
+
+    // This client against an older daemon: its answer has no name of its own
+    // and says nothing about the directory, and both read as their absence.
+    let from_older_daemon = json!({
+        "profile": "work",
+        "agent": "provider-a",
+        "gesture": serde_json::to_value(link_gesture()).unwrap(),
+    });
+    assert_conforms("subscription", "linkResult", &from_older_daemon);
+    let read: SubscriptionLinkResult = serde_json::from_value(from_older_daemon).unwrap();
+    assert_eq!(read.label, None);
+    assert!(!read.reuses_context_dir && !read.dry_run);
+
+    // A free name, or a query, sent to a daemon that knows neither carries no
+    // `name`, so that daemon refuses the request instead of creating a link
+    // nobody asked for: an older daemon would ignore `dryRun`.
+    let query = serde_json::to_value(SubscriptionLinkParams {
+        agent: "provider-a".into(),
+        label: Some("Cuenta del trabajo".into()),
+        dry_run: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        !link_contract_before_free_names("linkParams").is_valid(&query),
+        "an older daemon does not take this for a link: {query}"
     );
 }
 

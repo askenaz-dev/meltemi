@@ -1219,19 +1219,35 @@ pub struct ProjectForgetResult {
 
 /// Params of `subscription/link`: link a named subscription of a catalog
 /// agent with a provider-supported context directory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// A client names the configuration with `label`, a free name, and the daemon
+/// derives the identifier from it; or it fixes the identifier itself in `name`,
+/// which is what every client did before `label` existed. One of the two is
+/// required (flota-en-arbol design D4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionLinkParams {
     /// The catalog id of the agent the subscription runs (e.g. a level-2
     /// entry). Free labels and profiles are not linkable targets.
     pub agent: String,
-    /// The name of the link — it becomes the profile name and the context
+    /// The identifier of the link — it becomes the profile name and the context
     /// directory's name, so it must be a safe path component (kebab-case).
-    pub name: String,
+    /// Absent, the daemon derives it from `label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The free name shown for the configuration: 1 to 60 characters on one
+    /// line. Absent, the configuration is called by its identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// The provider's directory override for a manual profile. Built-in
     /// isolation metadata takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_var: Option<String>,
+    /// Ask without doing: the answer carries the identifier the link would get
+    /// and whether it would reuse a directory, and nothing is created. The same
+    /// rules and the same refusals as the real link apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// The composed authentication gesture: everything the human needs to log the
@@ -1258,12 +1274,26 @@ pub struct LoginGesture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionLinkResult {
-    /// The profile name the resolver now honors.
+    /// The profile name the resolver now honors: the identifier, given by the
+    /// client or derived from the free name.
     pub profile: String,
     /// The underlying catalog agent the profile launches.
     pub agent: String,
     /// The composed authentication gesture for the human to run.
     pub gesture: LoginGesture,
+    /// The name a surface shows for the configuration: the free name, or the
+    /// identifier when the client gave none. Absent from a daemon that predates
+    /// free names; the identifier stands in for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the context directory was already there, left behind by a link
+    /// that was undone: it is reused untouched, with whatever session the
+    /// provider's CLI kept in it. The daemon only asks whether it exists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reuses_context_dir: bool,
+    /// Whether this answers a `dryRun`: nothing was created.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// Params of `subscription/unlink`: undo a linked subscription by name.

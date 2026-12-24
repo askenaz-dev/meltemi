@@ -288,7 +288,7 @@ export const REGISTRY: RegistryEntry[] = [
     view: "sessions",
   }),
   R("subscription/link", "palette.m.subscription.link", {
-    template: { agent: "", name: "" },
+    template: { agent: "", label: "" },
   }),
   R("subscription/unlink", "palette.m.subscription.unlink", {
     template: { name: "" },

@@ -3050,26 +3050,79 @@ fn subscription_refused(detail: String, remedy: &str) -> RpcError {
     )
 }
 
+/// Whether two configurations would read the same on screen: their visible
+/// names, compared without regard to case.
+fn same_visible_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// `subscription/link`: link a named subscription of a catalog agent
 /// (vincular-suscripciones D1/D3/D4/D5). Writes a launch profile whose env
 /// pins the entry's declared auth-context variable to a fresh directory, and
 /// answers with the composed login gesture Meltemi never runs. The context
 /// directory is created empty and never read afterwards (fair play); relinking
 /// a name whose directory survived an unlink reuses it untouched.
+///
+/// The configuration is named by a free `label`, from which the identifier is
+/// derived here and nowhere else, or by the identifier itself in `name`, as
+/// every client did before free names. With `dryRun` every rule and every
+/// refusal applies and nothing is created (flota-en-arbol design D4).
 async fn handle_subscription_link(
     params: Value,
     state: &Arc<DaemonState>,
 ) -> Result<Value, RpcError> {
+    use crate::subscriptions::LabelError;
     use meltemi_proto::{LoginGesture, SubscriptionLinkParams, SubscriptionLinkResult};
 
     let params: SubscriptionLinkParams = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("subscription/link: {e}")))?;
 
-    // The name becomes a directory: refuse before anything exists.
-    if !crate::subscriptions::is_valid_name(&params.name) {
+    // The free name first: it is what the person wrote, and what is wrong with
+    // it has nothing to do with the catalog.
+    let label = match params
+        .label
+        .as_deref()
+        .map(crate::subscriptions::clean_label)
+    {
+        Some(Ok(label)) => Some(label),
+        Some(Err(LabelError::Empty)) => {
+            return Err(subscription_refused(
+                "the configuration has no name".into(),
+                "Give it a name: 1 to 60 characters on a single line.",
+            ));
+        }
+        Some(Err(LabelError::TooLong)) => {
+            return Err(subscription_refused(
+                format!(
+                    "the name is longer than {} characters",
+                    crate::subscriptions::LABEL_MAX_CHARS
+                ),
+                "Use a shorter name.",
+            ));
+        }
+        Some(Err(LabelError::Invalid)) => {
+            return Err(subscription_refused(
+                "the name holds a line break or another control character".into(),
+                "Write the name on a single line.",
+            ));
+        }
+        None => None,
+    };
+    if label.is_none() && params.name.is_none() {
         return Err(subscription_refused(
-            format!("`{}` is not a valid link name", params.name),
-            "Use kebab-case: lowercase letters, digits and single hyphens (e.g. `work`, `personal-2`).",
+            "the configuration has no name".into(),
+            "Send `label`, a free name, or `name`, the identifier to use.",
+        ));
+    }
+
+    // An identifier the client fixes becomes a directory: refuse before
+    // anything exists.
+    if let Some(name) = &params.name
+        && !crate::subscriptions::is_valid_id(name)
+    {
+        return Err(subscription_refused(
+            format!("`{name}` is not a valid link name"),
+            "Use kebab-case: lowercase letters, digits and single hyphens (e.g. `work`, `personal-2`), and not a device name Windows reserves.",
         ));
     }
 
@@ -3087,66 +3140,103 @@ async fn handle_subscription_link(
     let var = match (&entry.auth_context_var, params.context_var) {
         (Some(var), _) => var.clone(),
         (None, Some(var)) if crate::subscriptions::is_context_var(&var) => var,
-        (None, _) => {
+        (None, Some(var)) => {
+            return Err(subscription_refused(
+                format!("`{var}` is not a provider context variable"),
+                "Use the variable the provider documents: capital letters, digits and underscores, not one of Meltemi's own.",
+            ));
+        }
+        (None, None) => {
             return Err(subscription_refused(
                 format!("{} needs a valid provider context variable", params.agent),
                 "Enter the provider's documented directory override, or define the profile in config.toml ([[fleet.profile]]).",
             ));
         }
     };
-    if catalog.entries.iter().any(|agent| agent.id == params.name) {
-        return Err(subscription_refused(
-            format!("{} already names a fleet agent", params.name),
-            "Choose a different profile name.",
-        ));
-    }
+
+    // The identifier: the client's own, which must be free, or the one derived
+    // from the free name, which is made free.
+    let is_agent = |id: &str| catalog.entries.iter().any(|agent| agent.id == id);
+    let is_profile = |id: &str| config.fleet_profiles.iter().any(|p| p.name == id);
+    let id = match &params.name {
+        Some(name) if is_agent(name) => {
+            return Err(subscription_refused(
+                format!("{name} already names a fleet agent"),
+                "Choose a different profile name.",
+            ));
+        }
+        Some(name) if is_profile(name) => {
+            return Err(subscription_refused(
+                format!("{name} already names a launch profile"),
+                "Unlink it first, if managed by Meltemi, or pick another name.",
+            ));
+        }
+        Some(name) => name.clone(),
+        None => crate::subscriptions::derive_id(label.as_deref().unwrap_or_default(), |id| {
+            is_agent(id) || is_profile(id)
+        }),
+    };
+
+    // Two configurations of one agent that read the same cannot be told apart
+    // in a list; between agents the agent's own name tells them apart.
+    let visible = label.clone().unwrap_or_else(|| id.clone());
     if config
         .fleet_profiles
         .iter()
-        .any(|profile| profile.name == params.name)
+        .any(|p| p.agent == params.agent && same_visible_name(p.display_name(), &visible))
     {
         return Err(subscription_refused(
-            format!("{} already names a launch profile", params.name),
-            "Unlink it first, if managed by Meltemi, or pick another name.",
+            format!(
+                "{} already has a configuration called `{visible}`",
+                entry.name
+            ),
+            "Choose a different name, or rename the other one.",
         ));
     }
 
     // The context directory: created empty, owned by the provider's binary
     // from here on. A directory that already exists (a relinked name) is
-    // reused untouched — whatever the provider stored there is not ours.
-    let context_dir = state.data_dir.join("subscriptions").join(&params.name);
-    std::fs::create_dir_all(&context_dir).map_err(RpcError::internal)?;
+    // reused untouched — whatever the provider stored there is not ours. The
+    // daemon asks only whether it is there; it never lists or opens it.
+    let context_dir = state.data_dir.join("subscriptions").join(&id);
+    let reuses_context_dir = context_dir.is_dir();
     let value = context_dir.display().to_string();
 
-    // Persist the profile. A taken name refuses; the store never overwrites.
-    let profile = crate::config::FleetProfile {
-        name: params.name.clone(),
-        agent: params.agent.clone(),
-        env: vec![(var.clone(), value.clone())],
-        ..Default::default()
-    };
-    match crate::subscriptions::add(&state.config_dir, profile) {
-        Ok(()) => {}
-        Err(crate::subscriptions::AddError::AlreadyLinked) => {
-            return Err(subscription_refused(
-                format!("`{}` is already linked", params.name),
-                "Unlink it first (`meltemi unlink <name>`) or pick another name.",
-            ));
-        }
-        Err(crate::subscriptions::AddError::Storage(error)) => {
-            return Err(RpcError::internal(error));
-        }
-        Err(crate::subscriptions::AddError::InvalidName) => {
-            return Err(subscription_refused(
-                format!("`{}` is not a valid link name", params.name),
-                "Use kebab-case: lowercase letters, digits and single hyphens.",
-            ));
-        }
-        Err(crate::subscriptions::AddError::InvalidLabel(_)) => {
-            return Err(subscription_refused(
-                "the name of the configuration cannot be stored".into(),
-                "Use 1 to 60 characters on a single line.",
-            ));
+    if !params.dry_run {
+        std::fs::create_dir_all(&context_dir).map_err(RpcError::internal)?;
+
+        // Persist the profile. A taken name refuses; the store never
+        // overwrites. A name equal to the identifier is not written twice.
+        let profile = crate::config::FleetProfile {
+            name: id.clone(),
+            label: label.clone().filter(|label| *label != id),
+            agent: params.agent.clone(),
+            env: vec![(var.clone(), value.clone())],
+            ..Default::default()
+        };
+        match crate::subscriptions::add(&state.config_dir, profile) {
+            Ok(()) => {}
+            Err(crate::subscriptions::AddError::AlreadyLinked) => {
+                return Err(subscription_refused(
+                    format!("`{id}` is already linked"),
+                    "Unlink it first (`meltemi unlink <name>`) or pick another name.",
+                ));
+            }
+            Err(crate::subscriptions::AddError::Storage(error)) => {
+                return Err(RpcError::internal(error));
+            }
+            Err(crate::subscriptions::AddError::InvalidName) => {
+                return Err(subscription_refused(
+                    format!("`{id}` is not a valid link name"),
+                    "Use kebab-case: lowercase letters, digits and single hyphens.",
+                ));
+            }
+            Err(crate::subscriptions::AddError::InvalidLabel(_)) => {
+                return Err(subscription_refused(
+                    "the name of the configuration cannot be stored".into(),
+                    "Use 1 to 60 characters on a single line.",
+                ));
+            }
         }
     }
 
@@ -3174,9 +3264,12 @@ async fn handle_subscription_link(
         powershell,
     };
     let result = SubscriptionLinkResult {
-        profile: params.name,
+        profile: id,
         agent: params.agent,
         gesture,
+        label: Some(visible),
+        reuses_context_dir,
+        dry_run: params.dry_run,
     };
     Ok(serde_json::to_value(result).expect("SubscriptionLinkResult serializes"))
 }

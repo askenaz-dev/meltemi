@@ -421,6 +421,246 @@ async fn unlink_leaves_the_context_behind_and_manual_profiles_alone() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+/// What the managed store holds, as text. Absent is empty: the daemon writes
+/// the file the first time it has something to keep.
+fn store(base: &Path) -> String {
+    std::fs::read_to_string(base.join("config").join("subscriptions.toml")).unwrap_or_default()
+}
+
+#[tokio::test]
+async fn a_free_name_gets_its_identifier_from_the_daemon() {
+    // Scenario: Un nombre con mayúsculas y espacios se acepta
+    // Scenario: Las letras con signo lo pierden en el identificador
+    // Scenario: Un nombre sin letras latinas recibe un identificador
+    // Scenario: Un identificador ocupado recibe un sufijo
+    // Scenario: Un nombre reservado por Windows no nombra una carpeta
+    // Scenario: Dos configuraciones del mismo agente no comparten nombre
+    // Scenario: Un cliente anterior sigue vinculando con el identificador
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping: git not on PATH");
+        return;
+    }
+    let root = fixture("free-name");
+    let (endpoint, base, daemon) =
+        spawn_daemon("free-name", &root.join(".meltemi/registry.toml")).await;
+    let peer = init_client(&endpoint).await;
+    let contexts = base.join("data").join("subscriptions");
+
+    // Capitals and spaces are a name; the identifier is the daemon's to derive.
+    for (label, id) in [
+        ("Cuenta del trabajo", "cuenta-del-trabajo"),
+        ("Ñandú 2", "nandu-2"),
+        ("¡¿…?!", "config"),
+        ("Trabajo", "trabajo"),
+        // A folder called `con` cannot exist on Windows, so it is never asked
+        // for on any platform.
+        ("con", "con-2"),
+    ] {
+        let linked = peer
+            .request(
+                methods::SUBSCRIPTION_LINK,
+                &json!({ "agent": "provider-a", "label": label }),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("link {label:?}: {e}"));
+        assert_eq!(linked["profile"], id, "{label:?}");
+        assert_eq!(linked["label"], label);
+        assert!(linked.get("dryRun").is_none(), "a real link is not a query");
+        assert_eq!(
+            PathBuf::from(linked["gesture"]["value"].as_str().unwrap()),
+            contexts.join(id),
+            "the context directory is named by the identifier"
+        );
+        assert!(contexts.join(id).is_dir(), "{id} was created");
+    }
+    assert!(!contexts.join("con").exists(), "no folder is named `con`");
+
+    // The same name on ANOTHER agent is fine: the identifier gains a suffix.
+    let other = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-b", "label": "Trabajo", "contextVar": "PROVIDER_B_HOME" }),
+        )
+        .await
+        .expect("two agents may each have a `Trabajo`");
+    assert_eq!(other["profile"], "trabajo-2");
+    assert_eq!(other["label"], "Trabajo");
+
+    // On the SAME agent it is refused, whatever the case, and nothing is made.
+    let before = store(&base);
+    let twin = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-a", "label": "trabajo" }),
+        )
+        .await
+        .expect_err("one agent cannot have two configurations that read the same");
+    assert_eq!(twin.code, 2005, "{twin}");
+    assert_eq!(store(&base), before, "a refusal writes no profile");
+    assert!(
+        !contexts.join("trabajo-3").exists(),
+        "and creates no directory"
+    );
+
+    // A client that predates free names sends the identifier alone: it is
+    // used as it is, and it is the name too.
+    let older = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-a", "name": "work" }),
+        )
+        .await
+        .expect("the identifier alone still links");
+    assert_eq!(older["profile"], "work");
+    assert_eq!(older["label"], "work");
+    assert!(
+        !store(&base).contains("label = \"work\""),
+        "a name equal to the identifier is not stored twice"
+    );
+    // A device name is refused as an identifier too.
+    let device = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-a", "name": "nul" }),
+        )
+        .await
+        .expect_err("`nul` cannot name a directory");
+    assert_eq!(device.code, 2005);
+    assert!(!contexts.join("nul").exists());
+
+    // And the identifier a client fixes travels with a free name of its own.
+    let fixed = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-a", "name": "cliente-a", "label": "Cliente «A»" }),
+        )
+        .await
+        .expect("an identifier and a name together");
+    assert_eq!(fixed["profile"], "cliente-a");
+    assert_eq!(fixed["label"], "Cliente «A»");
+
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+#[tokio::test]
+async fn the_identifier_is_asked_without_creating_anything() {
+    // Scenario: La consulta no deja rastro
+    // Scenario: La consulta avisa de una carpeta que se reutiliza
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping: git not on PATH");
+        return;
+    }
+    let root = fixture("dry-run");
+    let (endpoint, base, daemon) =
+        spawn_daemon("dry-run", &root.join(".meltemi/registry.toml")).await;
+    let peer = init_client(&endpoint).await;
+    let contexts = base.join("data").join("subscriptions");
+    let rows = |fleet: &serde_json::Value| fleet["agents"].as_array().unwrap().len();
+    let before = peer
+        .request(methods::FLEET_LIST, &json!({}))
+        .await
+        .expect("fleet ok");
+
+    // The query answers with what the link would use…
+    let query = json!({ "agent": "provider-a", "label": "Cuenta del trabajo", "dryRun": true });
+    let asked = peer
+        .request(methods::SUBSCRIPTION_LINK, &query)
+        .await
+        .expect("the query answers");
+    assert_eq!(asked["profile"], "cuenta-del-trabajo");
+    assert_eq!(asked["label"], "Cuenta del trabajo");
+    assert_eq!(asked["dryRun"], true);
+    assert!(
+        asked.get("reusesContextDir").is_none(),
+        "no directory was left by an earlier link"
+    );
+    assert_eq!(asked["gesture"]["var"], "MELTEMI_MOCK_MARKER");
+
+    // …and leaves nothing behind: no directory, no store, no row.
+    assert!(
+        !contexts.exists(),
+        "not even the parent of the context directories was made"
+    );
+    assert_eq!(store(&base), "", "the managed store was not written");
+    let after = peer
+        .request(methods::FLEET_LIST, &json!({}))
+        .await
+        .expect("fleet ok");
+    assert_eq!(rows(&after), rows(&before), "the catalog has no new row");
+
+    // The same rules and the same refusals as the real link.
+    for refused in [
+        json!({ "agent": "provider-a", "label": "   ", "dryRun": true }),
+        json!({ "agent": "provider-a", "label": "dos\nlíneas", "dryRun": true }),
+        json!({ "agent": "provider-a", "label": "x".repeat(61), "dryRun": true }),
+        json!({ "agent": "provider-a", "dryRun": true }),
+        json!({ "agent": "ghost", "label": "Trabajo", "dryRun": true }),
+        json!({ "agent": "provider-b", "label": "Trabajo", "dryRun": true }),
+        json!({ "agent": "provider-b", "label": "Trabajo", "contextVar": "MELTEMI_HOME", "dryRun": true }),
+        json!({ "agent": "provider-a", "name": "Not A Name", "dryRun": true }),
+    ] {
+        let error = peer
+            .request(methods::SUBSCRIPTION_LINK, &refused)
+            .await
+            .expect_err("the query refuses what the link would refuse");
+        assert_eq!(error.code, 2005, "{refused}: {error}");
+    }
+    assert!(!contexts.exists(), "a refused query creates nothing either");
+
+    // The link the query described uses exactly that identifier.
+    let linked = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-a", "label": "Cuenta del trabajo" }),
+        )
+        .await
+        .expect("link ok");
+    assert_eq!(linked["profile"], asked["profile"]);
+    assert_eq!(linked["gesture"], asked["gesture"]);
+    let ctx = contexts.join("cuenta-del-trabajo");
+    assert!(ctx.is_dir());
+
+    // Asked again, the identifier is taken by that link, and the query says the
+    // one the next link would get.
+    let again = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-b", "label": "Cuenta del trabajo", "contextVar": "PROVIDER_B_HOME", "dryRun": true }),
+        )
+        .await
+        .expect("the query answers");
+    assert_eq!(again["profile"], "cuenta-del-trabajo-2");
+
+    // Undo the link: its directory stays, and a query for a name that gives the
+    // same identifier says it would be reused.
+    peer.request(
+        methods::SUBSCRIPTION_UNLINK,
+        &json!({ "name": "cuenta-del-trabajo" }),
+    )
+    .await
+    .expect("unlink ok");
+    assert!(ctx.is_dir(), "unlinking leaves the directory");
+    let reused = peer
+        .request(methods::SUBSCRIPTION_LINK, &query)
+        .await
+        .expect("the query answers");
+    assert_eq!(reused["profile"], "cuenta-del-trabajo");
+    assert_eq!(reused["reusesContextDir"], true);
+    assert_eq!(reused["dryRun"], true);
+    assert!(
+        !store(&base).contains("cuenta-del-trabajo"),
+        "and the query still created no profile"
+    );
+
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The founding example, end to end: two subscriptions of one provider and
 /// three of another, linked by gesture, racing with distinct contexts, each
 /// session recording which subscription ran it.

@@ -12,7 +12,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 1.2 Derivación del identificador en un solo sitio (D4), con una tabla de casos:
   «Test», «Cuenta del trabajo», «Ñandú 2», solo símbolos, 80 caracteres, ocupado por
   un agente, ocupado por otro perfil, `con` y `com1`. Corre en las tres plataformas
-- [ ] 1.3 `subscription/link` con `label`, `name` opcional y `dryRun`; la respuesta
+- [x] 1.3 `subscription/link` con `label`, `name` opcional y `dryRun`; la respuesta
   dice el identificador y si reutiliza una carpeta (D4). Esquema y casos de
   conformidad; un e2e comprueba que la consulta no crea carpeta ni perfil
 - [ ] 1.4 `subscription/rename`, solo sobre el almacén gestionado (D4). Esquema,
