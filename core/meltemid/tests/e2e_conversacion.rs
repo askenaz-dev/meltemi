@@ -228,8 +228,7 @@ async fn the_thread_is_read_by_pages_with_the_lines_of_every_stretch_as_they_are
     // Read by small pages, naming the conversation by its SECOND stretch and
     // no project.
     let mut thread: Vec<String> = Vec::new();
-    let mut map = Value::Null;
-    loop {
+    let map = loop {
         let page = client
             .ok(
                 methods::CONVERSATION_LOG,
@@ -245,16 +244,16 @@ async fn the_thread_is_read_by_pages_with_the_lines_of_every_stretch_as_they_are
         );
         let lines = page["lines"].as_array().expect("lines");
         assert!(lines.len() <= 4);
-        map = page["stretches"].clone();
         if lines.is_empty() {
-            break;
+            // The map of the thread comes on every page, the empty one too.
+            break page["stretches"].clone();
         }
         thread.extend(
             lines
                 .iter()
                 .map(|l| l.as_str().expect("a line").to_string()),
         );
-    }
+    };
     // The lines of the first, then those of the second, unchanged and with
     // nothing in between.
     let mut expected = first_lines.clone();
