@@ -128,7 +128,15 @@ try {
   root.querySelector("footer .newer").click();
   await until(() => root.querySelector(".updateNotice")?.textContent.includes("0.2.58"),
     "The status bar did not bring the card back");
-  button("Más tarde").click();
+  // The card is a notice like the others: it sits in their region, and left
+  // alone it leaves at the end of its life, which counts as "Later".
+  assert(root.querySelector(".notices .updateNotice"), "The update card kept a place of its own");
+  dismissed = false;
+  await pause(10_200);
+  assert(!root.querySelector(".updateNotice"), "The update card stayed past its life");
+  assert(dismissed, "Leaving on its own did not count as Later");
+  await until(() => root.querySelector("footer .newer")?.textContent.includes("0.2.58"),
+    "The version that left on its own was lost");
 
   // --- Enter in the new-session composer --------------------------------------
   const box = root.querySelector("textarea");
@@ -180,6 +188,9 @@ try {
   assert(!root.querySelector(".notices .notice"), "Twelve permissions piled notices");
 
   // --- deciding works at once, and says nothing --------------------------------
+  // The surface counts no answer in a request's first half second, and this
+  // scenario got here in about that long: the press waits until it can count.
+  await pause(520);
   button("Permitir una vez", root.querySelector(".ask")).click();
   await until(() => calls.some(({ method }) => method === "permission/decide"), "The option did not decide");
   await emit("daemon:incoming", { method: "permission/changed", params: { pending: [] } });

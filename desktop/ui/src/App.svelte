@@ -56,6 +56,7 @@
   import StatusBar from "./lib/components/StatusBar.svelte";
   import Notices from "./lib/components/Notices.svelte";
   import UpdateNotice from "./lib/components/UpdateNotice.svelte";
+  import UpdateFlow from "./lib/components/UpdateFlow.svelte";
   import { checkUpdates, flow, noticeOpen, updates, checking, updateOnExit } from "./lib/updates";
   import { CHECK_EVERY_MS } from "./lib/update-rows";
   import Palette from "./lib/components/Palette.svelte";
@@ -928,9 +929,10 @@
 
 <!-- Outside the shell, like every floating surface: a notice that arrives or
      leaves takes no height from the column and moves nothing in it. -->
-<Notices frame={noticeFrame} onGo={goToNotice} corner={noticeSettings($uiState).corner} />
+{#snippet updateCard()}<UpdateNotice />{/snippet}
+<Notices frame={noticeFrame} onGo={goToNotice} corner={noticeSettings($uiState).corner} update={updateCard} />
 
-<UpdateNotice />
+<UpdateFlow />
 
 {#if onboardingOpen}
   <Onboarding onClose={() => (onboardingOpen = false)} />

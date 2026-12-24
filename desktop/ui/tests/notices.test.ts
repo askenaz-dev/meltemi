@@ -15,6 +15,7 @@ import {
   lifeOf,
   notices,
   notify,
+  pinNotice,
   pushNotice,
   releaseNotices,
   resetNotices,
@@ -223,4 +224,31 @@ test("the clock tells whoever raised the notice that it left on its own", (t) =>
   notify({ kind: "update", text: "hay versiones nuevas", onExpire: () => (expired += 1) });
   t.mock.timers.tick(LIFE_MS + 1);
   assert.equal(expired, 1, "the clock is");
+});
+
+test("a notice that something still running keeps stays, and gets its clock back afterwards", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  resetNotices();
+  let expired = 0;
+
+  notify({ kind: "update", key: "update", text: "hay versiones nuevas", onExpire: () => (expired += 1) });
+  t.mock.timers.tick(LIFE_MS - 1);
+  // An update starts from the card a moment before its life ends.
+  pinNotice("update", true);
+  t.mock.timers.tick(LIFE_MS * 10);
+  assert.equal(get(notices).length, 1, "it stays to say how the update ended");
+  assert.equal(expired, 0);
+
+  // A hand that comes and goes does not give it a clock while it is kept.
+  holdNotices();
+  releaseNotices();
+  t.mock.timers.tick(LIFE_MS * 10);
+  assert.equal(get(notices).length, 1);
+
+  pinNotice("update", false);
+  t.mock.timers.tick(LIFE_MS - 1);
+  assert.equal(get(notices).length, 1, "its whole life again, from when it was let go");
+  t.mock.timers.tick(2);
+  assert.equal(get(notices).length, 0);
+  assert.equal(expired, 1);
 });

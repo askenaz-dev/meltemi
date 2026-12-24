@@ -7621,18 +7621,28 @@ fn an_agents_message_is_drawn_from_data_and_never_from_html() {
 // Scenario: El aviso no mueve la vista
 // Scenario: El aviso no tapa dónde se escribe ni se decide
 // Scenario: El aviso dice qué y cómo
+// Scenario: Irse solo cuenta como más tarde
 #[test]
-fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
+fn the_update_notice_is_a_notice_and_names_each_piece_with_both_versions() {
     let notice = read("desktop/ui/src/lib/components/UpdateNotice.svelte");
     let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/UpdateNotice.svelte"));
-    let card = block(&css[css.find(".updateNotice {").expect("the notice is styled")..]);
+    // It has no place of its own any more: the region of the notices, which
+    // floats outside the flow and never sits over the composer, places it.
     assert!(
-        card.contains("position: fixed"),
-        "the notice is a card over the corner, outside the document's flow: {card}"
+        !css.contains("position:") && !css.contains("z-index"),
+        "the card takes its place from the region of the notices: {css}"
     );
+    let region = read("desktop/ui/src/lib/components/Notices.svelte");
     assert!(
-        card.contains("top:") && !card.contains("bottom:"),
-        "and not over the corner where one writes and decides: {card}"
+        region.contains("{#if notice.kind === \"update\" && update}")
+            && region.contains("{@render update()}"),
+        "the region draws the notice of a new version among the others"
+    );
+    let app = read("desktop/ui/src/App.svelte");
+    assert!(
+        app.contains("{#snippet updateCard()}<UpdateNotice />{/snippet}")
+            && app.contains("update={updateCard}"),
+        "and the shell hands it the card"
     );
     assert!(
         read("desktop/ui/tests/polish-browser.mjs")
@@ -7646,16 +7656,48 @@ fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
         notice.contains("installed: row.installed") && notice.contains("latest: row.latest"),
         "each line says the installed version and the new one"
     );
-    let app = read("desktop/ui/src/App.svelte");
-    let shell = app
-        .split("<div class=\"shell\">")
-        .nth(1)
-        .and_then(|rest| rest.split("<UpdateNotice />").next())
-        .expect("the shell comes before the notice");
+    // What an update asks before it runs does not live in a card that leaves.
     assert!(
-        !shell.contains("<UpdateNotice"),
-        "the notice is mounted outside the shell, so it never joins its layout"
+        !notice.contains("ConfirmDialog") && app.contains("<UpdateFlow />"),
+        "the questions of an update are mounted by the shell, apart from the card"
     );
+
+    // Its life ending with nobody having touched it is "Later": the same call
+    // as the button, so the same versions do not open it again.
+    let module = read("desktop/ui/src/lib/updates.ts");
+    assert!(
+        module.contains("kind: \"update\",")
+            && module.contains("onExpire: () => void dismissNotice(),"),
+        "the card is raised as a notice whose clock ends in Later"
+    );
+    assert!(
+        module.contains(
+            "pinNotice(UPDATE_NOTICE, get(flow).step !== \"idle\" || get(results).length > 0);"
+        ),
+        "and it stays while an update runs or its result is still to be read"
+    );
+    let executed = read("desktop/ui/tests/notices.test.ts");
+    for case in [
+        "the clock tells whoever raised the notice that it left on its own",
+        "a notice that something still running keeps stays, and gets its clock back afterwards",
+    ] {
+        assert!(
+            executed.contains(case),
+            "the executed case is missing: {case}"
+        );
+    }
+    let browser = read("desktop/ui/tests/polish-browser.mjs");
+    for witness in [
+        "The update card kept a place of its own",
+        "The update card stayed past its life",
+        "Leaving on its own did not count as Later",
+        "The version that left on its own was lost",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }
 
 // Scenario: Ajustes consulta cuando se le pide
@@ -7954,7 +7996,7 @@ fn an_open_app_keeps_asking_the_host() {
     // Only opens: the card may be open because the person asked for it back.
     let module = read("desktop/ui/src/lib/updates.ts");
     assert!(
-        module.contains("if (opensCard(force, view.notice)) noticeOpen.set(true);"),
+        module.contains("if (opensCard(force, view.notice) && says) noticeOpen.set(true);"),
         "an answer opens the card or leaves it as it was"
     );
 }

@@ -142,6 +142,8 @@ let held = false;
 /** Live timers, by notice id, so a dismissal cancels the one that would fire. */
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
 const expiries = new Map<number, () => void>();
+/** The notices, by key, that something still running keeps in the corner. */
+const pinned = new Set<string>();
 
 /**
  * The life the person chose. It rules from the next notice on: one already in
@@ -172,6 +174,8 @@ function patch(id: number, change: (notice: Notice) => Notice): void {
 function schedule(notice: Notice): void {
   cancel(notice.id);
   const life = lifeOf(notice.kind);
+  // What it started is still running: it stays to say how that ended.
+  if (pinned.has(notice.key)) return;
   // Held, or a life the person switched off: nothing will retire it but a gesture.
   if (held || life === 0) return;
   timers.set(
@@ -295,6 +299,21 @@ export function withdrawNotice(key: string): void {
 }
 
 /**
+ * Keeps a notice in the corner while something it started is still running,
+ * and gives it its clock back when that is over. A card that left in the
+ * middle of an update would take its result along.
+ */
+export function pinNotice(key: string, on: boolean): void {
+  if (on === pinned.has(key)) return;
+  if (on) pinned.add(key);
+  else pinned.delete(key);
+  const same = get(liveStore).find((n) => n.key === key);
+  if (!same) return;
+  if (on) cancel(same.id);
+  else schedule(same);
+}
+
+/**
  * Stops every clock while the pointer or the focus is on a notice: nothing
  * moves under the hand, whichever notice it rests on (design D2).
  */
@@ -357,6 +376,7 @@ export function resetNotices(): void {
   for (const timer of timers.values()) clearTimeout(timer);
   timers.clear();
   expiries.clear();
+  pinned.clear();
   held = false;
   lifeSeconds = DEFAULT_LIFE_S;
   liveStore.set([]);

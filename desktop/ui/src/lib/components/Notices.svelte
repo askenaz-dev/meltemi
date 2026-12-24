@@ -6,7 +6,7 @@
   live in the module, not here.
 -->
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
   import { placeRegion, sharesColumn, type Band, type NoticeCorner } from "../notice-place";
@@ -32,6 +32,7 @@
     touch = false,
     hasTray = true,
     onGo,
+    update,
   }: {
     /** The corner the person chose. */
     corner?: NoticeCorner;
@@ -45,6 +46,8 @@
     hasTray?: boolean;
     /** Goes to what a notice names. The notice leads there; it never decides. */
     onGo: (target: NoticeTarget) => void;
+    /** How the notice of a new version is drawn, on the surface that has one. */
+    update?: Snippet;
   } = $props();
 
   /** What the control of a notice that names something says. */
@@ -200,6 +203,11 @@
   onfocusout={() => { focusIn = false; hold(); }}
 >
   {#each shown as notice (notice.id)}
+    {#if notice.kind === "update" && update}
+      <!-- The new version follows the same rule as the others: this corner and
+           this life. Its three gestures are its own, so it has no other. -->
+      <div class="notice own tone-{notice.tone}">{@render update()}</div>
+    {:else}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div
       class="notice tone-{notice.tone}"
@@ -225,6 +233,7 @@
         </span>
       {/if}
     </div>
+    {/if}
   {/each}
   {#if hidden > 0}
     {#if hasTray}
@@ -283,6 +292,11 @@
   }
   .notice.leads {
     cursor: pointer;
+  }
+  /* A notice that draws itself: the card is its frame and nothing else. */
+  .notice.own {
+    display: block;
+    padding: var(--sp-3) var(--sp-4);
   }
   .glyph {
     margin-top: 1px;

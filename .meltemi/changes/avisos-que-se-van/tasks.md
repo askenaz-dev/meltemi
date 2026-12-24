@@ -26,7 +26,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
   un archivo anterior (D2, D3, D6)
 - [x] 2.2 Ajustes › Avisos con sus controles y «Probar aviso»; dice el bloqueo del
   sistema con su remedio (`noticesBlocked`, que hoy nadie muestra)
-- [ ] 2.3 `UpdateNotice.svelte` entra en la región de avisos; irse solo cuenta como
+- [x] 2.3 `UpdateNotice.svelte` entra en la región de avisos; irse solo cuenta como
   «Más tarde» (D8), con prueba
 
 ## 3. La ventana emergente

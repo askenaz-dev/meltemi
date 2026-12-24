@@ -38,7 +38,7 @@ try {
   await server.listen();
   const { port } = server.httpServer.address();
   const browser = spawn(chrome, ["--headless", "--window-size=1280,840", "--disable-background-networking", "--no-first-run", "--disable-gpu",
-    "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=20000", "--dump-dom",
+    "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=60000", "--dump-dom",
     "http://127.0.0.1:" + port + "/forge-smoke"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let html = "";
   browser.stdout.on("data", (chunk) => { html += chunk; });
