@@ -10,9 +10,9 @@ import App from "../src/App.svelte";
 import { setLocale } from "../src/lib/i18n";
 import "../src/app.css";
 import {
-  FRONT, OTHER, all, area, ask, assert, box, button, chord, composer, edge, field, front, inPanel,
-  items, menu, narrow, one, openConversation, overlaps, panel, pause, plus, press, pushed, root,
-  tabs, talk, until, words, world,
+  FRONT, LOG, OTHER, all, area, ask, assert, box, button, chord, composer, edge, field, front,
+  inPanel, items, menu, narrow, one, openConversation, overlaps, panel, pause, plus, press, pushed,
+  root, tabs, talk, until, words, world,
 } from "./panels-fixture.mjs";
 
 try {
@@ -63,10 +63,11 @@ try {
   assert(panel().contains(document.activeElement), "Opening an entry did not give the focus to its tab");
 
   // --- the log is read beside the conversation ---------------------------------
-  assert(front() === "Registro", "This build's third entry is not the log");
+  chord("L", { shiftKey: true });
+  await until(() => front() === "Registro", "The chord of the log did not bring it to the front");
   assert(words(panel()).includes("session_started") && words(panel()).includes("checkpoint_created"),
     "The log tab does not show the session's events");
-  assert(words(panel()).includes(`${4} eventos`), "The log does not count what was received");
+  assert(words(panel()).includes(`${LOG.length} eventos`), "The log does not count what was received");
   assert(words(talk()).includes("Voy a leer") && !words(talk()).includes("session_started"),
     "The conversation was replaced by the log instead of being read beside it");
   assert(!overlaps(box(talk()), box(panel())), "The panel is drawn over the conversation in a window that holds both");
@@ -87,10 +88,67 @@ try {
   await until(() => document.activeElement === field(), "The same chord did not give the focus back to the composer");
   assert(panel() && front() === "Registro", "The same chord closed the tab");
   // The chord that shows and hides the panel keeps its tabs.
+  const had = tabs().join();
   chord("b", { altKey: true });
   await until(() => !panel(), "The chord did not hide the panel");
   chord("b", { altKey: true });
-  await until(() => panel() && tabs().join() === "Registro", "The chord did not show the panel with its tabs");
+  await until(() => panel() && tabs().join() === had && front() === "Registro", "The chord did not show the panel with its tabs");
+
+  // --- a file is read without leaving the conversation ---------------------------
+  const filesTab = () => one('[data-side-panel] [role="tabpanel"]:not([hidden])');
+  const node = (name) => [...filesTab().querySelectorAll('[role="treeitem"]')].find((row) => words(row) === name);
+  const reader = () => filesTab().querySelector(".reader");
+  field().focus();
+  chord("F", { shiftKey: true });
+  await until(() => front() === "Archivos" && inPanel(), "The chord of the files did not open them with the focus");
+  assert(document.activeElement.getAttribute("aria-label") === "Buscar en el proyecto", "Opening the files did not put the focus on their search");
+  await until(() => node("README.md") && node("src"), "The files tab does not show the project's tree");
+  assert(world.asked.includes("repo/map"), "The tree is not the one the Editor draws");
+  assert(!node("notices.ts"), "A folder is drawn open before anybody opened it");
+  // The arrows walk the tree; the right one opens a folder.
+  node("src").focus();
+  press(node("src"), "ArrowRight");
+  await until(() => node("lib") && node("app.css"), "The right arrow did not open the folder");
+  press(node("src"), "ArrowDown");
+  assert(document.activeElement === node("app.css") || document.activeElement === node("lib"), "The down arrow did not move along the tree");
+  node("lib").click();
+  await until(() => node("stores.ts"), "A folder did not open on a press");
+  node("stores.ts").click();
+  await until(() => reader() && words(reader()).includes("export const notices = writable([]);"), "Choosing a file did not show its content in the panel");
+  assert(words(reader()).includes("src/lib/stores.ts"), "The reader does not say which file it shows");
+  assert(node("stores.ts").getAttribute("aria-selected") === "true", "The tree does not say which file is being read");
+  assert(words(talk()).includes("Voy a leer") && !overlaps(box(talk()), box(panel())), "Reading a file took the conversation out of view");
+  assert(!reader().querySelector("textarea, input, [contenteditable]"), "The reader of the panel can be written in");
+  assert(world.read.at(-1) === "src/lib/stores.ts", "The file was not read through the host's contained read");
+  // The search of the project, and a hit that opens on its line.
+  const searchField = filesTab().querySelector(".search input");
+  searchField.value = "pushNotice";
+  searchField.dispatchEvent(new Event("input", { bubbles: true }));
+  press(searchField, "Enter");
+  await until(() => button("src/lib/notices.ts:12", filesTab()), "The search did not list its hit with file and line");
+  button("src/lib/notices.ts:12", filesTab()).click();
+  await until(() => reader()?.querySelector(".row.target"), "A hit did not open the file on its line");
+  assert(words(reader().querySelector(".row.target")).includes("export function pushNotice"), "The reader marked another line than the hit's");
+  // To edit, it leads outside: the person's own editor, on that line.
+  button("Abrir con…", reader()).click();
+  await until(() => world.opened.length === 1, "The reader did not offer the person's own editor");
+  assert(world.opened[0][0] === "src/lib/notices.ts" && world.opened[0][1] === 12, "The person's editor was not sent the file and its line");
+  assert(button("Abrir en el Editor", reader()), "The reader does not offer the Editor");
+
+  // --- a path of the conversation opens in the panel ------------------------------
+  panel().querySelector('button[aria-label="Cerrar el panel"]').click();
+  await until(() => !panel(), "The panel did not close before following a path");
+  const path = () => button("src/lib/notices.ts", talk());
+  assert(path() && path().closest(".tool"), "A tool's file is not a control in its row");
+  assert(!button("/etc/hosts", talk()) && words(talk()).includes("/etc/hosts"), "A file outside the project is offered as one to open");
+  const readBefore = world.read.length;
+  path().click();
+  await until(() => panel() && front() === "Archivos" && reader() && words(reader()).includes("línea 1 de los avisos"),
+    "Activating a path in a tool row did not open the file in the files tab");
+  assert(world.read.length === readBefore + 1 && world.read.at(-1) === "src/lib/notices.ts", "The path was not read as a file of the project");
+  assert(words(talk()).includes("Voy a leer"), "Following a path left the conversation");
+  chord("L", { shiftKey: true });
+  await until(() => front() === "Registro" && inPanel(), "The chord of the log did not come back to it");
 
   // --- a digit inside the panel does not change the view ------------------------
   one('[data-side-panel] [role="tabpanel"]').focus();
@@ -194,7 +252,8 @@ try {
 
   // --- each conversation remembers its own panel --------------------------------
   const kept = () => world.saved.sidePanels?.find((entry) => entry.id === FRONT);
-  await until(() => kept()?.open === true && kept().front === "log", "What the conversation has open was not remembered");
+  await until(() => kept()?.open === true && kept().front === "log" && kept().tabs.join() === "files,log",
+    "What the conversation has open was not remembered");
   press(one("main"), "Escape");
   await until(() => button("Crear tres agentes"), "Escape did not go back to the list");
   button("Crear tres agentes").click();
@@ -203,8 +262,15 @@ try {
   press(one("main"), "Escape");
   await until(() => button("Migrar la cola de avisos"), "Escape did not go back to the list again");
   button("Migrar la cola de avisos").click();
-  await until(() => panel() && front() === "Registro", "Coming back, the conversation did not show its panel as it was");
+  await until(() => panel() && tabs().join() === "Archivos,Registro" && front() === "Registro",
+    "Coming back, the conversation did not show its panel as it was");
   assert(!world.saved.sidePanels.some((entry) => entry.id === OTHER), "A conversation with no panel was remembered");
+
+  // --- the Editor, from the reader: the one way out of the session ---------------
+  chord("F", { shiftKey: true });
+  await until(() => front() === "Archivos" && reader(), "The files tab did not keep the file it was showing");
+  button("Abrir en el Editor", reader()).click();
+  await until(() => root.querySelector("section.editor"), "The reader did not lead to the Editor");
 
   await unmount(app);
   document.getElementById("result").textContent = "PANELS-BROWSER-PASS";

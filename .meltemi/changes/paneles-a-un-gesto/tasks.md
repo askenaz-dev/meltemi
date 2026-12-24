@@ -14,7 +14,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 1.3 El menú «+», sus acordes, las entradas del menú «Ver» y de la paleta, y la
   guarda de los atajos de una tecla dentro del panel (D2); pruebas de teclado
 - [x] 1.4 Pestaña Registro; el conmutador sale de la cabecera (D5)
-- [ ] 1.5 Pestaña Archivos: árbol, búsqueda y lector de solo lectura con lo que ya usa
+- [x] 1.5 Pestaña Archivos: árbol, búsqueda y lector de solo lectura con lo que ya usa
   el Editor (D4)
 - [ ] 1.6 Catálogo de mensajes en español e inglés; retirar `panel-dividido` de
   `.meltemi/changes/` con su nota en `docs/plan-de-cambios.md` (P1)

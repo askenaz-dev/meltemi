@@ -100,8 +100,9 @@ fn the_panel_is_born_closed_and_opens_only_by_a_gesture() {
     // log. No effect of the view opens a tab on its own.
     let opens = detail.matches("openPanelTab(panel,").count();
     assert_eq!(
-        opens, 2,
-        "a tab is opened from the function the gestures call and from the search, and nowhere else"
+        opens, 3,
+        "a tab is opened from the function the gestures call, from the search and from a path \
+         the person activates, and nowhere else"
     );
     driven(&[
         "A conversation opened for the first time already shows a panel",
@@ -633,5 +634,124 @@ fn the_log_is_read_beside_the_conversation_and_no_switch_replaces_one_with_the_o
         "The log does not count what was received",
         "The conversation was replaced by the log instead of being read beside it",
         "The header still carries a switch that replaces one reading with the other",
+    ]);
+}
+
+// ---- the files beside the conversation ---------------------------------------
+
+fn panel_files() -> String {
+    read("desktop/ui/src/lib/components/PanelFiles.svelte")
+}
+
+// Scenario: Un archivo se lee sin salir de la conversación
+#[test]
+fn a_file_is_read_in_the_panel_with_what_the_editor_already_uses() {
+    let files = panel_files();
+    // The Editor's own data layer, and nothing of its own.
+    assert!(
+        files.contains("} from \"../editor/files\";")
+            && files.contains("await loadTree(root)")
+            && files.contains("await readFile(root, path)")
+            && files.contains("await searchProject(root, query)")
+            && files.contains("await openWith(root, file.path, file.line ?? undefined)"),
+        "the tree, the read, the search and the way out are the Editor's"
+    );
+    assert!(
+        !files.contains("invoke(") && !files.contains("request("),
+        "the tab reaches neither the host nor the daemon by itself"
+    );
+    // It only reads: nothing in it saves, and the lines are text.
+    assert!(
+        !files.contains("saveFile") && !files.contains("apply-edit"),
+        "nothing in the tab writes a file"
+    );
+    let reader = files
+        .split("<div class=\"reader\">")
+        .nth(1)
+        .expect("the reader")
+        .split("{:else}")
+        .next()
+        .expect("up to the hint");
+    assert!(
+        !reader.contains("<textarea") && !reader.contains("contenteditable"),
+        "the reader has nothing to write in"
+    );
+    assert!(
+        reader.contains("$t(\"panel.files.openEditor\")")
+            && reader.contains("$t(\"editor.openWith\")"),
+        "and it leads to the Editor and to the person's own editor"
+    );
+    // Nothing is read before the tab is in front.
+    assert!(
+        files
+            .contains("if (!shown || $conn.state !== \"connected\" || loadedFor === root) return;"),
+        "the tree is asked for when the tab is looked at"
+    );
+    let detail = detail();
+    assert!(
+        detail.contains("{:else if id === \"files\" && projectRoot}")
+            && detail.contains("<PanelFiles"),
+        "the session draws it as a tab of its panel"
+    );
+    driven(&[
+        "The files tab does not show the project's tree",
+        "The tree is not the one the Editor draws",
+        "Choosing a file did not show its content in the panel",
+        "Reading a file took the conversation out of view",
+        "The reader of the panel can be written in",
+        "The file was not read through the host's contained read",
+        "The search did not list its hit with file and line",
+        "A hit did not open the file on its line",
+        "The reader did not offer the person's own editor",
+        "The reader did not lead to the Editor",
+    ]);
+}
+
+// Scenario: Una ruta de la conversación se abre en el panel
+#[test]
+fn a_path_in_a_tool_row_opens_in_the_files_tab() {
+    executed(
+        "Una ruta de la conversación se abre en el panel",
+        "a path an agent named is a file of the project only when it is inside it",
+    );
+    // The fold keeps where a call acts, as the agent said it.
+    let fold = read("desktop/ui/src/lib/conversation.ts");
+    assert!(
+        fold.contains("const path = str(record(locations[0]).path);")
+            && fold.contains("if (part.path) known.part.path = part.path;"),
+        "a tool call keeps the file it names, through its updates"
+    );
+    assert!(
+        read("desktop/ui/tests/conversation.test.ts")
+            .contains("test(\"Una llamada a herramienta conserva el archivo sobre el que actúa\""),
+        "and an executed case holds it"
+    );
+    let detail = detail();
+    assert!(
+        detail.contains("{@const file = part.path ? projectFile(part.path, projectRoot) : null}"),
+        "the row offers the path only when it is a file of the project"
+    );
+    assert!(
+        detail.contains("onclick={() => openInFiles(file)}"),
+        "activating it opens the file in the panel"
+    );
+    let opener = detail
+        .split("function openInFiles")
+        .nth(1)
+        .expect("the function that follows a path")
+        .split("\n  }")
+        .next()
+        .expect("its body");
+    assert!(
+        opener.contains("fileAsked = {")
+            && opener.contains("setPanel(openPanelTab(panel, \"files\"));"),
+        "it brings the files tab to the front and tells it which file"
+    );
+    driven(&[
+        "A tool's file is not a control in its row",
+        "A file outside the project is offered as one to open",
+        "Activating a path in a tool row did not open the file in the files tab",
+        "The path was not read as a file of the project",
+        "Following a path left the conversation",
     ]);
 }

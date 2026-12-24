@@ -892,6 +892,10 @@
                   active={showSessions && tab.sessionId === activeSession}
                   onOpenSession={(id) => openSessionTab(id)}
                   onActivity={() => (openSessions = markUnread(openSessions, tab.sessionId))}
+                  onOpenFile={(root, file, line) => {
+                    view = "editor";
+                    editorContext = { root, target: null, initialFile: file, initialLine: line ?? null };
+                  }}
                 />
               </div>
             {/if}

@@ -30,6 +30,9 @@ export interface AgentTool {
   status: string | null;
   /** Why it failed, in the agent's words, when it failed and said so. */
   reason?: string;
+  /** The file it acts on, when the agent said where: the first of the call's
+      locations, as the agent wrote it. */
+  path?: string;
   /** The permission this call asked for, read with it and not apart. */
   permission?: Permission;
 }
@@ -265,6 +268,9 @@ export function classifyUpdate(payload: unknown): AgentPart | null {
     const tool: AgentTool = { kind: "tool", toolCallId: id || title, title, status };
     const reason = status === "failed" ? saidText(fields.content) : null;
     if (reason) tool.reason = reason;
+    const locations = Array.isArray(fields.locations) ? fields.locations : [];
+    const path = str(record(locations[0]).path);
+    if (path) tool.path = path;
     return tool;
   }
   if (sessionUpdate === "plan") {
@@ -436,6 +442,8 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
           known.part.title = part.title || known.part.title;
           known.part.status = part.status ?? known.part.status;
           if (part.reason) known.part.reason = part.reason;
+          // An update that only says how it ended keeps where it acts.
+          if (part.path) known.part.path = part.path;
           known.turn.eventIds.push(event.id);
           continue;
         }

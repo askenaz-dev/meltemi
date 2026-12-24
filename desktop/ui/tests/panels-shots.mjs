@@ -7,7 +7,7 @@ import App from "../src/App.svelte";
 import { setLocale } from "../src/lib/i18n";
 import "../src/app.css";
 import {
-  button, items, menu, one, openConversation, panel, plus, root, until, words, world,
+  button, items, menu, openConversation, panel, plus, root, talk, until, words, world,
 } from "./panels-fixture.mjs";
 
 const query = new URLSearchParams(location.search);
@@ -32,9 +32,17 @@ try {
     await until(() => menu(), "The menu did not open");
   } else if (state === "log" || state === "over") {
     await open("Registro");
+  } else if (state === "files") {
+    // The way a person gets there: a file named in the conversation.
+    await until(() => button("src/lib/notices.ts", talk()), "The conversation did not name the file");
+    button("src/lib/notices.ts", talk()).click();
+    await until(() => panel()?.querySelector(".reader"), "The file did not open in the panel");
   }
   document.getElementById("result").textContent = "SHOT-READY";
 } catch (error) {
-  document.getElementById("result").hidden = false;
-  document.getElementById("result").textContent = "FAIL " + error.stack;
+  // Said over the picture: a state that was not reached must not pass for one.
+  const said = document.getElementById("result");
+  said.hidden = false;
+  said.style.cssText = "position:fixed;inset:0 0 auto 0;z-index:999;margin:0;padding:12px;background:#fff;color:#000;font:14px monospace;white-space:pre-wrap";
+  said.textContent = "FAIL " + error.stack;
 }

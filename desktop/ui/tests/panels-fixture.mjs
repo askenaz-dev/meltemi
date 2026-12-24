@@ -19,12 +19,30 @@ const sessions = [
 ];
 const event = (type, payload, second) =>
   JSON.stringify({ type, ts: `2026-12-24T10:42:${String(second).padStart(2, "0")}Z`, payload });
-const LOG = [
+export const LOG = [
   event("session_started", { sessionId: FRONT, agentCommand: ["claude"], projectRoot: "/meltemi-ide" }, 7),
   event("checkpoint_created", { gitRef: "refs/meltemi/checkpoints/free/x", change: "free", task: FRONT, agent: "claude-code" }, 7),
   event("prompt_sent", { text: "Migra la cola de avisos a una región flotante." }, 8),
   event("agent_update", { update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Voy a leer cómo se montan hoy los avisos." } } }, 9),
+  event("agent_update", { update: { sessionUpdate: "tool_call", toolCallId: "t-1", title: "Read: /meltemi-ide/src/lib/notices.ts", kind: "read", status: "completed", locations: [{ path: "/meltemi-ide/src/lib/notices.ts" }] } }, 10),
+  event("agent_update", { update: { sessionUpdate: "tool_call", toolCallId: "t-2", title: "Read: /etc/hosts", kind: "read", status: "completed", locations: [{ path: "/etc/hosts" }] } }, 11),
 ];
+/** The project's tree, as `repo/map` lists it, and what its files hold. */
+const TREE = [
+  { path: "README.md", isDir: false, size: 120 },
+  { path: "src", isDir: true, size: 0 },
+  { path: "src/app.css", isDir: false, size: 900 },
+  { path: "src/lib", isDir: true, size: 0 },
+  { path: "src/lib/notices.ts", isDir: false, size: 2400 },
+  { path: "src/lib/stores.ts", isDir: false, size: 5100 },
+];
+const FILES = {
+  "README.md": "# Meltemi IDE\n\nLa sesión gobernada.\n",
+  "src/app.css": ":root {\n  --sp-1: 4px;\n}\n",
+  "src/lib/notices.ts": Array.from({ length: 60 }, (_, at) =>
+    at === 11 ? "export function pushNotice(text: string) {" : `// línea ${at + 1} de los avisos`).join("\n"),
+  "src/lib/stores.ts": "export const notices = writable([]);\n",
+};
 export const ask = {
   requestId: "r-1", sessionId: FRONT, tool: "execute", summary: "npm install", command: "npm install",
   expired: false, waitingSeconds: 1,
@@ -39,6 +57,9 @@ export const world = {
   saved: {},
   stored: { locale: "es", activeProject: "/meltemi-ide", lastView: "sessions" },
   asked: [],
+  /** The files the surface read from its host, and the ones it sent outside. */
+  read: [],
+  opened: [],
 };
 
 mockIPC((command, args) => {
@@ -51,10 +72,26 @@ mockIPC((command, args) => {
   if (command === "machines_list") return { machines: [], diagnostics: [] };
   if (command === "notice_state") return { configured: false };
   if (command === "notice_popup_supported") return false;
+  if (command === "tree_read") {
+    world.read.push(args.file);
+    if (!(args.file in FILES)) throw { kind: "refused", detail: "`" + args.file + "` is not a file" };
+    return { file: args.file, content: FILES[args.file] };
+  }
+  if (command === "tree_search") {
+    const matches = [];
+    for (const [file, content] of Object.entries(FILES)) {
+      content.split("\n").forEach((text, at) => {
+        if (args.query && text.includes(args.query)) matches.push({ file, line: at + 1, text });
+      });
+    }
+    return { matches, truncated: false };
+  }
+  if (command === "open_with") { world.opened.push([args.file, args.line ?? null]); return "code"; }
   if (command !== "daemon_request") return null;
   const { method, params } = args;
   world.asked.push(method);
   if (method === "session/list") return { sessions };
+  if (method === "repo/map") return { entries: TREE, truncated: false };
   if (method === "project/list") return { projects: [{ projectKey: "a", root: "/meltemi-ide", exists: true }] };
   if (method === "change/list") return { changes: [] };
   if (method === "fleet/list") return { agents: [] };

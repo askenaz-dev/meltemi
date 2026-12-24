@@ -299,6 +299,17 @@ No contradice D3: lo precisa.
 - **Sin conversación al frente**, las entradas del menú «Ver» se muestran desactivadas
   y la paleta no las ofrece.
 
+**Archivos (tarea 1.5).**
+
+- **Qué ruta se puede activar.** La de una fila de herramienta cuyo agente dijo sobre
+  qué archivo actúa (la primera ubicación de la llamada) y que está dentro del
+  proyecto. Una ruta de fuera se lee como texto: el lector solo lee bajo la raíz. No
+  se adivina una ruta en el título de una herramienta ni en la prosa del agente.
+- **El árbol nace plegado** y se pide la primera vez que la pestaña está al frente.
+- **El lector muestra texto sin resaltado**, hasta 5.000 líneas, y dice cuántas
+  quedan fuera. Los límites de la lectura son los del Editor: 2 MiB y UTF-8.
+- **Seguir una ruta lleva el foco al lector.**
+
 ## Riesgos
 
 | Riesgo | Mitigación |

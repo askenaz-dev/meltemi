@@ -1340,6 +1340,13 @@ const es = {
   "panel.chord.toggle": "Ctrl+Alt+B",
   "palette.panel": "Panel",
   "panel.log.title": "Registro de la sesión",
+  "panel.files.search": "Buscar en el proyecto",
+  "panel.files.results": "Resultados de la búsqueda",
+  "panel.files.treeError": "No se pudo leer el árbol del proyecto.",
+  "panel.files.pick": "Elige un archivo para leerlo aquí.",
+  "panel.files.openEditor": "Abrir en el Editor",
+  "panel.files.openHere": "Leer {file} en el panel",
+  "panel.files.cut": "Se muestran {n} de {total} líneas. El resto está en el Editor.",
 } as const;
 
 const en: Record<MessageKey, string> = {
@@ -2676,6 +2683,13 @@ const en: Record<MessageKey, string> = {
   "panel.chord.toggle": "Ctrl+Alt+B",
   "palette.panel": "Panel",
   "panel.log.title": "Session log",
+  "panel.files.search": "Search the project",
+  "panel.files.results": "Search results",
+  "panel.files.treeError": "The project's tree could not be read.",
+  "panel.files.pick": "Choose a file to read it here.",
+  "panel.files.openEditor": "Open in the Editor",
+  "panel.files.openHere": "Read {file} in the panel",
+  "panel.files.cut": "Showing {n} of {total} lines. The rest is in the Editor.",
 };
 
 export type MessageKey = keyof typeof es;

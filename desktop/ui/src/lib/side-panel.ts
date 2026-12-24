@@ -101,7 +101,7 @@ export const TOGGLE_CHORD: Chord = { key: "b", alt: true };
 const KNOWN_TABS: readonly PanelTab[] = ["changes", "files", "log", "tasks", "session"];
 
 /** What this installation can show in the panel. */
-export const PANEL_TABS: readonly PanelTab[] = ["log"];
+export const PANEL_TABS: readonly PanelTab[] = ["files", "log"];
 
 export function isPanelTab(value: unknown): value is PanelTab {
   return typeof value === "string" && (KNOWN_TABS as readonly string[]).includes(value);
@@ -261,4 +261,32 @@ export function stripTarget(tabs: readonly PanelTab[], from: PanelTab, key: stri
   if (key === "Home") return tabs[0];
   if (key === "End") return tabs[tabs.length - 1];
   return from;
+}
+
+/**
+ * A path an agent named, as a file of the project: relative to its root, with
+ * forward slashes. Null when it is not inside the project, which is the only
+ * place the panel reads from: a path elsewhere is not offered as one to open.
+ */
+export function projectFile(path: string, root: string | null): string | null {
+  if (!root) return null;
+  const flat = (text: string) => text.replaceAll("\\", "/").replace(/\/+$/, "");
+  const at = flat(path.trim());
+  const base = flat(root);
+  if (at === "" || base === "") return null;
+  let inside: string;
+  if (/^([a-zA-Z]:)?\//.test(at)) {
+    // Windows names a folder in any case; elsewhere the case is the name.
+    const windows = /^[a-zA-Z]:\//.test(base);
+    const same = windows
+      ? at.toLowerCase().startsWith(base.toLowerCase() + "/")
+      : at.startsWith(base + "/");
+    if (!same) return null;
+    inside = at.slice(base.length + 1);
+  } else {
+    inside = at.replace(/^\.\//, "");
+  }
+  // The host refuses anything that climbs, and so does this.
+  if (inside === "" || inside.split("/").some((piece) => piece === ".." || piece === "")) return null;
+  return inside;
 }

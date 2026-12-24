@@ -42,6 +42,7 @@
     offeredEntries,
     openPanelTab,
     panelOf,
+    projectFile,
     togglePanel,
     type PanelMemory,
     type PanelTab,
@@ -67,6 +68,7 @@
   import ConfirmDialog from "../components/ConfirmDialog.svelte";
   import Icon from "../components/Icon.svelte";
   import Markdown from "../components/Markdown.svelte";
+  import PanelFiles from "../components/PanelFiles.svelte";
   import PanelMenu from "../components/PanelMenu.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
   import SidePanel from "../components/SidePanel.svelte";
@@ -77,10 +79,13 @@
     onOpenSession,
     active = true,
     onActivity = () => {},
+    onOpenFile = () => {},
   }: {
     sessionId: string;
     /** Resuming makes a NEW session; the conversation follows it there. */
     onOpenSession: (sessionId: string) => void;
+    /** Leads to the Editor, on a file of the session's project. */
+    onOpenFile?: (root: string, file: string, line?: number) => void;
     /** Whether this session is the tab in front. Alone, it is always true. */
     active?: boolean;
     /** Something arrived while this session was not on screen. */
@@ -716,6 +721,15 @@
     await tick();
     const shown = panelBody(tab);
     (shown?.querySelector<HTMLElement>("[data-panel-focus]") ?? shown)?.focus({ preventScroll: true });
+  }
+
+  /** A file somebody activated in the conversation, for the Files tab to open. */
+  let fileAsked: { file: string; line?: number; nonce: number } | null = $state(null);
+
+  /** Opens a file of the project in the Files tab, beside the conversation. */
+  function openInFiles(file: string, line?: number) {
+    fileAsked = { file, line, nonce: (fileAsked?.nonce ?? 0) + 1 };
+    setPanel(openPanelTab(panel, "files"));
   }
 
   function hidePanel() {
@@ -1465,10 +1479,20 @@
                 {:else if part.kind === "tool"}
                   {@const label = toolLabel(part.title, projectRoot)}
                   {@const state = part.status ?? "pending"}
+                  {@const file = part.path ? projectFile(part.path, projectRoot) : null}
                   <div class="tool" class:failed={state === "failed"}>
                     <span class="glyph" aria-hidden="true">{TOOL_STATE[state] ?? "·"}</span>
                     <span class="toolName" class:sentence={!label.target}>{label.name || $t("conv.tool")}</span>
-                    {#if label.target}<span class="target" title={label.target}>{label.target}</span>{/if}
+                    {#if file}
+                      <!-- The file the call acts on, when the agent said which
+                           and it is one of the project's: activating it reads
+                           it beside the conversation. -->
+                      <button
+                        class="link target path"
+                        title={$t("panel.files.openHere", { file })}
+                        onclick={() => openInFiles(file)}
+                      >{label.target || file}</button>
+                    {:else if label.target}<span class="target" title={label.target}>{label.target}</span>{/if}
                     {#if label.server}<span class="faint">{label.server}</span>{/if}
                     <span class={state === "failed" ? "" : "spoken"}>
                       {word(`conv.tool.${state}`) ?? state}{part.reason ? `: ${part.reason}` : ""}
@@ -1840,6 +1864,13 @@
       {#snippet tab(id: PanelTab)}
         {#if id === "log"}
           {@render logTab()}
+        {:else if id === "files" && projectRoot}
+          <PanelFiles
+            root={projectRoot}
+            shown={active && panel.open && panel.front === "files"}
+            asked={fileAsked}
+            onOpenEditor={(file, line) => onOpenFile(projectRoot, file, line)}
+          />
         {/if}
       {/snippet}
     </SidePanel>
@@ -2201,6 +2232,21 @@
   .target {
     font-family: var(--font-mono);
     font-size: var(--fs-caption);
+  }
+  /* A target that is a file of the project is a control: it reads as the link
+     it is, underlined so that it is not colour alone that says so. */
+  .tool .path {
+    display: inline-block;
+    min-height: 0;
+    border-radius: 2px;
+    text-align: left;
+    text-decoration: underline;
+    text-decoration-color: var(--hair);
+    text-underline-offset: 2px;
+    white-space: nowrap;
+  }
+  .tool .path:hover {
+    text-decoration-color: currentColor;
   }
   /* A failure is read whole, however long its reason. */
   .tool.failed {

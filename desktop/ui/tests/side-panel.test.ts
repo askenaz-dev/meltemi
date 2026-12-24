@@ -27,6 +27,7 @@ import {
   offeredEntries,
   openPanelTab,
   panelOf as read,
+  projectFile,
   stepPanelWidth,
   stripTarget,
   togglePanel,
@@ -249,4 +250,36 @@ test("the arrows walk the strip of tabs and wrap at its ends", () => {
   assert.equal(stripTarget(tabs, "files", "Home"), "changes");
   assert.equal(stripTarget(tabs, "files", "End"), "log");
   assert.equal(stripTarget(tabs, "files", "x"), "files");
+});
+
+// Scenario: Una ruta de la conversación se abre en el panel
+test("a path an agent named is a file of the project only when it is inside it", () => {
+  // As agents write them: absolute, under the project's root.
+  assert.equal(projectFile("/work/shop/src/cart/total.ts", "/work/shop"), "src/cart/total.ts");
+  assert.equal(projectFile("/work/shop/src/cart/total.ts", "/work/shop/"), "src/cart/total.ts");
+  assert.equal(projectFile("C:\\work\\shop\\src\\cart\\total.ts", "C:\\work\\shop"), "src/cart/total.ts");
+  // Windows names a folder in any case, and a tool may mix its slashes.
+  assert.equal(projectFile("c:/Work/Shop/src/a.ts", "C:\\work\\shop"), "src/a.ts");
+  // Elsewhere the case is the name.
+  assert.equal(projectFile("/Work/shop/src/a.ts", "/work/shop"), null);
+  // Already relative to the project.
+  assert.equal(projectFile("src/a.ts", "/work/shop"), "src/a.ts");
+  assert.equal(projectFile("./src/a.ts", "/work/shop"), "src/a.ts");
+  // A lane's own tree is under the project, and is read from there.
+  assert.equal(
+    projectFile("/work/shop/.meltemi/worktrees/a/src/a.ts", "/work/shop"),
+    ".meltemi/worktrees/a/src/a.ts",
+  );
+
+  // Outside the project it is not one of its files: nothing to open.
+  assert.equal(projectFile("/etc/hosts", "/work/shop"), null);
+  assert.equal(projectFile("/work/shop-other/a.ts", "/work/shop"), null);
+  assert.equal(projectFile("D:\\elsewhere\\a.ts", "C:\\work\\shop"), null);
+  // Nothing that climbs, as the host itself refuses.
+  assert.equal(projectFile("/work/shop/../secret", "/work/shop"), null);
+  assert.equal(projectFile("../secret", "/work/shop"), null);
+  // The root itself, nothing, and a session with no project.
+  assert.equal(projectFile("/work/shop", "/work/shop"), null);
+  assert.equal(projectFile("  ", "/work/shop"), null);
+  assert.equal(projectFile("src/a.ts", null), null);
 });
