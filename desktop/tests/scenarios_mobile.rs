@@ -660,4 +660,22 @@ fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
         ),
         "with the name of the agent that pilots the session"
     );
+
+    // And driven on the real companion, at a phone's width, over a fake
+    // daemon (`npm run test:decisions-ui`).
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "The phone did not say why an internal tool passed: ",
+        "The phone did not show the internal tool that waits",
+        "The phone did not explain the internal tool: ",
+        "The phone offered more than once or no: ",
+        "A target under 48 px on the internal tool: ",
+        "The internal tool widened the phone to ",
+        "The phone did not allow the internal tool once",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }

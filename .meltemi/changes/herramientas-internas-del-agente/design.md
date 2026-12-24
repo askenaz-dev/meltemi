@@ -352,3 +352,10 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
 - En la bandeja de la TUI la marca sí comparte fila con el título, como pide el
   diseño. Un título que imitara la marca no se impide: queda como riesgo para la
   revisión del grupo 4. El campo `internal` es lo que dice la verdad.
+- El escenario de navegador (`npm run test:decisions-ui`) recorre el escritorio y
+  el teléfono sobre un daemon simulado: una interna concedida, que dice su
+  procedencia en la fila y en la actividad del teléfono, y una que espera en
+  «Pregunta todo». También una herramienta que se llama a sí misma interna sin
+  que el daemon lo diga, y un comando que llega con la marca: ninguna de las dos
+  se presenta como interna. No corre en CI, como los demás escenarios de
+  navegador; las pruebas de Rust comprueban que sus testigos siguen ahí.

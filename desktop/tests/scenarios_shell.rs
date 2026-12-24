@@ -7749,3 +7749,41 @@ fn what_is_an_internal_tool_is_said_in_the_row_the_menu_and_the_question() {
         assert!(catalogue.contains(words), "{words}");
     }
 }
+
+// Scenario: Una herramienta interna concedida dice por qué no se preguntó
+// Scenario: Pregunta todo explica la herramienta interna
+// Scenario: El menú de autonomía nombra las herramientas internas
+#[test]
+fn an_internal_tool_is_driven_on_the_real_shell() {
+    // `npm run test:decisions-ui` drives the real desktop over a fake daemon:
+    // one internal tool the daemon granted, and one that waits where the
+    // session asks about everything. Here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "An internal tool that passed did not say why: ",
+        "The row showed the identifier of the provenance: ",
+        "The menu did not say in which modes the internal tools pass: ",
+        "The question did not say that the tool is internal: ",
+        "The question did not name the tool",
+        "The question did not say what an internal tool does not touch: ",
+        "An internal tool was offered a rule: ",
+        "An internal tool was offered something to remember",
+        "A tool was called internal without the daemon saying so: ",
+        "A tool nobody vouched for was said to touch nothing",
+        "A command was announced as an internal tool",
+        "The digit did not decide the internal tool",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The fake daemon says it the way the real one does: a provenance in the
+    // rule's place for the grant, and a field of the entry for the question.
+    assert!(
+        browser.contains("rule: rule(\"project\", { tool: \"internal\" })")
+            && browser.contains("noRule: \"manual\", internal: true"),
+        "the scenario speaks the contract"
+    );
+}

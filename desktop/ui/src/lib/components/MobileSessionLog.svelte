@@ -142,9 +142,9 @@
             <Markdown text={part.text} />
           {:else if part.kind === "tool"}
             <p>
-              <code>{part.title}</code>{part.reason ? ` · ${part.reason}` : ""}{#if passedAsInternal(part)}
-                · {$t("conv.by.internal", { who })}
-              {/if}
+              <code>{part.title}</code>{part.reason ? ` · ${part.reason}` : ""}{passedAsInternal(part)
+                ? ` · ${$t("conv.by.internal", { who })}`
+                : ""}
             </p>
           {/if}
         {/each}

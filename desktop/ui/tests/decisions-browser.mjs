@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Deciding a permission, on the desktop and on the phone, over a fake daemon that
 // behaves like the real one: rules govern, a mode resolves what was waiting
-// (permisos-sin-ruido D5, D7, D8, D9).
+// (permisos-sin-ruido D5, D7, D8, D9). And a tool of the agent's own: granted,
+// it says in its row why nobody was asked; where the session asks about
+// everything, the question says what it is (herramientas-internas-del-agente).
 import { mount, unmount, tick } from "svelte";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC } from "@tauri-apps/api/mocks";
@@ -28,6 +30,11 @@ const writing = (requestId, more = {}) => ({
     rule("project", { tool: "edit", pathPrefix: ".claude/agents/" }),
   ],
   ...more,
+});
+/** A tool of the agent's own that waits: the daemon says that it is one. */
+const organising = (requestId, more = {}) => ({
+  requestId, sessionId: SESSION, tool: "other", summary: "ToolSearch", options,
+  expired: false, waitingSeconds: 1, noRule: "manual", internal: true, ...more,
 });
 const running = (requestId, command) => ({
   requestId, sessionId: SESSION, tool: "execute", summary: command, options,
@@ -59,6 +66,14 @@ const log = [
     toolCall: { toolCallId: "t0", title: "Grep: round" }, options } } },
   { type: "permission_decided", ts: "2026-12-19T12:00:02Z", payload: {
     decidedBy: "rule", denied: false, rule: rule("project", { tool: "read:project" }) } },
+  // A tool of the agent's own, granted by the daemon for being one.
+  { type: "agent_update", ts: "2026-12-19T12:00:02Z", payload: { update: {
+    sessionUpdate: "tool_call", toolCallId: "t0b", title: "ToolSearch", status: "completed",
+  } } },
+  { type: "permission_requested", ts: "2026-12-19T12:00:02Z", payload: { request: {
+    toolCall: { toolCallId: "t0b", title: "ToolSearch" }, options } } },
+  { type: "permission_decided", ts: "2026-12-19T12:00:02Z", payload: {
+    decidedBy: "rule", denied: false, rule: rule("project", { tool: "internal" }) } },
   { type: "agent_update", ts: "2026-12-19T12:00:03Z", payload: { update: {
     sessionUpdate: "tool_call", toolCallId: "t1", title: "Write: " + ROOT + "/.claude/agents/planner.md",
     status: "in_progress",
@@ -170,6 +185,13 @@ try {
   assert(!root.querySelector(".log .card"), "The transcript repeated the question");
   assert([...root.querySelectorAll(".tool")].some((row) => words(row).includes("sin preguntar: lectura del proyecto")),
     "A read nobody was asked about did not say why");
+  // A tool granted for being the agent's own says so, with the agent's name
+  // and in the surface's words: the name the log gives it is not drawn.
+  const own = [...root.querySelectorAll(".tool")].find((row) => words(row).includes("ToolSearch"));
+  assert(own && words(own).includes("sin preguntar: herramienta interna de Claude Code"),
+    "An internal tool that passed did not say why: " + words(own));
+  assert(!/\binternal\b/.test(words(own)) && !words(own).includes("por una regla"),
+    "The row showed the identifier of the provenance: " + words(own));
 
   const labels = [...ask().querySelectorAll(".answers button")].map(words);
   assert(labels[0].includes("Permitir una vez") && labels[1].includes("Permitir .claude/agents/ en esta sesión") &&
@@ -240,6 +262,9 @@ try {
   const menu = words(root.querySelector(".menu"));
   assert(menu.includes("Pregunta todo") && menu.includes("Edita solo") &&
     menu.includes("Un comando sin regla sigue preguntando"), "The choices did not say what they let through");
+  assert(menu.includes("Leer el proyecto y las herramientas internas del agente pasan.") &&
+    menu.includes("También lo que tus reglas permiten y las herramientas internas del agente."),
+    "The menu did not say in which modes the internal tools pass: " + menu);
   button("Retirar", root.querySelector(".rules")).click();
   await until(() => calls.some(({ method }) => method === "permission/forget"), "The rule was not taken back");
   await until(() => !words(root.querySelector(".rules")).includes(".claude/agents/"), "The rule stayed listed");
@@ -271,6 +296,46 @@ try {
   assert([...ask().querySelectorAll(".answers button")].slice(0, 2).map((node) => words(node).replace(/^\d\s*/, ""))
     .join() === "Rewrite it,Patch it",
     "The agent's options were reworded");
+
+  // Where the session asks about everything, an internal tool reaches a person
+  // too, and the question says what it is and what it does not touch.
+  chip().click();
+  await until(() => button("Pregunta todo", root.querySelector(".menu")), "The autonomy did not open");
+  button("Pregunta todo", root.querySelector(".menu")).click();
+  await until(() => put().some(({ mode }) => mode === "manual"), "Asking about everything was not put");
+  await until(() => words(chip()).includes("Pregunta todo"), "The composer did not show that it asks about everything");
+  await arrives(organising("i1"), root);
+  await until(() => words(ask()).includes("Claude Code quiere usar una herramienta interna"),
+    "The question did not say that the tool is internal: " + words(ask()));
+  assert(words(ask().querySelector(".target")) === "ToolSearch", "The question did not name the tool");
+  assert(words(ask().querySelector(".internal")) ===
+    "Organiza su propio trabajo: no toca tus archivos, no ejecuta comandos y no sale a la red.",
+    "The question did not say what an internal tool does not touch: " + words(ask()));
+  const offered = [...ask().querySelectorAll(".answers button")].map((node) => words(node).replace(/^\d\s*/, ""));
+  // Once and no, and then the composer's own way to say something else.
+  assert(offered.slice(0, 2).join() === "Permitir una vez,Rechazar" && offered.length <= 3,
+    "An internal tool was offered a rule: " + offered.join(" | "));
+  assert(!words(ask()).includes("Siempre") && !words(ask()).includes("en esta sesión"),
+    "An internal tool was offered something to remember");
+  // A tool the daemon says nothing of is a tool like any other, whatever it
+  // calls itself.
+  await arrives(organising("i2", { internal: undefined, summary: "internal" }), root);
+  await until(() => words(ask().querySelector(".title")) === "Claude Code quiere usar una herramienta",
+    "A tool was called internal without the daemon saying so: " + words(ask()));
+  assert(!ask().querySelector(".internal"), "A tool nobody vouched for was said to touch nothing");
+  // And one that brought a command is that command, whatever came with it.
+  await arrives({ ...running("i3", "rm -rf build"), internal: true }, root);
+  await until(() => words(ask()).includes("quiere ejecutar un comando"), "A command was announced as an internal tool");
+  assert(!ask().querySelector(".internal"), "A command was said to touch nothing");
+  // The digits decide it like any other request.
+  const before = decided().length;
+  await arrives(organising("i4"), root);
+  ask().querySelector(".answers button").focus();
+  await pause(READ);
+  key(document.activeElement, "2");
+  await until(() => decided().length === before + 1, "The digit did not decide the internal tool");
+  assert(decided()[before].optionId === "reject" && !decided()[before].persistRule,
+    "The internal tool was not rejected as asked: " + JSON.stringify(decided()[before]));
   await unmount(app);
 
   // ------------------------------------------------------------------ phone ----
@@ -320,6 +385,34 @@ try {
   await until(() => words(phone.querySelector(".autonomy strong")) === "Edita solo", "The phone kept the old one");
   button("Pregunta todo", phone).click();
   await until(() => put().length === 2 && put()[1].mode === "manual", "Lowering it was not immediate");
+
+  // The phone's activity says that an internal tool passed, and why; no
+  // request for it ever reached the phone.
+  await until(() => words(phone).includes("ToolSearch · sin preguntar: herramienta interna de Claude Code"),
+    "The phone did not say why an internal tool passed: " + words(phone.querySelector("section")));
+  // Where the session asks about everything, the request explains itself with
+  // the desktop's own words.
+  const waiting = decided().length;
+  queue = [organising("mi1")];
+  await emit("daemon:incoming", { method: "permission/changed", params: { pending: queue } });
+  button("Permisos", phone).click();
+  await until(() => seen(phone.querySelector(".ask")), "The phone did not show the internal tool that waits");
+  const asked = phone.querySelector(".ask");
+  assert(words(asked).includes("Claude Code quiere usar una herramienta interna") &&
+    words(asked.querySelector(".internal")) ===
+      "Organiza su propio trabajo: no toca tus archivos, no ejecuta comandos y no sale a la red.",
+    "The phone did not explain the internal tool: " + words(asked));
+  const targets = [...asked.querySelectorAll(".answers button")];
+  assert(targets.map(words).join() === "Permitir una vez,Rechazar",
+    "The phone offered more than once or no: " + targets.map(words).join(" | "));
+  for (const one of targets) {
+    assert(one.getBoundingClientRect().height >= 48, "A target under 48 px on the internal tool: " + words(one));
+  }
+  assert(phone.scrollWidth <= 375, "The internal tool widened the phone to " + phone.scrollWidth);
+  await pause(READ);
+  button("Permitir una vez", asked).click();
+  await until(() => decided().length === waiting + 1 && decided()[waiting].optionId === "allow-once" &&
+    !decided()[waiting].persistRule, "The phone did not allow the internal tool once");
   await unmount(mobile);
 
   document.getElementById("result").textContent = "DECISIONS-BROWSER-PASS";
