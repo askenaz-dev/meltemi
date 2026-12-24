@@ -1508,11 +1508,15 @@ async fn a_title_writes_the_trays_internal_mark_for_itself() {
 }
 
 #[tokio::test]
-#[ignore = "open: finding 7 of the review"]
 async fn the_grant_answers_with_allow_always_when_that_is_the_allow_on_offer() {
     // Nobody decided this request. When the agent offers "allow always" as its
     // only way to say yes, the daemon says it: the agent keeps the permission
     // and never asks again, whatever the session's mode or the switch become.
+    //
+    // Changed after the review. The probe let the request be settled and
+    // asked only that the answer not be "always". The decision: the grant
+    // answers with "allow once" or not at all. A request that offers none is
+    // not granted: it keeps waiting for a person, and is not called internal.
     let project = Project::new("always");
     let governance = project.session(MANUAL, &[], OWN);
     let queue = PendingQueue::default();
@@ -1522,7 +1526,8 @@ async fn the_grant_answers_with_allow_always_when_that_is_the_allow_on_offer() {
         PermissionOptionKind::AllowAlways,
         PermissionOptionKind::RejectOnce,
     ]);
-    let (_id, resolved) = queue
+    assert!(!governance.describe(&facts, &call, &offered).internal);
+    let (_id, _resolved) = queue
         .register(NewRequest {
             session_id: "s-1".into(),
             tool: "other".into(),
@@ -1534,7 +1539,37 @@ async fn the_grant_answers_with_allow_always_when_that_is_the_allow_on_offer() {
         })
         .await;
     governance.set_mode(None);
-    assert_eq!(queue.settle("s-1", &governance).await, 1);
+    assert_eq!(
+        queue.settle("s-1", &governance).await,
+        0,
+        "a grant nobody made told the agent to remember it for good"
+    );
+    assert_eq!(queue.snapshot().await.len(), 1, "it waits for a person");
+    assert_eq!(
+        governance.decide_among(&facts, &offered),
+        RuleDecision::Ask,
+        "and the bridge is told the same as the queue"
+    );
+
+    // Where "allow once" is on offer it is the answer, wherever the agent put
+    // it among the others.
+    let both = options(&[
+        PermissionOptionKind::AllowAlways,
+        PermissionOptionKind::RejectOnce,
+        PermissionOptionKind::AllowOnce,
+    ]);
+    let (_id, resolved) = queue
+        .register(NewRequest {
+            session_id: "s-2".into(),
+            tool: "other".into(),
+            summary: "ToolSearch".into(),
+            described: governance.describe(&facts, &call, &both),
+            facts: facts.clone(),
+            options: both.clone(),
+            deadline: None,
+        })
+        .await;
+    assert_eq!(queue.settle("s-2", &governance).await, 1);
     let resolution = resolved.await.expect("resolved");
     assert_eq!(
         resolution
@@ -1543,12 +1578,11 @@ async fn the_grant_answers_with_allow_always_when_that_is_the_allow_on_offer() {
             .and_then(|rule| rule.tool.as_deref()),
         Some(INTERNAL)
     );
-    let always = PermissionOutcome::Selected {
-        option_id: offered[0].option_id.clone(),
-    };
-    assert_ne!(
-        resolution.outcome, always,
-        "a grant nobody made told the agent to remember it for good"
+    assert_eq!(
+        resolution.outcome,
+        PermissionOutcome::Selected {
+            option_id: both[2].option_id.clone(),
+        }
     );
 }
 
@@ -1630,7 +1664,6 @@ fn held_an_entry_and_a_result_from_before_the_fields_are_still_read() {
 }
 
 #[test]
-#[ignore = "open: finding 7 of the review"]
 fn a_reason_this_client_does_not_know_yet_breaks_the_whole_answer_of_rules() {
     // What a session does with these tools is a closed list of four words. A
     // daemon one release ahead that asks for a fifth reason answers `rules`
@@ -1642,6 +1675,13 @@ fn a_reason_this_client_does_not_know_yet_breaks_the_whole_answer_of_rules() {
         read.is_ok(),
         "the rules of a session cannot be read: {}",
         read.expect_err("it failed")
+    );
+    let read = read.expect("read");
+    assert_eq!(read.mode, MANUAL, "and the rest of the answer is there");
+    assert_eq!(
+        read.internal_tools,
+        Some(meltemi_proto::InternalTools::Unknown),
+        "the reason nobody knows is read as that, and not as one of the known"
     );
 }
 

@@ -481,9 +481,10 @@ fn a_flow_with_a_posture_of_its_own_keeps_its_own_rules() {
     let tree = || SessionTree::new(&project.root(), None);
     let facts = RequestFacts::from_tool_call(&tool_search());
 
-    // One that refuses everything refuses this too.
+    // One that refuses everything refuses this too, and says so of itself.
     let deliberating = Governance::fixed(tree(), RuleSet::deny_all(), OWN);
     assert!(matches!(deliberating.decide(&facts), RuleDecision::Deny(_)));
+    assert_eq!(deliberating.internal_tools(), InternalTools::Deny);
 
     // One that writes the method's artifacts passes it, as it passes a read.
     let authoring = |internals| {
@@ -494,6 +495,11 @@ fn a_flow_with_a_posture_of_its_own_keeps_its_own_rules() {
         )
     };
     assert_eq!(granted_by(&authoring(OWN).decide(&facts)), Some(INTERNAL));
+    assert_eq!(authoring(OWN).internal_tools(), InternalTools::Pass);
+    assert_eq!(
+        authoring(Internals::default()).internal_tools(),
+        InternalTools::AskAgent
+    );
     // On the same terms as any other session: whose word, and the switch.
     assert_eq!(
         authoring(Internals::default()).decide(&facts),
@@ -673,6 +679,109 @@ fn a_session_says_what_it_does_with_them_and_why_it_asks() {
         session.stop_turn();
         assert_eq!(session.internal_tools(), does, "{internals:?} {mode:?}");
     }
+}
+
+#[test]
+fn a_session_whose_rules_refuse_these_tools_says_that_they_are_denied() {
+    // A written deny wins over everything, and what the session says of itself
+    // follows what it does: in every mode, whoever pilots it, switch or not.
+    let project = Project::new("says-deny");
+    let facts = RequestFacts::from_tool_call(&tool_search());
+    for refusal in [
+        rule(DENY, Some("other"), None, None, GLOBAL),
+        rule(DENY, None, None, None, PROJECT),
+    ] {
+        for mode in COLUMNS {
+            for internals in [
+                OWN,
+                Internals::default(),
+                Internals {
+                    own_adapter: true,
+                    ask: true,
+                },
+            ] {
+                let session = project.session(mode, std::slice::from_ref(&refusal), internals);
+                assert_eq!(session.internal_tools(), InternalTools::Deny, "{mode:?}");
+                assert!(matches!(session.decide(&facts), RuleDecision::Deny(_)));
+                session.enter_full(AutonomyUntil::Session).expect("entered");
+                assert_eq!(session.internal_tools(), InternalTools::Deny);
+            }
+        }
+    }
+    // A refusal of something else is not a refusal of these.
+    for other in [
+        rule(DENY, Some("execute"), None, None, GLOBAL),
+        rule(DENY, Some("other"), None, Some("src/"), PROJECT),
+        rule(DENY, None, Some("rm"), None, PROJECT),
+    ] {
+        let session = project.session(None, std::slice::from_ref(&other), OWN);
+        assert_eq!(session.internal_tools(), InternalTools::Pass, "{other:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_grant_is_said_once_or_not_at_all() {
+    // The step answers with the agent's "allow once". A request that offers no
+    // such answer is not granted on a yes that would last.
+    let project = Project::new("once");
+    let governance = project.session(None, &[], OWN);
+    let facts = RequestFacts::from_tool_call(&tool_search());
+    for (kinds, granted) in [
+        (
+            vec![
+                PermissionOptionKind::AllowOnce,
+                PermissionOptionKind::RejectOnce,
+            ],
+            true,
+        ),
+        (
+            vec![
+                PermissionOptionKind::AllowAlways,
+                PermissionOptionKind::AllowOnce,
+                PermissionOptionKind::RejectAlways,
+            ],
+            true,
+        ),
+        (
+            vec![
+                PermissionOptionKind::AllowAlways,
+                PermissionOptionKind::RejectOnce,
+            ],
+            false,
+        ),
+        (vec![PermissionOptionKind::RejectOnce], false),
+        // A question: no way to refuse it.
+        (
+            vec![
+                PermissionOptionKind::AllowOnce,
+                PermissionOptionKind::AllowOnce,
+            ],
+            false,
+        ),
+    ] {
+        let offered = options(&kinds);
+        let decision = governance.decide_among(&facts, &offered);
+        assert_eq!(
+            granted_by(&decision) == Some(INTERNAL),
+            granted,
+            "{kinds:?}: {decision:?}"
+        );
+        if !granted {
+            assert_eq!(decision, RuleDecision::Ask, "{kinds:?}");
+        }
+    }
+    // A rule a person wrote is theirs to have remembered: it is not held to
+    // this, and answers with what the agent offers.
+    let written = [rule(ALLOW, Some("other"), None, None, GLOBAL)];
+    let ruled = project.session(None, &written, OWN);
+    let always = options(&[
+        PermissionOptionKind::AllowAlways,
+        PermissionOptionKind::RejectOnce,
+    ]);
+    assert_eq!(
+        granted_by(&ruled.decide_among(&facts, &always)),
+        Some("other")
+    );
 }
 
 #[test]

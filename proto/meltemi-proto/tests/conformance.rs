@@ -774,6 +774,7 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
         (InternalTools::AskManual, "ask_manual"),
         (InternalTools::AskConfig, "ask_config"),
         (InternalTools::AskAgent, "ask_agent"),
+        (InternalTools::Deny, "deny"),
     ] {
         let governing = PermissionRulesResult {
             mode: None,
@@ -789,6 +790,30 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
             name
         );
     }
+    // A daemon one release ahead that gives a reason of its own is still read:
+    // the reason as unknown, and everything else of the answer as it is. The
+    // schema is this version's, and does not hold that word.
+    let later: PermissionRulesResult = serde_json::from_value(json!({
+        "mode": "manual", "rules": [], "internalTools": "ask_policy"
+    }))
+    .expect("an answer with a reason this client does not know");
+    assert_eq!(later.mode, Some(AutonomyMode::Manual));
+    assert_eq!(later.internal_tools, Some(InternalTools::Unknown));
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &json!({ "rules": [], "internalTools": "ask_policy" }),
+    );
+    // And what a client reads as unknown is nothing a daemon writes.
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &serde_json::to_value(PermissionRulesResult {
+            internal_tools: Some(InternalTools::Unknown),
+            ..later
+        })
+        .expect("serializes"),
+    );
     // A daemon from before does not say, and absent is not "they pass".
     let older: PermissionRulesResult =
         serde_json::from_value(json!({ "rules": [] })).expect("a result without the field");

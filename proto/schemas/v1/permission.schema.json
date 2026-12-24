@@ -343,8 +343,8 @@
         },
         "internalTools": {
           "type": "string",
-          "enum": ["pass", "ask_manual", "ask_config", "ask_agent"],
-          "description": "What the session does with a tool its agent's adapter declares internal: it passes without asking; it asks because the session asks about everything; it asks because the user's configuration or the project's says so; it asks because no adapter of Meltemi's own pilots the agent. Absent for a flow that carries rules of its own and from a daemon that does not know of them: absent never means that they pass."
+          "enum": ["pass", "ask_manual", "ask_config", "ask_agent", "deny"],
+          "description": "What the session does with a tool its agent's adapter declares internal: it passes without asking; it asks because the session asks about everything; it asks because the user's configuration or the project's says so; it asks because no adapter of Meltemi's own pilots the agent; it is refused because what governs the session refuses every tool nobody classified. Absent from a daemon that does not know of them: absent never means that they pass. A client reads a value it does not know as unknown and shows nothing."
         }
       }
     },

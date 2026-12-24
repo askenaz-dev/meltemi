@@ -3594,8 +3594,9 @@ async fn handle_permission_rules(
                 rule,
             })
             .collect(),
-        // A flow with rules of its own says nothing of them, nor of this.
-        internal_tools: (!governance.is_fixed()).then(|| governance.internal_tools()),
+        // Said of every session, a flow with rules of its own included: that
+        // one lists no rule, and this is what it does with these tools.
+        internal_tools: Some(governance.internal_tools()),
     };
     Ok(serde_json::to_value(result).expect("PermissionRulesResult serializes"))
 }

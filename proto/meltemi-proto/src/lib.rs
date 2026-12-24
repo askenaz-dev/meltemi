@@ -2444,6 +2444,14 @@ pub enum InternalTools {
     /// They ask: no adapter of Meltemi's own pilots the agent, and nobody
     /// else's word about a tool is taken.
     AskAgent,
+    /// They are refused: what governs the session refuses every tool nobody
+    /// classified — a rule somebody wrote, or a flow that refuses everything.
+    Deny,
+    /// Something this client does not know yet. A later daemon may give a
+    /// reason of its own; it is read as this and shown as nothing, instead of
+    /// making the whole answer unreadable. A daemon never writes it.
+    #[serde(other)]
+    Unknown,
 }
 
 impl InternalTools {
@@ -2455,6 +2463,8 @@ impl InternalTools {
             Self::AskManual => "ask_manual",
             Self::AskConfig => "ask_config",
             Self::AskAgent => "ask_agent",
+            Self::Deny => "deny",
+            Self::Unknown => "unknown",
         }
     }
 }
@@ -2621,9 +2631,9 @@ pub struct PermissionRulesResult {
     pub returns_to: Option<AutonomyMode>,
     /// The rules: the session's first, then the project's, then the user's.
     pub rules: Vec<ReachingRule>,
-    /// What the session does with the agent's internal tools. Absent for a
-    /// flow that carries rules of its own, and from a daemon that does not
-    /// know of them: there they ask, and absent never means that they pass.
+    /// What the session does with the agent's internal tools. Absent from a
+    /// daemon that does not know of them: there they ask, and absent never
+    /// means that they pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internal_tools: Option<InternalTools>,
 }

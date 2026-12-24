@@ -27,7 +27,6 @@ use meltemi_proto::{
 };
 
 use crate::governance::{Described, Governance};
-use crate::offers::can_be_refused;
 use crate::permissions::{RequestFacts, RuleDecision};
 
 /// How long an expired entry stays visible before it is pruned.
@@ -252,32 +251,27 @@ impl PendingQueue {
     /// looking at these, and nothing but their own answer refuses one. Returns
     /// how many it resolved.
     pub async fn settle(&self, session_id: &str, governance: &Governance) -> u32 {
-        let waiting: Vec<(String, RequestFacts, PermissionOutcome)> = {
+        let waiting: Vec<(String, RequestFacts, Vec<PermissionOption>)> = {
             let inner = self.inner.lock().await;
             inner
                 .entries
                 .iter()
                 .filter(|e| e.session_id == session_id && e.resolver.is_some())
-                // A question has no answer a rule can give (preguntas-del-agente).
-                .filter(|e| can_be_refused(&e.options))
-                .map(|e| {
-                    (
-                        e.request_id.clone(),
-                        e.facts.clone(),
-                        allow_outcome(&e.options),
-                    )
-                })
+                .map(|e| (e.request_id.clone(), e.facts.clone(), e.options.clone()))
                 .collect()
         };
         // Deciding reads the disk, and the queue is every session's: it is not
         // held meanwhile. One that somebody answers first stays answered.
         let mut resolved = 0;
-        for (request_id, facts, outcome) in waiting {
-            let RuleDecision::Allow(rule) = governance.decide(&facts) else {
+        for (request_id, facts, options) in waiting {
+            // Among what the agent offered: a question has no answer a rule can
+            // give (preguntas-del-agente), and neither has a request the grant
+            // could only answer for good.
+            let RuleDecision::Allow(rule) = governance.decide_among(&facts, &options) else {
                 continue;
             };
             let resolution = Resolution {
-                outcome,
+                outcome: allow_outcome(&options),
                 decided_by: PermissionDecidedBy::Rule,
                 rule: Some(rule),
                 denied: false,

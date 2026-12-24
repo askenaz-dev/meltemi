@@ -55,7 +55,8 @@ use serde_json::Value;
 
 use meltemi_proto::{
     AutonomyMode, AutonomyUntil, FullTally, InternalTools, NoRuleReason, PermissionOption,
-    PermissionPreview, PermissionRule, PermissionRuleEffect, PermissionRuleScope,
+    PermissionOptionKind, PermissionPreview, PermissionRule, PermissionRuleEffect,
+    PermissionRuleScope,
 };
 
 use crate::offers::{self, Offers};
@@ -348,6 +349,26 @@ impl Governance {
         }
     }
 
+    /// Decides a request among the options its agent offered.
+    ///
+    /// A request with no way to refuse is the agent's question, and nothing
+    /// answers a question for a person. And the grant for an internal tool is
+    /// said for this once and no longer: where the agent offers no "allow
+    /// once", the only yes left would have it keep the permission for good, on
+    /// a grant nobody made. That one asks.
+    #[must_use]
+    pub fn decide_among(&self, facts: &RequestFacts, options: &[PermissionOption]) -> RuleDecision {
+        if !offers::can_be_refused(options) {
+            return RuleDecision::Ask;
+        }
+        match self.decide(facts) {
+            RuleDecision::Allow(by) if by == granted_by(INTERNAL) && !allows_once(options) => {
+                RuleDecision::Ask
+            }
+            decision => decision,
+        }
+    }
+
     /// Whether a request is a tool of the agent's own, on the word of somebody
     /// this session believes. Not whether it passes: `manual` and the user's
     /// configuration may still ask about it, and a person who is asked is told
@@ -368,10 +389,22 @@ impl Governance {
     /// what a file says, which holds in every mode and whoever pilots the
     /// agent; then that nobody's word is taken; then the mode, which a person
     /// changes where they stand.
+    ///
+    /// Before any of them: whether what governs the session refuses every
+    /// tool nobody classified, by a rule somebody wrote or because the flow
+    /// refuses everything. Then these tools are refused with the rest.
     #[must_use]
     pub fn internal_tools(&self) -> InternalTools {
-        let mode = self.read().granting();
-        if mode == Some(AutonomyMode::Full) {
+        let live = self.read();
+        let unclassified = RequestFacts {
+            tool: Some("other".into()),
+            ..RequestFacts::default()
+        };
+        let refused = live.rules.evaluate(&Asked::new(&unclassified, &self.tree));
+        let mode = live.granting();
+        if matches!(refused, RuleDecision::Deny(_)) {
+            InternalTools::Deny
+        } else if mode == Some(AutonomyMode::Full) {
             // Whatever reaches that mode passes, these with the rest.
             InternalTools::Pass
         } else if self.internals.ask {
@@ -436,6 +469,7 @@ impl Governance {
             // Said of what could have passed and did not. A question the agent
             // asks is nobody's tool, whatever it carries.
             internal: offers::can_be_refused(options)
+                && allows_once(options)
                 && self.is_internal(&asked, &self.read().rules),
             offers,
             granted_by,
@@ -655,6 +689,13 @@ impl Governance {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// Whether the agent offers to be allowed this once.
+fn allows_once(options: &[PermissionOption]) -> bool {
+    options
+        .iter()
+        .any(|option| option.kind == PermissionOptionKind::AllowOnce)
 }
 
 /// Whether a written `deny` names, as its tool, the title of a call that

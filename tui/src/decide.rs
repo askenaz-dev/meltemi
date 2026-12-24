@@ -193,15 +193,22 @@ pub fn made_line(rule: &PermissionRule, answer: &PermissionDecideResult) -> Stri
 /// Pantallas). The reason is in the words a person would look up: the mode, the
 /// key of the configuration, or who pilots the agent.
 #[must_use]
-pub fn internal_tools_line(does: InternalTools) -> &'static str {
-    match does {
+///
+/// `None` for an answer this client does not know: a later daemon's reason is
+/// not guessed at, and nothing is printed for it.
+pub fn internal_tools_line(does: InternalTools) -> Option<&'static str> {
+    Some(match does {
         InternalTools::Pass => "internal tools of the agent pass without asking",
         InternalTools::AskManual => "internal tools of the agent ask (manual)",
         InternalTools::AskConfig => "internal tools of the agent ask (internal-tools = \"ask\")",
         InternalTools::AskAgent => {
             "internal tools of the agent ask (no adapter of Meltemi's own pilots this agent)"
         }
-    }
+        InternalTools::Deny => {
+            "internal tools of the agent are denied (what governs this session refuses them)"
+        }
+        InternalTools::Unknown => return None,
+    })
 }
 
 /// What governs a live session: its autonomy, each rule with the number
@@ -211,8 +218,8 @@ pub fn internal_tools_line(does: InternalTools) -> &'static str {
 pub fn render_rules(read: &PermissionRulesResult) -> String {
     let governing = governing_lines(read);
     // A daemon that does not say is not made to say it: absent is not "pass".
-    match read.internal_tools {
-        Some(does) => format!("{governing}\n{}", internal_tools_line(does)),
+    match read.internal_tools.and_then(internal_tools_line) {
+        Some(line) => format!("{governing}\n{line}"),
         None => governing,
     }
 }
@@ -805,6 +812,23 @@ mod tests {
             render_rules(&bare),
             "autonomy: rules · no rule reaches this session\ninternal tools of the agent pass \
              without asking"
+        );
+
+        // A flow that refuses everything, or a rule that refuses these.
+        assert_eq!(
+            last(&governing(None, Some(InternalTools::Deny))),
+            "internal tools of the agent are denied (what governs this session refuses them)"
+        );
+        // A reason this client does not know yet: nothing is printed for it,
+        // and the rest of the answer is read.
+        let later: PermissionRulesResult = serde_json::from_value(serde_json::json!({
+            "mode": "manual", "rules": [], "internalTools": "ask_policy"
+        }))
+        .expect("an answer with a reason of a later daemon");
+        assert_eq!(later.internal_tools, Some(InternalTools::Unknown));
+        assert_eq!(
+            render_rules(&later),
+            "autonomy: manual · no rule reaches this session"
         );
 
         // A daemon that does not say is not made to say it: nothing is printed,
