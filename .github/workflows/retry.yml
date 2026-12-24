@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Retry
+
+# Re-runs, with a bound, the jobs of a run on main that no runner took
+# (maquina-que-no-llega). GitHub can leave a macOS job fifteen minutes in the
+# queue and cancel it without running a step; the run then looks failed, its log
+# is empty, and the release of that commit waits until someone re-runs it. This
+# workflow is that someone, for that one case.
+#
+# It re-runs the failed jobs of the run it examined and does nothing else: it
+# starts no workflow, cancels and deletes nothing, reads no secret and runs in
+# no environment. A job that ran even one step is never re-run here, so a test
+# that really fails stays failed and in sight. The rule and its tests are
+# scripts/rerun-unacquired.mjs.
+#
+# A dispatch by hand only reports: it says what would be done with a run and
+# re-runs nothing (design D10). To re-run by hand, use the run's own button.
+on:
+  workflow_run:
+    workflows: [CI, Build, Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run to examine. A dispatch reports and never re-runs
+        required: true
+        type: string
+
+# Read-only at the top, like every workflow here. The one job below raises one
+# permission, and a test pins that it is that one and no other.
+permissions:
+  contents: read
+
+# One examination of a run at a time; a second one waits for the first.
+concurrency:
+  group: retry-${{ github.event.workflow_run.id || inputs.run_id }}
+
+jobs:
+  rerun:
+    name: re-run what no runner took
+    # A run that passed, was skipped or was cancelled starts no job at all.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    # The longest wait is 45 minutes; the script refuses a list with a longer one.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # To re-run the failed jobs of a run: the only write of this workflow.
+      actions: write
+      # To read a job's annotations, where GitHub says it was not acquired.
+      checks: read
+    steps:
+      # Trusted control-plane code only: the default branch's, never the code
+      # of the run that is examined.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Examine the run, wait, and re-run what no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          REPORT_ONLY: ${{ github.event_name == 'workflow_dispatch' }}
+          # One wait in minutes before each automatic re-run; the length of the
+          # list is the bound. Three at once cover the first hour with the
+          # first attempt, since each one spends fifteen minutes in the queue;
+          # seven more go one per hour: about eight hours, then it stops and
+          # says so. Re-runs made by hand spend the same budget (design D4).
+          RETRY_WAITS_MINUTES: "0 0 0 45 45 45 45 45 45 45"
+        run: node scripts/rerun-unacquired.mjs

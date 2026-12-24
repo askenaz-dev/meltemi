@@ -28,7 +28,7 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
   resumen de design D6 — escenarios «Si alguien ya la relanzó no se relanza otra
   vez» y «Cada decisión queda escrita»; pruebas con una API falsa, como las de
   `automatic-release.test.mjs`
-- [ ] 2.2 `.github/workflows/retry.yml` según design D5, con el ensayo a mano
+- [x] 2.2 `.github/workflows/retry.yml` según design D5, con el ensayo a mano
   de D10 — escenario «El ensayo no relanza»; gate: los controles estructurales
   que ya recorren todo flujo (pines, permisos de solo lectura arriba, bloques)
 - [ ] 2.3 `core/meltemid/tests/release.rs`: el control nuevo de design D9 —
