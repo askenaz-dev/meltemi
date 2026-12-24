@@ -753,6 +753,8 @@ mod tests {
 
     // Scenario: rules dice que las internas pasan
     // Scenario: rules dice por qué preguntan
+    // Scenario: rules dice que un flujo que deniega todo las deniega
+    // Scenario: Una razón que la CLI no conoce no rompe rules
     #[test]
     fn the_rules_say_whether_the_agents_internal_tools_pass_or_ask_and_why() {
         use meltemi_proto::AutonomyMode;

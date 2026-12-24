@@ -790,6 +790,8 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
             name
         );
     }
+    // Scenario: Una razón que la CLI no conoce no rompe rules
+    //
     // A daemon one release ahead that gives a reason of its own is still read:
     // the reason as unknown, and everything else of the answer as it is. The
     // schema is this version's, and does not hold that word.

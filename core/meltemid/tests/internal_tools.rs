@@ -475,6 +475,7 @@ async fn a_question_of_the_agent_is_never_settled_for_being_marked() {
     );
 }
 
+// Scenario: rules dice que un flujo que deniega todo las deniega
 #[test]
 fn a_flow_with_a_posture_of_its_own_keeps_its_own_rules() {
     let project = Project::new("fixed");

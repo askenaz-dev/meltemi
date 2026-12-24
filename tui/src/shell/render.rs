@@ -4359,6 +4359,7 @@ mod tests {
     #[test]
     fn a_title_cannot_write_the_trays_mark_for_itself() {
         // Scenario: La bandeja marca la herramienta interna que espera
+        // Scenario: Un título no dibuja la marca de la bandeja
         //
         // The kind and the title are the agent's to write. The mark goes
         // before both, where neither reaches, and neither is drawn with the

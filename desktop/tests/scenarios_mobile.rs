@@ -626,6 +626,7 @@ fn the_companion_keeps_still_and_says_what_waits() {
 }
 
 // Scenario: La petición del teléfono explica la herramienta interna
+// Scenario: Una razón del agente no se lee como la procedencia
 #[test]
 fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
     // The request is the desktop's own component, so its title and what the
