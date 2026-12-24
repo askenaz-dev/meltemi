@@ -39,7 +39,7 @@ El 5 no se abre hasta cerrar el 4: hasta entonces nada deja de preguntar.
 - [x] 3.2 Android: lo mismo en la conversación y en la petición de
   `Mobile.svelte`; delta de `mobile-companion`
 - [x] 3.3 TUI: la bandeja y la conversación lo dicen, con gemelo ASCII
-- [ ] 3.4 CLI: la línea de `meltemi rules`, la marca en `meltemi permissions`, ayuda y
+- [x] 3.4 CLI: la línea de `meltemi rules`, la marca en `meltemi permissions`, ayuda y
   referencia regenerada
 - [ ] 3.5 Pruebas de navegador de escritorio y Android sobre un daemon simulado
   (`npm run test:decisions-ui`): una interna concedida y una preguntada en manual

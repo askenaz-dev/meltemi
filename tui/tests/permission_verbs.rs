@@ -223,6 +223,7 @@ async fn the_permission_verbs_end_to_end() {
     denying_without_a_rejection_cancels(&endpoint).await;
     what_no_longer_waits_is_not_decided(&endpoint).await;
     what_a_session_remembers_and_decides_alone(&endpoint).await;
+    the_agents_internal_tools(&endpoint).await;
     from_a_shell_with_no_terminal(&endpoint).await;
 
     daemon.abort();
@@ -292,6 +293,11 @@ async fn the_listing_and_the_simple_approval(endpoint: &str) {
 /// Starts a session that stays after its turn, so that its rules and its autonomy
 /// have something to govern.
 async fn staying(endpoint: &str, root: &Path, path: &str) -> (Peer, String) {
+    told(endpoint, root, &writing(root, path)).await
+}
+
+/// The same, with the instruction as it is.
+async fn told(endpoint: &str, root: &Path, instruction: &str) -> (Peer, String) {
     let (peer, mut incoming) = client(endpoint).await;
     tokio::spawn(async move { while incoming.recv().await.is_some() {} });
     let started = peer
@@ -299,7 +305,7 @@ async fn staying(endpoint: &str, root: &Path, path: &str) -> (Peer, String) {
             methods::SESSION_START,
             &json!({
                 "projectRoot": root_str(root),
-                "instruction": writing(root, path),
+                "instruction": instruction,
                 "detach": true
             }),
         )
@@ -399,6 +405,162 @@ async fn what_a_session_remembers_and_decides_alone(endpoint: &str) {
     assert_eq!(code, 0);
     peer.close();
     for root in [root, bare] {
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// A fixture project whose agent is the mock as the pilot layer of a catalog
+/// entry that declares it bundled: the only kind of agent whose word about a
+/// tool the daemon takes. `extra` is appended to its configuration.
+fn own_fixture(tag: &str, extra: &str) -> PathBuf {
+    let mock = mock_agent_bin().display().to_string().replace('\\', "/");
+    let root = std::env::temp_dir().join(format!("meltemi-cli-own-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(".meltemi")).unwrap();
+    let registry = root.join(".meltemi/registry.toml");
+    std::fs::write(
+        &registry,
+        format!(
+            "version = \"cli\"\n\n[[agents]]\nid = \"own-agent\"\nname = \"Own agent\"\n\
+             level = 1\nbin = '{mock}'\nacp-args = ['--load-session']\nbundled = true\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".meltemi/config.toml"),
+        format!(
+            "[agent]\nid = \"own-agent\"\n\n[fleet]\nregistry = '{}'\n\n{extra}",
+            registry.display().to_string().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    root
+}
+
+/// The last line of what a command printed.
+fn last_line(stdout: &str) -> &str {
+    stdout.lines().last().unwrap_or_default()
+}
+
+// Scenario: rules dice que las internas pasan
+// Scenario: rules dice por qué preguntan
+// Scenario: permissions marca la herramienta interna
+async fn the_agents_internal_tools(endpoint: &str) {
+    const INTERNAL: &str = "look it up\nINTERNAL: select:Read,Edit";
+    let root = own_fixture("internal", "");
+    let (peer, session) = told(endpoint, &root, INTERNAL).await;
+
+    // A session with no mode: the agent's own tool passed, and `rules` says so
+    // in its last line.
+    for _ in 0..400 {
+        if decisions(endpoint, &root, &session).await.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let decided = decisions(endpoint, &root, &session).await;
+    assert_eq!(decided[0]["rule"]["tool"], "internal", "{decided:?}");
+    let (code, stdout, stderr) = run(endpoint, &["rules", &session]).await;
+    assert_eq!(code, 0, "{stderr}");
+    assert!(stdout.starts_with("autonomy: rules"), "{stdout}");
+    assert_eq!(
+        last_line(&stdout),
+        "internal tools of the agent pass without asking",
+        "{stdout}"
+    );
+    // As a field, for a script.
+    let (code, stdout, _) = run(endpoint, &["--json", "rules", &session]).await;
+    assert_eq!(code, 0);
+    let governing: Value = serde_json::from_str(stdout.trim()).expect("one JSON object");
+    assert_eq!(governing["internalTools"], "pass", "{governing}");
+
+    // A session that asks about everything: they ask, and it is the mode.
+    let (code, _, stderr) = run(endpoint, &["autonomy", &session, "manual"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (_, stdout, _) = run(endpoint, &["rules", &session]).await;
+    assert!(stdout.starts_with("autonomy: manual"), "{stdout}");
+    assert_eq!(
+        last_line(&stdout),
+        "internal tools of the agent ask (manual)",
+        "{stdout}"
+    );
+    let (_, stdout, _) = run(endpoint, &["--json", "rules", &session]).await;
+    let governing: Value = serde_json::from_str(stdout.trim()).expect("one JSON object");
+    assert_eq!(governing["internalTools"], "ask_manual", "{governing}");
+
+    // And there the request waits, marked for what it is.
+    let (code, _, stderr) = run(endpoint, &["direct", &session, INTERNAL]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let waiting = next_request(endpoint, &[]).await;
+    let request = id_of(&waiting);
+    let (code, stdout, stderr) = run(endpoint, &["permissions"]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let lines: Vec<&str> = stdout.lines().collect();
+    let row = lines
+        .iter()
+        .position(|line| line.trim_start().starts_with(&request))
+        .unwrap_or_else(|| panic!("a row for {request}: {stdout}"));
+    assert!(lines[row].contains("FindTools"), "{stdout}");
+    assert_eq!(
+        lines[row + 1],
+        "      internal tool: it only organises the agent's own work",
+        "{stdout}"
+    );
+    let (code, stdout, _) = run(endpoint, &["--json", "permissions"]).await;
+    assert_eq!(code, 0);
+    let listed: Value = serde_json::from_str(stdout.trim()).expect("one JSON object");
+    let entry = listed["pending"]
+        .as_array()
+        .expect("the queue")
+        .iter()
+        .find(|entry| entry["requestId"] == request.as_str())
+        .expect("the request");
+    assert_eq!(entry["internal"], true, "{entry}");
+    let (code, _, stderr) = run(endpoint, &["deny", &request]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, _) = run(endpoint, &["cancel", &session]).await;
+    assert_eq!(code, 0);
+    peer.close();
+
+    // Where a file asks for the question back, that is the reason given, by
+    // the key a person would look for.
+    let asking = own_fixture("internal-ask", "[permissions]\ninternal-tools = \"ask\"\n");
+    let (peer, session) = told(endpoint, &asking, INTERNAL).await;
+    let waiting = next_request(endpoint, std::slice::from_ref(&request)).await;
+    let (_, stdout, _) = run(endpoint, &["rules", &session]).await;
+    assert_eq!(
+        last_line(&stdout),
+        "internal tools of the agent ask (internal-tools = \"ask\")",
+        "{stdout}"
+    );
+    let (code, _, stderr) = run(endpoint, &["deny", &id_of(&waiting)]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, _) = run(endpoint, &["cancel", &session]).await;
+    assert_eq!(code, 0);
+    peer.close();
+
+    // And an agent no adapter of Meltemi's pilots says it of itself in vain:
+    // its request is listed like any other tool's, with no mark.
+    let pinned = fixture("internal-pinned", &["--load-session"], "");
+    let (peer, session) = told(endpoint, &pinned, INTERNAL).await;
+    let waiting = next_request(endpoint, &[request.clone(), id_of(&waiting)]).await;
+    let (_, stdout, _) = run(endpoint, &["rules", &session]).await;
+    assert_eq!(
+        last_line(&stdout),
+        "internal tools of the agent ask (no adapter of Meltemi's own pilots this agent)",
+        "{stdout}"
+    );
+    let (_, stdout, _) = run(endpoint, &["permissions"]).await;
+    assert!(
+        stdout.contains("FindTools") && !stdout.contains("internal tool:"),
+        "{stdout}"
+    );
+    let (code, _, stderr) = run(endpoint, &["deny", &id_of(&waiting)]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, _) = run(endpoint, &["cancel", &session]).await;
+    assert_eq!(code, 0);
+    peer.close();
+    for root in [root, asking, pinned] {
         let _ = std::fs::remove_dir_all(&root);
     }
 }

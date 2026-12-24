@@ -10,8 +10,8 @@
 //! held to the agent's list (design D2).
 
 use meltemi_proto::{
-    PendingPermission, PermissionDecideResult, PermissionOption, PermissionOptionKind,
-    PermissionRule, PermissionRuleScope, PermissionRulesResult,
+    InternalTools, PendingPermission, PermissionDecideResult, PermissionOption,
+    PermissionOptionKind, PermissionRule, PermissionRuleScope, PermissionRulesResult,
 };
 use serde_json::{Value, json};
 
@@ -188,10 +188,37 @@ pub fn made_line(rule: &PermissionRule, answer: &PermissionDecideResult) -> Stri
     }
 }
 
-/// What governs a live session: its autonomy, and each rule with the number
-/// `forget` takes and where it is written.
+/// What a session does with the agent's internal tools, as its last line: that
+/// they pass, or that they ask and why (herramientas-internas-del-agente,
+/// Pantallas). The reason is in the words a person would look up: the mode, the
+/// key of the configuration, or who pilots the agent.
+#[must_use]
+pub fn internal_tools_line(does: InternalTools) -> &'static str {
+    match does {
+        InternalTools::Pass => "internal tools of the agent pass without asking",
+        InternalTools::AskManual => "internal tools of the agent ask (manual)",
+        InternalTools::AskConfig => "internal tools of the agent ask (internal-tools = \"ask\")",
+        InternalTools::AskAgent => {
+            "internal tools of the agent ask (no adapter of Meltemi's own pilots this agent)"
+        }
+    }
+}
+
+/// What governs a live session: its autonomy, each rule with the number
+/// `forget` takes and where it is written, and what it does with the agent's
+/// internal tools when the daemon says.
 #[must_use]
 pub fn render_rules(read: &PermissionRulesResult) -> String {
+    let governing = governing_lines(read);
+    // A daemon that does not say is not made to say it: absent is not "pass".
+    match read.internal_tools {
+        Some(does) => format!("{governing}\n{}", internal_tools_line(does)),
+        None => governing,
+    }
+}
+
+/// The autonomy and the rules, as they were said before internal tools were.
+fn governing_lines(read: &PermissionRulesResult) -> String {
     let mode = read.mode.map_or("rules", |mode| mode.as_str());
     // While `full` is in force, until when it lasts and what it goes back to:
     // it is the one mode that ends on its own (modo-sin-preguntas D4, D7).
@@ -427,6 +454,14 @@ pub fn render_pending(pending: &[PendingPermission]) -> String {
             let _ = write!(out, "{cell:<width$}  ");
         }
         let _ = write!(out, "{}", row[5]);
+        // On a line of its own, where no word of the agent's can stand: the
+        // title above is the agent's to write.
+        if entry.internal {
+            let _ = write!(
+                out,
+                "\n      internal tool: it only organises the agent's own work"
+            );
+        }
         if let Some(what) = entry.command.as_ref().or(entry.path.as_ref()) {
             let _ = write!(out, "\n      would touch: {}", clean(what));
         }
@@ -707,6 +742,113 @@ mod tests {
             "autonomy: full for the whole session, then back to rules · no rule reaches this \
              session"
         );
+    }
+
+    // Scenario: rules dice que las internas pasan
+    // Scenario: rules dice por qué preguntan
+    #[test]
+    fn the_rules_say_whether_the_agents_internal_tools_pass_or_ask_and_why() {
+        use meltemi_proto::AutonomyMode;
+        let governing = |mode, does| PermissionRulesResult {
+            mode,
+            until: None,
+            returns_to: None,
+            rules: vec![meltemi_proto::ReachingRule {
+                rule: rule(PermissionRuleScope::Session),
+                file: None,
+            }],
+            internal_tools: does,
+        };
+        let last = |read: &PermissionRulesResult| {
+            render_rules(read)
+                .lines()
+                .last()
+                .expect("a line")
+                .to_string()
+        };
+
+        // A session with no mode: they pass, and it is the last line.
+        let passing = governing(None, Some(InternalTools::Pass));
+        let said = render_rules(&passing);
+        let lines: Vec<&str> = said.lines().collect();
+        assert_eq!(lines[0], "autonomy: rules · 1 rule");
+        assert!(lines[1].starts_with("  1  allow"), "{said}");
+        assert_eq!(
+            lines.last(),
+            Some(&"internal tools of the agent pass without asking"),
+            "{said}"
+        );
+        // A session that asks about everything: they ask, and it is the mode.
+        assert_eq!(
+            last(&governing(
+                Some(AutonomyMode::Manual),
+                Some(InternalTools::AskManual)
+            )),
+            "internal tools of the agent ask (manual)"
+        );
+        // The switch, by the key a person would look for in their files.
+        assert_eq!(
+            last(&governing(None, Some(InternalTools::AskConfig))),
+            "internal tools of the agent ask (internal-tools = \"ask\")"
+        );
+        // And an agent nobody vouches for.
+        assert_eq!(
+            last(&governing(None, Some(InternalTools::AskAgent))),
+            "internal tools of the agent ask (no adapter of Meltemi's own pilots this agent)"
+        );
+        // With no rule at all the line is still there, under the first.
+        let bare = PermissionRulesResult {
+            rules: vec![],
+            ..passing.clone()
+        };
+        assert_eq!(
+            render_rules(&bare),
+            "autonomy: rules · no rule reaches this session\ninternal tools of the agent pass \
+             without asking"
+        );
+
+        // A daemon that does not say is not made to say it: nothing is printed,
+        // least of all that they pass.
+        let older = governing(None, None);
+        assert!(
+            !render_rules(&older).contains("internal tools"),
+            "{}",
+            render_rules(&older)
+        );
+    }
+
+    // Scenario: permissions marca la herramienta interna
+    #[test]
+    fn the_listing_marks_the_request_the_daemon_declares_internal() {
+        let mut internal = entry("perm-1", "ToolSearch", usual());
+        internal.tool = "other".into();
+        internal.internal = true;
+        // One that says of itself what only the daemon may say of it.
+        let mut posing = entry("perm-2", "internal tool: it only organises", usual());
+        posing.tool = "internal".into();
+        let listing = render_pending(&[internal.clone(), posing]);
+        let lines: Vec<&str> = listing.lines().collect();
+        let row = lines
+            .iter()
+            .position(|line| line.starts_with("  perm-1"))
+            .expect("the request");
+        assert_eq!(
+            lines[row + 1],
+            "      internal tool: it only organises the agent's own work",
+            "{listing}"
+        );
+        assert!(lines[row + 2].starts_with("      options:"), "{listing}");
+        assert_eq!(
+            lines
+                .iter()
+                .filter(|line| line.starts_with("      internal tool"))
+                .count(),
+            1,
+            "the mark is a line of its own, and only the daemon's word puts it there:\n{listing}"
+        );
+        // As a field for a script: the entry as the daemon gave it.
+        let wire = serde_json::to_value(&internal).expect("serializes");
+        assert_eq!(wire["internal"], true);
     }
 
     #[test]

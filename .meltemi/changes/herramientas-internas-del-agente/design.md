@@ -340,3 +340,15 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
   el historial: `◇ sin preguntar: herramienta interna`, en inglés
   `◇ not asked: internal tool`. Las demás decisiones conservan la línea que
   tenían. Los textos de la lista de autonomía de la TUI no cambian.
+- CLI: `meltemi rules` dice la línea al final, después de la pista de `forget`
+  cuando la hay. A las tres frases del diseño se suma la de la razón nueva:
+  `internal tools of the agent ask (no adapter of Meltemi's own pilots this
+  agent)`. Contra un daemon que no lo dice no imprime nada.
+- CLI: `meltemi permissions` lo dice en una línea propia bajo la petición,
+  `internal tool: it only organises the agent's own work`, y no en la fila del
+  título. El título lo escribe el agente, y en una línea aparte ninguna palabra
+  suya puede hacerse pasar por la marca. Con `--json` las dos salidas son las
+  del daemon, con `internalTools` e `internal`.
+- En la bandeja de la TUI la marca sí comparte fila con el título, como pide el
+  diseño. Un título que imitara la marca no se impide: queda como riesgo para la
+  revisión del grupo 4. El campo `internal` es lo que dice la verdad.

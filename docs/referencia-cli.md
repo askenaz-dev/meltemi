@@ -149,8 +149,9 @@ SUBCOMMANDS:
                         changes nothing and exits 17. Any other mode leaves it
                         at once, with what it granted
     rules <session>     what governs a live session: its autonomy — until when,
-                        when it is `full` — and every rule that reaches it,
-                        with its file
+                        when it is `full` — every rule that reaches it, with
+                        its file, and whether the agent's internal tools pass
+                        without asking or ask, and why
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -165,7 +166,8 @@ SUBCOMMANDS:
                         whether it was still running when answered
     permissions         the permission requests waiting for a decision: id,
                         session, tool, title, how long each has waited, when it
-                        expires, and the options its agent offered
+                        expires, the options its agent offered, and whether it
+                        is an internal tool of the agent
     approve <request> [--option <option-id>] [--remember session|project]
                         decide ONE waiting request with an option its agent
                         offered: its one-time approval when it offered exactly
