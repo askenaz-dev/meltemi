@@ -9,7 +9,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
   con el serializador de TOML (design D4). Pruebas: comillas, barra inversa y emoji
   sobreviven a la recarga; un salto de línea se rehúsa; un perfil sin `label` se
   llama como su identificador
-- [ ] 1.2 Derivación del identificador en un solo sitio (D4), con una tabla de casos:
+- [x] 1.2 Derivación del identificador en un solo sitio (D4), con una tabla de casos:
   «Test», «Cuenta del trabajo», «Ñandú 2», solo símbolos, 80 caracteres, ocupado por
   un agente, ocupado por otro perfil, `con` y `com1`. Corre en las tres plataformas
 - [ ] 1.3 `subscription/link` con `label`, `name` opcional y `dryRun`; la respuesta

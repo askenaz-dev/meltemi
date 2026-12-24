@@ -78,6 +78,132 @@ pub fn clean_label(raw: &str) -> Result<String, LabelError> {
     Ok(label.to_string())
 }
 
+/// The longest identifier the daemon derives, in characters.
+pub const ID_MAX_CHARS: usize = 40;
+
+/// The identifier of a name out of which nothing usable is left.
+pub const ID_FALLBACK: &str = "config";
+
+/// Whether a name is a device name Windows reserves in every directory: a
+/// folder called `con` or `com1` cannot be created there, so the name is never
+/// used on any platform — a configuration made on Linux has to survive being
+/// read from a Windows machine's data directory too.
+#[must_use]
+pub fn is_reserved_device(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    if matches!(name.as_str(), "con" | "prn" | "aux" | "nul") {
+        return true;
+    }
+    let numbered = |prefix: &str| {
+        name.strip_prefix(prefix)
+            .is_some_and(|rest| rest.len() == 1 && rest.as_bytes()[0].is_ascii_digit())
+    };
+    numbered("com") || numbered("lpt")
+}
+
+/// Whether a client's own identifier can name a context directory: the kebab
+/// shape of [`is_valid_name`] and not a reserved device name.
+#[must_use]
+pub fn is_valid_id(name: &str) -> bool {
+    is_valid_name(name) && !is_reserved_device(name)
+}
+
+/// A Latin letter without its diacritic: the tilde, the diaeresis and the
+/// accents of the languages this interface speaks and their neighbours. A table
+/// of its own, and short, rather than a dependency (design D4). A letter that
+/// is not here becomes a hyphen like any other character.
+fn without_diacritic(c: char) -> Option<&'static str> {
+    Some(match c {
+        'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'ç' | 'ć' | 'č' | 'ĉ' | 'ċ' => "c",
+        'ď' | 'đ' => "d",
+        'é' | 'è' | 'ê' | 'ë' | 'ē' | 'ė' | 'ę' | 'ě' => "e",
+        'ğ' | 'ĝ' | 'ġ' => "g",
+        'í' | 'ì' | 'î' | 'ï' | 'ī' | 'į' | 'ı' => "i",
+        'ł' | 'ĺ' | 'ľ' => "l",
+        'ñ' | 'ń' | 'ň' => "n",
+        'ó' | 'ò' | 'ô' | 'ö' | 'õ' | 'ø' | 'ō' | 'ő' => "o",
+        'ŕ' | 'ř' => "r",
+        'ś' | 'š' | 'ş' | 'ŝ' => "s",
+        'ť' | 'ţ' => "t",
+        'ú' | 'ù' | 'û' | 'ü' | 'ū' | 'ů' | 'ű' | 'ų' => "u",
+        'ý' | 'ÿ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        'ß' => "ss",
+        'æ' => "ae",
+        'œ' => "oe",
+        _ => return None,
+    })
+}
+
+/// The identifier a free name gives, before asking whether it is taken
+/// (design D4): lowercase; a letter loses its diacritic; whatever is not a
+/// letter from a to z or a digit becomes a hyphen; hyphens never repeat and
+/// never sit at an end; forty characters at most. A name that leaves nothing
+/// gives [`ID_FALLBACK`].
+#[must_use]
+pub fn slug(label: &str) -> String {
+    let mut out = String::new();
+    let push = |text: &str, out: &mut String| {
+        for c in text.chars() {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() {
+                out.push(c);
+            } else if !out.is_empty() && !out.ends_with('-') {
+                out.push('-');
+            }
+        }
+    };
+    for c in label.chars().flat_map(char::to_lowercase) {
+        // A combining mark is the sign of the letter before it, written apart
+        // (`n` + U+0303 is `ñ`): it is dropped, not turned into a hyphen.
+        if ('\u{0300}'..='\u{036f}').contains(&c) {
+            continue;
+        }
+        match without_diacritic(c) {
+            Some(plain) => push(plain, &mut out),
+            None => push(c.encode_utf8(&mut [0; 4]), &mut out),
+        }
+    }
+    let mut out: String = out.chars().take(ID_MAX_CHARS).collect();
+    while out.ends_with('-') {
+        out.pop();
+    }
+    if out.is_empty() {
+        out.push_str(ID_FALLBACK);
+    }
+    out
+}
+
+/// The identifier a new configuration gets from its free name — the one place
+/// that decides it, for every surface (design D4). `is_taken` answers for the
+/// catalog's agents and the existing profiles; a reserved device name counts as
+/// taken. A taken identifier gains `-2`, `-3`… and still fits in forty
+/// characters.
+#[must_use]
+pub fn derive_id(label: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let base = slug(label);
+    let free = |candidate: &str| !is_reserved_device(candidate) && !is_taken(candidate);
+    if free(&base) {
+        return base;
+    }
+    let mut n: u32 = 2;
+    loop {
+        let suffix = format!("-{n}");
+        let mut stem: String = base
+            .chars()
+            .take(ID_MAX_CHARS.saturating_sub(suffix.len()))
+            .collect();
+        while stem.ends_with('-') {
+            stem.pop();
+        }
+        let candidate = format!("{stem}{suffix}");
+        if free(&candidate) {
+            return candidate;
+        }
+        n += 1;
+    }
+}
+
 /// Accepts a provider's directory override, excluding Meltemi's own variables.
 pub fn is_context_var(var: &str) -> bool {
     let mut chars = var.bytes();
@@ -401,5 +527,86 @@ mod tests {
         assert_eq!(old[0].display_name(), "work");
         assert_eq!(old[0].env[0].1, r"C:\ctx\work");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn the_identifier_is_derived_from_the_name_in_one_place() {
+        // Scenario: Un nombre con mayúsculas y espacios se acepta
+        // Scenario: Las letras con signo lo pierden en el identificador
+        // Scenario: Un nombre sin letras latinas recibe un identificador
+        // Scenario: Un identificador ocupado recibe un sufijo
+        // Scenario: Un nombre reservado por Windows no nombra una carpeta
+        //
+        // No `cfg` anywhere in the derivation: the table below runs, and must
+        // give the same identifiers, on Windows, macOS and Linux.
+        let agents = ["claude-code", "codex-cli"];
+        let profiles = ["trabajo", "equipo-b", "equipo-b-2"];
+        let taken = |id: &str| agents.contains(&id) || profiles.contains(&id);
+        let eighty =
+            "Configuración de la cuenta del trabajo con un nombre que no termina nunca jamás.";
+        assert_eq!(eighty.chars().count(), 80);
+        for (label, expected) in [
+            ("Test", "test"),
+            ("Cuenta del trabajo", "cuenta-del-trabajo"),
+            ("Ñandú 2", "nandu-2"),
+            // The same letters, written with combining marks.
+            ("N\u{0303}andu\u{0301} 2", "nandu-2"),
+            ("  --Mi   cuenta!!  ", "mi-cuenta"),
+            ("Über Straße", "uber-strasse"),
+            // Only symbols: nothing is left.
+            ("¡¿…?!", "config"),
+            ("日本語", "config"),
+            ("🚀", "config"),
+            // Eighty characters: cut at forty, never ending in a hyphen.
+            (eighty, "configuracion-de-la-cuenta-del-trabajo-c"),
+            // Taken by an agent of the catalog.
+            ("Claude Code", "claude-code-2"),
+            // Taken by another profile, once and twice.
+            ("Trabajo", "trabajo-2"),
+            ("Equipo B", "equipo-b-3"),
+            // Reserved by Windows, whatever the case.
+            ("con", "con-2"),
+            ("COM1", "com1-2"),
+            ("Nul", "nul-2"),
+            ("lpt9", "lpt9-2"),
+            // Not reserved: only the bare device names are.
+            ("console", "console"),
+            ("com10", "com10"),
+        ] {
+            let id = derive_id(label, taken);
+            assert_eq!(id, expected, "{label:?}");
+            assert!(is_valid_id(&id), "{id:?} must be a safe path component");
+            assert!(id.chars().count() <= ID_MAX_CHARS, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_taken_long_identifier_keeps_its_suffix_within_the_limit() {
+        let long = "a".repeat(60);
+        let forty = "a".repeat(ID_MAX_CHARS);
+        assert_eq!(derive_id(&long, |_| false), forty);
+        let second = derive_id(&long, |id| id == forty);
+        assert_eq!(second, format!("{}-2", "a".repeat(ID_MAX_CHARS - 2)));
+        assert_eq!(second.chars().count(), ID_MAX_CHARS);
+        // The fallback is taken like any other identifier.
+        assert_eq!(derive_id("???", |id| id == ID_FALLBACK), "config-2");
+    }
+
+    #[test]
+    fn a_reserved_device_name_is_not_a_valid_identifier() {
+        for reserved in [
+            "con", "prn", "aux", "nul", "com0", "com1", "com9", "lpt1", "lpt9",
+        ] {
+            assert!(is_reserved_device(reserved), "{reserved}");
+            assert!(is_reserved_device(&reserved.to_uppercase()), "{reserved}");
+            assert!(
+                !is_valid_id(reserved),
+                "{reserved} must not name a directory"
+            );
+        }
+        for fine in ["cone", "com", "com10", "lpt", "null", "work", "aux-2"] {
+            assert!(!is_reserved_device(fine), "{fine}");
+            assert!(is_valid_id(fine), "{fine}");
+        }
     }
 }
