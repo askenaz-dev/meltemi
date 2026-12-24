@@ -1381,6 +1381,10 @@ const es = {
   "panel.changes.diff.secret": "Su contenido no se muestra: por su nombre, este archivo suele guardar secretos.",
   "panel.changes.diff.none": "No hay diff de este archivo: falta un punto de restauración con el que compararlo.",
   "panel.changes.diff.same": "El archivo está igual que en el punto de restauración.",
+  "mobile.session.more": "Abrir de la sesión",
+  "mobile.back.session": "Volver a la sesión",
+  "mobile.changes.back": "Volver a los archivos",
+  "mobile.record.recent": "Se muestran los últimos {n} de {total} eventos.",
 } as const;
 
 const en: Record<MessageKey, string> = {
@@ -2758,6 +2762,10 @@ const en: Record<MessageKey, string> = {
   "panel.changes.diff.secret": "Its content is not shown: by its name, this file usually holds secrets.",
   "panel.changes.diff.none": "There is no diff of this file: there is no restore point to compare it against.",
   "panel.changes.diff.same": "The file is the same as at the restore point.",
+  "mobile.session.more": "Open from the session",
+  "mobile.back.session": "Back to the session",
+  "mobile.changes.back": "Back to the files",
+  "mobile.record.recent": "Showing the last {n} of {total} events.",
 };
 
 export type MessageKey = keyof typeof es;

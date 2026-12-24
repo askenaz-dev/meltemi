@@ -331,6 +331,20 @@ No contradice D3: lo precisa.
   el daemon toma un punto por conversación y una continuación no toma el suyo. La
   prueba de navegador lo ejerce con un registro que sí tiene dos.
 
+**Cambios y Registro en el teléfono (tarea 3.3).**
+
+- **El «+» despliega sus entradas bajo la cabecera de la sesión**, no en una hoja
+  inferior. Cada entrada abre su hoja a pantalla completa con «Volver a la sesión».
+- **La sesión sigue montada bajo la hoja.** Al volver están la lectura, el borrador y
+  la posición de antes de tocar el «+», y el foco vuelve a ese control.
+- **Cambios es de solo lectura**: lista y diff. No abre editor ni menciona.
+- **El lector de diff se extrajo** de la revisión del compañero a
+  `MobileDiffReader.svelte`; la revisión y Cambios leen con el mismo.
+- **Registro en el teléfono muestra los últimos 300 eventos** y dice cuántos hay en
+  total. Lee cada línea como la pestaña del escritorio (`log-line.ts`).
+- **El menú no lleva cuentas** («Cambios · 7 archivos»): pedirlas costaría una
+  comparación por cada sesión que se abre.
+
 **Catálogo y retirada (tarea 1.6).**
 
 - Los textos del panel van en un solo bloque al final de cada idioma, bajo

@@ -4,10 +4,11 @@
 // address; `scripts/panels-shots.mjs` is what asks.
 import { mount } from "svelte";
 import App from "../src/App.svelte";
+import Mobile from "../src/Mobile.svelte";
 import { setLocale } from "../src/lib/i18n";
 import "../src/app.css";
 import {
-  button, items, menu, openConversation, panel, plus, root, talk, until, words, world,
+  FRONT, button, items, menu, openConversation, panel, plus, root, talk, until, words, world,
 } from "./panels-fixture.mjs";
 
 const query = new URLSearchParams(location.search);
@@ -23,8 +24,51 @@ async function open(label) {
   await until(() => panel(), "The panel did not open");
 }
 
-try {
-  setLocale("es");
+/** The companion, connected, with the first conversation open. */
+async function openOnThePhone() {
+  // A desktop browser has no window as narrow as a phone: the page is.
+  root.style.width = "390px";
+  mount(Mobile, { target: root });
+  await until(() => button("Conectar"), "The companion did not offer to connect");
+  const destination = root.querySelector("input");
+  destination.value = "meltemi-lan:1:192.168.1.20:6768:fixture";
+  destination.dispatchEvent(new Event("input", { bubbles: true }));
+  await until(() => !button("Conectar").disabled, "The destination was not accepted");
+  button("Conectar").click();
+  await until(() => document.getElementById("mobile-session-" + FRONT), "The companion did not list the sessions");
+  document.getElementById("mobile-session-" + FRONT).click();
+  await until(() => document.getElementById("mobile-session-more"), "The session did not open on the phone");
+}
+
+/** One of the sheets of the session on the phone, by its name. */
+async function openSheet(name) {
+  document.getElementById("mobile-session-more").click();
+  await until(() => button(name), "The session's control did not offer " + name);
+  button(name).click();
+  await until(() => document.getElementById("mobile-sheet-title"), "The sheet did not open");
+}
+
+/** Reaches the state asked for, on the surface asked for. */
+async function reach() {
+  if (query.get("surface") === "mobile") {
+    await openOnThePhone();
+    if (state === "phone-menu") {
+      document.getElementById("mobile-session-more").click();
+      await until(() => button("Cambios"), "The session's control did not open");
+    } else if (state === "phone-changes") {
+      await openSheet("Cambios");
+      await until(() => root.querySelector("button[data-changed]"), "The changes did not list their files");
+    } else if (state === "phone-diff") {
+      await openSheet("Cambios");
+      await until(() => root.querySelector("button[data-changed]"), "The changes did not list their files");
+      root.querySelector("button[data-changed]").click();
+      await until(() => root.querySelector(".patch"), "The diff did not show on the phone");
+    } else if (state === "phone-log") {
+      await openSheet("Registro");
+      await until(() => root.querySelector("ol li"), "The log did not show on the phone");
+    }
+    return;
+  }
   mount(App, { target: root });
   await openConversation(state === "changes-no-point" ? "Crear tres agentes" : "Migrar la cola de avisos");
   if (state === "menu") {
@@ -49,6 +93,11 @@ try {
     button("src/lib/notices.ts", talk()).click();
     await until(() => panel()?.querySelector(".reader"), "The file did not open in the panel");
   }
+}
+
+try {
+  setLocale("es");
+  await reach();
   document.getElementById("result").textContent = "SHOT-READY";
 } catch (error) {
   // Said over the picture: a state that was not reached must not pass for one.

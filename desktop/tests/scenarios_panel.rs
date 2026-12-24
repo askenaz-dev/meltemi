@@ -809,7 +809,9 @@ fn the_changes_tab_lists_each_file_with_its_kind_and_its_lines() {
     }
     // Since when it compares, and that it includes the person's own changes.
     assert!(
-        tab.contains("$t(\"panel.changes.sinceTime\"")
+        tab.contains("sinceWords(changes.point, $t, $locale)")
+            && read("desktop/ui/src/lib/session-changes.ts")
+                .contains("say(\"panel.changes.sinceTime\", {")
             && tab.contains("<p class=\"note\">{$t(\"panel.changes.note\")}</p>"),
         "the tab says since when it compares and what that includes"
     );
@@ -909,7 +911,7 @@ fn a_file_the_agent_finished_writing_appears_without_a_refresh() {
     assert!(
         again.contains("if (!shown || $conn.state !== \"connected\") return;")
             && again.contains("const wanted = `${asked}:${edits}`;")
-            && again.contains("void load();"),
+            && again.contains("void untrack(load);"),
         "a tab in front asks again when a write has ended, and a hidden one does not"
     );
     // It never watches the disk and never polls.

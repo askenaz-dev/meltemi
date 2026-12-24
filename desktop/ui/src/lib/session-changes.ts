@@ -55,6 +55,26 @@ export interface SessionDiff {
   noPoint?: NoPoint;
 }
 
+type Say = (key: MessageKey, vars?: Record<string, string | number>) => string;
+
+/**
+ * Since when a comparison runs, in words: the time of a point taken today, the
+ * date of an earlier one, and for a lane the revision it was cut from, which is
+ * not a moment.
+ */
+export function sinceWords(point: ChangesPoint, say: Say, locale: string, now = new Date()): string {
+  if (point.kind === "lane_base" || !point.takenAt) return say("panel.changes.sinceLane");
+  const date = new Date(point.takenAt);
+  if (Number.isNaN(date.getTime())) return say("panel.changes.sinceLane");
+  return date.toDateString() === now.toDateString()
+    ? say("panel.changes.sinceTime", {
+        time: new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit" }).format(date),
+      })
+    : say("panel.changes.sinceDate", {
+        date: new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(date),
+      });
+}
+
 /** The sign of each kind: the ones the terminal prints for the same answer. */
 export const KIND_SIGN: Record<ChangeKind, string> = {
   added: "A",
@@ -131,6 +151,18 @@ export function diffState(answer: SessionDiff): DiffState {
   if (answer.binary) return "binary";
   if (answer.noPoint) return "no-point";
   return answer.diff.trim() === "" ? "same" : "diff";
+}
+
+/**
+ * A file's diff as a person reads it: without the line that names its two
+ * blobs, which says nothing to a reader. What says that a file is new, gone or
+ * moved stays.
+ */
+export function readableDiff(diff: string): string {
+  const lines = diff.split("\n");
+  const firstHunk = lines.findIndex((line) => line.startsWith("@@"));
+  const head = firstHunk === -1 ? lines.length : firstHunk;
+  return lines.filter((line, at) => at >= head || !line.startsWith("index ")).join("\n");
 }
 
 export interface LoggedEvent {

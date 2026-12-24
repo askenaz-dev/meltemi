@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
-  import { tick } from "svelte";
+  import { tick, untrack } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { conn, request } from "../daemon";
   import { locale, t } from "../i18n";
@@ -34,6 +34,7 @@
     setSidePanelWidth,
     uiState,
   } from "../ui-state";
+  import { logLine as lineOf } from "../log-line";
   import { editsEnded, mentioned } from "../session-changes";
   import {
     PANEL_DEFAULT_PX,
@@ -493,45 +494,6 @@
     );
   });
 
-  function payloadText(payload: unknown): { short: string; full: string } {
-    if (payload === undefined || payload === null) return { short: "", full: "" };
-    if (typeof payload !== "object") {
-      const value = String(payload);
-      return { short: value, full: value };
-    }
-    const record = payload as Record<string, unknown>;
-    for (const key of ["text", "message", "instruction", "detail", "title", "file", "reason"]) {
-      const value = record[key];
-      if (typeof value === "string" && value.trim()) {
-        const flat = value.replaceAll(/\s+/g, " ").trim();
-        return {
-          short: flat.length > 140 ? `${flat.slice(0, 140)}…` : flat,
-          full: value,
-        };
-      }
-    }
-    const json = JSON.stringify(payload);
-    return { short: json.length > 140 ? `${json.slice(0, 140)}…` : json, full: JSON.stringify(payload, null, 2) };
-  }
-
-  /** One line of the log, as the transcript holds it. */
-  function lineOf(raw: string, id: number): Line {
-    try {
-      const event = JSON.parse(raw) as { ts?: string; type?: string; payload?: unknown };
-      const { short, full } = payloadText(event.payload);
-      return {
-        id,
-        ts: event.ts ?? "",
-        kind: event.type ?? "event",
-        text: short,
-        full: full || raw,
-        payload: event.payload,
-      };
-    } catch {
-      return { id, ts: "", kind: "raw", text: raw, full: raw };
-    }
-  }
-
   function append(added: Line[]) {
     // The first lines are the log being opened, not something arriving.
     const opening = lines.length === 0;
@@ -843,7 +805,7 @@
     watch.observe(whole);
     watch.observe(room);
     window.addEventListener("resize", measure);
-    measure();
+    untrack(measure);
     return () => {
       cancelAnimationFrame(frame);
       watch.disconnect();

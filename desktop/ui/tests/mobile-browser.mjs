@@ -30,6 +30,31 @@ const pendingPermission = {
   summary: "Edit the Atlas fixture", expired: false,
   options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }],
 };
+// What the session changed since its restore point, as the daemon answers it.
+const changes = {
+  sessionId, tree: session.projectRoot, total: 2, added: 14, removed: 3, truncated: false,
+  point: { kind: "checkpoint", rev: "0f3a9c1", takenAt: "2026-12-11T00:00:00Z", sessionId },
+  files: [
+    { path: "src/atlas/map.ts", kind: "modified", added: 14, removed: 3 },
+    { path: "assets/atlas.png", kind: "added", binary: true },
+  ],
+};
+const diffs = {
+  "src/atlas/map.ts": { diff: [
+    "diff --git a/src/atlas/map.ts b/src/atlas/map.ts",
+    "--- a/src/atlas/map.ts",
+    "+++ b/src/atlas/map.ts",
+    "@@ -1,2 +1,2 @@",
+    "-const scale = 1;",
+    "+const scale = 2;",
+    "@@ -20,2 +20,2 @@",
+    "-export const north = 0;",
+    "+export const north = 90;",
+    "",
+  ].join("\n") },
+  "assets/atlas.png": { diff: "", binary: true },
+};
+const compared = [];
 let waiting = [];
 let isOnline = false;
 let failPermissions = false;
@@ -74,6 +99,15 @@ mockIPC(async (command, { method, params } = {}) => {
         };
       });
     case "worktree/list": return { worktrees: [] };
+    case "session/changes":
+      if (params.sessionId !== sessionId || params.projectRoot !== session.projectRoot) {
+        throw Error("asked for the changes of the wrong session");
+      }
+      compared.push(method);
+      return changes;
+    case "session/diff":
+      compared.push(method + " " + params.path);
+      return { sessionId, path: params.path, truncated: false, ...diffs[params.path] };
     default: return {};
   }
 }, { shouldMockEvents: true });
@@ -274,6 +308,95 @@ try {
   if (!notice()) throw Error("The life chosen on the phone did not rule.");
   await pause(10_000);
   if (notice()) throw Error("A notice outlived the life chosen on the phone.");
+
+  // --- the changes and the log of a session, each a sheet with its way back ---
+  const shown = (node) => node && node.offsetParent !== null;
+  const more = () => app.querySelector("#mobile-session-more");
+  const sheetTitle = () => app.querySelector("#mobile-sheet-title")?.textContent.trim();
+  const changed = (path) => [...app.querySelectorAll("button[data-changed]")].find((row) => row.dataset.changed === path);
+  const target = (node, what) => {
+    const box = node.getBoundingClientRect();
+    if (box.width < 48 || box.height < 48) throw Error(`${what} is ${Math.round(box.width)}x${Math.round(box.height)}: under the touch target.`);
+  };
+  button("Sessions").click();
+  await until(() => shown(more()), "The opened session offers no control for what else it has.");
+  if (more().getAttribute("aria-label") !== "Open from the session") throw Error("The control of the session has no name.");
+  target(more(), "The control of the session");
+  if (compared.length !== 0) throw Error("The changes were asked for before anybody opened them.");
+  // Something being read, and something being written: both must be there on the way back.
+  for (let n = 0; n < 40; n += 1) log.push(entry("Line " + n + " of a long conversation"));
+  await published();
+  await until(() => visible("Line 39 of a long conversation"), "The long conversation did not load.");
+  const page = app.querySelector("main");
+  page.scrollTop = 420;
+  if (page.scrollTop !== 420) throw Error("The session is not long enough to be somewhere in it.");
+  replaceText(app.querySelector("textarea"), "Half a thought");
+
+  more().click();
+  await until(() => button("Changes") && button("Log"), "The control did not offer the session's changes and its log.");
+  if (more().getAttribute("aria-expanded") !== "true") throw Error("The control does not say that it is open.");
+  target(button("Changes"), "The entry of the changes");
+  target(button("Log"), "The entry of the log");
+  if (button("Files") || button("Terminal")) throw Error("The phone offers what it does not have.");
+  button("Changes").click();
+  await until(() => sheetTitle() === "Changes" && changed("src/atlas/map.ts"), "The session's changes did not open as a sheet.");
+  if (document.activeElement?.id !== "mobile-sheet-title") throw Error("Opening a sheet did not take the focus to it.");
+  if (shown(app.querySelector("#mobile-session-title")) || shown(app.querySelector("textarea"))) {
+    throw Error("The sheet does not take the whole screen.");
+  }
+  target(button("Back to the session"), "The way back from a sheet");
+  const line = changed("src/atlas/map.ts").textContent.replace(/\s+/g, " ").trim();
+  if (!line.startsWith("M ") || !line.includes("modified") || !line.includes("+14") || !line.includes("−3")) {
+    throw Error("A changed file does not say its kind and its lines: " + line);
+  }
+  if (!changed("assets/atlas.png").textContent.includes("binary")) throw Error("A binary file does not say that it is one.");
+  if (!visible("2 files") || !visible("Includes what you changed in the folder since then.")) {
+    throw Error("The sheet does not say how much changed, or that it includes the person's own changes.");
+  }
+  target(changed("src/atlas/map.ts"), "A line of the changes");
+
+  // Tapping a file shows its diff, in the reader the review of a lane uses.
+  changed("src/atlas/map.ts").click();
+  await until(() => visible("+const scale = 2;") && app.querySelector('[aria-label="Next hunk"]'),
+    "Tapping a changed file did not show its diff in the companion's reader.");
+  if (!compared.includes("session/diff src/atlas/map.ts")) throw Error("The diff shown is not the daemon's for that file.");
+  target(app.querySelector('[aria-label="Next hunk"]'), "The control of the next hunk");
+  app.querySelector('[aria-label="Next hunk"]').click();
+  await until(() => visible("+export const north = 90;"), "The next hunk of a session's diff could not be opened.");
+  target(button("Back to the files"), "The way back to the files");
+  button("Back to the files").click();
+  await until(() => changed("src/atlas/map.ts") && document.activeElement === changed("src/atlas/map.ts"),
+    "Coming back from a diff did not land on the file it was opened from.");
+  changed("assets/atlas.png").click();
+  await until(() => visible("It is a binary file: there is no text to show."), "A binary file does not say why it has no diff.");
+
+  // Back returns to the session, where one was reading and writing.
+  button("Back to the session").click();
+  await until(() => !app.querySelector("#mobile-sheet-title") && shown(app.querySelector("#mobile-session-title")),
+    "The way back did not return to the session.");
+  if (page.scrollTop !== 420) throw Error("Coming back did not return to where one was reading: " + page.scrollTop);
+  if (app.querySelector("textarea").value !== "Half a thought") throw Error("Coming back lost what was being written.");
+  if (document.activeElement !== more()) throw Error("Coming back did not return the focus to the control.");
+  if (occurrence("Line 39 of a long conversation") !== 1) throw Error("Coming back read the conversation again.");
+
+  // The log: every event as it was recorded, counted.
+  more().click();
+  await until(() => button("Log"), "The control did not open a second time.");
+  button("Log").click();
+  await until(() => sheetTitle() === "Log" && app.querySelector("ol li"), "The session's log did not open as a sheet.");
+  const record = app.querySelector("ol");
+  if (record.querySelectorAll("li").length !== log.length) {
+    throw Error("The log shows " + record.querySelectorAll("li").length + " of its " + log.length + " events.");
+  }
+  if (!record.textContent.includes("prompt_sent") || !visible(log.length + " events")) {
+    throw Error("The log does not say each event's kind, or how many there are.");
+  }
+  log.push(entry("An event while the log is open"));
+  await published();
+  await until(() => record.textContent.includes("An event while the log is open"), "An event that arrived did not reach the open log.");
+  button("Back to the session").click();
+  await until(() => !app.querySelector("#mobile-sheet-title") && shown(app.querySelector("textarea")),
+    "The way back from the log did not return to the session.");
   result.textContent = "MOBILE-BROWSER-PASS";
 } catch (error) {
   result.textContent = String(error);

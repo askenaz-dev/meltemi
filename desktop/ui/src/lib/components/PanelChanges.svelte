@@ -8,6 +8,7 @@
   stages and commits nothing.
 -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { conn, request } from "../daemon";
   import { fileSections, hunksOf } from "../diff";
   import { openWith } from "../editor/files";
@@ -18,6 +19,8 @@
     kindSign,
     kindWord,
     reachable,
+    readableDiff,
+    sinceWords,
     stretchesOf,
     whyNoPoint,
     type ChangedFile,
@@ -131,7 +134,8 @@
     const wanted = `${asked}:${edits}`;
     if (wanted === answered) return;
     answered = wanted;
-    void load();
+    // What the answer changes is not a reason to ask again.
+    void untrack(load);
   });
 
   let reading = 0;
@@ -174,32 +178,12 @@
   const pane = $derived(diff && diff.path === chosen ? diffState(diff) : null);
   const hunks = $derived.by(() => {
     if (!diff || pane !== "diff") return [];
-    const section = fileSections(diff.diff)[0];
-    if (!section) return [];
-    // The line that names the two blobs says nothing to a reader; what says
-    // that a file is new, gone or moved stays.
-    return hunksOf(section)
-      .map((hunk) =>
-        hunk.header ? hunk : { ...hunk, lines: hunk.lines.filter((line) => !line.text.startsWith("index ")) },
-      )
-      .filter((hunk) => hunk.header || hunk.lines.length > 0);
+    const section = fileSections(readableDiff(diff.diff))[0];
+    return section ? hunksOf(section) : [];
   });
 
   /** Since when it compares, in words: a time today, a date before. */
-  const since = $derived.by(() => {
-    const point = changes?.point;
-    if (!point) return "";
-    if (point.kind === "lane_base" || !point.takenAt) return $t("panel.changes.sinceLane");
-    const date = new Date(point.takenAt);
-    if (Number.isNaN(date.getTime())) return $t("panel.changes.sinceLane");
-    return date.toDateString() === new Date().toDateString()
-      ? $t("panel.changes.sinceTime", {
-          time: new Intl.DateTimeFormat($locale, { hour: "2-digit", minute: "2-digit" }).format(date),
-        })
-      : $t("panel.changes.sinceDate", {
-          date: new Intl.DateTimeFormat($locale, { dateStyle: "medium", timeStyle: "short" }).format(date),
-        });
-  });
+  const since = $derived(changes?.point ? sinceWords(changes.point, $t, $locale) : "");
 
   async function openOutside(entry: ChangedFile) {
     if (!changes) return;

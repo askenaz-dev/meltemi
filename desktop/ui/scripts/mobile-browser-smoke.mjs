@@ -43,7 +43,7 @@ try {
     if (code || !html.includes('id="result">MOBILE-BROWSER-PASS')) {
       throw Error(html.match(/id="result">([^<]+)/)?.[1] || "The browser did not complete the scenario.");
     }
-    console.log("Passed LAN setup, session replay after a simulated link cut, draft preservation, permission refresh errors, double taps and the notices that leave by themselves (native IPC simulated).");
+    console.log("Passed LAN setup, session replay after a simulated link cut, draft preservation, permission refresh errors, double taps, the notices that leave by themselves, and the changes and the log of a session as sheets with their way back (native IPC simulated).");
   } finally {
     clearTimeout(timer);
   }

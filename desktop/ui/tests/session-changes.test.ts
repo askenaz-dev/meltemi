@@ -17,6 +17,8 @@ import {
   kindWord,
   mentioned,
   reachable,
+  readableDiff,
+  sinceWords,
   stretchesOf,
   whyNoPoint,
   type ChangedFile,
@@ -190,4 +192,47 @@ test("the stretches of a conversation are the sessions that took a restore point
   assert.equal((await stretchesOf("a", head)).length, 2);
   for (let n = 0; n < 40; n += 1) logs[`long-${n}`] = [started(`long-${n + 1}`), point("2026-12-24T15:00:00Z")];
   assert.equal((await stretchesOf("long-0", head)).length, MOST_STRETCHES);
+});
+
+test("a diff is read without the line that names its blobs, and with what says what happened", () => {
+  const modified = [
+    "diff --git a/a.ts b/a.ts",
+    "index 3b18e51..9d2f0aa 100644",
+    "--- a/a.ts",
+    "+++ b/a.ts",
+    "@@ -1 +1 @@",
+    "-index of things",
+    "+index of more things",
+    "index stays when it is a line of the file",
+  ].join("\n");
+  const read = readableDiff(modified).split("\n");
+  assert.ok(!read.includes("index 3b18e51..9d2f0aa 100644"));
+  // Past the first hunk a line is the file's own, whatever it begins with.
+  assert.ok(read.includes("index stays when it is a line of the file"));
+  assert.equal(read.length, modified.split("\n").length - 1);
+  // A new file still says that it is one.
+  const created = "diff --git a/n.ts b/n.ts\nnew file mode 100644\nindex 0000000..9d2f0aa\n--- /dev/null\n+++ b/n.ts\n@@ -0,0 +1 @@\n+x\n";
+  assert.ok(readableDiff(created).includes("new file mode 100644"));
+  assert.ok(!readableDiff(created).includes("index 0000000"));
+  // Nothing to read is nothing.
+  assert.equal(readableDiff(""), "");
+});
+
+test("since when a comparison runs is a time today, a date before, and a base for a lane", () => {
+  const said: [string, Record<string, string | number> | undefined][] = [];
+  const say = (key: string, vars?: Record<string, string | number>) => {
+    said.push([key, vars]);
+    return key;
+  };
+  const now = new Date("2026-12-24T15:00:00");
+  const point = (takenAt?: string) => ({ kind: "checkpoint" as const, rev: "0f3a9c1", takenAt });
+  assert.equal(sinceWords(point("2026-12-24T10:42:07"), say, "es", now), "panel.changes.sinceTime");
+  assert.match(String(said.at(-1)?.[1]?.time), /10:42/);
+  assert.equal(sinceWords(point("2026-12-23T18:05:00"), say, "es", now), "panel.changes.sinceDate");
+  assert.match(String(said.at(-1)?.[1]?.date), /23/);
+  // A lane is compared from a revision, which is not a moment.
+  assert.equal(sinceWords({ kind: "lane_base", rev: "0f3a9c1" }, say, "es", now), "panel.changes.sinceLane");
+  // A point that does not say when, or says it badly, claims no time.
+  assert.equal(sinceWords(point(), say, "es", now), "panel.changes.sinceLane");
+  assert.equal(sinceWords(point("not a date"), say, "es", now), "panel.changes.sinceLane");
 });

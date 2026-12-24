@@ -42,6 +42,7 @@ const SHOTS = {
   "phone-menu-dark": ["phone-menu", 390, 800, "dark", "mobile"],
   "phone-changes-dark": ["phone-changes", 390, 800, "dark", "mobile"],
   "phone-changes-light": ["phone-changes", 390, 800, "light", "mobile"],
+  "phone-diff-dark": ["phone-diff", 390, 800, "dark", "mobile"],
   "phone-log-dark": ["phone-log", 390, 800, "dark", "mobile"],
   "phone-tasks-dark": ["phone-tasks", 390, 800, "dark", "mobile"],
 };

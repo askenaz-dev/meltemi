@@ -160,6 +160,13 @@ mockIPC((command, args) => {
   if (command === "machines_list") return { machines: [], diagnostics: [] };
   if (command === "notice_state") return { configured: false };
   if (command === "notice_popup_supported") return false;
+  // The companion's own host: a key to show and a destination that connects.
+  if (command === "companion_key") return "ssh-ed25519 fixture meltemi-mobile";
+  if (command === "companion_destination") return null;
+  if (command === "companion_pair") {
+    return emit("daemon:state", { state: "connected", version: "0.2.60", uptimeSeconds: 1, sessions: 3, endpoint: "dev@atlas.local" })
+      .then(() => "dev@atlas.local");
+  }
   if (command === "tree_read") {
     world.read.push(args.file);
     if (!(args.file in FILES)) throw { kind: "refused", detail: "`" + args.file + "` is not a file" };
