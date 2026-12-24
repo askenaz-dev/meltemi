@@ -226,6 +226,20 @@ No contradice D3: lo precisa.
 - **Un proyecto que es una carpeta de un repositorio mayor** se lee desde esa
   carpeta: las rutas se nombran desde ella y lo de fuera no se lista.
 
+**La salida sin punto (tarea 2.3).** No hizo falta ningún evento nuevo en el registro.
+
+- **Se lee de las llamadas a herramienta que el registro ya guarda tal cual.** Cuenta
+  la que declara editar, borrar o mover y que corrió, con todas las rutas que nombra:
+  la misma lectura que hacen las reglas de permisos de una petición. La que solo se
+  pidió, o falló, no tocó nada: una escritura denegada se anuncia y luego se da por
+  fallida.
+- **Un agente que no anuncia sus llamadas no deja nada que listar.** La respuesta dice
+  que no hay punto y trae la lista vacía; no se deduce nada de las preguntas de
+  permiso, que el registro no enlaza con su respuesta.
+- **Solo el registro de esa sesión**, no el de los tramos que continúa.
+- Los archivos llevan la clase `touched`, sin cuentas. Uno de fuera de la carpeta va
+  con la ruta que el agente escribió.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

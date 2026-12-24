@@ -25,6 +25,12 @@
 //! one place that says which index is meant. Nothing is staged, stashed,
 //! checked out or collected.
 //!
+//! A session with no point to compare against — a folder that is not a
+//! repository, most of all — says why, and lists the files its own log says the
+//! agent wrote to: the tool calls that declare they edit, delete or move, and
+//! that ran. There is no diff of those, because there is nothing to take it
+//! from.
+//!
 //! What it sends is bounded, and says when it was cut: the list of files, the
 //! diff of one, the length of a line. A binary file has no text to send. The
 //! content of a file whose name says it holds secrets is not sent: the same
@@ -292,6 +298,100 @@ fn checkpoint_in_log(
         SessionEventKind::CheckpointCreated { git_ref, .. } => Some((git_ref, event.ts)),
         _ => None,
     })
+}
+
+/// One tool call of a log, as its updates leave it.
+#[derive(Default)]
+struct ToolCall {
+    /// Whether it declared a kind that acts on files.
+    acts: bool,
+    /// Whether it got past waiting, and did not fail.
+    ran: bool,
+    paths: Vec<String>,
+}
+
+/// The files a session's own log says its agent wrote to.
+///
+/// Read from the agent's tool calls, which the log keeps verbatim: one that
+/// declares it edits, deletes or moves, with every path it names — the same
+/// reading the permission rules make of a request. A call that was only asked
+/// for, or that failed, touched nothing: a refused write is announced, and
+/// then reported as failed.
+fn touched_by_log(data_dir: &Path, record: &SessionRecord) -> Vec<ChangedFile> {
+    let root = Path::new(&record.project_root);
+    let key = crate::worktrees::log_key(root);
+    let mut calls: Vec<ToolCall> = Vec::new();
+    let mut latest: HashMap<String, usize> = HashMap::new();
+    for event in log_events(data_dir, &key, &record.session_id) {
+        let SessionEventKind::AgentUpdate { update } = event.kind else {
+            continue;
+        };
+        let text = |key: &str| update.get(key).and_then(Value::as_str);
+        let announced = match text("sessionUpdate") {
+            Some("tool_call") => true,
+            Some("tool_call_update") => false,
+            _ => continue,
+        };
+        let Some(id) = text("toolCallId") else {
+            continue;
+        };
+        // An agent may give a later call the id of an earlier one: announcing
+        // it again starts another call, and how that one ends says nothing of
+        // the first.
+        let at = match latest.get(id) {
+            Some(at) if !announced => *at,
+            _ => {
+                calls.push(ToolCall::default());
+                latest.insert(id.to_string(), calls.len() - 1);
+                calls.len() - 1
+            }
+        };
+        let call = &mut calls[at];
+        if let Some(kind) = text("kind") {
+            call.acts = matches!(kind, "edit" | "delete" | "move");
+        }
+        match text("status") {
+            Some("in_progress" | "completed") => call.ran = true,
+            Some("failed") => call.ran = false,
+            _ => {}
+        }
+        for path in crate::permissions::RequestFacts::from_tool_call(&update).paths() {
+            if !call.paths.iter().any(|known| known == path) {
+                call.paths.push(path.to_string());
+            }
+        }
+    }
+
+    let tree = SessionTree::new(root, None);
+    let mut files: Vec<ChangedFile> = Vec::new();
+    for raw in calls
+        .iter()
+        .filter(|call| call.acts && call.ran)
+        .flat_map(|call| &call.paths)
+    {
+        // Named from the session's folder when it is inside it; as the agent
+        // wrote it when it is not, or when nobody can say where it is.
+        let located = tree.guess(raw);
+        let path = located
+            .as_ref()
+            .filter(|located| located.inside)
+            .and_then(|located| tree.relative(located))
+            .unwrap_or_else(|| raw.clone());
+        if path.is_empty() || is_own(&path) || files.iter().any(|file| file.path == path) {
+            continue;
+        }
+        files.push(ChangedFile {
+            path,
+            kind: ChangeKind::Touched,
+            old_path: None,
+            added: None,
+            removed: None,
+            binary: false,
+            secret: located.is_some_and(|located| located.secret),
+        });
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    files
 }
 
 /// Where the private indexes live: under the daemon's data, which only this
@@ -742,7 +842,8 @@ pub fn changes_of(data_dir: &Path, record: &SessionRecord) -> Result<SessionChan
             }
             Ok(result)
         }
-        Standing::None(reason) => Ok(answer(None, Some(reason), Vec::new())),
+        // Nothing to compare against: what the log says the agent wrote to.
+        Standing::None(reason) => Ok(answer(None, Some(reason), touched_by_log(data_dir, record))),
     }
 }
 
@@ -1041,6 +1142,130 @@ mod tests {
         ] {
             assert!(!is_own(theirs), "{theirs}");
         }
+    }
+
+    /// A data directory of this test's own, with one session's log in it made
+    /// of these agent updates, and the record that names it.
+    fn logged(tag: &str, root: &Path, updates: &[Value]) -> (PathBuf, SessionRecord) {
+        let data =
+            std::env::temp_dir().join(format!("meltemi-changes-ut-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&data);
+        let key = crate::worktrees::log_key(root);
+        let dir = crate::session_index::sessions_dir(&data, &key);
+        std::fs::create_dir_all(&dir).expect("a sessions folder");
+        let mut lines =
+            String::from("{\"v\":1,\"ts\":\"t\",\"type\":\"of_a_later_daemon\"}\nnot json\n");
+        for update in updates {
+            let event = SessionEvent {
+                v: meltemi_proto::SESSION_EVENT_VERSION,
+                ts: "2026-12-24T10:00:00Z".into(),
+                kind: SessionEventKind::AgentUpdate {
+                    update: update.clone(),
+                },
+            };
+            lines.push_str(&serde_json::to_string(&event).expect("an event"));
+            lines.push('\n');
+        }
+        std::fs::write(dir.join("sess-1.jsonl"), lines).expect("a log");
+        let record: SessionRecord = serde_json::from_value(serde_json::json!({
+            "sessionId": "sess-1",
+            "agentCommand": ["mock-agent"],
+            "projectRoot": root.display().to_string(),
+            "startedAt": "2026-12-24T10:00:00Z",
+        }))
+        .expect("a record");
+        (data, record)
+    }
+
+    #[test]
+    fn the_log_says_which_files_the_agent_wrote_to() {
+        use serde_json::json;
+        let scratch = crate::tree::tests::Scratch::new("changes-log");
+        let root = scratch.repo();
+        let at = |relative: &str| scratch.at(relative);
+        let call = |id: &str, kind: &str, status: &str, path: &str| {
+            json!({ "sessionUpdate": "tool_call", "toolCallId": id, "kind": kind,
+                    "status": status, "locations": [{ "path": path }] })
+        };
+        let ends = |id: &str, status: &str| json!({ "sessionUpdate": "tool_call_update", "toolCallId": id, "status": status });
+        let outside = std::env::temp_dir()
+            .join("meltemi-changes-ut-elsewhere.toml")
+            .display()
+            .to_string();
+        let (data, record) = logged(
+            "log",
+            &root,
+            &[
+                json!({ "sessionUpdate": "agent_message_chunk",
+                        "content": { "type": "text", "text": "editing src/said.rs" } }),
+                // Announced, then done: the ordinary edit.
+                call("1", "edit", "pending", &at("src/a.rs")),
+                ends("1", "completed"),
+                // A read is not a write, however it ended.
+                call("2", "read", "completed", &at("src/read.rs")),
+                // Asked for and refused: announced, then failed.
+                call("3", "edit", "pending", &at("src/refused.rs")),
+                ends("3", "failed"),
+                // Still waiting to be decided.
+                call("4", "delete", "pending", &at("src/waiting.rs")),
+                // A delete that ran, a move with both its ends, and the file of
+                // a diff nobody listed in `locations`.
+                call("5", "delete", "completed", &at("src/gone.rs")),
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "6", "kind": "move",
+                        "status": "in_progress",
+                        "rawInput": { "old_path": at("src/from.rs"), "new_path": at("src/to.rs") } }),
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "7", "kind": "edit",
+                        "status": "completed",
+                        "content": [{ "type": "diff", "path": at("docs/b.md"),
+                                      "oldText": null, "newText": "b" }] }),
+                // The kind arrives with the update that ends it.
+                json!({ "sessionUpdate": "tool_call", "toolCallId": "8",
+                        "locations": [{ "path": at("src/late.rs") }] }),
+                json!({ "sessionUpdate": "tool_call_update", "toolCallId": "8",
+                        "kind": "edit", "status": "completed" }),
+                // The same file twice, a secret, and a file outside the folder.
+                call("9", "edit", "completed", &at("src/a.rs")),
+                call("10", "edit", "completed", &at(".env")),
+                call("11", "edit", "completed", &outside),
+                // An id used again: the second call failed, the first one ran.
+                call("1", "edit", "pending", &at("src/second.rs")),
+                ends("1", "failed"),
+            ],
+        );
+
+        let files = touched_by_log(&data, &record);
+        let paths: Vec<&str> = files.iter().map(|file| file.path.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                ".env",
+                outside.as_str(),
+                "docs/b.md",
+                "src/a.rs",
+                "src/from.rs",
+                "src/gone.rs",
+                "src/late.rs",
+                "src/to.rs",
+            ],
+            "what ran and wrote, once each, by path"
+        );
+        assert!(files.iter().all(|file| file.kind == ChangeKind::Touched
+            && file.added.is_none()
+            && file.removed.is_none()));
+        let secrets: Vec<&str> = files
+            .iter()
+            .filter(|file| file.secret)
+            .map(|file| file.path.as_str())
+            .collect();
+        assert_eq!(secrets, [".env"]);
+
+        // A session with no log at all touched nothing anybody can name.
+        let nobody = SessionRecord {
+            session_id: "sess-2".into(),
+            ..record
+        };
+        assert!(touched_by_log(&data, &nobody).is_empty());
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

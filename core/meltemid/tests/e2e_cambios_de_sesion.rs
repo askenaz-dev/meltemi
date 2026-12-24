@@ -95,6 +95,12 @@ fn git(cwd: &Path, args: &[&str]) -> String {
 /// A folder whose agent is the mock, with rules that let it write, one change
 /// of one task, and a few files of the person's. Not yet a repository.
 fn folder(tag: &str) -> PathBuf {
+    folder_with(tag, &[], "allow")
+}
+
+/// The same folder, with more switches for the mock and a rule that decides
+/// every request it makes with `effect`.
+fn folder_with(tag: &str, mock_args: &[&str], effect: &str) -> PathBuf {
     let root =
         std::env::temp_dir().join(format!("meltemi-e2e-cambios-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -116,16 +122,18 @@ fn folder(tag: &str) -> PathBuf {
         .display()
         .to_string()
         .replace('\\', "/");
+    let more: String = mock_args.iter().map(|arg| format!(", '{arg}'")).collect();
     std::fs::write(
         root.join(".meltemi/config.toml"),
         format!(
-            "[agent]\ncommand = ['{mock}', '--load-session']\n\n[fleet]\nregistry = '{registry}'\n"
+            "[agent]\ncommand = ['{mock}', '--load-session'{more}]\n\n\
+             [fleet]\nregistry = '{registry}'\n"
         ),
     )
     .unwrap();
     std::fs::write(
         root.join(".meltemi/permissions.toml"),
-        "[[rule]]\neffect = \"allow\"\n",
+        format!("[[rule]]\neffect = \"{effect}\"\n"),
     )
     .unwrap();
     std::fs::write(
@@ -734,6 +742,10 @@ async fn a_folder_that_is_not_a_repository_says_it_has_no_point() {
         Some(meltemi_proto::NoPointReason::NotAGitRepo)
     );
     assert_eq!((result.added, result.removed), (0, 0));
+    assert!(
+        result.files.is_empty(),
+        "this agent reported no tool call, so its log names no file: {result:#?}"
+    );
     // And nothing was created to find that out.
     assert!(!root.join(".git").exists() && !root.join(".meltemi/checkpoints").exists());
 
@@ -743,6 +755,86 @@ async fn a_folder_that_is_not_a_repository_says_it_has_no_point() {
         nothing.no_point,
         Some(meltemi_proto::NoPointReason::NotAGitRepo),
         "no diff, and why"
+    );
+
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Sin punto de restauración se dice
+#[tokio::test]
+async fn without_a_point_it_says_so_and_lists_what_the_log_says_the_agent_touched() {
+    // An agent that reports its tool calls, as real ones do, in a folder that
+    // is not a repository.
+    let root = folder_with("touched", &["--report-tools"], "allow");
+    let (endpoint, daemon) = spawn_daemon("touched").await;
+    let peer = init_client(&endpoint).await;
+
+    let started = free_session(&peer, &root, "docs/plan.md").await;
+    let session_id = started["sessionId"].as_str().expect("a session id");
+    // Something the person changed meanwhile: with no point there is nothing
+    // to tell it by, and the log is the agent's.
+    std::fs::write(root.join("src/total.txt"), "edited by hand\n").unwrap();
+
+    let result = changes(&peer, session_id).await;
+    assert!(result.point.is_none(), "{result:#?}");
+    assert_eq!(
+        result.no_point,
+        Some(meltemi_proto::NoPointReason::NotAGitRepo),
+        "it says there is no point, and why"
+    );
+    assert_eq!(
+        listed(&result),
+        ["touched docs/plan.md +? -?"],
+        "the file the agent wrote, named from the folder, with nothing counted"
+    );
+    assert_eq!(result.total, 1);
+    assert_eq!((result.added, result.removed), (0, 0));
+    assert!(!result.truncated);
+
+    // There is no diff of it, and the answer says why rather than failing.
+    let nothing = diff(&peer, session_id, "docs/plan.md").await;
+    assert_eq!(nothing.diff, "");
+    assert_eq!(
+        nothing.no_point,
+        Some(meltemi_proto::NoPointReason::NotAGitRepo)
+    );
+    assert!(!root.join(".git").exists(), "nothing was created to answer");
+
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_write_that_was_refused_is_not_a_file_the_agent_touched() {
+    let root = folder_with("refused", &["--report-tools"], "deny");
+    let (endpoint, daemon) = spawn_daemon("refused").await;
+    let peer = init_client(&endpoint).await;
+
+    let target = root.join("docs/plan.md");
+    let started = request(
+        &peer,
+        methods::SESSION_START,
+        json!({
+            "projectRoot": root.display().to_string(),
+            "instruction": format!("write the plan\nPROPOSAL_PATH: {}", target.display()),
+        }),
+    )
+    .await;
+    assert_eq!(started["deniedPermissions"], 1, "{started:#}");
+    assert!(!target.exists(), "the rule refused the write");
+    let session_id = started["sessionId"].as_str().expect("a session id");
+
+    let result = changes(&peer, session_id).await;
+    assert_eq!(
+        result.no_point,
+        Some(meltemi_proto::NoPointReason::NotAGitRepo)
+    );
+    assert!(
+        result.files.is_empty(),
+        "announced and then failed is not touched: {result:#?}"
     );
 
     peer.close();
