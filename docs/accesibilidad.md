@@ -50,6 +50,15 @@ is not motion — and the time beside a working turn is hidden from the
 transcript's live region, so a screen reader hears "working…" once instead of
 a second every second. These settings do not change permission decisions or session timeouts.
 
+## Notices and time
+
+A notice leaves by itself after ten seconds. If you read slowly or with magnification, choose
+**Until I close them** in **Settings › Notices**, and no notice has a time limit. A notice never
+takes the focus. Its controls are reached with the keyboard, and while the focus is on one no
+notice leaves. Each says what it is with an icon and a word, not with colour alone, and a failure
+or a permission that was lost is announced as an alert. What left is in the tray of the status
+bar, which `b` opens.
+
 ## No hangs without a TTY
 
 A bare invocation without a TTY is a usage error that points to `meltemi help` —

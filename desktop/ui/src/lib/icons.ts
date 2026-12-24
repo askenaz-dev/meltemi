@@ -27,7 +27,9 @@ export type IconName =
   | "external"
   | "copy"
   | "save"
-  | "diff";
+  | "diff"
+  | "bell"
+  | "alert";
 
 /** Path data for a 24×24 viewBox, stroked (never filled). */
 export const ICONS: Record<IconName, string> = {
@@ -66,4 +68,7 @@ export const ICONS: Record<IconName, string> = {
   copy: "M9 9h10v11H9zM15 9V4H5v11h4",
   save: "M5 5h11l3 3v11H5zM8 5v5h7M8 15h8",
   diff: "M6 4v10a3 3 0 003 3h9M18 14l-3 3 3 3M9 4h9M13.5 8H9",
+  // The tray of notices, and the notice that something waits for a decision.
+  bell: "M6.5 16.5v-5a5.5 5.5 0 0111 0v5l1.5 2h-14zM10 20.5h4",
+  alert: "M20 12a8 8 0 11-16 0 8 8 0 0116 0zM12 8v4.5M12 15.5v.5",
 };

@@ -9,6 +9,7 @@
 
 pub mod bell;
 pub mod buckets;
+pub mod changes;
 pub mod conn;
 pub mod glyphs;
 pub mod keymap;
@@ -52,6 +53,9 @@ pub async fn run(endpoint: &str) -> io::Result<()> {
     };
     let mut state = ShellState::new();
     let mut live = LiveData::new();
+    // Read once, from the user's own configuration and never from a project:
+    // how long the alert line shows a notice (avisos-que-se-van D10).
+    live.notice_life = meltemi_client::notices::life_seconds(&meltemi_client::paths::config_dir());
 
     // First run teaches the navigation model; the marker is written now so it
     // shows once regardless of how it is dismissed.
@@ -94,13 +98,18 @@ pub async fn run(endpoint: &str) -> io::Result<()> {
     loop {
         // The instant every clock of this frame counts against, fixed once so
         // the frame is a function of its input.
-        live.pulse.now = Some(pulse::now_secs());
+        live.clock(pulse::now_secs());
         guard
             .terminal()
             .draw(|frame| render::render(frame, &state, &live, &ctx))?;
 
         let armed = pulse::armed(&live);
+        // A notice on the alert line retires when its life ends, and that is
+        // the one moment a shell at rest wakes for by itself: one redraw per
+        // notice, and none once it has left.
+        let notice_left = live.alert_remaining();
         tokio::select! {
+            () = tokio::time::sleep(std::time::Duration::from_secs(notice_left.unwrap_or(0))), if notice_left.is_some() => {}
             input = key_rx.recv() => {
                 let Some(event) = input else { break };
                 if let Event::Key(key) = event
@@ -222,7 +231,15 @@ fn handle_action(
         }
     }
 
-    if state.top_overlay().is_none() && state.view() == View::Sessions && state.is_drilled() {
+    // What a session changed owns its selection and panning the same way.
+    if changes::owns(state, live, &action, commands) {
+        return false;
+    }
+
+    if state.top_overlay().is_none()
+        && state.view() == View::Sessions
+        && matches!(state.drill(), Some(crate::shell::state::Drill::Session))
+    {
         if let Action::Back = action
             && let Some(parent) = live.lead_return.take()
             && let Some(index) = live.sessions.iter().position(|row| row.id == parent)
@@ -360,6 +377,7 @@ fn handle_action(
         Some(Effect::RaceBoard { change, task }) => {
             let _ = commands.send(Command::RaceDiff { change, task });
         }
+        Some(Effect::SessionChanges) => changes::open(live, commands),
         // Which lane the turn runs on is a live fact, not a reducer one: the
         // board holds the selection, so the effect names the gesture and the
         // loop resolves the lane. An empty board has nothing to dispatch, and
@@ -469,6 +487,7 @@ fn handle_action(
         // loop says it. The daemon is asked again as well: the warning of
         // that mode says what is true now, not what was when the detail
         // opened.
+        Some(Effect::NoticesOpened) => live.see_notices(),
         Some(Effect::AutonomyOpened) => {
             if let Some(back) = live.leaving_full() {
                 state.offer_back(back);

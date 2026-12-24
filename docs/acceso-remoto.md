@@ -230,6 +230,10 @@ de especificaciones. Existe en el código del producto, pero la release publicad
 un APK. La [guía de compilación](../mobile/README.md) describe el build para desarrolladores.
 No hay distribución iOS publicada.
 
+Mientras está abierto, el compañero muestra sus avisos arriba de la pantalla y se van solos: un
+turno que terminó, una sesión que espera, un permiso que venció. Tocar uno abre su sesión. La
+duración se elige en sus ajustes. No envía notificaciones del sistema.
+
 **Cómo se empareja.** La app genera una clave propia la primera vez que arranca y la muestra
 en su pantalla sin túnel, con un control para copiarla. Esa línea va a `~/.ssh/authorized_keys`
 en la máquina que corre `meltemid`; luego escribes `usuario@host[:puerto]` en la app y conectas.

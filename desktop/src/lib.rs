@@ -13,6 +13,7 @@ mod identity;
 mod lan;
 mod lan_pairing;
 pub mod lsp;
+pub mod popup;
 pub mod reveal;
 pub mod uistate;
 pub mod updates;
@@ -401,6 +402,11 @@ fn window_state_store(app: tauri::AppHandle) {
 #[tauri::command]
 fn close_confirmed(app: tauri::AppHandle) {
     window_state_store(app.clone());
+    // The notice popup goes with the window it speaks for: left alone, a
+    // hidden window would keep the process alive with nothing on screen.
+    if let Some(popup) = app.get_webview_window(popup::LABEL) {
+        let _ = popup.destroy();
+    }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.destroy();
     }
@@ -468,11 +474,20 @@ pub fn run() {
             // silenciosa de edición").
             if let Some(window) = app.get_webview_window("main") {
                 let closer = app.handle().clone();
-                window.on_window_event(move |event| {
-                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                window.on_window_event(move |event| match event {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
                         let _ = closer.emit("app:close-requested", ());
                     }
+                    // The person is back: what the popup was saying is in the
+                    // window now, and in its tray (avisos-que-se-van D6).
+                    tauri::WindowEvent::Focused(true) => popup::hide(&closer),
+                    tauri::WindowEvent::Destroyed => {
+                        if let Some(popup) = closer.get_webview_window(popup::LABEL) {
+                            let _ = popup.destroy();
+                        }
+                    }
+                    _ => {}
                 });
             }
 
@@ -484,6 +499,7 @@ pub fn run() {
             Ok(())
         })
         .manage(lan::LanLink::default())
+        .manage(popup::Popup::default())
         .manage(identity::DesktopAccount::default())
         .invoke_handler(tauri::generate_handler![
             lan::lan_status,
@@ -508,6 +524,14 @@ pub fn run() {
             request_attention,
             notice_state,
             notice_test,
+            popup::notice_popup_supported,
+            popup::notice_popup_show,
+            popup::notice_popup_sheet,
+            popup::notice_popup_fit,
+            popup::notice_popup_hide,
+            popup::notice_popup_hold,
+            popup::notice_popup_dismiss,
+            popup::notice_popup_activate,
             machines_list,
             machine_probe,
             machine_switch,

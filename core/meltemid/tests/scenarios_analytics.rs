@@ -435,11 +435,18 @@ fn refreshing_the_panel_animates_nothing_and_moves_no_tray() {
     // routed view: the panel cannot displace them.
     let app = read("desktop/ui/src/App.svelte");
     let banner_at = app.find("$conn.state === \"unreachable\"").expect("banner");
-    let notices_at = app.find("<Notices />").expect("notices");
     let main_at = app.find("<main>").expect("main");
+    let main_end = app.find("</main>").expect("main closes");
+    let notices_at = app.find("<Notices ").expect("notices");
     assert!(
-        banner_at < main_at && notices_at < main_at,
-        "the banner and the notices are rendered before the routed view, so a view cannot move them"
+        banner_at < main_at,
+        "the banner is rendered before the routed view, so a view cannot move it"
+    );
+    // The notices float outside the column (avisos-que-se-van): a view cannot
+    // move them, and they move no view.
+    assert!(
+        notices_at > main_end,
+        "the notices are mounted outside the routed view, so a view cannot move them"
     );
 }
 

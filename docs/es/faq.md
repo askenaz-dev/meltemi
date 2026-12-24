@@ -84,6 +84,14 @@ la CLI del agente no pudo funcionar: sesión cerrada, cuota agotada o un modelo 
 Ejecuta manualmente una vez la CLI del propio agente en el mismo proyecto. Los códigos de salida
 aparecen en la [referencia CLI](referencia-cli.md#códigos-de-salida).
 
+## Un aviso se fue antes de que pudiera leerlo
+
+Sigue ahí. Todo aviso se va solo de la esquina, y la barra de estado guarda los últimos cincuenta
+en **Avisos**, que también se abre con `b`. Un fallo o un permiso vencido queda contado como no
+visto hasta que lo miras. Para tener más tiempo, elige quince o veinte segundos, o **Hasta que los
+cierre**, en **Ajustes › Avisos**. Dejar el puntero sobre un aviso detiene su plazo mientras lees.
+El detalle está en [Sesiones libres](sesion-libre.md#avisos).
+
 ## ¿Cómo uso Meltemi desde otro equipo?
 
 El daemon nunca abre un puerto de red. El acceso remoto utiliza tu propio SSH: un túnel hacia

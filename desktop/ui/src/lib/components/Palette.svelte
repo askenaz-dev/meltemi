@@ -10,6 +10,8 @@
   import { agentLabelOf, groupSessions, projectName } from "../tree";
   import { frecencyBonus, recordPaletteUse } from "../ui-state";
   import { METHOD_FORMS } from "../generated/method-forms";
+  import type { MessageKey } from "../messages";
+  import { openTray, unseenCount } from "../notices";
   import Icon from "./Icon.svelte";
   import MethodForm from "./MethodForm.svelte";
 
@@ -24,6 +26,13 @@
     onOpenSession: (id: string) => void;
     onOpenChange: (name: string, artifact?: string) => void;
   } = $props();
+
+  /** What each place to go is, in a word. */
+  const JUMP_WORD: Record<"session" | "change" | "notices", MessageKey> = {
+    session: "palette.session",
+    change: "palette.change",
+    notices: "palette.notices",
+  };
 
   const GROUP_ORDER: MethodGroup[] = [
     "session",
@@ -85,7 +94,7 @@
     label: string;
     context: string;
     root: string;
-    kind: "session" | "change";
+    kind: "session" | "change" | "notices";
     artifact?: string;
   };
   const jumps = $derived.by(() => {
@@ -106,6 +115,11 @@
         });
       }
     }
+    // The tray of notices is somewhere to go, like a session or a change.
+    targets.push({
+      id: "notices", label: $t("notices.tray"), context: $t("notices.unseen", { n: $unseenCount }),
+      root: "", kind: "notices",
+    });
     return fuzzyRank(query, targets, (target) => `${target.label} ${target.context} ${target.id}`)
       .slice(0, 8).map((row) => row.item);
   });
@@ -118,6 +132,7 @@
   function jump(target: Jump) {
     onClose(false);
     if (target.kind === "session") onOpenSession(target.id);
+    else if (target.kind === "notices") openTray();
     else onOpenChange(target.id, target.artifact);
   }
 
@@ -227,7 +242,7 @@
               class:active={index === cursor} onfocus={() => (cursor = index)} onclick={() => jump(target)}>
               <span>{target.label}</span>
               <span class="desc" title={target.root}>
-                {$t(target.kind === "session" ? "palette.session" : "palette.change")} · {target.context}
+                {$t(JUMP_WORD[target.kind])} · {target.context}
               </span>
             </button>
           {/each}

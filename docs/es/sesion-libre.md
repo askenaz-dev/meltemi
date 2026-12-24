@@ -219,6 +219,50 @@ petición vencida o resuelta desde otra superficie se retira. En un script o tub
 las peticiones sin resolver en vez de esperar entrada. Configura reglas explícitas en
 `.meltemi/permissions.toml` del proyecto o en tu configuración de usuario para trabajo desatendido.
 
+## Avisos
+
+Los avisos flotan en una esquina de la ventana del escritorio, fuera de la vista. Uno que llega o
+se va no mueve nada, y ninguno tapa el compositor ni una pregunta que espera. Cada aviso se va
+solo. Dice qué es con un icono y una palabra, y nunca quita el foco de lo que estás escribiendo.
+
+- **Qué avisa.** Una sesión que no estás mirando y espera tu decisión, un turno que terminó, una
+  sesión que terminó o se detuvo sola, un permiso que venció, una versión nueva y el resultado de
+  algo que acabas de hacer. La sesión que tienes delante no avisa de su propia pregunta ni de su
+  propio turno. Por muchos permisos que pida una sesión, tiene un solo aviso, con la cuenta.
+- **Cuánto dura.** Diez segundos, o quince, o veinte, o hasta que lo cierres. Una confirmación
+  como «Copiado» dura siempre seis. Dejar el puntero o el foco sobre un aviso detiene todos los
+  plazos, y al salir vuelven a empezar.
+- **A dónde lleva.** Un aviso que nombra una sesión la abre, en su pregunta si hay una esperando.
+  Ningún aviso permite ni rechaza un permiso. Eso se decide donde ves lo que apruebas.
+- **Lo que se fue queda guardado.** La barra de estado tiene una bandeja, **Avisos**, con los
+  últimos cincuenta de esta ejecución. Un fallo, un permiso que se perdió y algo que sigue
+  esperando quedan contados ahí como no vistos hasta que abres la bandeja o la sesión que nombran.
+  Ábrela con `b` o desde la paleta. Al cerrar la aplicación se vacía.
+- **Con Meltemi detrás de otra ventana.** Aparece una ventana pequeña de Meltemi en la misma
+  esquina de la pantalla, y dura lo mismo. No quita el foco a la aplicación que estás usando.
+  Seguirla trae Meltemi al frente en la sesión que espera. Nombra al agente y el proyecto, nunca
+  el título de la sesión, la instrucción ni la respuesta. Se cierra cuando vuelves.
+
+Elige la esquina, la duración, qué avisa y cómo avisa Meltemi fuera de su ventana en
+**Ajustes › Avisos**. **Probar aviso** muestra uno con lo que elegiste. Puedes usar la
+notificación del sistema en lugar de la ventana de Meltemi. En ese caso la esquina y la duración
+las decide tu sistema, y pulsar la notificación no abre la sesión. En Linux con Wayland una
+aplicación no puede colocar su propia ventana, así que ahí Meltemi usa la notificación del
+sistema.
+
+En la interfaz de terminal un aviso ocupa la línea de alerta diez segundos y después espera en
+una lista. La abres con `b` o con `notices` en la paleta, y el pie cuenta los que no has visto.
+Para cambiar esa duración, ponla en segundos en tu `config.toml` de usuario. Con `0` el aviso
+sigue en la línea hasta que abres la lista:
+
+```toml
+[notices]
+life-seconds = 20
+```
+
+El compañero Android muestra los mismos avisos arriba de la pantalla. Eliges cuánto duran en sus
+ajustes.
+
 ## Continuar con un cambio
 
 El compositor de escritorio también ofrece **Proponer** y **Explorar**:
