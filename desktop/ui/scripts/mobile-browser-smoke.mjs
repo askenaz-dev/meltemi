@@ -28,7 +28,7 @@ try {
   const browser = spawn(chrome, ["--headless", "--window-size=390,840",
     "--disable-background-networking", "--no-first-run", "--disable-gpu",
     "--disable-dev-shm-usage", "--user-data-dir=" + userData,
-    "--virtual-time-budget=8000", "--dump-dom",
+    "--virtual-time-budget=90000", "--dump-dom",
     "http://127.0.0.1:" + port + "/mobile-smoke"], {
     windowsHide: true, stdio: ["ignore", "pipe", "ignore"],
   });
@@ -43,7 +43,7 @@ try {
     if (code || !html.includes('id="result">MOBILE-BROWSER-PASS')) {
       throw Error(html.match(/id="result">([^<]+)/)?.[1] || "The browser did not complete the scenario.");
     }
-    console.log("Passed LAN setup, session replay after a simulated link cut, draft preservation, permission refresh errors and double taps (native IPC simulated).");
+    console.log("Passed LAN setup, session replay after a simulated link cut, draft preservation, permission refresh errors, double taps and the notices that leave by themselves (native IPC simulated).");
   } finally {
     clearTimeout(timer);
   }

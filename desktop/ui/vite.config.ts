@@ -17,10 +17,13 @@ export default defineConfig({
     // share every module below the shell — stores, catalogue, the decision
     // modules — and differ only in what sits on top, which is the whole point
     // of a companion rather than a shrunken desktop (companero-movil design D1).
+    // And a third, small one: the desktop's notice popup, a window outside the
+    // main one that draws what it is handed (avisos-que-se-van design D6).
     rollupOptions: {
       input: {
         index: "index.html",
         mobile: "mobile.html",
+        popup: "popup.html",
       },
     },
   },

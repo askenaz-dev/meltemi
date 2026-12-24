@@ -94,7 +94,8 @@ strip, which remains the way to every tab when the bar is folded to its rail.
 
 ## Elevation and density
 
-Settings groups seven destinations under Preferences, Workspace and Application.
+Settings groups eight destinations under Preferences, Workspace and Application.
+Notices is one of them, after the account (`avisos-que-se-van`, 2026-12-24).
 The vertical tab list uses the arrow keys, Home and End. At 1040 px and below
 a native selector replaces the list. Hidden panels stay mounted to retain
 drafts and diagnostic results. Appearance offers three theme previews,
@@ -120,6 +121,39 @@ reserved for the shell's primary action.
 **Hard rule** (design system): the permission tray and the signal banners
 never animate their layout — nothing moves under the cursor while a permission
 is being decided.
+
+### Notices
+
+Every notice floats in a corner and leaves by itself (`avisos-que-se-van`,
+2026-12-24). It is an overlay, so it wears `--shadow-overlay`, and it is
+outside the flow of the view: arriving or leaving moves nothing else.
+
+- **Where.** The bottom right corner by default, the top right as a choice.
+  At the bottom the region ends above the composer of the session in front, or
+  above the status bar when the view has none. It never covers the composer
+  nor a question that waits; with no room that covers neither, it is not
+  shown and the notice is read in the tray. 360 px wide at most, and the width
+  there is under 600 px. On the phone it spans the width at the top.
+- **How many.** Three at most. The rest is a counter, "+2 more", that opens
+  the tray.
+- **How long.** Ten seconds, or fifteen, or twenty, or until closed; six for
+  the confirmation of something the person just did. The pointer or the focus
+  on any notice stops every clock, and leaving restarts them. There is no
+  countdown.
+- **What it says.** Its class with an icon and a word, then its words, who and
+  where, and when. The tone is a 3 px leading edge of `--warn`, `--danger`,
+  `--info`, `--ok` or `--accent`, never a wash, and never the only carrier.
+- **What it does.** It leads to what it names and decides nothing: no notice
+  carries "Allow" or "Reject". It never takes the focus; a failure or
+  something lost is `role="alert"` inside an `aria-live="polite"` region.
+- **The tray.** A bell in the status bar, with the count of what left the
+  corner unseen on `--tint-warn`. It lists the last fifty of the run, the most
+  recent first. Opening it makes them seen; a failure, an expiry and what
+  still waits are not seen for having left the corner.
+- **Outside the window.** A popup of the app's own in the same corner of the
+  screen, one surface with a hairline between its notices, each headed by the
+  product's name. It names the agent and the project, never a session's title.
+- **No motion.** A notice arrives and leaves at once, here as in the tray.
 
 ### A permission request
 
@@ -225,11 +259,17 @@ table so neither meaning drifts when the other changes.
 Visual weight follows the daemon signal order and never inverts it:
 
 1. **Daemon unreachable** — full-width persistent banner (`--danger`), above all content.
+   It is the state of the application, not a notice: it has no life and stays while it lasts.
 2. **Permission pending** — tray indicator: symbol + counter + word, always visible in the chrome.
-3. **Session error / unexpected end** — inline persistent notice on the affected session.
+3. **Session error / unexpected end** — a line in the conversation of the affected session, and
+   a notice in the corner when that session is not the one in front.
 4. **Streaming** — passive activity glyph; never a popup.
 
-A lower-priority signal never occludes a higher one.
+A lower-priority signal never occludes a higher one. A notice is below all of
+the first three in weight: it floats in a corner, leaves by itself and never
+sits over where a permission is decided. What must not be lost is not kept on
+screen; it is kept in the tray of notices, counted as unseen until somebody
+looks (`avisos-que-se-van`, 2026-12-24).
 
 ## Typography
 

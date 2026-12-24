@@ -78,6 +78,10 @@
   let checkpoints: Checkpoint[] = $state([]);
   /** The agents typed into the empty state's assign path. */
   let assignAgents = $state("");
+  /** Why the assignment was refused, said beside its field. */
+  let assignError = $state("");
+  /** Why the composed action could not be sent, said beside its form. */
+  let actionError = $state("");
 
   /** The race action being composed, if any: always the contract's own typed
       form, prefilled from the lane it was opened on. */
@@ -237,6 +241,7 @@
    * default this surface quietly ticked for them.
    */
   function openAction(method: string, titleKey: MessageKey, lane: string, values: Record<string, unknown>) {
+    actionError = "";
     action = {
       method,
       titleKey,
@@ -264,6 +269,7 @@
     confirming = false;
     running = true;
     const { method } = action;
+    actionError = "";
     try {
       const params = action.raw.trim() ? JSON.parse(action.raw) : {};
       await request(method, params);
@@ -274,7 +280,8 @@
       const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
       const detail = e?.detail ? `: ${e.detail}` : "";
       const remedy = e?.remedy ? ` — ${e.remedy}` : "";
-      pushNotice(`${e?.message ?? String(raw)}${detail}${remedy}`, "danger");
+      // The form is still open with what was written: its reason goes with it.
+      actionError = `${e?.message ?? String(raw)}${detail}${remedy}`;
     } finally {
       running = false;
     }
@@ -293,6 +300,7 @@
       .map((a) => a.trim())
       .filter(Boolean);
     if (agents.length === 0) return;
+    assignError = "";
     try {
       await request("worktree/assign", {
         projectRoot: root,
@@ -306,7 +314,7 @@
       await refreshBoard(picked.change, picked.task);
     } catch (raw) {
       const e = raw as { message?: string };
-      pushNotice(`${$t("common.error")}: ${e?.message ?? String(raw)}`, "danger");
+      assignError = `${$t("common.error")}: ${e?.message ?? String(raw)}`;
     }
   }
 </script>
@@ -355,6 +363,7 @@
         <button class="primary" onclick={() => void assignRace()}>
           {$t("race.empty.assign")}
         </button>
+        {#if assignError}<p class="fieldError" role="alert">{assignError}</p>{/if}
       </EmptyState>
     {:else if picked}
       <div class="boardHead">
@@ -606,6 +615,7 @@
         bind:raw={action.raw}
         bind:mode={action.mode}
       />
+      {#if actionError}<p class="fieldError" role="alert">{actionError}</p>{/if}
       <div class="actionButtons">
         <button class="ghost" onclick={() => (action = null)}>{$t("common.cancel")}</button>
         <button class="primary" disabled={running} onclick={submit}>
@@ -630,6 +640,12 @@
 {/if}
 
 <style>
+  .fieldError {
+    margin: 0;
+    color: var(--danger);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+  }
   .boardHead {
     display: grid;
     gap: var(--sp-1);

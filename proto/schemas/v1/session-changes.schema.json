@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meltemi.dev/proto/v1/session-changes.schema.json",
+  "title": "session/changes · session/diff",
+  "description": "Methods `session/changes` and `session/diff`: what changed in the folder a session works in since its restore point, and the diff of one of those files. Both only read: nothing in the folder, its index, its branches or its stash changes. Everything that changed since the point is listed, whoever changed it. A session with no restore point says why and lists the files its log says the agent wrote to, with no diff. Both answers are bounded and say when they were cut.",
+  "$defs": {
+    "noPoint": {
+      "type": "string",
+      "enum": ["not_a_git_repo", "no_history", "not_taken", "gone", "tree_gone"],
+      "description": "Why there is nothing to compare against: the folder is not a git repository; it is one with nothing committed; the session has no restore point on record; the point was taken and its ref no longer resolves; or the folder the session ran in no longer exists."
+    },
+    "pointKind": {
+      "type": "string",
+      "enum": ["checkpoint", "lane_base"],
+      "description": "`checkpoint`: the snapshot the daemon took before the session's first turn. `lane_base`: the revision a lane was cut from, the same one `worktree/diff` compares against."
+    },
+    "point": {
+      "type": "object",
+      "required": ["kind", "rev"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/pointKind" },
+        "rev": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The commit compared against."
+        },
+        "gitRef": {
+          "type": "string",
+          "pattern": "^refs/meltemi/checkpoints/",
+          "description": "The technical ref of a checkpoint. Absent for a lane's base."
+        },
+        "takenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the checkpoint was taken. Absent for a lane's base, which is a revision and not a snapshot."
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The session that took the checkpoint: this one, or the earlier stretch of the conversation it continues."
+        }
+      }
+    },
+    "fileKind": {
+      "type": "string",
+      "enum": ["added", "modified", "deleted", "renamed", "touched"],
+      "description": "How the file differs from the point. `renamed` is said only of a file moved with its content intact. `touched` is the only kind of an answer with no point: the log says the agent wrote to the file, and nothing says how it differs."
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "kind"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Relative to the session's folder, with `/`. Only a `touched` file outside that folder is absolute."
+        },
+        "kind": { "$ref": "#/$defs/fileKind" },
+        "oldPath": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where a `renamed` file was."
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Lines added. Absent when they were not counted: a binary file, one past the counting bound, or a `touched` one."
+        },
+        "removed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Lines removed, on the same terms."
+        },
+        "binary": { "type": "boolean", "description": "Present, and true, for a binary file." },
+        "secret": {
+          "type": "boolean",
+          "description": "Present, and true, for a file whose name says it usually holds secrets. `session/diff` does not send its content."
+        }
+      }
+    },
+    "changesParams": {
+      "type": "object",
+      "required": ["sessionId"],
+      "properties": {
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project the session belongs to, or its lane. Optional: without it the session is looked up in every project."
+        },
+        "sessionId": { "type": "string", "minLength": 1 }
+      }
+    },
+    "changesResult": {
+      "type": "object",
+      "required": ["sessionId", "tree", "files", "total", "added", "removed", "truncated"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "tree": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The folder that was compared: the one the session works in."
+        },
+        "point": { "$ref": "#/$defs/point" },
+        "noPoint": { "$ref": "#/$defs/noPoint" },
+        "files": { "type": "array", "items": { "$ref": "#/$defs/file" } },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many files changed in all: more than `files` holds when the list was cut."
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Lines added over every file that was counted."
+        },
+        "removed": { "type": "integer", "minimum": 0 },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether `files` was cut at the daemon's bound."
+        }
+      }
+    },
+    "diffParams": {
+      "type": "object",
+      "required": ["sessionId", "path"],
+      "properties": {
+        "projectRoot": { "type": "string", "minLength": 1 },
+        "sessionId": { "type": "string", "minLength": 1 },
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A `path` of `session/changes`: relative to the session's folder."
+        }
+      }
+    },
+    "diffResult": {
+      "type": "object",
+      "required": ["sessionId", "path", "diff", "truncated"],
+      "properties": {
+        "sessionId": { "type": "string", "minLength": 1 },
+        "path": { "type": "string", "minLength": 1 },
+        "diff": {
+          "type": "string",
+          "description": "The unified diff of the file from the point, without control characters. Empty when the file did not change, is binary, is withheld, or there is no point."
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether the diff was cut at the daemon's bound, at its end or inside a line."
+        },
+        "binary": { "type": "boolean", "description": "Present, and true, for a binary file: there is no text to send." },
+        "secret": {
+          "type": "boolean",
+          "description": "Present, and true, when the content was withheld because the file's name says it usually holds secrets."
+        },
+        "noPoint": { "$ref": "#/$defs/noPoint" }
+      }
+    }
+  }
+}

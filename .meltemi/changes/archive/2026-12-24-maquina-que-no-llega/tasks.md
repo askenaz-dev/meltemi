@@ -58,12 +58,14 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
   final: los diez pasos de `ci.yml` en su orden, 144 binarios, 1808 pruebas y
   ningún fallo. macOS y Linux no se corrieron en local: los corre la CI de la
   pull request
-- [ ] 4.2 Tras el merge, el ensayo de design D10 sobre la ejecución real del
+- [x] 4.2 Tras el merge, el ensayo de design D10 sobre la ejecución real del
   2026-12-23: el token lee lo que necesita y la regla la reconoce; evidencia en
-  `docs/qa/`
-- [ ] 4.3 La primera vez que ocurra de verdad: anotar si se relanzó sola, si la
+  `docs/qa/2026-12-24-maquina-que-no-llega-ensayo.md`
+- [x] 4.3 La primera vez que ocurra de verdad: anotar si se relanzó sola, si la
   publicación arrancó después (design D8, lo que no se sabe) y si llegaron
-  correos; evidencia en `docs/qa/`. Hasta entonces el escenario «La publicación
-  sigue al relanzamiento que termina en verde» queda sin verificar y la change
-  no se archiva
-- [ ] 4.4 `meltemi validate` y `verify`; archivar
+  correos; evidencia en `docs/qa/2026-12-24-maquina-que-no-llega-primer-caso.md`.
+  Ocurrió el mismo día del merge: diez relanzamientos sin nadie delante, la
+  publicación siguió al que terminó en verde y salió la `v0.2.62`. Lo de los
+  correos no se vio
+- [x] 4.4 `meltemi validate` y `verify`; archivar. El 2026-12-24: `validate` limpio y
+  `verify` con los 20 escenarios enlazados
