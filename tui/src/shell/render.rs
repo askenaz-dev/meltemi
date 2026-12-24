@@ -1595,8 +1595,19 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
             row.expired,
             ctx.lang,
         );
+        // Said beside its name, on the daemon's word and never on the
+        // request's own: a tool of the agent's that only organises its work.
+        let internal = if row.internal {
+            format!(
+                "  {} {}",
+                glyphs::INTERNAL.text(&ctx.present),
+                glyphs::internal_word(ctx.lang)
+            )
+        } else {
+            String::new()
+        };
         let label = format!(
-            "{marker} {} {word}  {}  {}  [{timing}]",
+            "{marker} {} {word}  {}  {}{internal}  [{timing}]",
             glyph.text(&ctx.present),
             row.tool,
             row.summary
@@ -4287,6 +4298,61 @@ mod tests {
         assert!(
             out.contains("cargo test") && out.contains(".meltemi/permissions.toml"),
             "the rule and its file are shown for confirmation:\n{out}"
+        );
+    }
+
+    #[test]
+    fn the_tray_marks_an_internal_tool_beside_its_name() {
+        // Scenario: La bandeja marca la herramienta interna que espera
+        let waiting = |request_id: &str, summary: &str, internal: bool| {
+            let mut row = pending(request_id, "other", false, false);
+            row.summary = summary.into();
+            row.no_rule = Some(meltemi_proto::NoRuleReason::Manual);
+            row.internal = internal;
+            row
+        };
+        let mut live = connected();
+        live.apply(Update::PermissionQueue(vec![
+            waiting("perm-1", "ToolSearch", true),
+            // One the daemon says nothing of, whatever it calls itself.
+            waiting("perm-2", "internal", false),
+        ]));
+
+        let out = draw(&permissions_view(), &live, &ctx(default_present()), 110, 24);
+        assert!(
+            out.contains("other  ToolSearch  ◇ herramienta interna  ["),
+            "beside its name, with a symbol and a word:\n{out}"
+        );
+        assert!(
+            out.contains("other  internal  [") && out.matches("herramienta interna").count() == 1,
+            "and only where the daemon says so:\n{out}"
+        );
+        assert!(
+            out.contains("sin regla: la sesión lo pregunta todo"),
+            "the selected one still says why no rule is offered:\n{out}"
+        );
+
+        // The ASCII twin, and the word still there.
+        let ascii = Presentation::resolve(&PresentationEnv {
+            ascii_flag: true,
+            ..Default::default()
+        });
+        let out = draw(&permissions_view(), &live, &ctx(ascii), 110, 24);
+        assert!(
+            out.contains("other  ToolSearch  <> herramienta interna  ["),
+            "{out}"
+        );
+        assert!(!out.contains('◇'), "{out}");
+
+        // And in English.
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = draw(&permissions_view(), &live, &english, 110, 24);
+        assert!(
+            out.contains("other  ToolSearch  ◇ internal tool  ["),
+            "{out}"
         );
     }
 

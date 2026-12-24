@@ -334,3 +334,9 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
   nombre del agente. Las demás procedencias siguen sin decirse allí.
 - Los dos textos del menú salen del mismo catálogo en el compositor, en el
   lanzador y en el teléfono, así que cambian en los tres.
+- TUI: el símbolo es `◇`, con gemelo ASCII `<>`, y nunca va sin su palabra. La
+  bandeja lo pone tras el nombre de la petición, antes del tiempo de espera. La
+  conversación lo pone al principio de la línea de la decisión, en vivo y al leer
+  el historial: `◇ sin preguntar: herramienta interna`, en inglés
+  `◇ not asked: internal tool`. Las demás decisiones conservan la línea que
+  tenían. Los textos de la lista de autonomía de la TUI no cambian.

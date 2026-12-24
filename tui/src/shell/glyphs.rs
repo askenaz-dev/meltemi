@@ -128,11 +128,28 @@ pub const FULL: Glyph = Glyph {
     ascii: "/!\\",
 };
 
+/// A tool of the agent's own, which only organises its work: beside a request
+/// that waits for being one, and beside the line that says one passed without
+/// asking (herramientas-internas-del-agente, Pantallas). Always with its word.
+pub const INTERNAL: Glyph = Glyph {
+    unicode: "◇",
+    ascii: "<>",
+};
+
 /// Every glyph in the table, for the twin-invariant test and audits.
 pub const ALL: &[Glyph] = &[
     FOCUS, SELECT, PERMISSION, OK, ABSENT, ERROR, PENDING, STARTING, ACTIVE, WAITING, IDLE, ENDED,
-    GROUP, FULL,
+    GROUP, FULL, INTERNAL,
 ];
+
+/// What is said beside [`INTERNAL`], so the symbol never stands alone.
+#[must_use]
+pub fn internal_word(lang: crate::shell::messages::Lang) -> &'static str {
+    match lang {
+        crate::shell::messages::Lang::Es => "herramienta interna",
+        crate::shell::messages::Lang::En => "internal tool",
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -173,6 +190,24 @@ mod tests {
         };
         assert_eq!(same(|glyph| glyph.unicode), 1);
         assert_eq!(same(|glyph| glyph.ascii), 1);
+    }
+
+    #[test]
+    fn an_internal_tool_has_a_symbol_with_its_twin_and_a_word() {
+        // Scenario: La bandeja marca la herramienta interna que espera
+        // Scenario: La conversación del terminal dice la procedencia interna
+        assert_eq!((INTERNAL.unicode, INTERNAL.ascii), ("◇", "<>"));
+        assert!(
+            ALL.iter().any(|glyph| glyph.unicode == INTERNAL.unicode),
+            "it is in the table the twin invariant walks"
+        );
+        // Neither form is the mark of the mode that stops asking, which a
+        // reader must never take for anything else.
+        assert_ne!(INTERNAL.unicode, FULL.unicode);
+        assert_ne!(INTERNAL.ascii, FULL.ascii);
+        use crate::shell::messages::Lang;
+        assert_eq!(internal_word(Lang::Es), "herramienta interna");
+        assert_eq!(internal_word(Lang::En), "internal tool");
     }
 
     #[test]
