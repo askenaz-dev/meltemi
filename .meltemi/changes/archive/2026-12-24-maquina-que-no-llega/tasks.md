@@ -67,4 +67,5 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
   Ocurrió el mismo día del merge: diez relanzamientos sin nadie delante, la
   publicación siguió al que terminó en verde y salió la `v0.2.62`. Lo de los
   correos no se vio
-- [ ] 4.4 `meltemi validate` y `verify`; archivar
+- [x] 4.4 `meltemi validate` y `verify`; archivar. El 2026-12-24: `validate` limpio y
+  `verify` con los 20 escenarios enlazados
