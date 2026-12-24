@@ -120,6 +120,9 @@ pub enum Overlay {
     },
     /// First-run welcome, teaching the navigation model.
     Onboarding,
+    /// The list of notices: what this run said, the most recent first. Opening
+    /// it is what makes them seen (avisos-que-se-van D10).
+    Notices,
 }
 
 /// One entry of the autonomy list.
@@ -138,6 +141,8 @@ pub enum AutonomyChoice {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Effect {
     Quit,
+    /// The list of notices was opened: the loop marks them seen.
+    NoticesOpened,
     /// Rehearse the waiting notice (aviso-de-espera-opt-in design D6).
     TestNotice,
     /// Read who the user is on their own mesh, and their machines.
@@ -328,7 +333,9 @@ impl ShellState {
             // Help and onboarding are passive overlays: Back closes them.
             Some(Overlay::Autonomy { .. }) => self.reduce_autonomy(action),
             Some(Overlay::FullWarning { .. }) => self.reduce_full_warning(action),
-            Some(Overlay::Help | Overlay::Onboarding) => self.reduce_passive(action),
+            Some(Overlay::Help | Overlay::Onboarding | Overlay::Notices) => {
+                self.reduce_passive(action)
+            }
             None => self.reduce_navigation(action),
         }
     }
@@ -393,6 +400,12 @@ impl ShellState {
                 self.view = View::Permissions;
                 self.drill = None;
                 None
+            }
+            // `b` opens the list of notices from any view: what happened, one
+            // key away like what waits. No view claims the letter.
+            Action::Local('b') => {
+                self.overlays.push(Overlay::Notices);
+                Some(Effect::NoticesOpened)
             }
             Action::CancelSession => {
                 // Only meaningful inside a live session; gated by confirmation.
@@ -536,6 +549,10 @@ impl ShellState {
                     }
                     "status" | "refresh" => Some(Effect::RefreshStatus),
                     "notice-test" | "aviso-prueba" => Some(Effect::TestNotice),
+                    "notices" | "avisos" => {
+                        self.overlays.push(Overlay::Notices);
+                        Some(Effect::NoticesOpened)
+                    }
                     // Under the catalog too: a fact about this installation.
                     "doctor" | "diagnostico" | "diagnóstico" => {
                         self.view = View::Fleet;

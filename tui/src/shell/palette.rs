@@ -177,6 +177,15 @@ pub const ENTRIES: &[Entry] = &[
         desc_en: "send a test waiting notice",
     },
     Entry {
+        // The client's own list: the daemon keeps no notices, so this entry
+        // contributes nothing to the parity union (avisos-que-se-van D10).
+        name: "notices",
+        reserved: false,
+        methods: &[],
+        desc_es: "la lista de avisos (también `avisos`, o b)",
+        desc_en: "the list of notices (also `avisos`, or b)",
+    },
+    Entry {
         name: "quit",
         reserved: false,
         methods: &[],
