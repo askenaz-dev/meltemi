@@ -104,9 +104,15 @@ impl Accepted {
     }
 
     fn queued(&self) -> SessionEventKind {
+        self.queued_with(None)
+    }
+
+    /// Its record, with the handoff report that travels with it when one does.
+    fn queued_with(&self, handoff: Option<String>) -> SessionEventKind {
         SessionEventKind::InstructionQueued {
             instruction: self.text.clone(),
             id: Some(self.id.clone()),
+            handoff,
         }
     }
 }
@@ -203,12 +209,17 @@ impl InstructionQueue {
     /// launched: what a person wrote is on the record from the moment it was
     /// accepted, whatever becomes of the launch (conversacion-que-continua
     /// design D6).
-    pub async fn open_with(&self, instruction: &str, log: &Arc<Mutex<SessionLog>>) {
+    pub async fn open_with(
+        &self,
+        instruction: &str,
+        handoff: Option<String>,
+        log: &Arc<Mutex<SessionLog>>,
+    ) {
         let mut inner = self.inner.lock().await;
         let accepted = Accepted::new(instruction.to_string());
         {
             let mut log = log.lock().await;
-            let _ = log.append(accepted.queued());
+            let _ = log.append(accepted.queued_with(handoff));
         }
         inner.opening = Some(accepted);
     }
@@ -777,8 +788,20 @@ impl SessionRegistry {
     /// agent is launched. A session that does not accept direction records
     /// nothing: its first prompt is its flow's, not a person's.
     pub async fn opened_with(&self, session_id: &str, instruction: &str) {
+        self.opened_with_report(session_id, instruction, None).await;
+    }
+
+    /// The same, for a stretch that continues a conversation with a handoff
+    /// report: the report that travels is on the record with the instruction
+    /// (conversacion-que-continua design D9).
+    pub async fn opened_with_report(
+        &self,
+        session_id: &str,
+        instruction: &str,
+        handoff: Option<String>,
+    ) {
         if let Some((queue, log)) = self.direct_target(session_id).await {
-            queue.open_with(instruction, &log).await;
+            queue.open_with(instruction, handoff, &log).await;
         }
     }
 

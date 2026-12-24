@@ -74,7 +74,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 
 ## 5. El informe de traspaso
 
-- [ ] 5.1 El compositor del informe en el daemon, acotado y saneado;
+- [x] 5.1 El compositor del informe en el daemon, acotado y saneado;
   `conversation/handoff-report`; `handoff` en `session/direct` y `handed_off` (D9);
   conformidad y e2e con un agente simulado que no anuncia carga
 - [ ] 5.2 Escritorio: la frase del caso, la pestaña «Informe» editable —un diálogo

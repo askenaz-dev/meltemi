@@ -1,47 +1,93 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/conversation.schema.json",
-  "title": "conversation/list · conversation/log · conversation/watch",
+  "title": "conversation/list · conversation/log · conversation/watch · conversation/handoff-report",
   "description": "A conversation is what lasts: every stretch of it, under the id of the first. A stretch is a session — a process, a session of the agent and a log that only grows — and `session/list`, `session/log` and `session/watch` go on answering by session. These verbs answer by conversation, so that no surface joins stretches its own way. Every one of them takes a conversation by its own id or by the id of any of its stretches. A conversation has no end: with no process it is paused, and says why.",
   "$defs": {
     "conversationState": {
       "type": "string",
-      "enum": ["starting", "active", "waiting_permission", "waiting_instruction", "paused"],
+      "enum": [
+        "starting",
+        "active",
+        "waiting_permission",
+        "waiting_instruction",
+        "paused"
+      ],
       "description": "Where a conversation stands. The first four are the states of its live stretch (see session-state.schema.json). paused: no stretch of it is alive; its agent's process is gone and nothing is launched until an instruction arrives. There is no `ended`: a stretch ends, a conversation pauses."
     },
     "pauseReason": {
       "type": "string",
       "enum": [
-        "idle_timeout", "no_client", "idle_cap", "user", "daemon_stopped",
-        "daemon_crashed", "turn_done", "start_failed", "turn_failed", "process_exited"
+        "idle_timeout",
+        "no_client",
+        "idle_cap",
+        "user",
+        "daemon_stopped",
+        "daemon_crashed",
+        "turn_done",
+        "start_failed",
+        "turn_failed",
+        "process_exited"
       ],
       "description": "Why the conversation has no process. idle_timeout: it waited for an instruction longer than configured. no_client: it was waiting and no client had been connected for the grace. idle_cap: it was the oldest conversation waiting when one more than the cap came to wait. user: a person paused it. daemon_stopped: the daemon was shut down. daemon_crashed: the daemon ended without closing it. turn_done: the one turn that was asked for ended. start_failed: its agent did not get to take a prompt. turn_failed: a turn ended in an error. process_exited: its agent's process ended before the stretch did."
     },
     "continuation": {
       "type": "string",
-      "enum": ["resume", "retry", "handoff", "none"],
+      "enum": [
+        "resume",
+        "retry",
+        "handoff",
+        "none"
+      ],
       "description": "What an instruction will do to a paused conversation, decided by the daemon and said before anything is sent. resume: load the agent's own session; the agent remembers. retry: no stretch opened a session of the agent, so start again as the first time. handoff: the agent cannot load its session, so open a new one of the same agent with a report of the record; the agent does not remember. none: nothing; the conversation is continued from the flow that opened it."
     },
     "failurePhase": {
       "type": "string",
-      "enum": ["launch", "handshake", "open", "turn", "exit"]
+      "enum": [
+        "launch",
+        "handshake",
+        "open",
+        "turn",
+        "exit"
+      ]
     },
     "failureCause": {
       "type": "object",
-      "required": ["detail"],
+      "required": [
+        "detail"
+      ],
       "description": "The cause of a failure as the agent gave it (see session-event.schema.json, `error`).",
       "properties": {
-        "kind": { "type": "string", "minLength": 1 },
-        "layer": { "type": "string", "minLength": 1 },
-        "detail": { "type": "string" },
-        "remedy": { "type": "string", "minLength": 1 }
+        "kind": {
+          "type": "string",
+          "minLength": 1
+        },
+        "layer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "detail": {
+          "type": "string"
+        },
+        "remedy": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "pause": {
       "type": "object",
-      "required": ["reason", "since", "failed", "continuation", "unsent"],
+      "required": [
+        "reason",
+        "since",
+        "failed",
+        "continuation",
+        "unsent"
+      ],
       "properties": {
-        "reason": { "$ref": "#/$defs/pauseReason" },
+        "reason": {
+          "$ref": "#/$defs/pauseReason"
+        },
         "since": {
           "type": "string",
           "format": "date-time",
@@ -55,8 +101,12 @@
           "$ref": "#/$defs/failurePhase",
           "description": "Where the agent failed, when it did."
         },
-        "cause": { "$ref": "#/$defs/failureCause" },
-        "continuation": { "$ref": "#/$defs/continuation" },
+        "cause": {
+          "$ref": "#/$defs/failureCause"
+        },
+        "continuation": {
+          "$ref": "#/$defs/continuation"
+        },
         "unsent": {
           "type": "integer",
           "minimum": 0,
@@ -67,25 +117,92 @@
     "conversationInfo": {
       "type": "object",
       "required": [
-        "conversationId", "projectRoot", "agentCommand", "state", "sessionId",
-        "stretches", "startedAt", "lastActivityAt", "pendingPermissions"
+        "conversationId",
+        "projectRoot",
+        "agentCommand",
+        "state",
+        "sessionId",
+        "stretches",
+        "startedAt",
+        "lastActivityAt",
+        "pendingPermissions"
       ],
       "properties": {
-        "conversationId": { "type": "string", "minLength": 1, "description": "The id of its first stretch." },
-        "projectRoot": { "type": "string", "minLength": 1 },
-        "title": { "type": "string", "minLength": 1 },
-        "agentCommand": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
-        "agentId": { "type": "string", "minLength": 1 },
-        "profile": { "type": "string", "minLength": 1, "description": "The configuration it runs under: the NAME of the launch profile, never its environment." },
-        "state": { "$ref": "#/$defs/conversationState" },
-        "sessionId": { "type": "string", "minLength": 1, "description": "Its current stretch: the live one, or the last." },
-        "stretches": { "type": "integer", "minimum": 1, "description": "How many stretches it has." },
-        "startedAt": { "type": "string", "format": "date-time", "description": "When its first stretch started." },
-        "lastActivityAt": { "type": "string", "format": "date-time", "description": "When it was last heard of: since when its live stretch is in its state, or since when it is paused." },
-        "mode": { "type": "string", "enum": ["manual", "semi", "autonomous", "full"], "description": "The autonomy in force in its live stretch, or the one its next stretch starts under, which is never `full`. Absent means the rules decide alone." },
-        "model": { "type": "string", "minLength": 1 },
-        "effort": { "type": "string", "minLength": 1 },
-        "pendingPermissions": { "type": "integer", "minimum": 0, "description": "How many permission requests of its live stretch wait for a person." },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The id of its first stretch."
+        },
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "agentCommand": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1
+        },
+        "agentId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The configuration it runs under: the NAME of the launch profile, never its environment."
+        },
+        "state": {
+          "$ref": "#/$defs/conversationState"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its current stretch: the live one, or the last."
+        },
+        "stretches": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "How many stretches it has."
+        },
+        "startedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When its first stretch started."
+        },
+        "lastActivityAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it was last heard of: since when its live stretch is in its state, or since when it is paused."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "semi",
+            "autonomous",
+            "full"
+          ],
+          "description": "The autonomy in force in its live stretch, or the one its next stretch starts under, which is never `full`. Absent means the rules decide alone."
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1
+        },
+        "effort": {
+          "type": "string",
+          "minLength": 1
+        },
+        "pendingPermissions": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many permission requests of its live stretch wait for a person."
+        },
         "pause": {
           "$ref": "#/$defs/pause",
           "description": "Present exactly when `state` is `paused`."
@@ -96,80 +213,224 @@
       "type": "object",
       "description": "Params of `conversation/list` (client -> daemon): the filters of `session/list`, over conversations.",
       "properties": {
-        "projectRoot": { "type": "string", "minLength": 1, "description": "Restrict to one project; absent lists across projects." },
-        "state": { "$ref": "#/$defs/conversationState" },
-        "limit": { "type": "integer", "minimum": 1, "description": "Cap the number returned, the latest activity first." }
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Restrict to one project; absent lists across projects."
+        },
+        "state": {
+          "$ref": "#/$defs/conversationState"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Cap the number returned, the latest activity first."
+        }
       }
     },
     "listResult": {
       "type": "object",
-      "required": ["conversations"],
+      "required": [
+        "conversations"
+      ],
       "properties": {
         "conversations": {
           "type": "array",
           "description": "One entry per conversation, the latest activity first.",
-          "items": { "$ref": "#/$defs/conversationInfo" }
+          "items": {
+            "$ref": "#/$defs/conversationInfo"
+          }
         }
       }
     },
     "logParams": {
       "type": "object",
       "description": "Params of `conversation/log` (client -> daemon): a page of the whole thread. The lines are those of the logs of its stretches, as they are and in order; none is added. The separator between two stretches is drawn by the surface, from the `session_ended` of one and the `session_started` of the next.",
-      "required": ["conversationId"],
+      "required": [
+        "conversationId"
+      ],
       "properties": {
-        "conversationId": { "type": "string", "minLength": 1, "description": "The conversation, by its id or by the id of any of its stretches." },
-        "projectRoot": { "type": "string", "minLength": 1, "description": "The project it belongs to. Absent looks for it across projects." },
-        "offset": { "type": "integer", "minimum": 0, "description": "First line of the thread to return (0-based); defaults to 0." },
-        "limit": { "type": "integer", "minimum": 1, "description": "Maximum lines to return; defaults to the page size of `session/log`." }
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The conversation, by its id or by the id of any of its stretches."
+        },
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project it belongs to. Absent looks for it across projects."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "First line of the thread to return (0-based); defaults to 0."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum lines to return; defaults to the page size of `session/log`."
+        }
       }
     },
     "stretchStart": {
       "type": "object",
       "description": "Where one stretch sits in the thread.",
-      "required": ["sessionId", "offset", "lines"],
+      "required": [
+        "sessionId",
+        "offset",
+        "lines"
+      ],
       "properties": {
-        "sessionId": { "type": "string", "minLength": 1 },
-        "offset": { "type": "integer", "minimum": 0, "description": "The line of the thread its log starts at." },
-        "lines": { "type": "integer", "minimum": 0, "description": "How many lines its log has." }
+        "sessionId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The line of the thread its log starts at."
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many lines its log has."
+        }
       }
     },
     "logResult": {
       "type": "object",
-      "required": ["conversationId", "total", "offset", "lines", "stretches"],
+      "required": [
+        "conversationId",
+        "total",
+        "offset",
+        "lines",
+        "stretches"
+      ],
       "properties": {
-        "conversationId": { "type": "string", "minLength": 1, "description": "The id of the conversation, whichever stretch named it." },
-        "total": { "type": "integer", "minimum": 0, "description": "Total lines in the thread." },
-        "offset": { "type": "integer", "minimum": 0, "description": "Offset of the first returned line." },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The id of the conversation, whichever stretch named it."
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total lines in the thread."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Offset of the first returned line."
+        },
         "lines": {
           "type": "array",
-          "items": { "type": "string" },
+          "items": {
+            "type": "string"
+          },
           "description": "The raw JSONL lines in [offset, offset + lines.length): each is a session event (see session-event.schema.json)."
         },
         "stretches": {
           "type": "array",
           "minItems": 1,
           "description": "Every stretch of the conversation, in order, with where it starts: the whole map of the thread, on every page.",
-          "items": { "$ref": "#/$defs/stretchStart" }
+          "items": {
+            "$ref": "#/$defs/stretchStart"
+          }
         }
       }
     },
     "watchParams": {
       "type": "object",
       "description": "Params of `conversation/watch` (client -> daemon): declare whether this connection receives the events of a conversation — of its live stretch and of every stretch opened after, without asking again. Like `session/watch`, it delivers what is emitted from that moment on; the history is `conversation/log`.",
-      "required": ["conversationId", "watch"],
+      "required": [
+        "conversationId",
+        "watch"
+      ],
       "properties": {
-        "conversationId": { "type": "string", "minLength": 1, "description": "The conversation, by its id or by the id of any of its stretches." },
-        "projectRoot": { "type": "string", "minLength": 1, "description": "The project it belongs to. Absent looks for it across projects." },
-        "watch": { "type": "boolean", "description": "true to receive its events on this connection, false to stop." }
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The conversation, by its id or by the id of any of its stretches."
+        },
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project it belongs to. Absent looks for it across projects."
+        },
+        "watch": {
+          "type": "boolean",
+          "description": "true to receive its events on this connection, false to stop."
+        }
       }
     },
     "watchResult": {
       "type": "object",
-      "required": ["conversationId", "watching"],
+      "required": [
+        "conversationId",
+        "watching"
+      ],
       "properties": {
-        "conversationId": { "type": "string", "minLength": 1, "description": "The id of the conversation, whichever stretch named it." },
-        "watching": { "type": "boolean" },
-        "sessionId": { "type": "string", "minLength": 1, "description": "Its live stretch, when it has one. Events arrive as `session/event`, each naming the stretch it belongs to." }
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The id of the conversation, whichever stretch named it."
+        },
+        "watching": {
+          "type": "boolean"
+        },
+        "sessionId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Its live stretch, when it has one. Events arrive as `session/event`, each naming the stretch it belongs to."
+        }
+      }
+    },
+    "handoffReportParams": {
+      "type": "object",
+      "description": "Params of `conversation/handoff-report` (client -> daemon): the report a conversation is continued with when its agent cannot load its session. The daemon composes it from its own record of the conversation and from nothing else — the instructions of the person, what they decided when asked, the files that were changed, the last thing the agent said and where the record is. No model writes it. Reading it opens no stretch and launches nothing.",
+      "required": [
+        "conversationId"
+      ],
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The conversation, by its id or by the id of any of its stretches."
+        },
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project it belongs to. Absent looks for it across projects."
+        }
+      }
+    },
+    "handoffReportResult": {
+      "type": "object",
+      "required": [
+        "conversationId",
+        "report",
+        "lines",
+        "omitted"
+      ],
+      "properties": {
+        "conversationId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "report": {
+          "type": "string",
+          "description": "The report, as it would travel at the head of the first prompt of the new stretch. At most 200 lines and 16 KiB."
+        },
+        "lines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many lines the report has."
+        },
+        "omitted": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many lines of the record's account were left out to keep it within its bounds. The report says so itself."
+        }
       }
     }
   }

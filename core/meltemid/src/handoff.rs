@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! The handoff report (conversacion-que-continua design D9): what a new
+//! session of an agent that cannot load its own is told about the conversation
+//! it continues.
+//!
+//! It is composed by the daemon, from Meltemi's own record of the conversation
+//! and from nothing else: the instructions a person gave, what they decided
+//! when asked, the files that were changed, the last thing the agent said, and
+//! where the record is. No model writes it, and nothing the agent's CLI keeps
+//! on its disk is read. Every line of it comes from an event of the record.
+//!
+//! It is bounded, and says how much it left out. What the agent said is shown
+//! the way the approver shows it: a control character or one that reorders a
+//! line is escaped, never passed on.
+
+use std::path::Path;
+
+use serde_json::Value;
+
+use meltemi_proto::{PermissionDecidedBy, SessionEvent, SessionEventKind};
+
+use crate::conversation::Conversation;
+
+/// The most lines a report has.
+pub const MOST_LINES: usize = 200;
+/// The most bytes a report has.
+pub const MOST_BYTES: usize = 16 * 1024;
+/// The most of one instruction, one decision or one path a line keeps.
+const MOST_OF_A_LINE: usize = 300;
+/// The most lines of the agent's last message.
+const MOST_OF_THE_LAST_MESSAGE: usize = 40;
+
+/// A report, and how much of the record it could not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Report {
+    /// The text, as it travels at the head of the first prompt.
+    pub text: String,
+    /// How many lines it has.
+    pub lines: u32,
+    /// How many lines of the record's account were left out to keep it within
+    /// its bounds.
+    pub omitted: u32,
+}
+
+/// What the logs of a conversation say, gathered in order.
+#[derive(Debug, Default)]
+struct Facts {
+    /// The instructions a person gave, with whether each was sent.
+    instructions: Vec<String>,
+    /// What a person decided when they were asked, and the rules they made.
+    decisions: Vec<String>,
+    /// The files that were changed, each once, in the order they first were.
+    files: Vec<String>,
+    /// What the agent said in the last turn in which it said anything.
+    last_message: String,
+}
+
+/// Composes the report of a conversation from the logs of its stretches.
+#[must_use]
+pub fn compose(sessions_dir: &Path, conversation: &Conversation) -> Report {
+    let mut facts = Facts::default();
+    for stretch in &conversation.stretches {
+        let log =
+            std::fs::read_to_string(sessions_dir.join(format!("{}.jsonl", stretch.session_id)))
+                .unwrap_or_default();
+        gather(&mut facts, &log);
+    }
+
+    let first = conversation.first();
+    let last = conversation.last();
+    let header = vec![
+        "Handoff report. Meltemi composed it from its own record of this conversation.".to_string(),
+        "It is not your memory: you are a new session and start from what is written here."
+            .to_string(),
+        format!(
+            "Conversation {}: {} stretch(es), from {} to {}.",
+            conversation.id,
+            conversation.stretches.len(),
+            first.started_at,
+            last.ended_at.as_deref().unwrap_or(&last.started_at),
+        ),
+        format!(
+            "The record: {} (one `<session>.jsonl` per stretch; the last is `{}.jsonl`).",
+            sessions_dir.display(),
+            last.session_id
+        ),
+    ];
+
+    let mut body: Vec<String> = Vec::new();
+    section(
+        &mut body,
+        "What the person asked for, in order:",
+        &facts.instructions,
+        true,
+    );
+    section(
+        &mut body,
+        "What the person decided when asked:",
+        &facts.decisions,
+        false,
+    );
+    section(&mut body, "Files that were changed:", &facts.files, false);
+    if !facts.last_message.trim().is_empty() {
+        body.push(String::new());
+        body.push("The last thing the agent said:".to_string());
+        let said: Vec<&str> = facts.last_message.lines().collect();
+        let skipped = said.len().saturating_sub(MOST_OF_THE_LAST_MESSAGE);
+        if skipped > 0 {
+            body.push(format!(
+                "  ({skipped} earlier line(s) of it are in the record)"
+            ));
+        }
+        body.extend(
+            said[skipped..]
+                .iter()
+                .map(|line| format!("  {}", bounded(line))),
+        );
+    }
+    bound(header, body)
+}
+
+/// Keeps a report within its bounds: the header whole, and of the rest the
+/// most recent lines that fit, with a line that says how many were left out.
+fn bound(header: Vec<String>, body: Vec<String>) -> Report {
+    let size = |lines: &[String]| lines.iter().map(|line| line.len() + 1).sum::<usize>();
+    // One line is kept for saying what was left out.
+    let room_lines = MOST_LINES.saturating_sub(header.len() + 1);
+    let room_bytes = MOST_BYTES.saturating_sub(size(&header) + 80);
+    let mut kept: Vec<String> = Vec::new();
+    let mut bytes = 0;
+    for line in body.iter().rev() {
+        if kept.len() >= room_lines || bytes + line.len() + 1 > room_bytes {
+            break;
+        }
+        bytes += line.len() + 1;
+        kept.push(line.clone());
+    }
+    kept.reverse();
+    let omitted = body.len() - kept.len();
+    let mut lines = header;
+    if omitted > 0 {
+        lines.push(format!(
+            "({omitted} earlier line(s) of this account were left out; they are in the record.)"
+        ));
+    }
+    lines.extend(kept);
+    Report {
+        lines: lines.len() as u32,
+        omitted: omitted as u32,
+        text: lines.join("\n"),
+    }
+}
+
+fn section(body: &mut Vec<String>, title: &str, items: &[String], numbered: bool) {
+    if items.is_empty() {
+        return;
+    }
+    body.push(String::new());
+    body.push(title.to_string());
+    for (index, item) in items.iter().enumerate() {
+        body.push(if numbered {
+            format!("{}. {item}", index + 1)
+        } else {
+            format!("- {item}")
+        });
+    }
+}
+
+/// Reads one stretch's log into the facts.
+fn gather(facts: &mut Facts, log: &str) {
+    // The request the next decision answers, and the instructions accepted
+    // with the place each has in the list, by id.
+    let mut asked: Option<Value> = None;
+    let mut accepted: Vec<(String, usize)> = Vec::new();
+    let mut said = String::new();
+    for event in log
+        .lines()
+        .filter_map(|line| serde_json::from_str::<SessionEvent>(line).ok())
+    {
+        match event.kind {
+            SessionEventKind::InstructionQueued {
+                instruction, id, ..
+            } => {
+                if let Some(id) = id {
+                    accepted.push((id, facts.instructions.len()));
+                }
+                facts.instructions.push(one_line(&instruction));
+            }
+            SessionEventKind::PromptSent {
+                text,
+                instruction_id,
+            } => {
+                // A log from before instructions had a record of their own:
+                // the prompt is the only account of what was asked.
+                if instruction_id.is_none() && accepted.is_empty() {
+                    let asked_for = one_line(&text);
+                    if facts.instructions.last() != Some(&asked_for) {
+                        facts.instructions.push(asked_for);
+                    }
+                }
+                // A new turn: what the agent says from here is its last word.
+                if !said.trim().is_empty() {
+                    facts.last_message = std::mem::take(&mut said);
+                }
+                said.clear();
+            }
+            SessionEventKind::InstructionUnsent { id: Some(id), .. } => {
+                if let Some((_, at)) = accepted.iter().find(|(known, _)| *known == id)
+                    && let Some(line) = facts.instructions.get_mut(*at)
+                {
+                    line.push_str(" (accepted, never sent to the agent)");
+                }
+            }
+            SessionEventKind::PermissionRequested { request } => asked = Some(request),
+            SessionEventKind::PermissionDecided {
+                decided_by: PermissionDecidedBy::Client,
+                denied,
+                ..
+            } => {
+                let Some(request) = asked.take() else {
+                    continue;
+                };
+                let what = subject(&request["toolCall"]);
+                let allowed = denied == Some(false);
+                facts.decisions.push(format!(
+                    "{}: {what}",
+                    if allowed { "allowed" } else { "denied" }
+                ));
+                if allowed && let Some(path) = changed_path(&request["toolCall"], false) {
+                    push_once(&mut facts.files, path);
+                }
+            }
+            SessionEventKind::PermissionDecided { denied, .. } => {
+                // Decided by a rule or by the mode: not a person's decision,
+                // but a file it let the agent change was changed.
+                if denied == Some(false)
+                    && let Some(request) = asked.take()
+                    && let Some(path) = changed_path(&request["toolCall"], false)
+                {
+                    push_once(&mut facts.files, path);
+                }
+                asked = None;
+            }
+            SessionEventKind::PermissionRuleAdded { rule, .. } => {
+                let about = rule
+                    .command_prefix
+                    .as_deref()
+                    .or(rule.path_prefix.as_deref())
+                    .or(rule.tool.as_deref())
+                    .unwrap_or("everything");
+                facts
+                    .decisions
+                    .push(format!("made a rule that allows `{}`", bounded(about)));
+            }
+            SessionEventKind::HumanEdit { file, .. } => {
+                push_once(
+                    &mut facts.files,
+                    format!("{} (edited by the person)", bounded(&file)),
+                );
+            }
+            SessionEventKind::AgentUpdate { update } => match update["sessionUpdate"].as_str() {
+                Some("agent_message_chunk") => {
+                    if let Some(text) = update["content"]["text"].as_str() {
+                        said.push_str(text);
+                    }
+                }
+                Some("tool_call" | "tool_call_update") => {
+                    if let Some(path) = changed_path(&update, true) {
+                        push_once(&mut facts.files, path);
+                    }
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+    if !said.trim().is_empty() {
+        facts.last_message = said;
+    }
+}
+
+/// What a request was about, in the agent's words made safe: its command, its
+/// title, or the path it names.
+fn subject(tool_call: &Value) -> String {
+    let command = tool_call["rawInput"]["command"].as_str();
+    let title = tool_call["title"].as_str();
+    let path = tool_call["rawInput"]["path"]
+        .as_str()
+        .or_else(|| tool_call["locations"][0]["path"].as_str());
+    match (command, title, path) {
+        (Some(command), _, _) => format!("run `{}`", bounded(command)),
+        (None, Some(title), Some(path)) => format!("{} ({})", bounded(title), bounded(path)),
+        (None, Some(title), None) => bounded(title),
+        (None, None, Some(path)) => format!("a change of {}", bounded(path)),
+        (None, None, None) => "a request that named nothing".to_string(),
+    }
+}
+
+/// The path a tool call changes, when it is one that changes files. A request
+/// that names a path and no kind is one too, unless `kind_required`: an agent
+/// that asks to write a file does not always say which kind of call it is.
+fn changed_path(tool_call: &Value, kind_required: bool) -> Option<String> {
+    let changes = match tool_call["kind"].as_str() {
+        Some("edit" | "delete" | "move") => true,
+        Some(_) => false,
+        None => !kind_required,
+    };
+    if !changes || tool_call["rawInput"]["command"].is_string() {
+        return None;
+    }
+    tool_call["rawInput"]["path"]
+        .as_str()
+        .or_else(|| tool_call["locations"][0]["path"].as_str())
+        .map(bounded)
+}
+
+fn push_once(list: &mut Vec<String>, item: String) {
+    if !list.contains(&item) {
+        list.push(item);
+    }
+}
+
+/// A text of a person on one line: its line breaks shown, its length bounded.
+fn one_line(text: &str) -> String {
+    bounded(&text.trim().replace("\r\n", "\n").replace('\n', " / "))
+}
+
+/// A text as a line of the report keeps it: safe to show, and bounded.
+fn bounded(text: &str) -> String {
+    let safe = safe(text);
+    if safe.chars().count() <= MOST_OF_A_LINE {
+        return safe;
+    }
+    let mut kept: String = safe.chars().take(MOST_OF_A_LINE).collect();
+    kept.push('…');
+    kept
+}
+
+/// A text made safe to pass on, by the approver's own rule: a control
+/// character, a bidi override or an invisible format character is shown
+/// escaped, never obeyed.
+#[must_use]
+pub fn safe(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\t' => out.push(' '),
+            c if c.is_control() || is_invisible_format(c) => {
+                out.push_str(&format!("\\u{{{:04x}}}", u32::from(c)));
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The characters that reorder a line or hide inside it without showing.
+fn is_invisible_format(c: char) -> bool {
+    matches!(
+        c,
+        '\u{061c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{feff}'
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_index::{SessionRecord, StretchFacts};
+
+    fn stretch(id: &str) -> SessionRecord {
+        SessionRecord {
+            session_id: id.into(),
+            agent_command: vec!["mock-agent".into()],
+            project_root: "/repo".into(),
+            level: 1,
+            started_at: "2026-12-24T10:00:00Z".into(),
+            ended_at: Some("2026-12-24T10:05:00Z".into()),
+            final_status: None,
+            agent_session_id: None,
+            supports_load: false,
+            resumed_from: None,
+            agent_id: None,
+            profile: None,
+            mode: None,
+            model: None,
+            effort: None,
+            source: None,
+            title: None,
+            stretch: StretchFacts::default(),
+        }
+    }
+
+    fn event(kind: &str, payload: serde_json::Value) -> String {
+        serde_json::json!({ "v": 1, "ts": "2026-12-24T10:00:00Z", "type": kind, "payload": payload })
+            .to_string()
+    }
+
+    fn conversation(dir: &Path, logs: &[(&str, Vec<String>)]) -> Conversation {
+        std::fs::create_dir_all(dir).expect("the folder");
+        for (id, lines) in logs {
+            std::fs::write(dir.join(format!("{id}.jsonl")), lines.join("\n")).expect("a log");
+        }
+        Conversation {
+            id: logs[0].0.to_string(),
+            stretches: logs.iter().map(|(id, _)| stretch(id)).collect(),
+        }
+    }
+
+    fn temp(tag: &str) -> std::path::PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("meltemi-handoff-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn said(text: &str) -> String {
+        event(
+            "agent_update",
+            serde_json::json!({ "update": {
+                "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": text }
+            }}),
+        )
+    }
+
+    // Scenario: El informe solo cuenta lo que está en el registro
+    #[test]
+    fn every_line_of_a_report_comes_from_the_record() {
+        let dir = temp("facts");
+        let asked = serde_json::json!({ "request": { "toolCall": {
+            "toolCallId": "run", "kind": "execute", "title": "npm test",
+            "rawInput": { "command": "npm test" }
+        }}});
+        let write = serde_json::json!({ "request": { "toolCall": {
+            "toolCallId": "write", "rawInput": { "path": "/repo/notes/plan.md" }
+        }}});
+        let conversation = conversation(
+            &dir,
+            &[
+                (
+                    "one",
+                    vec![
+                        event(
+                            "instruction_queued",
+                            serde_json::json!({ "instruction": "plan the migration\nin two steps", "id": "i1" }),
+                        ),
+                        event(
+                            "prompt_sent",
+                            serde_json::json!({ "text": "plan the migration\nin two steps", "instructionId": "i1" }),
+                        ),
+                        said("An earlier answer."),
+                        event("permission_requested", asked),
+                        event(
+                            "permission_decided",
+                            serde_json::json!({ "outcome": {}, "decidedBy": "client", "denied": false }),
+                        ),
+                        event("permission_requested", write.clone()),
+                        event(
+                            "permission_decided",
+                            serde_json::json!({ "outcome": {}, "decidedBy": "rule", "denied": false }),
+                        ),
+                        event(
+                            "instruction_queued",
+                            serde_json::json!({ "instruction": "and then stop", "id": "i2" }),
+                        ),
+                        event(
+                            "instruction_unsent",
+                            serde_json::json!({ "instruction": "and then stop", "id": "i2", "reason": "user" }),
+                        ),
+                    ],
+                ),
+                (
+                    "two",
+                    vec![
+                        event(
+                            "instruction_queued",
+                            serde_json::json!({ "instruction": "carry on", "id": "i3" }),
+                        ),
+                        event(
+                            "prompt_sent",
+                            serde_json::json!({ "text": "carry on", "instructionId": "i3" }),
+                        ),
+                        said("Step one is done.\n"),
+                        said("Step two is next."),
+                        event("permission_requested", write),
+                        event(
+                            "permission_decided",
+                            serde_json::json!({ "outcome": {}, "decidedBy": "client", "denied": true }),
+                        ),
+                    ],
+                ),
+            ],
+        );
+        let report = compose(&dir, &conversation);
+        assert_eq!(report.omitted, 0);
+        assert_eq!(report.lines as usize, report.text.lines().count());
+        let text = &report.text;
+        // What was asked, as it was written, in order, across both stretches;
+        // and what never left is said to have never left.
+        assert!(
+            text.contains("1. plan the migration / in two steps"),
+            "{text}"
+        );
+        assert!(
+            text.contains("2. and then stop (accepted, never sent to the agent)"),
+            "{text}"
+        );
+        assert!(text.contains("3. carry on"), "{text}");
+        // What a person decided, and only that: the rule's grant is not theirs.
+        assert!(text.contains("- allowed: run `npm test`"), "{text}");
+        assert!(
+            text.contains("- denied: a change of /repo/notes/plan.md"),
+            "{text}"
+        );
+        assert_eq!(text.matches("allowed:").count(), 1, "{text}");
+        // The file a granted request changed, once; the denied one changed none.
+        assert_eq!(text.matches("- /repo/notes/plan.md").count(), 1, "{text}");
+        // The agent's last word is that of its last turn, whole.
+        assert!(
+            text.contains("  Step one is done.\n  Step two is next."),
+            "{text}"
+        );
+        assert!(!text.contains("An earlier answer."), "{text}");
+        // And where the record is, with the id of the conversation.
+        assert!(text.contains("Conversation one: 2 stretch(es)"), "{text}");
+        assert!(text.contains("two.jsonl"), "{text}");
+        // It says what it is, so that nobody takes it for the agent's memory.
+        assert!(text.starts_with("Handoff report."), "{text}");
+        assert!(text.contains("It is not your memory"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_report_is_bounded_and_says_how_much_it_left_out() {
+        let dir = temp("bounds");
+        let mut lines = Vec::new();
+        for n in 0..400 {
+            lines.push(event(
+                "instruction_queued",
+                serde_json::json!({ "instruction": format!("instruction number {n} {}", "x".repeat(200)), "id": format!("i{n}") }),
+            ));
+        }
+        let conversation = conversation(&dir, &[("long", lines)]);
+        let report = compose(&dir, &conversation);
+        assert!(report.lines as usize <= MOST_LINES, "{}", report.lines);
+        assert!(report.text.len() <= MOST_BYTES, "{}", report.text.len());
+        assert!(report.omitted > 0);
+        assert!(
+            report.text.contains(&format!(
+                "({} earlier line(s) of this account were left out",
+                report.omitted
+            )),
+            "{}",
+            report.text
+        );
+        // What is kept is the most recent, and the header is whole.
+        assert!(report.text.contains("instruction number 399"));
+        assert!(!report.text.contains("instruction number 0 "));
+        assert!(report.text.starts_with("Handoff report."));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_agent_said_is_escaped_never_passed_on() {
+        let dir = temp("safe");
+        let conversation = conversation(
+            &dir,
+            &[(
+                "s",
+                vec![
+                    event(
+                        "prompt_sent",
+                        serde_json::json!({ "text": "an old log has only the prompt" }),
+                    ),
+                    said("done\u{202e}txt.exe \u{1b}[2J \u{200b}ok"),
+                ],
+            )],
+        );
+        let report = compose(&dir, &conversation);
+        for obeyed in ['\u{202e}', '\u{1b}', '\u{200b}'] {
+            assert!(!report.text.contains(obeyed), "{:?}", report.text);
+        }
+        assert!(
+            report
+                .text
+                .contains("done\\u{202e}txt.exe \\u{001b}[2J \\u{200b}ok")
+        );
+        // A log from before instructions had their own record still says what
+        // was asked.
+        assert!(report.text.contains("1. an old log has only the prompt"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_conversation_with_nothing_on_record_reports_only_where_the_record_is() {
+        let dir = temp("empty");
+        let conversation = conversation(&dir, &[("nothing", Vec::new())]);
+        let report = compose(&dir, &conversation);
+        assert_eq!(report.lines, 4);
+        assert_eq!(report.omitted, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

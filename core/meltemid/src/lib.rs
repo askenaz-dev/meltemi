@@ -27,6 +27,7 @@ pub mod free_session;
 pub mod full_mode;
 pub mod git;
 pub mod governance;
+pub mod handoff;
 pub mod harness;
 pub mod identity;
 pub mod implement;

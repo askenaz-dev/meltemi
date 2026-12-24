@@ -161,6 +161,7 @@ pub enum Msg {
     DirectQueued,
     DirectResumed,
     DirectRetried,
+    DirectHandedOff,
     DirectRefused,
     DirectWillQueue,
     DirectWillRelay,
@@ -525,6 +526,10 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         // agent started again (conversacion-que-continua D5).
         (Msg::DirectRetried, Lang::Es) => "se intentó de nuevo con la instrucción",
         (Msg::DirectRetried, Lang::En) => "started again with the instruction",
+        // Never a resumption: the agent does not remember, it was told
+        // (conversacion-que-continua D9).
+        (Msg::DirectHandedOff, Lang::Es) => "continuó con un informe: el agente empezó de nuevo",
+        (Msg::DirectHandedOff, Lang::En) => "continued with a report: the agent started anew",
         (Msg::DirectRefused, Lang::Es) => "la sesión no admite la instrucción",
         (Msg::DirectRefused, Lang::En) => "the session does not accept the instruction",
         // What directing will do, said before the instruction is written.
@@ -726,6 +731,7 @@ pub const ALL: &[Msg] = &[
     Msg::DirectQueued,
     Msg::DirectResumed,
     Msg::DirectRetried,
+    Msg::DirectHandedOff,
     Msg::DirectRefused,
     Msg::DirectWillQueue,
     Msg::DirectWillResume,

@@ -1075,6 +1075,7 @@ fn session_direct_conforms() {
             interrupt: false,
             detach: false,
             mode: None,
+            handoff: None,
         },
     );
     // The additive flag, the three ways tablero-de-carrera fixed in writing:
@@ -1087,6 +1088,7 @@ fn session_direct_conforms() {
         interrupt: true,
         detach: false,
         mode: None,
+        handoff: None,
     };
     assert_conforms("session-direct", "params", &asking);
     let plain = SessionDirectParams {
@@ -2060,6 +2062,7 @@ fn session_events_conform() {
         SessionEventKind::InstructionQueued {
             instruction: "also add a dark theme".into(),
             id: None,
+            handoff: None,
         },
         SessionEventKind::HumanEdit {
             file: "src/lib.rs".into(),
@@ -2167,6 +2170,7 @@ mod conversacion_que_continua {
         let queued = event(SessionEventKind::InstructionQueued {
             instruction: "read @notes.md".into(),
             id: Some("3f2a".into()),
+            handoff: None,
         });
         assert_conforms("session-event", "sessionEvent", &queued);
         let sent = event(SessionEventKind::PromptSent {
@@ -2184,6 +2188,7 @@ mod conversacion_que_continua {
         let unnamed = event(SessionEventKind::InstructionQueued {
             instruction: "also add a dark theme".into(),
             id: None,
+            handoff: None,
         });
         assert_eq!(
             serde_json::to_value(&unnamed).unwrap(),
@@ -2763,6 +2768,7 @@ mod conversacion_que_continua {
             interrupt: false,
             detach: false,
             mode,
+            handoff: None,
         };
         // Three things can be said, and they are three shapes on the wire.
         let kept = serde_json::to_value(direct(None)).unwrap();
@@ -2809,6 +2815,108 @@ mod conversacion_que_continua {
                 cause: None,
                 granted: None,
             }),
+        );
+    }
+
+    // Scenario: El informe se lee antes de enviar
+    // Scenario: El informe editado es el que viaja
+    // Scenario: Sin informe también se continúa
+    #[test]
+    fn the_handoff_report_is_read_sent_edited_or_left_out_and_is_on_the_record() {
+        assert_conforms(
+            "conversation",
+            "handoffReportParams",
+            &ConversationHandoffReportParams {
+                conversation_id: "sess-2".into(),
+                project_root: None,
+            },
+        );
+        let read = ConversationHandoffReportResult {
+            conversation_id: "sess-1".into(),
+            report: "Handoff report.\nConversation sess-1: 2 stretch(es).".into(),
+            lines: 2,
+            omitted: 0,
+        };
+        assert_conforms("conversation", "handoffReportResult", &read);
+        // A report says how many lines it has and how many it left out.
+        for missing in ["report", "lines", "omitted"] {
+            let mut instance = serde_json::to_value(&read).unwrap();
+            instance.as_object_mut().unwrap().remove(missing);
+            assert_rejected("conversation", "handoffReportResult", &instance);
+        }
+
+        let direct = |handoff: Option<&str>| SessionDirectParams {
+            session_id: "sess-1".into(),
+            instruction: "carry on".into(),
+            project_root: None,
+            interrupt: false,
+            detach: false,
+            mode: None,
+            handoff: handoff.map(str::to_string),
+        };
+        // The person's text, an empty one that sends none, and none at all:
+        // three things, and the last is what every caller sent before.
+        assert_conforms(
+            "session-direct",
+            "params",
+            &direct(Some("what I kept of it")),
+        );
+        assert_conforms("session-direct", "params", &direct(Some("")));
+        assert_eq!(
+            serde_json::to_value(direct(Some(""))).unwrap()["handoff"],
+            "",
+            "an empty report is said, not dropped: it asks for none to travel"
+        );
+        assert_eq!(
+            serde_json::to_value(direct(None)).unwrap(),
+            json!({ "sessionId": "sess-1", "instruction": "carry on" })
+        );
+
+        // What happened is said, and is never a resumption.
+        let handed_off = SessionDirectResult {
+            disposition: DirectDisposition::HandedOff,
+            session_id: "sess-2".into(),
+            resumed_from: Some("sess-1".into()),
+            queue_position: None,
+            status: Some(TurnStatus::Completed),
+            denied_permissions: 0,
+            empty_turn: false,
+            conversation_id: Some("sess-1".into()),
+        };
+        assert_conforms("session-direct", "result", &handed_off);
+        assert_eq!(
+            serde_json::to_value(&handed_off).unwrap()["disposition"],
+            "handed_off"
+        );
+
+        // The report that travelled is on the record with the instruction that
+        // opened the stretch; an instruction with none is what it always was.
+        let opening = event(SessionEventKind::InstructionQueued {
+            instruction: "carry on".into(),
+            id: Some("3f2a".into()),
+            handoff: Some("Handoff report.".into()),
+        });
+        assert_conforms("session-event", "sessionEvent", &opening);
+        assert_eq!(
+            serde_json::to_value(&opening).unwrap()["payload"]["handoff"],
+            "Handoff report."
+        );
+        let older: SessionEvent = serde_json::from_value(line(
+            "instruction_queued",
+            json!({ "instruction": "carry on", "id": "3f2a" }),
+        ))
+        .expect("an instruction with no report");
+        assert!(matches!(
+            older.kind,
+            SessionEventKind::InstructionQueued { handoff: None, .. }
+        ));
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "instruction_queued",
+                json!({ "instruction": "x", "handoff": "" }),
+            ),
         );
     }
 

@@ -555,6 +555,7 @@ async fn serve_connection(
                     tokio::spawn(async move {
                         let params = SessionDirectParams {
                             mode: None,
+                            handoff: None,
                             session_id,
                             instruction,
                             project_root: Some(project_root),
@@ -1290,11 +1291,11 @@ pub(super) fn direct_notice(value: &Value, lang: Lang) -> String {
         }
         // A retry is told apart from a resumption: the agent does not remember
         // what it never opened (conversacion-que-continua D5).
-        DirectDisposition::Resumed | DirectDisposition::Retried => {
-            let said = if result.disposition == DirectDisposition::Retried {
-                Msg::DirectRetried
-            } else {
-                Msg::DirectResumed
+        DirectDisposition::Resumed | DirectDisposition::Retried | DirectDisposition::HandedOff => {
+            let said = match result.disposition {
+                DirectDisposition::Retried => Msg::DirectRetried,
+                DirectDisposition::HandedOff => Msg::DirectHandedOff,
+                _ => Msg::DirectResumed,
             };
             let mut notice = format!("{} — {}", text(said, lang), result.session_id);
             if result.denied_permissions > 0 {

@@ -690,6 +690,11 @@
                   "type": "string",
                   "minLength": 1,
                   "description": "What the `prompt_sent` or the `instruction_unsent` of this instruction names it by. Absent in logs written before the field."
+                },
+                "handoff": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The handoff report that travels with the instruction, at the head of the prompt that carries it. Present on the instruction that opens a stretch continued with the record (`continuity` is `handed_off`), when a report travelled. A surface shows it folded under the message: it is what the new session of the agent was told, not something the agent remembers."
                 }
               }
             }

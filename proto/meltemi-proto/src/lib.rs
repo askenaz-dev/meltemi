@@ -129,6 +129,10 @@ pub mod methods {
     /// Request (client -> daemon): declare whether this connection receives
     /// the events of a conversation: its live stretch and those opened after.
     pub const CONVERSATION_WATCH: &str = "conversation/watch";
+    /// Request (client -> daemon): the report a conversation whose agent
+    /// cannot load its session is continued with, composed by the daemon from
+    /// its own record. Reading it opens nothing.
+    pub const CONVERSATION_HANDOFF_REPORT: &str = "conversation/handoff-report";
     /// Request (daemon -> client): permission passthrough from the agent.
     pub const PERMISSION_REQUEST: &str = "permission/request";
     /// Notification (daemon -> client): a permission request timed out.
@@ -2078,6 +2082,14 @@ pub struct SessionDirectParams {
         deserialize_with = "named_or_null"
     )]
     pub mode: Option<Option<AutonomyMode>>,
+    /// The report a paused conversation is continued with, as the person left
+    /// it (conversacion-que-continua design D9). Present, the conversation
+    /// continues with the record — a new session of its agent — and this text
+    /// travels at the head of the first prompt; empty, no report travels.
+    /// Absent, the daemon does what it declared for the conversation, and
+    /// where that is to continue with the record, its own report travels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
 }
 
 /// Reads a field that tells "absent" from "present and null": absent is
@@ -2110,6 +2122,12 @@ pub enum DirectDisposition {
     /// of the agent: a new stretch started it again, as the first time, with
     /// the instruction as its prompt (conversacion-que-continua design D5).
     Retried,
+    /// The conversation was paused and its agent cannot load its session, or
+    /// the person asked to continue with the record: a new stretch opened a
+    /// new session of the same agent, with a report of the record at the head
+    /// of its first prompt. The agent does not remember: this is never said
+    /// to be a resumption (conversacion-que-continua design D9).
+    HandedOff,
 }
 
 /// Result of `session/direct`. A non-existent or non-resumable session is a
@@ -3041,6 +3059,11 @@ pub enum SessionEventKind {
         /// instruction names it by.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         id: Option<String>,
+        /// The handoff report that travels with it, at the head of the prompt
+        /// that carries it: present on the instruction that opens a stretch
+        /// continued with the record (conversacion-que-continua design D9).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        handoff: Option<String>,
     },
     /// The session ended with an accepted instruction that never went to the
     /// agent (conversacion-que-continua design D6). One per instruction, in
@@ -3553,6 +3576,33 @@ pub struct ConversationWatchParams {
     pub project_root: Option<String>,
     /// `true` to receive its events on this connection, `false` to stop.
     pub watch: bool,
+}
+
+/// Params of `conversation/handoff-report`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationHandoffReportParams {
+    /// The conversation, by its id or by the id of any of its stretches.
+    pub conversation_id: String,
+    /// The project it belongs to; absent looks for it across projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+}
+
+/// Result of `conversation/handoff-report`: the report the daemon composes
+/// from its own record of the conversation, bounded, with how much it left
+/// out. No model writes it and no file of the agent is read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationHandoffReportResult {
+    /// The id of the conversation, whichever stretch named it.
+    pub conversation_id: String,
+    /// The report, as it would travel at the head of the first prompt.
+    pub report: String,
+    /// How many lines it has.
+    pub lines: u32,
+    /// How many lines of the record's account it left out to stay bounded.
+    pub omitted: u32,
 }
 
 /// Result of `conversation/watch`.

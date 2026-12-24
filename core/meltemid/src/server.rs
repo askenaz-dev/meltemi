@@ -400,6 +400,9 @@ async fn dispatch_request(
         methods::SESSION_LOG => handle_session_log(params, state).await,
         methods::CONVERSATION_LIST => crate::conversation::handle_list(params, state).await,
         methods::CONVERSATION_LOG => crate::conversation::handle_log(params, state),
+        methods::CONVERSATION_HANDOFF_REPORT => {
+            crate::conversation::handle_handoff_report(params, state)
+        }
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
         methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,
@@ -2823,6 +2826,9 @@ pub(crate) struct NextStretch<'a> {
     /// The model and the effort it starts with: the last the agent confirmed
     /// in the conversation, or what the start that failed had asked for.
     pub levers: crate::conversation::Levers,
+    /// The handoff report that travels at the head of its first prompt, when
+    /// it continues the conversation with the record and one travels.
+    pub report: Option<String>,
     /// The autonomy a person named for it; `None` keeps the conversation's.
     pub mode: Option<Option<meltemi_proto::AutonomyMode>>,
     /// Whether the caller is staying: answer when the stretch exists.
@@ -2850,6 +2856,7 @@ pub(crate) async fn open_stretch(
         load_session_id,
         instruction,
         levers,
+        report,
         mode: named,
         detach,
         opening,
@@ -2996,8 +3003,11 @@ pub(crate) async fn open_stretch(
         .enable_direction(&session_id, log.clone())
         .await;
     // Accepted is on the record before the agent is launched
-    // (conversacion-que-continua D6).
-    state.sessions.opened_with(&session_id, instruction).await;
+    // (conversacion-que-continua D6), with the report that travels with it.
+    state
+        .sessions
+        .opened_with_report(&session_id, instruction, report.clone())
+        .await;
     // The stretch exists and takes instructions: whoever was waiting to
     // continue this conversation now finds it alive, and queues in it.
     drop(opening);
@@ -3084,9 +3094,8 @@ pub(crate) async fn open_stretch(
     // own session was loaded.
     let disposition = match continuity {
         meltemi_proto::Continuity::Resumed => DirectDisposition::Resumed,
-        meltemi_proto::Continuity::Retried | meltemi_proto::Continuity::HandedOff => {
-            DirectDisposition::Retried
-        }
+        meltemi_proto::Continuity::Retried => DirectDisposition::Retried,
+        meltemi_proto::Continuity::HandedOff => DirectDisposition::HandedOff,
     };
     let previous_id = record.session_id.clone();
 
@@ -3100,7 +3109,12 @@ pub(crate) async fn open_stretch(
         let record = record.clone();
         let session_id = session_id.clone();
         let conversation_id = conversation_id.to_string();
-        let prompt = instruction.to_string();
+        // The report travels at the head of the first prompt: what a new
+        // session of the agent is told before it is asked anything.
+        let prompt = match &report {
+            Some(report) => format!("{report}\n\n{instruction}"),
+            None => instruction.to_string(),
+        };
         async move {
             let outcome = crate::acp::run_session(crate::acp::SessionParams {
                 agent_command: agent_command.clone(),

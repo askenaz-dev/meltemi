@@ -71,6 +71,7 @@ pub const ENTRIES: &[Entry] = &[
             m::CONVERSATION_LIST,
             m::CONVERSATION_LOG,
             m::CONVERSATION_WATCH,
+            m::CONVERSATION_HANDOFF_REPORT,
             m::LEAD_STATUS,
             m::LEAD_STOP,
         ],

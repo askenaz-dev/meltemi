@@ -134,6 +134,10 @@ export const REGISTRY: RegistryEntry[] = [
   R("conversation/watch", "palette.m.conversation.watch", {
     template: { conversationId: "", watch: true },
   }),
+  R("conversation/handoff-report", "palette.m.conversation.handoff-report", {
+    template: { projectRoot: "", conversationId: "" },
+    injectRoot: "projectRoot",
+  }),
   R("forge/profiles", "palette.m.forge.profiles", {
     template: { projectRoot: "" },
     injectRoot: "projectRoot",

@@ -397,6 +397,7 @@ async fn a_lever_the_agent_refused_is_a_start_that_failed_and_is_tried_again() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Scenario: La entrada en pausa dice qué hará escribir
 #[tokio::test]
 async fn what_writing_will_do_depends_on_who_opened_it_and_on_whether_the_agent_loads() {
     // A person's conversation whose agent does not load its session.
@@ -405,12 +406,12 @@ async fn what_writing_will_do_depends_on_who_opened_it_and_on_whether_the_agent_
     let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
     let id = one_turn(&client, &root, "look around").await;
     let entry = client.conversation(&root, &id).await;
-    assert_ne!(
+    assert_eq!(
         pause(&entry)["continuation"],
-        "resume",
-        "an agent that does not load is never said to resume: {entry:#}"
+        "handoff",
+        "an agent that does not load is continued with the record, never said to resume: \
+         {entry:#}"
     );
-    assert_ne!(pause(&entry)["continuation"], "retry", "{entry:#}");
 
     // A session a flow of the method opened, with the same agent: it is
     // continued from its flow.

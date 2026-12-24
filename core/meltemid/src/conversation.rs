@@ -23,10 +23,11 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use meltemi_proto::{
-    Continuation, Continuity, ConversationInfo, ConversationListParams, ConversationListResult,
-    ConversationLogParams, ConversationLogResult, ConversationPause, ConversationState,
-    ConversationWatchParams, ConversationWatchResult, DirectDisposition, FailurePhase, OpenedBy,
-    PauseReason, SessionDirectParams, SessionDirectResult, SessionStateParams, StretchStart,
+    Continuation, Continuity, ConversationHandoffReportParams, ConversationHandoffReportResult,
+    ConversationInfo, ConversationListParams, ConversationListResult, ConversationLogParams,
+    ConversationLogResult, ConversationPause, ConversationState, ConversationWatchParams,
+    ConversationWatchResult, DirectDisposition, FailurePhase, OpenedBy, PauseReason,
+    SessionDirectParams, SessionDirectResult, SessionStateParams, StretchStart,
 };
 
 use crate::rpc::{Peer, RpcError};
@@ -34,10 +35,13 @@ use crate::server::DaemonState;
 use crate::session_index::{self, SessionRecord};
 
 /// What a conversation whose agent cannot load its session is told an
-/// instruction will do. Continuing with a report of the record is its own
-/// delivery (design D9); until the daemon composes one, such a conversation is
-/// not continued, which is what it was before.
-const WITHOUT_LOAD: Continuation = Continuation::None;
+/// instruction will do: continue with the record, in a new session of the same
+/// agent, with the report the daemon composes (design D9).
+const WITHOUT_LOAD: Continuation = Continuation::Handoff;
+
+/// The most of a report a person may send back. Theirs is not bounded like
+/// the daemon's own, and is not unbounded either.
+const MOST_OF_A_REPORT: usize = 64 * 1024;
 
 /// A conversation and its stretches, oldest first. Never empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -550,15 +554,49 @@ pub async fn continue_with(
         &session_index::sessions_dir(&state.data_dir, &key),
         &conversation,
     );
-    let (continuity, load_session_id) = match conversation.continuation() {
+    let sessions_dir = session_index::sessions_dir(&state.data_dir, &key);
+    // A person who sends a report asks to continue with the record, whatever
+    // an instruction alone would have done: after a load the agent refused,
+    // both ways out are offered (design D5). A flow's session takes none.
+    let asked_to_hand_off = params.handoff.is_some();
+    if asked_to_hand_off && conversation.opened_by() != Some(OpenedBy::Person) {
+        return Err(not_continued(&conversation, &params.session_id));
+    }
+    if params
+        .handoff
+        .as_ref()
+        .is_some_and(|report| report.len() > MOST_OF_A_REPORT)
+    {
+        return Err(RpcError::invalid_params(format!(
+            "session/direct: the handoff report is larger than {MOST_OF_A_REPORT} bytes"
+        )));
+    }
+    let continuation = if asked_to_hand_off {
+        Continuation::Handoff
+    } else {
+        conversation.continuation()
+    };
+    let (continuity, load_session_id, report) = match continuation {
         Continuation::Resume => (
             Continuity::Resumed,
             conversation
                 .last_opened()
                 .and_then(|stretch| stretch.agent_session_id.clone()),
+            None,
         ),
-        Continuation::Retry => (Continuity::Retried, None),
-        Continuation::Handoff | Continuation::None => {
+        Continuation::Retry => (Continuity::Retried, None, None),
+        // The text as the person left it; none sent, the daemon's own; sent
+        // empty, none travels.
+        Continuation::Handoff => (
+            Continuity::HandedOff,
+            None,
+            Some(match &params.handoff {
+                Some(theirs) => theirs.clone(),
+                None => crate::handoff::compose(&sessions_dir, &conversation).text,
+            })
+            .filter(|report| !report.trim().is_empty()),
+        ),
+        Continuation::None => {
             return Err(not_continued(&conversation, &params.session_id));
         }
     };
@@ -578,6 +616,7 @@ pub async fn continue_with(
                 Continuity::Retried => kept.asked_by_last,
                 Continuity::Resumed | Continuity::HandedOff => kept.confirmed,
             },
+            report,
             mode: params.mode,
             detach: params.detach,
             opening,
@@ -860,6 +899,45 @@ pub fn handle_log(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcE
         stretches,
     };
     Ok(serde_json::to_value(result).expect("ConversationLogResult serializes"))
+}
+
+/// `conversation/handoff-report`: the report a conversation is continued with
+/// when its agent cannot load its session, composed from the daemon's own
+/// record and bounded (design D9). A surface shows it before anything is sent.
+/// Reading it opens no stretch and launches nothing.
+///
+/// # Errors
+///
+/// Invalid params, or a conversation nobody knows.
+pub fn handle_handoff_report(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    let params: ConversationHandoffReportParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("conversation/handoff-report: {e}")))?;
+    if !safe_id(&params.conversation_id) {
+        return Err(RpcError::invalid_params(
+            "conversation/handoff-report: invalid conversation id",
+        ));
+    }
+    let Some((key, conversation)) = find(
+        &state.data_dir,
+        params.project_root.as_deref(),
+        &params.conversation_id,
+    ) else {
+        return Err(unknown(
+            "conversation/handoff-report",
+            &params.conversation_id,
+        ));
+    };
+    let report = crate::handoff::compose(
+        &session_index::sessions_dir(&state.data_dir, &key),
+        &conversation,
+    );
+    Ok(serde_json::to_value(ConversationHandoffReportResult {
+        conversation_id: conversation.id,
+        report: report.text,
+        lines: report.lines,
+        omitted: report.omitted,
+    })
+    .expect("ConversationHandoffReportResult serializes"))
 }
 
 /// `conversation/watch`: declare (or drop) a connection's interest in the

@@ -240,6 +240,22 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       }
     ]
   },
+  "conversation/handoff-report": {
+    "schema": "conversation.schema.json",
+    "def": "handoffReportParams",
+    "fields": [
+      {
+        "name": "conversationId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      }
+    ]
+  },
   "session/watch": {
     "schema": "session-watch.schema.json",
     "def": "params",
@@ -412,6 +428,11 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       },
       {
         "name": "mode",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "handoff",
         "kind": "string",
         "required": false
       }

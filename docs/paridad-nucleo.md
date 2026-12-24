@@ -29,6 +29,7 @@ future change — never a silent omission.
 | `conversation/list` | — (`conversations`, with `conversacion-que-continua` 4.5) | `sessions` (its view by conversation, with 4.4) | registry |
 | `conversation/log` | — (`log --thread`, with 4.5) | `sessions` (the thread, with 4.4) | registry |
 | `conversation/watch` | — (`watch --thread`, with 4.5) | `sessions` (the thread, with 4.4) | registry |
+| `conversation/handoff-report` | — (`continue --report`, with 5.3) | `sessions` (the report viewer, with 5.3) | registry |
 | `forge/profiles` | `forge profiles` | `forge` (reserved in the palette) | registry + session composer |
 | `forge/session` | `forge session` | `forge` (reserved in the palette) | registry + session Forge panel |
 | `forge/drawing` | `forge drawing` | `forge` (reserved in the palette) | registry + saved revision in the Forge panel |

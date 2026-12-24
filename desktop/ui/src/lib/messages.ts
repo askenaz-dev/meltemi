@@ -1135,6 +1135,8 @@ const es = {
   "palette.m.conversation.list": "listar conversaciones: una por hilo, con su pausa",
   "palette.m.conversation.log": "leer el hilo entero de una conversación, tramo a tramo",
   "palette.m.conversation.watch": "seguir en vivo una conversación y los tramos que vengan",
+  "palette.m.conversation.handoff-report":
+    "leer el informe con que continúa una conversación que el agente no retoma",
   "palette.m.identity.status": "quién soy en mi malla, y qué equipos hay",
   "palette.m.identity.link": "el gesto para enlazar este equipo",
   "palette.m.session.watch": "seguir en vivo el transcript de una sesión",
@@ -2389,6 +2391,8 @@ const en: Record<MessageKey, string> = {
   "palette.m.conversation.list": "list conversations: one per thread, with its pause",
   "palette.m.conversation.log": "read a conversation's whole thread, stretch by stretch",
   "palette.m.conversation.watch": "follow a conversation live, and the stretches to come",
+  "palette.m.conversation.handoff-report":
+    "read the report a conversation the agent cannot resume is continued with",
   "palette.m.identity.status": "who I am on my mesh, and which machines there are",
   "palette.m.identity.link": "the gesture that links this machine",
   "palette.m.session.watch": "follow a session transcript live",
