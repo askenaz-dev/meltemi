@@ -216,6 +216,30 @@ fn a_written_deny_that_reaches_it_denies_in_every_mode() {
             RuleDecision::Deny(_)
         ));
     }
+
+    // A call that gives no kind is not reached by a refusal of `other`, which
+    // is how rules have always read one. It is not granted either: the step
+    // is for a kind that is `other` as it arrived.
+    let mut no_kind = tool_search();
+    no_kind.as_object_mut().expect("a call").remove("kind");
+    let refusal = rule(DENY, Some("other"), None, None, PROJECT);
+    for mode in COLUMNS {
+        assert_eq!(
+            project.decide(mode, std::slice::from_ref(&refusal), OWN, &no_kind),
+            RuleDecision::Ask,
+            "{mode:?}"
+        );
+        assert_eq!(project.decide(mode, &[], OWN, &no_kind), RuleDecision::Ask);
+    }
+    // And a refusal written under the tool's own name is not answered for.
+    let by_name = rule(DENY, Some("ToolSearch"), None, None, GLOBAL);
+    for mode in COLUMNS {
+        assert_eq!(
+            project.decide(mode, std::slice::from_ref(&by_name), OWN, &call),
+            RuleDecision::Ask,
+            "{mode:?}"
+        );
+    }
 }
 
 #[test]

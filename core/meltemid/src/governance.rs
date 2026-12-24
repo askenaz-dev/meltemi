@@ -338,7 +338,9 @@ impl Governance {
             Some(mode) if self.mode_grants(mode, &asked) => {
                 RuleDecision::Allow(granted_by(&format!("mode:{}", mode.as_str())))
             }
-            _ if self.passes_as_internal(&asked) => RuleDecision::Allow(granted_by(INTERNAL)),
+            _ if self.passes_as_internal(&asked, &live.rules) => {
+                RuleDecision::Allow(granted_by(INTERNAL))
+            }
             _ if !self.reads_ask && reads_the_project(&asked) => {
                 RuleDecision::Allow(granted_by(PROJECT_READ))
             }
@@ -350,8 +352,15 @@ impl Governance {
     /// this session believes. Not whether it passes: `manual` and the user's
     /// configuration may still ask about it, and a person who is asked is told
     /// what it is.
-    fn is_internal(&self, asked: &Asked<'_>) -> bool {
-        self.internals.own_adapter && asked.only_organises()
+    ///
+    /// A person who wrote a `deny` under this tool's own name is not answered
+    /// for. A rule names a kind, and that one names none, so it refuses
+    /// nothing; but whoever wrote it did not want this tool, and the least
+    /// that follows is that they are asked.
+    fn is_internal(&self, asked: &Asked<'_>, written: &RuleSet) -> bool {
+        self.internals.own_adapter
+            && asked.only_organises()
+            && !refused_by_name(written, asked.facts)
     }
 
     /// What this session does with a tool its adapter marks as internal, and
@@ -378,8 +387,8 @@ impl Governance {
     /// Whether a request passes for being a tool of the agent's own. Read after
     /// the written deny, the sealed files, `manual`, the person's rules and
     /// the mode's list, which is where [`Self::decide`] asks it.
-    fn passes_as_internal(&self, asked: &Asked<'_>) -> bool {
-        !self.internals.ask && self.is_internal(asked)
+    fn passes_as_internal(&self, asked: &Asked<'_>, written: &RuleSet) -> bool {
+        !self.internals.ask && self.is_internal(asked, written)
     }
 
     /// What a person is shown about a request that came to them, and the rules
@@ -425,7 +434,8 @@ impl Governance {
             governs: asked.touches_what_governs(),
             // Said of what could have passed and did not. A question the agent
             // asks is nobody's tool, whatever it carries.
-            internal: offers::can_be_refused(options) && self.is_internal(&asked),
+            internal: offers::can_be_refused(options)
+                && self.is_internal(&asked, &self.read().rules),
             offers,
             granted_by,
         }
@@ -644,6 +654,20 @@ impl Governance {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// Whether a written `deny` names, as its tool, the title of a call that
+/// carries the mark of an internal tool.
+fn refused_by_name(written: &RuleSet, facts: &RequestFacts) -> bool {
+    let title = facts
+        .internal
+        .as_ref()
+        .and_then(|internal| internal.title.as_deref());
+    title.is_some_and(|title| {
+        written.rules.iter().any(|rule| {
+            rule.effect == PermissionRuleEffect::Deny && rule.tool.as_deref() == Some(title)
+        })
+    })
 }
 
 /// What decided a read of the project, as the ledger names it.
