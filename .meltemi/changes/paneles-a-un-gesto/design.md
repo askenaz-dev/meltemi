@@ -188,6 +188,14 @@ No contradice D3: lo precisa.
 - **No se compara con `git diff <punto>`**, que no ve lo nuevo y da por borrado lo que
   el punto contiene y el índice de la persona no. Se compara por un índice privado, en
   los datos del daemon, que parte de una copia del de la persona.
+- **La copia conserva la hora del índice de la persona.** Git sabe qué archivo tiene
+  que volver a leer comparando su fecha con la del índice: uno escrito en el mismo
+  segundo que el índice se lee otra vez. Una copia fechada ahora escondía esos archivos
+  donde el reloj cuenta segundos, como hace git en macOS. Se vio el 2026-12-24 en la
+  CI de macOS de una pull request: una lista que tenía un archivo modificado lo perdió
+  en la llamada siguiente, un segundo después. No se pudo reproducir en Windows ni con
+  una prueba que no dependa del reloj, porque en Unix escribir un archivo cambia una
+  fecha que no se puede volver a poner; lo cubre una prueba del mecanismo.
 - **Lo que el daemon escribe en el proyecto queda fuera** (`.meltemi/checkpoints/`,
   `.meltemi/worktrees/`, `.meltemi/edits/`). El punto contiene el índice auxiliar con
   que se tomó y su cerrojo: sin esa exclusión, toda sesión mostraría archivos que nadie
