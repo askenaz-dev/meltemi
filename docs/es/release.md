@@ -155,6 +155,13 @@ exacto. Un tag puede existir antes de que termine el empaquetado; usa una releas
 sus archivos requeridos. Las notas automáticas describen cambios del código fuente y no afirman
 que se haya ejecutado una prueba de aceptación manual.
 
+Una release se construye en las máquinas de Windows, macOS y Linux de GitHub, y sólo se publica
+con las tres. Cuando GitHub no entrega una máquina a un trabajo, el pipeline lo vuelve a lanzar
+por su cuenta, un número limitado de veces a lo largo de unas horas, así que una release puede
+aparecer horas después de su push. Nada se publica por partes: hasta entonces, la última release
+publicada sigue siendo la última. Las ejecuciones del flujo `Retry` dicen qué se volvió a lanzar
+y por qué.
+
 ## Releases con problemas
 
 Una release publicada es inmutable. La recuperación consiste en publicar la siguiente versión

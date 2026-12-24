@@ -1,0 +1,90 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Retry
+
+# Re-runs, with a bound, the jobs of a run on main that no runner took
+# (maquina-que-no-llega). GitHub can leave a macOS job fifteen minutes in the
+# queue and cancel it without running a step; the run then looks failed, its log
+# is empty, and the release of that commit waits until someone re-runs it. This
+# workflow is that someone, for that one case.
+#
+# It re-runs the failed jobs of the run it examined and does nothing else: it
+# starts no workflow, deletes nothing, reads no secret and runs in no
+# environment. A run is re-run only when every job that did not pass is one no
+# runner took, so a job that ran even one step is never re-run here and a test
+# that really fails stays failed and in sight. A build cancels the build in
+# progress of its branch, so a build is re-run only while its commit is still
+# the one main points at. The rule and its tests are
+# scripts/rerun-unacquired.mjs.
+#
+# A dispatch by hand only reports: it says what would be done with a run and
+# re-runs nothing (design D10). To re-run by hand, use the run's own button.
+#
+# Everything this file does is pinned whole by a test
+# (core/meltemid/tests/release.rs): a change here is a change there, on purpose.
+on:
+  workflow_run:
+    workflows: [CI, Build, Release]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run to examine. A dispatch reports and never re-runs
+        required: true
+        type: string
+
+# Read-only at the top, like every workflow here. The one job below raises one
+# permission to write, and the test pins that it is that one and no other.
+permissions:
+  contents: read
+
+# Examinations of one run go one after another and none is dropped: a run that
+# fails again while an earlier examination still sleeps is examined too. A
+# report by hand has a group of its own, so it can displace nothing.
+concurrency:
+  group: retry-${{ github.event_name }}-${{ github.event.workflow_run.id || inputs.run_id }}
+  queue: max
+
+jobs:
+  rerun:
+    name: re-run what no runner took
+    # No job starts for a run that passed, was skipped or was cancelled, nor for
+    # one of a pull request or of a fork, whose branch may also be called main.
+    # The script checks all of it again through the API.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'failure' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       contains(fromJSON('["push", "workflow_run", "workflow_dispatch"]'), github.event.workflow_run.event))
+    runs-on: ubuntu-latest
+    # The longest wait here is 45 minutes, and the script refuses one over 50.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # To re-run the failed jobs of a run: the only write of this workflow.
+      actions: write
+      # To read a job's annotations, where GitHub says it was not acquired.
+      checks: read
+    steps:
+      # The code of the commit this workflow runs from, never the code of the
+      # run that is examined. For a run that ended, that is the default branch;
+      # for a dispatch it is the ref dispatched, and the script refuses any ref
+      # but main.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - name: Examine the run, wait, and re-run what no runner took
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}
+          # The script writes only when this is the word `false`.
+          REPORT_ONLY: ${{ github.event_name != 'workflow_run' }}
+          # One wait in minutes before each automatic re-run; the length of the
+          # list is the bound. Three at once cover the first hour with the
+          # first attempt, since each one spends fifteen minutes in the queue;
+          # seven more go one per hour: about eight hours, then it stops and
+          # says so. Re-runs made by hand spend the same budget (design D4).
+          RETRY_WAITS_MINUTES: "0 0 0 45 45 45 45 45 45 45"
+        run: node scripts/rerun-unacquired.mjs
