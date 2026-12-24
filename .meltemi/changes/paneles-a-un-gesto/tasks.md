@@ -24,7 +24,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 2.1 **Medir antes de prometer**: qué contiene el punto de restauración de una
   sesión libre (archivos sin seguimiento incluidos) y cuánto cuesta comparar en un
   repositorio grande; nota con las cifras
-- [ ] 2.2 `session/changes` y `session/diff` en `proto/`, con casos de conformidad, y
+- [x] 2.2 `session/changes` y `session/diff` en `proto/`, con casos de conformidad, y
   en el daemon, sin tocar índice ni ramas (D3); pruebas con repositorio de prueba,
   carpeta sin repositorio y sesión en un carril
 - [ ] 2.3 La salida sin punto de restauración: archivos según el registro (D3)

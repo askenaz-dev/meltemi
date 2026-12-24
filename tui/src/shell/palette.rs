@@ -64,6 +64,8 @@ pub const ENTRIES: &[Entry] = &[
         methods: &[
             m::SESSION_LIST,
             m::SESSION_LOG,
+            m::SESSION_CHANGES,
+            m::SESSION_DIFF,
             m::SESSION_WATCH,
             m::LEAD_STATUS,
             m::LEAD_STOP,

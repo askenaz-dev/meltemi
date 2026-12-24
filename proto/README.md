@@ -43,6 +43,7 @@ jamás. La conexión es bidireccional: el daemon también envía peticiones
 | `context/project` | cliente → daemon | request | `context.schema.json` |
 | `session/list` | cliente → daemon | request | `session-list.schema.json` |
 | `session/log` | cliente → daemon | request | `session-log.schema.json` |
+| `session/changes` · `session/diff` | cliente → daemon | request | `session-changes.schema.json` |
 | `repo/map` | cliente → daemon | request | `repo-map.schema.json` |
 | `sdd/explore` · `sdd/constitution` · `sdd/propose` · `sdd/plan` · `sdd/gate` · `sdd/review` · `sdd/review-decide` | cliente → daemon | request | `sdd.schema.json` |
 | `session/cancel` | cliente → daemon | notification | `session-cancel.schema.json` |

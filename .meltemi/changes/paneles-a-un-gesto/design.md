@@ -167,9 +167,13 @@ el Editor».
 
 ## Lo que no se verificó
 
-- Qué punto existe en una sesión que corre en el carril de una change. Allí el diff
-  es el de `worktree/diff`; el diseño supone que `session/changes` puede delegar en
-  él.
+- macOS y Linux: la medida y las pruebas de la tarea 2 corrieron en Windows; CI las
+  corre en las tres.
+- Un repositorio con índice partido, índice disperso, monitor del sistema de archivos
+  o filtros como LFS. El daemon desactiva los tres primeros para sus llamadas; un
+  filtro `clean` corre al leer un archivo cambiado, como con `git status`.
+- Que copiar el índice de la persona no estorbe a un `git` suyo que lo reemplace en ese
+  instante. Se lee de una vez y sin retenerlo; no se provocó la carrera.
 
 ## Lo que la implementación precisó
 
@@ -189,6 +193,38 @@ No contradice D3: lo precisa.
   que se tomó y su cerrojo: sin esa exclusión, toda sesión mostraría archivos que nadie
   tocó. Mover ese índice fuera del proyecto queda como propuesta para
   `checkpoints-rollback`.
+
+**El contrato (tarea 2.2).** `session/changes` y `session/diff`, en
+`proto/schemas/v1/session-changes.schema.json`. Donde se aparta de D3 o lo concreta:
+
+- **Un carril no delega en `worktree/diff`: compara contra la misma base.** El punto
+  de una sesión en un carril es la revisión de la que se cortó (`lane_base`), que es
+  contra lo que compara el tablero. Pero se lee como cualquier otra sesión, así que
+  también lista lo que quedó en el carril sin confirmar y sin seguimiento, que el
+  tablero no ve. De una base no se dice cuándo se tomó: es una revisión, no una
+  instantánea.
+- **Una continuación no tiene punto propio.** El daemon no toma uno al continuar una
+  conversación. Se compara desde el punto del tramo que lo tomó, y la respuesta dice
+  cuál. Hoy una conversación tiene a lo sumo un punto: el selector de la tarea 3.2
+  tendrá una sola entrada hasta que una continuación tome el suyo, que sería una
+  propuesta aparte.
+- **«Renombrado» solo se dice de un archivo movido con su contenido intacto.** Movido
+  y editado, es uno borrado y uno añadido. Reconocer parecidos pediría escribir en el
+  repositorio o comparar a mano.
+- **El contenido de un archivo que guarda secretos no se envía.** `.env`, una clave,
+  un `.pem`: la misma lectura del nombre que hace preguntar a un agente antes de
+  abrirlo. Se lista con sus cuentas y marcado; su diff llega vacío y dice por qué. Es
+  la opción prudente para un contrato que también lee el teléfono; si el mantenedor
+  prefiere verlo en el escritorio, es una decisión suya.
+- **Un binario se lista sin cuentas y su diff llega vacío y marcado.**
+- **Lo que se envía se puede imprimir.** El diff llega sin caracteres de control, que
+  en una terminal mueven el cursor o cambian el título, y con las líneas cortadas a
+  2 000 caracteres. Un corte, al final o dentro de una línea, se marca.
+- **Sin punto no es un error.** La respuesta dice cuál de cinco razones: no es un
+  repositorio, no tiene historia, la sesión no tomó punto, el punto ya no existe o la
+  carpeta ya no existe. `session/diff` responde lo mismo, sin diff.
+- **Un proyecto que es una carpeta de un repositorio mayor** se lee desde esa
+  carpeta: las rutas se nombran desde ella y lo de fuera no se lista.
 
 ## Riesgos
 

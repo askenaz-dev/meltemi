@@ -123,6 +123,12 @@ export const REGISTRY: RegistryEntry[] = [
     template: { projectRoot: "", sessionId: "" },
     injectRoot: "projectRoot",
   }),
+  R("session/changes", "palette.m.session.changes", {
+    template: { sessionId: "" },
+  }),
+  R("session/diff", "palette.m.session.diff", {
+    template: { sessionId: "", path: "" },
+  }),
   R("forge/profiles", "palette.m.forge.profiles", {
     template: { projectRoot: "" },
     injectRoot: "projectRoot",
