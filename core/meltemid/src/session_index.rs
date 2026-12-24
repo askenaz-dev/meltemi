@@ -270,6 +270,14 @@ fn fill_from_log(known: &mut SessionRecord, from_log: SessionRecord) {
         known.agent_session_id = from_log.agent_session_id;
     }
     known.supports_load |= from_log.supports_load;
+    // And what governed, for a session whose only line of the index is the
+    // note of its opening: the agent confirms its levers after it.
+    known.model = known.model.take().or(from_log.model);
+    known.effort = known.effort.take().or(from_log.effort);
+    known.agent_id = known.agent_id.take().or(from_log.agent_id);
+    known.profile = known.profile.take().or(from_log.profile);
+    known.source = known.source.or(from_log.source);
+    known.title = known.title.take().or(from_log.title);
 }
 
 /// Notes in the index, beside a session's log, the agent session that log has
@@ -1165,6 +1173,63 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].agent_session_id.as_deref(), Some("agent-s"));
         assert_eq!(records[0].ended_at.as_deref(), Some("2026-12-24T10:00:09Z"));
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn a_session_noted_at_its_opening_still_lists_what_governed_and_how_it_ended() {
+        // A flow that keeps no record of its own in the index — `implement`
+        // does not — gets one line from the note of its opening. Everything
+        // the log learns after it has to reach the listing all the same.
+        let data = temp("noted-only");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("s.jsonl");
+        let opening = format!(
+            "{}\n{}\n",
+            event_line(
+                "session_started",
+                "2026-12-24T10:00:00Z",
+                r#""sessionId":"s","agentCommand":["mock-agent"],"projectRoot":"/repo""#
+            ),
+            event_line(
+                "agent_session_opened",
+                "2026-12-24T10:00:01Z",
+                r#""agentSessionId":"agent-s","supportsLoad":false"#
+            ),
+        );
+        std::fs::write(&log, &opening).unwrap();
+        note_agent_session(&log).unwrap();
+        std::fs::write(
+            &log,
+            format!(
+                "{opening}{}\n{}\n{}\n",
+                event_line(
+                    "levers_applied",
+                    "2026-12-24T10:00:02Z",
+                    r#""model":"slow""#
+                ),
+                event_line(
+                    "turn_completed",
+                    "2026-12-24T10:00:08Z",
+                    r#""stopReason":"completed""#
+                ),
+                event_line(
+                    "session_ended",
+                    "2026-12-24T10:00:09Z",
+                    r#""reason":"completed""#
+                ),
+            ),
+        )
+        .unwrap();
+        let records = records_for_project(&data, "k");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].model.as_deref(), Some("slow"));
+        assert_eq!(records[0].final_status, Some(TurnStatus::Completed));
+        assert!(
+            records[0].ended_at.is_some(),
+            "it ended, and lists as ended"
+        );
         std::fs::remove_dir_all(&data).ok();
     }
 
