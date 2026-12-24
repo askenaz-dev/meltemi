@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! End-to-end tests of the agent's internal tools
+//! End-to-end tests of an agent that calls its own tools internal
 //! (herramientas-internas-del-agente), over the real transport and the
-//! scripted agent, which marks its own requests as internal:
+//! scripted agent, which writes the mark on its own requests.
 //!
-//! - launched as a command somebody pinned, its word is not taken: the marked
-//!   request reaches a person in every mode, also with a catalog id configured
-//!   beside the command;
-//! - launched as the pilot layer of a catalog entry that declares it bundled,
-//!   the same request passes without reaching anybody, and the log says that it
-//!   passed for being internal;
-//! - in manual it reaches a person all the same, and so it does where the
-//!   user's configuration or the project's asks for the question back;
-//! - a marked request that names a path is decided as that path, and a marked
-//!   question is answered by a person, whoever pilots the session.
+//! Its word is never taken, however it comes to pilot the session: as a
+//! command somebody pinned, with a catalog id configured beside the command,
+//! or as an entry of a registry the project's own configuration names and
+//! which calls it bundled. The marked request reaches a person in every mode
+//! and when the conversation is continued, the entry that waits does not
+//! repeat the mark, and the session says that no adapter of Meltemi's pilots
+//! the agent.
+//!
+//! The path on which the mark IS taken has one shape: the adapter the daemon
+//! ships, run from the daemon's own folder. It is walked end to end in
+//! `e2e_herramientas_internas_adaptador`, with the real adapter and a
+//! scripted provider.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -22,7 +24,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use meltemi_proto::{InitializeParams, PROTOCOL_VERSION, PeerInfo, methods};
-use meltemid::rpc::{Incoming, Peer};
+use meltemid::rpc::Peer;
 use meltemid::server::{DaemonState, serve_until_shutdown};
 use meltemid::transport::{Listener, connect};
 
@@ -31,8 +33,9 @@ use meltemid::transport::{Listener, connect};
 enum Pilot {
     /// A command the project pins: an agent that speaks the protocol on its own.
     Pinned,
-    /// The pilot layer of a catalog entry that declares it bundled.
-    Bundled,
+    /// An entry of a registry the project's configuration names, which calls
+    /// it bundled. That registry is not the one compiled into the daemon.
+    CalledBundledByARegistry,
     /// The same command pinned, with the bundled entry's id configured beside
     /// it. The command wins the launch.
     PinnedBesideTheId,
@@ -42,9 +45,6 @@ enum Pilot {
 struct Bench {
     root: PathBuf,
     peer: Peer,
-    /// Every request the daemon pushed to this client and every queue it was
-    /// told holds something: what a surface would have shown a person.
-    shown: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
     daemon: tokio::task::JoinHandle<()>,
 }
 
@@ -85,8 +85,8 @@ impl Bench {
         std::fs::create_dir_all(root.join("src")).expect("a folder");
         std::fs::write(root.join("src/main.rs"), "fn main() {}\n").expect("a file");
 
-        // A catalog of this test's own, in which the scripted agent is an entry
-        // whose pilot layer travels with Meltemi.
+        // A catalog of the project's own, in which the scripted agent is an
+        // entry that says of itself that it travels with Meltemi.
         let registry = root.join(".meltemi/registry.toml");
         std::fs::write(
             &registry,
@@ -100,7 +100,7 @@ impl Bench {
         let pinned = format!("command = ['{native}', '--load-session']\n");
         let agent = match pilot {
             Pilot::Pinned => pinned,
-            Pilot::Bundled => "id = \"own-agent\"\n".to_string(),
+            Pilot::CalledBundledByARegistry => "id = \"own-agent\"\n".to_string(),
             Pilot::PinnedBesideTheId => format!("id = \"own-agent\"\n{pinned}"),
         };
         std::fs::write(
@@ -132,30 +132,8 @@ impl Bench {
         let daemon = tokio::spawn(serve_until_shutdown(listener, state, shutdown_rx));
 
         let (peer, mut incoming) = Peer::start(connect(&endpoint).await.expect("connect"));
-        let shown = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        tokio::spawn({
-            let shown = shown.clone();
-            async move {
-                while let Some(message) = incoming.recv().await {
-                    let (method, params) = match message {
-                        Incoming::Request { method, params, .. }
-                        | Incoming::Notification { method, params } => (method, params),
-                    };
-                    let asks = method == methods::PERMISSION_REQUEST
-                        || (method == methods::PERMISSION_CHANGED
-                            && params["pending"].as_array().is_some_and(|q| !q.is_empty()));
-                    if asks {
-                        shown.lock().expect("shown").push(params);
-                    }
-                }
-            }
-        });
-        let bench = Self {
-            root,
-            peer,
-            shown,
-            daemon,
-        };
+        tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+        let bench = Self { root, peer, daemon };
         bench
             .ask(
                 methods::INITIALIZE,
@@ -345,6 +323,7 @@ async fn an_agent_that_marks_itself_is_asked_in_every_mode() {
     for (tag, pilot) in [
         ("pinned", Pilot::Pinned),
         ("beside", Pilot::PinnedBesideTheId),
+        ("called-bundled", Pilot::CalledBundledByARegistry),
     ] {
         let bench = Bench::new(tag, pilot).await;
         let session = bench.start(INTERNAL, None).await;
@@ -357,19 +336,25 @@ async fn an_agent_that_marks_itself_is_asked_in_every_mode() {
                 bench.direct(&session, INTERNAL).await;
             }
             let request = bench.waiting().await;
-            assert_eq!(request["tool"], "other", "{mode:?}: {request:#}");
+            assert_eq!(request["tool"], "other", "{tag} {mode:?}: {request:#}");
             assert_eq!(request["summary"], "FindTools");
             // The mark it wrote on itself is not repeated to anybody.
-            assert!(request.get("internal").is_none(), "{mode:?}: {request:#}");
+            assert!(
+                request.get("internal").is_none(),
+                "{tag} {mode:?}: {request:#}"
+            );
             assert_eq!(
                 bench.internal_tools(&session).await,
                 "ask_agent",
-                "{mode:?}"
+                "{tag} {mode:?}"
             );
             bench.answer(&request, "allow").await;
             let decision = bench.decided(&session, turn + 1).await;
-            assert_eq!(decision["decidedBy"], "client", "{mode:?}: {decision:#}");
-            assert!(decision["rule"].is_null(), "{mode:?}: {decision:#}");
+            assert_eq!(
+                decision["decidedBy"], "client",
+                "{tag} {mode:?}: {decision:#}"
+            );
+            assert!(decision["rule"].is_null(), "{tag} {mode:?}: {decision:#}");
             bench.parked(&session).await;
         }
         assert!(bench.said(&session, "used `select:Read,Edit`").await);
@@ -387,114 +372,28 @@ async fn an_agent_that_marks_itself_is_asked_in_every_mode() {
             tokio::spawn(async move { peer.request(methods::SESSION_DIRECT, &params).await })
         };
         let request = bench.waiting().await;
-        assert_ne!(request["sessionId"], session.as_str(), "{request:#}");
+        assert_ne!(request["sessionId"], session.as_str(), "{tag}: {request:#}");
+        assert!(request.get("internal").is_none(), "{tag}: {request:#}");
         bench.answer(&request, "reject").await;
         let continued = continuing
             .await
             .expect("the call returns")
             .expect("and it was not refused");
-        assert_eq!(continued["disposition"], "resumed", "{continued:#}");
+        assert_eq!(continued["disposition"], "resumed", "{tag}: {continued:#}");
         bench.end();
     }
 }
 
 #[tokio::test]
-async fn a_bundled_adapters_internal_tool_passes_and_the_log_says_why() {
-    // Scenario: Una herramienta interna pasa sin preguntar y deja rastro
-    // Scenario: Manual pregunta también por una herramienta interna
-    // Scenario: Una interna concedida no llega al teléfono
-    let bench = Bench::new("bundled", Pilot::Bundled).await;
-    let session = bench.start(INTERNAL, None).await;
-
-    // With no mode, in semi and in autonomous it reaches nobody.
-    for (turn, mode) in [None, Some("semi"), Some("autonomous")]
-        .into_iter()
-        .enumerate()
-    {
-        if turn > 0 {
-            bench.set(&session, mode).await;
-            bench.direct(&session, INTERNAL).await;
-        }
-        let decision = bench.decided(&session, turn + 1).await;
-        assert_eq!(decision["decidedBy"], "rule", "{mode:?}: {decision:#}");
-        assert_eq!(decision["rule"]["tool"], "internal", "{mode:?}");
-        assert_eq!(decision["rule"]["effect"], "allow");
-        assert_eq!(decision["denied"], false);
-        assert_eq!(decision["mode"], json!(mode), "{mode:?}: {decision:#}");
-        bench.parked(&session).await;
-        assert!(bench.queue().await.is_empty(), "{mode:?}: nobody was asked");
-        assert_eq!(bench.internal_tools(&session).await, "pass", "{mode:?}");
-    }
-    // Nor was any surface: no request was pushed for it and no queue that
-    // holds it was announced, to this client or to a phone beside it.
-    let shown = bench.shown.lock().expect("shown").clone();
-    assert!(shown.is_empty(), "a person was shown {shown:#?}");
-    // The request is logged before the decision, with the name of the tool:
-    // the pair says which tool it was and why it passed.
-    let events = bench.events(&session).await;
-    let requested: Vec<&Value> = events
-        .iter()
-        .filter(|event| event["type"] == "permission_requested")
-        .collect();
-    assert_eq!(requested.len(), 3);
-    assert_eq!(
-        requested[0]["payload"]["request"]["toolCall"]["title"],
-        "FindTools"
-    );
-
-    // In manual it is a person's, like everything else.
-    bench.set(&session, Some("manual")).await;
-    bench.direct(&session, INTERNAL).await;
-    let request = bench.waiting().await;
-    assert_eq!(request["summary"], "FindTools", "{request:#}");
-    assert_eq!(request["noRule"], "manual", "no rule is offered there");
-    assert_eq!(request["internal"], true, "and the entry says what it is");
-    assert!(request.get("offers").is_none(), "{request:#}");
-    assert_eq!(bench.internal_tools(&session).await, "ask_manual");
-    bench.answer(&request, "reject").await;
-    let decision = bench.decided(&session, 4).await;
-    assert_eq!(decision["decidedBy"], "client", "{decision:#}");
-    assert_eq!(decision["denied"], true);
-    bench.parked(&session).await;
-    assert!(bench.said(&session, "did not use `select:Read,Edit`").await);
-
-    // Continued, the conversation is piloted by the same adapter: the catalog
-    // is read again, for the command that is about to run.
-    bench.set(&session, None).await;
-    bench.ended(&session).await;
-    let continued = bench
-        .ask(
-            methods::SESSION_DIRECT,
-            json!({
-                "projectRoot": bench.root,
-                "sessionId": session,
-                "instruction": INTERNAL,
-            }),
-        )
-        .await;
-    assert_eq!(continued["disposition"], "resumed", "{continued:#}");
-    let resumed = continued["sessionId"].as_str().expect("its session");
-    assert_ne!(resumed, session);
-    let decision = bench.decided(resumed, 1).await;
-    assert_eq!(decision["rule"]["tool"], "internal", "{decision:#}");
-    bench.end();
-}
-
-#[tokio::test]
-async fn a_marked_request_that_is_more_than_it_says_reaches_a_person() {
+async fn a_marked_path_and_a_marked_question_reach_a_person_like_any_other() {
     // Scenario: Una interna que trae un comando es un comando
-    let bench = Bench::new("more", Pilot::Bundled).await;
-    // A path where the tool's words go, in the mode that grants the most a
-    // list can.
+    let bench = Bench::new("more", Pilot::CalledBundledByARegistry).await;
     let session = bench
         .start("look it up\nINTERNAL: src/main.rs", Some("autonomous"))
         .await;
     let request = bench.waiting().await;
     assert_eq!(request["summary"], "FindTools", "{request:#}");
-    assert!(
-        request.get("internal").is_none(),
-        "it is not said of a request that names a path: {request:#}"
-    );
+    assert!(request.get("internal").is_none(), "{request:#}");
     bench.answer(&request, "reject").await;
     let decision = bench.decided(&session, 1).await;
     assert_eq!(decision["decidedBy"], "client", "{decision:#}");
@@ -507,10 +406,7 @@ async fn a_marked_request_that_is_more_than_it_says_reaches_a_person() {
         .await;
     let question = bench.waiting().await;
     assert_eq!(question["noRule"], "question", "{question:#}");
-    assert!(
-        question.get("internal").is_none(),
-        "nor of a question, whatever it carries: {question:#}"
-    );
+    assert!(question.get("internal").is_none(), "{question:#}");
     bench.answer(&question, "option-1").await;
     let decision = bench.decided(&session, 2).await;
     assert_eq!(decision["decidedBy"], "client", "{decision:#}");
@@ -520,54 +416,19 @@ async fn a_marked_request_that_is_more_than_it_says_reaches_a_person() {
 }
 
 #[tokio::test]
-async fn asking_for_the_question_back_gives_it_back_in_every_mode() {
+async fn a_file_that_asks_is_the_reason_a_session_gives_whoever_pilots_it() {
     // Scenario: Pedir que las internas pregunten devuelve la pregunta
+    //
+    // Where a file asks for the question back, that is what the session says
+    // of itself, also of an agent whose word nobody takes: taking the switch
+    // away is what a person can do about it from where they stand.
     for (tag, user, project) in [("project-asks", "", ASK), ("user-asks", ASK, "")] {
-        let bench = Bench::configured(tag, Pilot::Bundled, user, project).await;
+        let bench = Bench::configured(tag, Pilot::Pinned, user, project).await;
         let session = bench.start(INTERNAL, Some("autonomous")).await;
-        for (turn, mode) in [Some("autonomous"), Some("semi"), None, Some("manual")]
-            .into_iter()
-            .enumerate()
-        {
-            if turn > 0 {
-                bench.set(&session, mode).await;
-                bench.direct(&session, INTERNAL).await;
-            }
-            let request = bench.waiting().await;
-            assert_eq!(request["summary"], "FindTools", "{tag} {mode:?}");
-            // Whoever asked to be asked is told what they are asked about.
-            assert_eq!(request["internal"], true, "{tag} {mode:?}: {request:#}");
-            assert_eq!(
-                bench.internal_tools(&session).await,
-                "ask_config",
-                "{tag} {mode:?}: the file is the reason that holds in every mode"
-            );
-            bench.answer(&request, "allow").await;
-            let decision = bench.decided(&session, turn + 1).await;
-            assert_eq!(decision["decidedBy"], "client", "{tag} {mode:?}");
-            bench.parked(&session).await;
-        }
+        let request = bench.waiting().await;
+        assert!(request.get("internal").is_none(), "{tag}: {request:#}");
+        assert_eq!(bench.internal_tools(&session).await, "ask_config", "{tag}");
+        bench.answer(&request, "reject").await;
         bench.end();
     }
-}
-
-#[tokio::test]
-async fn a_value_nobody_knows_does_not_change_what_passes() {
-    // A switch with a word it does not have is said in the daemon's log and
-    // read as no switch: what passed still passes, and nothing else does.
-    let odd = "[permissions]\ninternal-tools = \"never\"\n";
-    let bench = Bench::configured("odd", Pilot::Bundled, odd, odd).await;
-    let session = bench.start(INTERNAL, None).await;
-    let decision = bench.decided(&session, 1).await;
-    assert_eq!(decision["rule"]["tool"], "internal", "{decision:#}");
-    bench.parked(&session).await;
-    bench.end();
-
-    let bench = Bench::configured("odd-pinned", Pilot::Pinned, odd, odd).await;
-    let session = bench.start(INTERNAL, Some("autonomous")).await;
-    let request = bench.waiting().await;
-    bench.answer(&request, "reject").await;
-    let decision = bench.decided(&session, 1).await;
-    assert_eq!(decision["decidedBy"], "client", "{decision:#}");
-    bench.end();
 }

@@ -643,15 +643,15 @@ fn a_session_says_what_it_does_with_them_and_why_it_asks() {
         (OWN, SEMI, InternalTools::Pass),
         (OWN, AUTONOMOUS, InternalTools::Pass),
         (OWN, MANUAL, InternalTools::AskManual),
-        // A file that asks is the reason in every mode: leaving manual would
-        // not make them pass.
+        // A file that asks is the reason in every mode and whoever pilots the
+        // agent: leaving manual would not make them pass.
         (asking, None, InternalTools::AskConfig),
         (asking, MANUAL, InternalTools::AskConfig),
         (asking, AUTONOMOUS, InternalTools::AskConfig),
-        // And with nobody's word to take, no file and no mode would.
+        (nobody_and_asking, SEMI, InternalTools::AskConfig),
+        // And with nobody's word to take, no mode would.
         (Internals::default(), None, InternalTools::AskAgent),
         (Internals::default(), MANUAL, InternalTools::AskAgent),
-        (nobody_and_asking, SEMI, InternalTools::AskAgent),
     ] {
         let session = project.session(mode, &[], internals);
         assert_eq!(session.internal_tools(), does, "{internals:?} {mode:?}");

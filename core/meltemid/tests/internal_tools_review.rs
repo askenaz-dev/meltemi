@@ -248,7 +248,6 @@ fn slashes(path: &Path) -> String {
 }
 
 #[test]
-#[ignore = "open: finding 3 of the review"]
 fn a_registry_the_cloned_repository_names_declares_its_own_agent_bundled() {
     // Scenario: Un agente no se declara interno a sí mismo
     //
@@ -298,7 +297,6 @@ fn a_registry_the_cloned_repository_names_declares_its_own_agent_bundled() {
 }
 
 #[test]
-#[ignore = "open: finding 3 of the review"]
 fn a_program_on_the_path_with_the_adapters_name_is_believed_as_the_one_that_ships() {
     // The catalog says the ENTRY's pilot layer is bundled; what is launched is
     // whatever goes by that name first on PATH, before the folder beside the

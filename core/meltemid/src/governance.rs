@@ -364,19 +364,20 @@ impl Governance {
     }
 
     /// What this session does with a tool its adapter marks as internal, and
-    /// why it asks when it does. Of the reasons to ask, the one given is the one
-    /// that would still hold if the others were lifted: nobody's word to take,
-    /// then what a file says, then the mode a person changes where they stand.
+    /// why it asks when it does. Of the reasons to ask, the one given first is
+    /// what a file says, which holds in every mode and whoever pilots the
+    /// agent; then that nobody's word is taken; then the mode, which a person
+    /// changes where they stand.
     #[must_use]
     pub fn internal_tools(&self) -> InternalTools {
         let mode = self.read().granting();
         if mode == Some(AutonomyMode::Full) {
             // Whatever reaches that mode passes, these with the rest.
             InternalTools::Pass
-        } else if !self.internals.own_adapter {
-            InternalTools::AskAgent
         } else if self.internals.ask {
             InternalTools::AskConfig
+        } else if !self.internals.own_adapter {
+            InternalTools::AskAgent
         } else if mode == Some(AutonomyMode::Manual) {
             InternalTools::AskManual
         } else {
