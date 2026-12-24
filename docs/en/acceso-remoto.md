@@ -275,6 +275,7 @@ These settings go in user `config.toml` or the project's `.meltemi/config.toml`;
 | `[permissions] implement-wait` | `30` | Seconds to wait in `implement` turns. |
 | `[permissions] no-client-grace` | `30` | Seconds tolerated without a client before pending requests are denied. |
 | `[permissions] project-reads` | `"allow"` | Reading and searching the project goes through without asking. With `"ask"` in either file it asks: the project cannot undo it. |
+| `[permissions] internal-tools` | `"allow"` | The agent's internal tools, the ones that only organise its own work, go through without asking when an adapter of Meltemi's own pilots it. With `"ask"` in either file they ask: the project cannot undo it. Any other value that is not `"allow"` asks too, and leaves a diagnostic. |
 | `[sessions] idle-timeout` | `900` | Seconds to keep an agent waiting for another instruction; `0` does not wait. |
 | `[sessions] max-idle` | `3` | Maximum waiting sessions; reaching it closes the oldest wait. |
 | `[sessions] lever-wait` | `30` | Seconds for an agent to confirm a requested model or effort. |

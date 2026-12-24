@@ -307,6 +307,7 @@ prevalece:
 | `[permissions] implement-wait` | `30` | Segundos de espera en los turnos de `implement`. |
 | `[permissions] no-client-grace` | `30` | Segundos que tolera una desconexión antes de denegar peticiones pendientes. |
 | `[permissions] project-reads` | `"allow"` | Leer y buscar en el proyecto pasa sin preguntar. Con `"ask"` en cualquiera de los dos archivos, pregunta: el proyecto no lo puede deshacer. |
+| `[permissions] internal-tools` | `"allow"` | Las herramientas internas del agente, las que solo organizan su propio trabajo, pasan sin preguntar cuando lo pilota un adaptador propio de Meltemi. Con `"ask"` en cualquiera de los dos archivos, preguntan: el proyecto no lo puede deshacer. Cualquier otro valor que no sea `"allow"` también pregunta, y deja un diagnóstico. |
 | `[sessions] idle-timeout` | `900` | Segundos que una sesión conserva al agente esperando otra instrucción; `0` no espera. |
 | `[sessions] max-idle` | `3` | Sesiones que pueden esperar a la vez; al alcanzar el límite cierra la espera más antigua. |
 | `[sessions] lever-wait` | `30` | Segundos para que el agente confirme el modelo o esfuerzo solicitado. |

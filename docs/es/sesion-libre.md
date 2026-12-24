@@ -101,6 +101,7 @@ de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|full|rules`
 | Lo que pide el agente | Pregunta todo (`manual`) | Según tus reglas (sin modo) | Edita solo (`semi`) | Autónomo (`autonomous`) | Sin preguntas (`full`) |
 |---|---|---|---|---|---|
 | Leer o buscar en el proyecto | pregunta | pasa | pasa | pasa | pasa |
+| Una herramienta del agente que solo organiza su propio trabajo | pregunta | pasa | pasa | pasa | pasa |
 | Editar en el proyecto | pregunta | pregunta | pasa | pasa | pasa |
 | Borrar o mover en el proyecto, con punto de restauración | pregunta | pregunta | pregunta | pasa | pasa |
 | Un comando, la red o una herramienta MCP **con** una regla tuya | pregunta | pasa | pasa | pasa | pasa |
@@ -125,6 +126,18 @@ de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|full|rules`
   claves SSH, cuando el agente los nombra, también con un patrón. Una búsqueda por el árbol puede pasar por ellos. Para que
   toda lectura pregunte, escribe `project-reads = "ask"` bajo `[permissions]` en tu configuración o
   en la del proyecto; basta con una.
+- **Una herramienta que solo organiza el trabajo del agente** es una de sus herramientas internas:
+  buscar qué herramientas tiene, o entrar en el modo en que planifica y no edita. No ejecuta ningún
+  comando ni nombra ningún archivo, así que pasa, y la conversación dice «sin preguntar: herramienta
+  interna de Claude Code». Cuáles son es una lista corta y cerrada en el adaptador propio de
+  Meltemi, [una por agente](agentes.md). Una herramienta que no está en ella pregunta como
+  cualquier otra, y también una que está pero trae argumentos que nadie midió, o una palabra que
+  nombra algo de la carpeta de tu proyecto. Vale solo cuando al agente lo pilota el adaptador que
+  viene con Meltemi: no se toma la palabra de ningún otro agente sobre sus propias herramientas.
+  `manual` sigue preguntando, y la pregunta dice que es una herramienta interna. Para que pregunten
+  en todos los modos, escribe `internal-tools = "ask"` bajo `[permissions]` en tu configuración o en
+  la del proyecto; basta con una, y solo `"allow"` las deja sin preguntar. `meltemi rules <sesión>`
+  dice, en su última línea, qué hace una sesión con ellas y por qué.
 - Un comando puede escribir en cualquier sitio y Meltemi no interpreta el shell. Por eso un comando
   pregunta, necesita su propia regla o corre con `full`.
 

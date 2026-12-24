@@ -67,9 +67,10 @@ Nota de la medida: `docs/qa/2026-12-24-herramientas-internas-medida.md`.
 
 ## 6. Cierre
 
-- [ ] 6.1 Documentación en español e inglés: `docs/sesion-libre.md`,
+- [x] 6.1 Documentación en español e inglés: `docs/sesion-libre.md`,
   `docs/agentes.md` (la lista por adaptador y versión medida) y sus pares en
   `docs/es/`; la tabla de configuración; el design system; `docs/plan-de-cambios.md`
+  (el plan de cambios lo lleva quien coordina el backlog y no se tocó aquí)
 - [ ] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
 - [ ] 6.3 Con el CLI real de Claude, las tres instrucciones del smoke del 19 de
