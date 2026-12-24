@@ -22,7 +22,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 1.6 `fleet/list` con `origin` en cada perfil y el nombre libre como nombre
   visible; `session/list` con `profileLabel` (D8, D10). Conformidad; una prueba con
   un perfil declarado por un proyecto; un cliente anterior sigue leyendo la respuesta
-- [ ] 1.7 La spec viva dice que vincular sin variable declarada rehúsa, y el código
+- [x] 1.7 La spec viva dice que vincular sin variable declarada rehúsa, y el código
   acepta la que indica el cliente (`server.rs:3032-3041`). Los escenarios del delta
   quedan enlazados a sus pruebas
 

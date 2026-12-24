@@ -258,8 +258,9 @@ async fn linking_creates_the_profile_and_a_session_honors_it() {
 
 #[tokio::test]
 async fn refusals_name_their_cause_and_their_remedy() {
-    // Scenario: Vincular sobre un agente sin variable declarada rehúsa
-    // Scenario: El nombre inválido como ruta rehúsa
+    // Scenario: Vincular sin variable declarada ni indicada rehúsa
+    // Scenario: La variable que indica el cliente fija el contexto
+    // Scenario: El identificador inválido como ruta rehúsa
     // Scenario: Nombre ya vinculado rehúsa
     if Command::new("git").arg("--version").output().is_err() {
         eprintln!("skipping: git not on PATH");
@@ -279,6 +280,16 @@ async fn refusals_name_their_cause_and_their_remedy() {
         .await
         .expect_err("no declared variable refuses");
     assert_eq!(no_var.code, 2005, "{no_var}");
+    // The remedy names what is missing and the way to write it by hand.
+    let remedy = no_var.data.as_ref().unwrap()["remedy"].as_str().unwrap();
+    assert!(
+        remedy.contains("directory override") && remedy.contains("[[fleet.profile]]"),
+        "{remedy}"
+    );
+    assert!(
+        !base.join("data/subscriptions/spare").exists(),
+        "and nothing was created for it"
+    );
 
     let alternate = peer
         .request(
@@ -294,6 +305,37 @@ async fn refusals_name_their_cause_and_their_remedy() {
             .unwrap()
             .starts_with("export PROVIDER_B_HOME=")
     );
+    // The profile pins THAT variable to the context directory of the link: it
+    // is what the store keeps, and what the catalog says the profile sets.
+    let spare_ctx = base.join("data").join("subscriptions").join("spare");
+    assert_eq!(
+        PathBuf::from(alternate["gesture"]["value"].as_str().unwrap()),
+        spare_ctx
+    );
+    let stored: toml::Value =
+        toml::from_str(&std::fs::read_to_string(base.join("config/subscriptions.toml")).unwrap())
+            .expect("the store is TOML");
+    let spare = stored["fleet"]["profile"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["name"].as_str() == Some("spare"))
+        .expect("the link is stored");
+    assert_eq!(
+        spare["env"]["PROVIDER_B_HOME"].as_str().map(PathBuf::from),
+        Some(spare_ctx)
+    );
+    let fleet = peer
+        .request(methods::FLEET_LIST, &json!({}))
+        .await
+        .expect("fleet ok");
+    let row = fleet["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "spare")
+        .expect("the link is a row");
+    assert_eq!(row["contextVars"], json!(["PROVIDER_B_HOME"]));
     let unsafe_var = peer
         .request(
             methods::SUBSCRIPTION_LINK,

@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn an_invalid_name_is_refused_before_anything_exists() {
-        // Scenario: El nombre inválido como ruta rehúsa
+        // Scenario: El identificador inválido como ruta rehúsa
         let d = dir("badname");
         for bad in [
             "Work", "wo rk", "wo/rk", r"wo\rk", "..", "-work", "work-", "wo--rk", "",
