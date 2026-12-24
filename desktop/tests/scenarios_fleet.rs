@@ -95,3 +95,40 @@ fn the_tree_of_the_fleet_is_built_by_a_tested_module() {
         );
     }
 }
+
+// ---- the keyboard ------------------------------------------------------------
+
+// Scenario: La derecha despliega y luego baja
+// Scenario: La izquierda sube a la madre
+// Scenario: Inicio y Fin llevan a los extremos
+#[test]
+fn the_walk_of_the_tree_is_a_tested_module_with_a_case_per_key() {
+    assert_cases(
+        "treegrid.test.ts",
+        "../src/lib/treegrid.ts",
+        &[
+            "ArrowDown goes to the next visible row and stops at the last",
+            "ArrowUp goes to the previous visible row and stops at the first",
+            "ArrowRight unfolds a folded row, and on an open one goes to its first child",
+            "ArrowLeft folds an open row, and from a child goes to its parent",
+            "Home and End go to the first and the last visible row, unfolding nothing",
+            "Enter opens the detail of the row that has the focus",
+            "Tab and every other key are left to the browser",
+            "no key ever lands on a row under a folded one",
+            "a focus left on a row that was folded away goes to the row that hides it",
+        ],
+    );
+    // The walk knows nothing of the fleet, so another tree can use it, and it
+    // changes nothing itself: it answers what the key asks for.
+    let walk = read("desktop/ui/src/lib/treegrid.ts");
+    assert!(
+        !walk.contains("import "),
+        "the walk depends on nothing: {}",
+        walk.lines()
+            .find(|line| line.starts_with("import "))
+            .unwrap_or_default()
+    );
+    for answer in ["\"focus\"", "\"expand\"", "\"collapse\"", "\"open\""] {
+        assert!(walk.contains(answer), "the walk can answer {answer}");
+    }
+}
