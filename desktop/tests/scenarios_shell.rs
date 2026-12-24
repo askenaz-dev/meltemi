@@ -7842,6 +7842,65 @@ fn an_ending_session_is_read_once_more() {
     );
 }
 
+// Scenario: Ir a responder deja el foco en la pregunta
+// Scenario: El aviso no decide
+#[test]
+fn a_notice_leads_to_the_question_and_never_decides() {
+    // The notice of a session that waits says so in its target, and the shell
+    // follows it to the question.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(
+        stores.contains("target: { type: \"session\", sessionId, ask: true },"),
+        "a notice of something that waits leads to its question"
+    );
+    let app = app();
+    assert!(
+        app.contains("if (target.ask) leadToQuestion(target.sessionId);"),
+        "activating it opens the session on its question"
+    );
+    // The session's own view takes the lead when it has the question on
+    // screen, and puts the focus where the up arrow would.
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    let lead = detail
+        .split(
+            "if ($askFocus !== sessionId || !active || !question || permissionUnavailable) return;",
+        )
+        .nth(1)
+        .and_then(|rest| rest.split("});").next())
+        .expect("the session's view takes the lead");
+    assert!(
+        lead.contains("askFocus.set(null);") && lead.contains("question.focusFirst();"),
+        "the focus lands on the question, once: {lead}"
+    );
+    // A lead nobody took is dropped: a later question must not take the focus
+    // from whoever is writing.
+    assert!(
+        stores.contains("askFocus.update((at) => (at === sessionId ? null : at))"),
+        "the lead does not outlive the moment it was given in"
+    );
+
+    // Neither the corner nor the tray can decide a permission: they have no
+    // way to, and nothing in them knows how.
+    for surface in [
+        "desktop/ui/src/lib/components/Notices.svelte",
+        "desktop/ui/src/lib/components/NoticeTray.svelte",
+    ] {
+        let source = read(surface);
+        for decider in [
+            "decidePending",
+            "onDecide",
+            "PermissionAsk",
+            "permission/decide",
+            "permissions.option.",
+        ] {
+            assert!(
+                !source.contains(decider),
+                "{surface} offers to decide a permission: {decider}"
+            );
+        }
+    }
+}
+
 // Scenario: Un turno que termina fuera de la vista avisa
 // Scenario: Un turno que termina a la vista no avisa
 #[test]

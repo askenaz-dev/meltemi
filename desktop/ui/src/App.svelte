@@ -13,6 +13,7 @@
     activeProject,
     allSessions,
     initProjectScope,
+    leadToQuestion,
     pickAndRegisterProject,
     switchProject,
     pending,
@@ -370,6 +371,8 @@
         editorContext = null;
         reviewOpen = false;
         openSessionTab(target.sessionId);
+        // A session that waits for a decision is opened on its question.
+        if (target.ask) leadToQuestion(target.sessionId);
       });
     } else if (target.type === "gate") {
       void openGate(target.change, target.artifact);

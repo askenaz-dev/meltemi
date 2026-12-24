@@ -318,6 +318,26 @@ export async function rehearseOutside(notice: { title: string; body: string }): 
  */
 export const viewedSession = writable<string | null>(null);
 
+/**
+ * The session whose question should take the focus, because a notice led
+ * there to answer it. Said once, and taken by that session's view when it has
+ * the question on screen (avisos-que-se-van D7).
+ */
+export const askFocus = writable<string | null>(null);
+
+/** How long a session's view has to show its question before the lead is dropped. */
+const ASK_FOCUS_MS = 2000;
+
+/**
+ * Leads to a session's question. If the session shows none in a moment —it was
+ * answered meanwhile— the lead is dropped, so a later question never takes the
+ * focus from whoever is writing.
+ */
+export function leadToQuestion(sessionId: string): void {
+  askFocus.set(sessionId);
+  setTimeout(() => askFocus.update((at) => (at === sessionId ? null : at)), ASK_FOCUS_MS);
+}
+
 /** What a notice calls a session: its title, or who works in it. */
 function sessionName(owner: SessionInfo | undefined, sessionId: string): string {
   return owner?.title || (owner ? agentNameOf(owner) : "") || sessionId || "?";
