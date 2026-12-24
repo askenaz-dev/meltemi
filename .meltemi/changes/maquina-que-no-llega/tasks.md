@@ -31,7 +31,7 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
 - [x] 2.2 `.github/workflows/retry.yml` según design D5, con el ensayo a mano
   de D10 — escenario «El ensayo no relanza»; gate: los controles estructurales
   que ya recorren todo flujo (pines, permisos de solo lectura arriba, bloques)
-- [ ] 2.3 `core/meltemid/tests/release.rs`: el control nuevo de design D9 —
+- [x] 2.3 `core/meltemid/tests/release.rs`: el control nuevo de design D9 —
   escenario «El job que relanza solo puede relanzar»: un solo permiso de
   escritura, ningún secreto, ningún entorno, ninguna llamada que lance, cancele
   o borre una ejecución

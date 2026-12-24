@@ -1464,3 +1464,123 @@ fn android_publication_requires_verification_when_enabled() {
         "vars.MELTEMI_SIGN_ANDROID != 'on' && needs.verify-android-signature.result == 'skipped'"
     ));
 }
+
+#[test]
+fn the_job_that_reruns_can_only_rerun() {
+    // Scenario: El job que relanza solo puede relanzar
+    // The path with no person in it gains one job that raises a permission and
+    // publishes nothing (maquina-que-no-llega D9). What it may do is pinned
+    // here by name, like the job that signs the APK: one write permission, no
+    // secret, no environment, and a script whose only write is re-running the
+    // failed jobs of the run it examined.
+    let root = repo_root();
+    let wf = read(&root, ".github/workflows/retry.yml");
+    let lines = executable_lines(&wf);
+    let job = executable_lines(&job_block(&wf, "rerun"));
+
+    let writes: Vec<&str> = lines
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.ends_with(": write"))
+        .collect();
+    assert_eq!(
+        writes,
+        ["actions: write"],
+        "the job that re-runs raises the permission to write runs and no other"
+    );
+    assert!(
+        !lines.contains("secrets."),
+        "the workflow that re-runs names no secret"
+    );
+    assert!(
+        !lines.contains("environment:"),
+        "the workflow that re-runs runs in no environment"
+    );
+
+    // It looks at runs of main only, and never at a pull request's.
+    assert!(wf.contains("workflows: [CI, Build, Release]"));
+    assert!(wf.contains("types: [completed]"));
+    assert!(wf.contains("branches: [main]"));
+    assert!(
+        !lines.contains("pull_request"),
+        "no pull request starts the workflow that re-runs"
+    );
+    assert!(
+        job.contains("github.event.workflow_run.conclusion == 'failure'"),
+        "a run that did not fail starts no job"
+    );
+
+    // Its code is the default branch's, never the examined run's, and the run
+    // id reaches the script through the environment, not inside a command.
+    assert!(job.contains("ref: ${{ github.workflow_sha }}"));
+    assert!(job.contains("persist-credentials: false"));
+    assert!(job.contains("RUN_ID: ${{ inputs.run_id || github.event.workflow_run.id }}"));
+    let commands: Vec<&str> = job
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with("run:"))
+        .collect();
+    assert_eq!(
+        commands,
+        ["run: node scripts/rerun-unacquired.mjs"],
+        "the job runs the tested script and nothing beside it"
+    );
+
+    // A dispatch by hand reports and never re-runs; the bound and the waits
+    // are declared here, and the longest wait fits in the job.
+    assert!(job.contains("REPORT_ONLY: ${{ github.event_name == 'workflow_dispatch' }}"));
+    assert!(job.contains("RETRY_WAITS_MINUTES: \"0 0 0 45 45 45 45 45 45 45\""));
+    assert!(job.contains("timeout-minutes: 60"));
+
+    // The single exception stays single: outside the release path, no other
+    // workflow raises a write permission.
+    for (name, text) in workflows(&root) {
+        if name == "release.yml" || name == "retry.yml" {
+            continue;
+        }
+        assert!(
+            !executable_lines(&text).contains(": write"),
+            "{name} raises a write permission; only the jobs that publish and \
+             the job that re-runs may"
+        );
+    }
+
+    // The script makes one kind of write and has no way to another: it calls
+    // GitHub only through the release script's `api`, and names one method
+    // that changes anything, on one endpoint.
+    let script = read(&root, "scripts/rerun-unacquired.mjs");
+    let code: String = script
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert_eq!(
+        code.matches("'POST'").count(),
+        1,
+        "the script that re-runs writes in one place"
+    );
+    assert!(
+        code.contains("request(repository, 'POST', `actions/runs/${runId}/rerun-failed-jobs`)"),
+        "and that write re-runs the failed jobs of the examined run"
+    );
+    for forbidden in [
+        "'DELETE'",
+        "'PATCH'",
+        "'PUT'",
+        "/cancel",
+        "/dispatches",
+        "/rerun`",
+        "child_process",
+        "execFileSync",
+        "spawn",
+    ] {
+        assert!(
+            !code.contains(forbidden),
+            "the script that re-runs must not contain `{forbidden}`"
+        );
+    }
+
+    // Its tests run in CI beside the release script's.
+    let ci = read(&root, ".github/workflows/ci.yml");
+    assert!(ci.contains("scripts/rerun-unacquired.test.mjs"));
+}
