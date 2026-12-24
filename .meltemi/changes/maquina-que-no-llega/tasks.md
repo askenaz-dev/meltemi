@@ -23,7 +23,7 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
 
 ## 2. El flujo
 
-- [ ] 2.1 La parte que habla con la API: leer la ejecución, sus trabajos y sus
+- [x] 2.1 La parte que habla con la API: leer la ejecución, sus trabajos y sus
   anotaciones, esperar, volver a leer y relanzar los trabajos fallidos; el
   resumen de design D6 — escenarios «Si alguien ya la relanzó no se relanza otra
   vez» y «Cada decisión queda escrita»; pruebas con una API falsa, como las de

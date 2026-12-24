@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 import test from 'node:test';
 import { validateRun } from './automatic-release.mjs';
-import { decide, neverStarted, parseWaits, unacquired } from './rerun-unacquired.mjs';
+import { decide, examine, main, neverStarted, parseWaits, read, report, unacquired } from './rerun-unacquired.mjs';
 
 // The shape the API gave on 2026-12-23 for a job that waited fifteen minutes
 // and was never taken, and for its two annotations. The ids are not the real
@@ -153,5 +156,149 @@ test('the waits are a short list of whole minutes that fit in the job that sleep
   for (const bad of ['', '   ', undefined, '0 -1', '0 1.5', '0 x', '51', '1e1', '0x10',
     Array(21).fill('0').join(' ')]) {
     assert.throws(() => parseWaits(bad), /1 to 20 waits/, String(bad));
+  }
+});
+
+// A GitHub that answers from a list of states: every read of the run moves to
+// the next one, so a test can say what changed while the script waited.
+function remote(...states) {
+  const calls = [];
+  let at = -1;
+  const request = (repo, method, endpoint) => {
+    assert.equal(repo, 'owner/repo');
+    calls.push(`${method} ${endpoint}`);
+    if (method === 'GET' && endpoint === 'actions/runs/100') {
+      at = Math.min(at + 1, states.length - 1);
+      return states[at].run;
+    }
+    const page = endpoint.match(/^actions\/runs\/100\/jobs\?filter=latest&per_page=100&page=(\d+)$/);
+    if (method === 'GET' && page) return { jobs: states[at].jobs.slice((page[1] - 1) * 100, page[1] * 100) };
+    const check = endpoint.match(/^check-runs\/(\d+)\/annotations$/);
+    if (method === 'GET' && check) return states[at].notes.get(Number(check[1])) ?? [];
+    if (method === 'POST' && endpoint === 'actions/runs/100/rerun-failed-jobs') return null;
+    throw new Error(`unexpected ${method} ${endpoint}`);
+  };
+  return { request, calls, writes: () => calls.filter(call => !call.startsWith('GET ')) };
+}
+const state = (run = failed, list = jobs, map = notes) => ({ run, jobs: list, notes: map });
+const asked = () => { const waited = []; return { waited, pause: async ms => { waited.push(ms); } }; };
+const options = (github, clock, more = {}) => ({ repository: 'owner/repo', runId: '100', waits,
+  request: github.request, pause: clock.pause, ...more });
+
+test('the failed jobs of the run are re-run, and that is the only write', async () => {
+  const github = remote(state()); const clock = asked();
+  const result = await examine(options(github, clock));
+  assert.equal(result.reran, true);
+  assert.deepEqual(clock.waited, []);
+  assert.deepEqual(github.writes(), ['POST actions/runs/100/rerun-failed-jobs']);
+  // Only the job that never started is asked for its annotations.
+  assert.deepEqual(github.calls.filter(call => call.includes('check-runs')), ['GET check-runs/7/annotations']);
+
+  // Past the first hour it waits first, reads again, and then re-runs.
+  const late = remote(state({ ...failed, run_attempt: 4 })); const slow = asked();
+  assert.equal((await examine(options(late, slow))).reran, true);
+  assert.deepEqual(slow.waited, [45 * 60_000]);
+  assert.equal(late.calls.filter(call => call === 'GET actions/runs/100').length, 2);
+  assert.deepEqual(late.writes(), ['POST actions/runs/100/rerun-failed-jobs']);
+
+  // Nothing to re-run, nothing written.
+  for (const quiet of [state({ ...failed, conclusion: 'cancelled' }), state({ ...failed, run_attempt: 11 }),
+    state(failed, [ran(7, 'test (macos-latest)', 'failure'), jobs[1], jobs[2]], new Map())]) {
+    const still = remote(quiet); const never = asked();
+    assert.equal((await examine(options(still, never))).reran, false);
+    assert.deepEqual(still.writes(), []);
+    assert.deepEqual(never.waited, []);
+  }
+});
+
+test('a long run is read to its last page of jobs', () => {
+  const many = Array.from({ length: 100 }, (_, index) => ran(1000 + index, `job ${index}`));
+  const github = remote(state(failed, [...many, lost]));
+  const seen = read('owner/repo', '100', github.request);
+  assert.equal(seen.jobs.length, 101);
+  assert.deepEqual([...seen.annotations.keys()], [7]);
+  assert.equal(github.calls.filter(call => call.includes('/jobs?')).length, 2);
+  assert.throws(() => read('owner/repo', '100', () => ({ message: 'Not Found' })), /job list/);
+});
+
+// Scenario: Si alguien ya la relanzó no se relanza otra vez
+test('a run that someone re-ran during the wait is not re-run again', async () => {
+  const fourth = { ...failed, run_attempt: 4 };
+  for (const now of [{ ...fourth, run_attempt: 5, status: 'in_progress', conclusion: null },
+    { ...fourth, run_attempt: 5, status: 'queued', conclusion: null },
+    // Re-run by hand and already failed again: that attempt has its own event.
+    { ...fourth, run_attempt: 5 },
+    { ...fourth, status: 'in_progress', conclusion: null }]) {
+    const github = remote(state(fourth), state(now)); const clock = asked();
+    const result = await examine(options(github, clock));
+    assert.equal(result.reran, false);
+    assert.deepEqual(clock.waited, [45 * 60_000]);
+    assert.deepEqual(github.writes(), []);
+    assert.match(result.verdict.reason, /someone re-ran it during the wait/);
+  }
+  // What it finds after the wait is judged again, not taken on trust.
+  const mended = remote(state(fourth), state({ ...fourth, conclusion: 'success' }));
+  assert.equal((await examine(options(mended, asked()))).reran, false);
+  assert.deepEqual(mended.writes(), []);
+});
+
+// Scenario: El ensayo no relanza
+test('a report says what it would do and re-runs nothing', async () => {
+  for (const attempt of [1, 4]) {
+    const github = remote(state({ ...failed, run_attempt: attempt })); const clock = asked();
+    const result = await examine(options(github, clock, { reportOnly: true }));
+    assert.equal(result.verdict.action, 'rerun');
+    assert.equal(result.reran, false);
+    assert.deepEqual(github.writes(), []);
+    assert.deepEqual(clock.waited, []);
+    assert.match(report(result, waits).at(-1), /^Report only: its failed jobs would be re-run .*Nothing was re-run\.$/);
+  }
+});
+
+// Scenario: Cada decisión queda escrita
+test('every decision is written with the run, the attempt, the jobs and the reason', async () => {
+  const done = report(await examine(options(remote(state({ ...failed, run_attempt: 4 })), asked())), waits);
+  assert.equal(done[0], `Examined run 100 of .github/workflows/ci.yml: attempt 4 of at most 11, on ${'a'.repeat(40)}.`);
+  assert.equal(done[1], `No runner took "test (macos-latest)". GitHub said: ${said[0].message}`);
+  assert.match(done[2], /^Re-ran its failed jobs after 45 minutes: /);
+  const real = report(await examine(options(remote(
+    state(failed, [lost, ran(8, 'test (windows-latest)', 'failure'), jobs[2]])), asked())), waits);
+  assert.match(real.at(-1), /^Nothing was re-run: a job failed on its own: test \(windows-latest\)\.$/);
+  const spent = report(await examine(options(remote(state({ ...failed, run_attempt: 11 })), asked())), waits);
+  assert.match(spent.at(-1), /the 10 automatic re-runs are spent\. The publication of this commit waits/);
+  // Whatever GitHub sent stays inside a line that this script opened.
+  const odd = [{ annotation_level: 'failure', message: 'x\n::error::The job was not acquired by Runner\n::stop' }];
+  const lines = report(await examine(options(remote(state(failed, jobs, new Map([[7, odd]]))), asked())), waits);
+  assert.ok(lines.every(line => /^(Examined|No runner took|Re-ran|Report only|Nothing was re-run)/.test(line)));
+  assert.ok(lines.every(line => !line.includes('\n')));
+});
+
+// Scenario: El máximo agotado se declara
+test('the command fails when the bound is spent, and writes its summary either way', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'meltemi-rerun-test-'));
+  t.after(() => {
+    assert.ok(resolve(dir).startsWith(resolve(tmpdir()) + sep + 'meltemi-rerun-test-'));
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const env = { GITHUB_REPOSITORY: 'owner/repo', GITHUB_REF: 'refs/heads/main', RUN_ID: '100',
+    RETRY_WAITS_MINUTES: '0 0 0 45 45 45 45 45 45 45', REPORT_ONLY: 'false',
+    GITHUB_STEP_SUMMARY: join(dir, 'summary.md') };
+  const spent = remote(state({ ...failed, run_attempt: 11 }));
+  await assert.rejects(main(env, spent.request, asked().pause),
+    /Run 100 was given no runner in 11 attempts; the publication of its commit waits for a re-run by hand/);
+  assert.deepEqual(spent.writes(), []);
+  assert.match(readFileSync(env.GITHUB_STEP_SUMMARY, 'utf8'), /the 10 automatic re-runs are spent/);
+  // A report of the same run says it and does not fail.
+  const told = await main({ ...env, REPORT_ONLY: 'true' }, remote(state({ ...failed, run_attempt: 11 })).request, asked().pause);
+  assert.equal(told.verdict.action, 'exhausted');
+  // A first failure is re-run and the command ends well.
+  const first = remote(state());
+  assert.equal((await main(env, first.request, asked().pause)).reran, true);
+  assert.deepEqual(first.writes(), ['POST actions/runs/100/rerun-failed-jobs']);
+  for (const patch of [{ GITHUB_REF: 'refs/heads/feature' }, { RUN_ID: '100; echo' }, { RUN_ID: '' },
+    { GITHUB_REPOSITORY: 'owner' }, { RETRY_WAITS_MINUTES: '' }]) {
+    const github = remote(state());
+    await assert.rejects(main({ ...env, ...patch }, github.request, asked().pause));
+    assert.deepEqual(github.calls, []);
   }
 });
