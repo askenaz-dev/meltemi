@@ -71,8 +71,10 @@ Nota de la medida: `docs/qa/2026-12-24-herramientas-internas-medida.md`.
   `docs/agentes.md` (la lista por adaptador y versión medida) y sus pares en
   `docs/es/`; la tabla de configuración; el design system; `docs/plan-de-cambios.md`
   (el plan de cambios lo lleva quien coordina el backlog y no se tocó aquí)
-- [ ] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
-  escenarios enlazados
-- [ ] 6.3 Con el CLI real de Claude, las tres instrucciones del smoke del 19 de
+- [x] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
+  escenarios enlazados. El 2026-12-24: 149 binarios y 1940 pruebas en Windows,
+  `validate` limpio y `verify` con 43 de 43
+- [x] 6.3 Con el CLI real de Claude, las tres instrucciones del smoke del 19 de
   diciembre: `ToolSearch` no pregunta en «Según tus reglas», pregunta en «Pregunta
-  todo», y el registro dice `internal`. Nota en `docs/qa/`
+  todo», y el registro dice `internal`. Nota en
+  `docs/qa/2026-12-24-herramientas-internas-smoke.md`: de 4 decisiones a 3
