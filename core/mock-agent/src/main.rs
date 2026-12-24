@@ -706,9 +706,6 @@ fn internal_call(words: &str) -> ToolCallUpdate {
         ToolCallUpdateFields::new()
             .kind(ToolKind::Other)
             .title("FindTools")
-            .content(vec![
-                ContentBlock::Text(TextContent::new(input.to_string())).into(),
-            ])
             .raw_input(input),
     )
     .meta(meta)

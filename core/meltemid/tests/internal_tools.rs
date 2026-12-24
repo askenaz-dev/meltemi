@@ -112,8 +112,8 @@ impl Drop for Project {
 }
 
 /// The measured case, as the adapter of the session relays it: the tool by its
-/// name, its arguments as they came and as text, the kind nobody could give
-/// it, and the mark beside the kind.
+/// name, its arguments as they came, the kind nobody could give it, and the
+/// mark beside the kind. Nothing shown and no place.
 fn tool_search() -> Value {
     marked(
         "other",
@@ -127,9 +127,6 @@ fn marked(kind: &str, input: Value) -> Value {
         "kind": kind,
         "status": "pending",
         "title": "ToolSearch",
-        "content": [
-            { "type": "content", "content": { "type": "text", "text": input.to_string() } }
-        ],
         "rawInput": input,
         "_meta": { "meltemi": { "internal": true } },
     })
