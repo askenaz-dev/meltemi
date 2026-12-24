@@ -705,7 +705,6 @@ fn held_a_project_cannot_take_back_the_question_the_user_asked_for() {
 }
 
 #[test]
-#[ignore = "open: finding 6 of the review"]
 fn a_switch_that_plainly_asks_but_is_not_spelled_ask_leaves_the_grant_on() {
     // Scenario: Pedir que las internas pregunten devuelve la pregunta
     //
@@ -730,7 +729,6 @@ fn a_switch_that_plainly_asks_but_is_not_spelled_ask_leaves_the_grant_on() {
 }
 
 #[test]
-#[ignore = "open: finding 6 of the review"]
 fn a_misnamed_switch_is_ignored_without_a_word() {
     // The key with an underscore, the table in the singular: nothing is asked
     // and nothing is said, in a diagnostic or anywhere else.
@@ -754,7 +752,6 @@ fn a_misnamed_switch_is_ignored_without_a_word() {
 }
 
 #[test]
-#[ignore = "open: finding 6 of the review"]
 fn a_switch_that_is_not_a_text_switches_off_the_rest_of_the_users_file() {
     // `internal-tools = false` is what somebody who does not want the grant
     // would write. The file then fails to parse and is skipped whole: the
