@@ -266,6 +266,7 @@ const es = {
   "palette.work": "Trabajo",
   "palette.session": "Sesión",
   "palette.change": "Cambio",
+  "palette.notices": "Avisos",
   "palette.title": "Paleta de comandos",
   "palette.params": "Parámetros (JSON)",
   "palette.run": "Invocar",
@@ -280,6 +281,12 @@ const es = {
   "banner.retrying": "reintentando con backoff…",
 
   "notices.title": "Avisos",
+  "notices.tray": "Bandeja de avisos",
+  "notices.bell": "Avisos, {n} sin ver",
+  "notices.unseen": "{n} sin ver",
+  "notices.fresh": "sin ver",
+  "notices.clearSeen": "Vaciar los vistos",
+  "notices.none": "No hay avisos.",
   "notices.dismiss": "Cerrar aviso",
 
   "confirm.title": "Confirmación",
@@ -389,7 +396,7 @@ const es = {
   "project.openReview": "Revisar diffs",
 
   "help.title": "Ayuda y atajos",
-  "help.keys": "Teclas: 1–5 vistas · : o Ctrl+K paleta · a permisos · Enter enviar, o encolar si hay un turno en curso · Mayús+Enter otra línea · Ctrl+Enter despachar ahora · Ctrl+Shift+Enter encolar · Esc atrás/cerrar · ? esta ayuda",
+  "help.keys": "Teclas: 1–5 vistas · : o Ctrl+K paleta · a permisos · b avisos · Enter enviar, o encolar si hay un turno en curso · Mayús+Enter otra línea · Ctrl+Enter despachar ahora · Ctrl+Shift+Enter encolar · Esc atrás/cerrar · ? esta ayuda",
 
   "nav.home": "Nueva sesión",
   "nav.editor": "Editor",
@@ -1014,6 +1021,7 @@ const es = {
   "notices.go.answer": "Ir a responder",
   "notices.go.open": "Abrir",
   "notices.go.see": "Ver",
+  "notices.go": "Ir",
 
   "editor.guard.message": "Hay cambios sin guardar en: {files}. Si sales ahora se descartan.",
   "editor.guard.tab": "El archivo {file} tiene cambios sin guardar.",
@@ -1525,6 +1533,7 @@ const en: Record<MessageKey, string> = {
   "palette.work": "Work",
   "palette.session": "Session",
   "palette.change": "Change",
+  "palette.notices": "Notices",
   "palette.title": "Command palette",
   "palette.params": "Parameters (JSON)",
   "palette.run": "Invoke",
@@ -1539,6 +1548,12 @@ const en: Record<MessageKey, string> = {
   "banner.retrying": "retrying with backoff…",
 
   "notices.title": "Notices",
+  "notices.tray": "Notice tray",
+  "notices.bell": "Notices, {n} unseen",
+  "notices.unseen": "{n} unseen",
+  "notices.fresh": "unseen",
+  "notices.clearSeen": "Clear the seen ones",
+  "notices.none": "No notices.",
   "notices.dismiss": "Close notice",
 
   "confirm.title": "Confirmation",
@@ -1648,7 +1663,7 @@ const en: Record<MessageKey, string> = {
   "project.openReview": "Review diffs",
 
   "help.title": "Help & shortcuts",
-  "help.keys": "Keys: 1–5 views · : or Ctrl+K palette · a permissions · Enter send, or queue behind a turn in progress · Shift+Enter new line · Ctrl+Enter dispatch now · Ctrl+Shift+Enter queue · Esc back/close · ? this help",
+  "help.keys": "Keys: 1–5 views · : or Ctrl+K palette · a permissions · b notices · Enter send, or queue behind a turn in progress · Shift+Enter new line · Ctrl+Enter dispatch now · Ctrl+Shift+Enter queue · Esc back/close · ? this help",
 
   "nav.home": "New session",
   "nav.editor": "Editor",
@@ -2273,6 +2288,7 @@ const en: Record<MessageKey, string> = {
   "notices.go.answer": "Go and answer",
   "notices.go.open": "Open",
   "notices.go.see": "View",
+  "notices.go": "Go",
 
   "editor.guard.message": "There are unsaved changes in: {files}. Leaving now discards them.",
   "editor.guard.tab": "The file {file} has unsaved changes.",

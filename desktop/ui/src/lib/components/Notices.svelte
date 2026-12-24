@@ -8,10 +8,10 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import { locale, t } from "../i18n";
-  import type { IconName } from "../icons";
   import type { MessageKey } from "../messages";
   import { placeRegion, sharesColumn, type Band, type NoticeCorner } from "../notice-place";
   import {
+    NOTICE_ICON,
     VISIBLE_NOTICES,
     dismissNotice,
     holdNotices,
@@ -47,17 +47,7 @@
     onGo: (target: NoticeTarget) => void;
   } = $props();
 
-  /** The consequence, said with an icon and a word: the colour is never alone. */
-  const ICON: Record<NoticeKind, IconName> = {
-    waiting: "alert",
-    turn: "check",
-    failed: "warning",
-    expired: "warning",
-    update: "refresh",
-    info: "info",
-    warn: "warning",
-    danger: "warning",
-  };
+  /** What the control of a notice that names something says. */
   const GO: Record<NoticeKind, MessageKey> = {
     waiting: "notices.go.answer",
     turn: "notices.go.open",
@@ -217,7 +207,7 @@
       role={ALERT.has(notice.kind) ? "alert" : undefined}
       onclick={(event) => press(event, notice)}
     >
-      <span class="glyph"><Icon name={ICON[notice.kind]} size={16} /></span>
+      <span class="glyph"><Icon name={NOTICE_ICON[notice.kind]} size={16} /></span>
       <span class="text">{notice.text}</span>
       <button class="ghost close" aria-label={$t("notices.dismiss")} onclick={() => dismissNotice(notice.id)}>
         <Icon name="close" size={12} />

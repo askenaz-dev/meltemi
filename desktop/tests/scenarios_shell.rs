@@ -1542,8 +1542,8 @@ fn notices_are_bounded_with_history_and_the_banner_is_actionable() {
         "the notice list is bounded"
     );
     assert!(
-        notices.contains("history") || notices.contains("notices.more"),
-        "the overflow collapses into a history rather than vanishing"
+        notices.contains("notices.more") && notices.contains("onclick={openTray}"),
+        "the overflow collapses into a counter that opens the tray, where it is read whole"
     );
     let app = app();
     assert!(
@@ -4676,7 +4676,7 @@ fn the_notices_float_in_a_corner_and_cover_nothing_one_writes_in() {
         component.contains("aria-live=\"polite\"")
             && component.contains("role={ALERT.has(notice.kind) ? \"alert\" : undefined}")
             && component.contains("$t((\"notices.kind.\" + notice.kind) as MessageKey)")
-            && component.contains("<Icon name={ICON[notice.kind]}"),
+            && component.contains("<Icon name={NOTICE_ICON[notice.kind]}"),
         "the class is an icon and a word, never the colour alone"
     );
     let messages = read("desktop/ui/src/lib/messages.ts");
@@ -4691,6 +4691,103 @@ fn the_notices_float_in_a_corner_and_cover_nothing_one_writes_in() {
             "both languages say the class `{kind}` in a word"
         );
     }
+}
+
+// Scenario: El aviso que se fue sigue en la bandeja
+// Scenario: Abrir la bandeja lo da por visto
+// Scenario: Desde la bandeja se va a lo que nombra
+// Scenario: Vaciar no borra lo que nadie vio
+#[test]
+fn what_left_the_corner_waits_in_the_tray_of_the_status_bar() {
+    // What is seen and what is not is executed by `notice-tray.test.ts`.
+    let tests = read("desktop/ui/tests/notice-tray.test.ts");
+    for case in [
+        "an error that left the corner is listed unseen, and the status bar counts it",
+        "what waits, what was lost and what failed stay unseen; the rest is seen by leaving",
+        "closing a notice is a look, and so is going where it leads",
+        "opening the tray leaves the count of unseen at zero",
+        "emptying the seen ones keeps what arrived since the tray was closed",
+        "the tray lists the run, the most recent first, and no more than its cap",
+        "over the cap, what was seen goes before what nobody saw",
+    ] {
+        assert!(tests.contains(case), "the executed case is missing: {case}");
+    }
+    let module = read("desktop/ui/src/lib/notices.ts");
+    assert!(
+        module.contains("export const TRAY_CAP = 50;"),
+        "the tray remembers the last fifty of the run"
+    );
+    // In the client's memory and nowhere else: marks kept by the daemon are
+    // another change's.
+    assert!(
+        !module.contains("invoke(") && !module.contains("localStorage"),
+        "the tray is not written anywhere"
+    );
+
+    // The status bar carries it, with the count of what nobody has looked at.
+    let bar = read("desktop/ui/src/lib/components/StatusBar.svelte");
+    assert!(
+        bar.contains("<NoticeTray onGo={(target) => onNotice?.(target)} />"),
+        "the status bar offers the tray"
+    );
+    let tray = read("desktop/ui/src/lib/components/NoticeTray.svelte");
+    assert!(
+        tray.contains("{#if $unseenCount > 0}<span class=\"count\">{$unseenCount}</span>{/if}")
+            && tray.contains("$t(\"notices.bell\", { n: $unseenCount })"),
+        "the count is a number beside a word, and it is said to a screen reader"
+    );
+    assert!(
+        tray.contains("aria-haspopup=\"dialog\"") && tray.contains("aria-expanded={$trayOpen}"),
+        "the control says what it opens and whether it is open"
+    );
+    // Each row: its class in an icon and a word, its words, its hour and, when
+    // it names something, the way there.
+    for part in [
+        "<Icon name={NOTICE_ICON[notice.kind]}",
+        "$t((\"notices.kind.\" + notice.kind) as MessageKey)",
+        "relativeTime(iso(notice), $locale)",
+        "{#if notice.target}",
+        "onclick={() => go(notice)}",
+        "onclick={clearSeen}",
+    ] {
+        assert!(tray.contains(part), "a row of the tray carries `{part}`");
+    }
+    // Going from the tray is the same way as going from the corner.
+    let app = app();
+    assert!(
+        app.contains("onNotice={goToNotice}")
+            && app.contains("<Notices frame={noticeFrame} onGo={goToNotice}"),
+        "the tray and the corner lead through one function"
+    );
+    let go = app
+        .split("function goToNotice(target: NoticeTarget) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }").next())
+        .expect("the way to what a notice names");
+    assert!(
+        go.contains("openSessionTab(target.sessionId)"),
+        "a notice that names a session opens it: {go}"
+    );
+    // It has a key and an entry in the palette, and it owns its Escape.
+    assert!(
+        app.contains("if (event.key === \"b\") {"),
+        "the tray has a key"
+    );
+    let palette = read("desktop/ui/src/lib/components/Palette.svelte");
+    assert!(
+        palette.contains("else if (target.kind === \"notices\") openTray();"),
+        "and an entry in the palette"
+    );
+    assert!(
+        tray.contains("event.key !== \"Escape\"") && tray.contains("event.stopPropagation();"),
+        "Escape closes the tray and nothing behind it"
+    );
+    let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/NoticeTray.svelte"));
+    let panel = block(&css[css.find(".tray {").expect("the tray is styled")..]);
+    assert!(
+        panel.contains("overflow-y: auto") && panel.contains("overflow-x: hidden"),
+        "the tray scrolls only down: {panel}"
+    );
 }
 
 // Scenario: El cajón parte la ruta larga en vez de desplazarla

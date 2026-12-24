@@ -7,6 +7,7 @@
 // driven by an executed test.
 
 import { derived, get, writable, type Readable } from "svelte/store";
+import type { IconName } from "./icons";
 
 /**
  * What a notice is about. The class says the consequence, with its icon and
@@ -78,6 +79,18 @@ const TONES: Record<NoticeKind, NoticeTone> = {
   info: "info",
   warn: "warn",
   danger: "danger",
+};
+
+/** The consequence, said with an icon beside its word: the colour is never alone. */
+export const NOTICE_ICON: Record<NoticeKind, IconName> = {
+  waiting: "alert",
+  turn: "check",
+  failed: "warning",
+  expired: "warning",
+  update: "refresh",
+  info: "info",
+  warn: "warning",
+  danger: "warning",
 };
 
 /**

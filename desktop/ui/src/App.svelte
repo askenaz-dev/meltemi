@@ -26,7 +26,7 @@
     startIncomingRouter,
   } from "./lib/stores";
   import { loadUiState, setLastView, uiState } from "./lib/ui-state";
-  import type { NoticeTarget } from "./lib/notices";
+  import { closeTray, openTray, trayOpen, type NoticeTarget } from "./lib/notices";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -627,6 +627,12 @@
       navigate("permissions");
       return;
     }
+    // The tray of notices: what happened, one key away like what waits.
+    if (event.key === "b") {
+      if (get(trayOpen)) closeTray();
+      else openTray();
+      return;
+    }
     if (event.key === "?") {
       onboardingOpen = true;
       return;
@@ -884,6 +890,7 @@
           reviewOpen = false;
           openSessionTab(sessionId);
         })}
+      onNotice={goToNotice}
     />
   </div>
 </div>

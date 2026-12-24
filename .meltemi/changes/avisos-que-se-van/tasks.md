@@ -11,7 +11,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 1.2 `Notices.svelte` sale del flujo: región flotante en la esquina elegida, por
   encima del compositor, tres visibles y el contador (D3); prueba de que nada cambia
   de posición y de que no cubre el compositor ni un permiso en espera
-- [ ] 1.3 La bandeja de avisos en la barra de estado: tope de 50, vistos y no vistos,
+- [x] 1.3 La bandeja de avisos en la barra de estado: tope de 50, vistos y no vistos,
   «Ir» y «Vaciar los vistos» (D4), con pruebas
 - [ ] 1.4 Un aviso por sesión cuando no está a la vista y ninguno cuando lo está (D5);
   corrige la prueba que hoy exige que un permiso no deje aviso nunca
