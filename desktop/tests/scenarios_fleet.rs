@@ -163,7 +163,9 @@ fn the_fleet_is_a_tree_grid_with_one_tab_stop() {
         assert!(fleet.contains(wiring), "the view no longer has `{wiring}`");
     }
     assert!(
-        !fleet.contains(".sort(") && !fleet.contains(".filter("),
+        !fleet.contains(".sort(")
+            && !fleet.contains("$fleet.filter(")
+            && !fleet.contains("rows.filter("),
         "the view does not sort or filter the fleet where no test can see it"
     );
 
@@ -505,6 +507,154 @@ fn a_configuration_is_added_from_its_agent_with_a_free_name() {
         "The sign-in command is not one gesture from copied, in both shells",
         "The provider's variable was not asked for",
         "The form does not say what the variable is for",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// ---- the panel of an agent ---------------------------------------------------
+
+/// The body of a named snippet of the Fleet view.
+fn snippet<'a>(fleet: &'a str, opening: &str) -> &'a str {
+    let start = fleet
+        .find(opening)
+        .unwrap_or_else(|| panic!("the view no longer has `{opening}`"));
+    let end = fleet[start..]
+        .find("{/snippet}")
+        .expect("the snippet closes")
+        + start;
+    &fleet[start..end]
+}
+
+// Scenario: Drawer de agente con acciones
+// Scenario: Una ruta larga no se parte dentro de un nombre
+// Scenario: El remedio no se pliega
+// Scenario: La frase distingue el adaptador propio del ACP nativo
+#[test]
+fn the_panel_of_an_agent_says_how_it_is_handled_and_folds_the_technical_detail() {
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    let panel = snippet(&fleet, "{#snippet agentPanel(agent: FleetAgent)}");
+
+    // One sentence, chosen by a tested module, in both languages for each case.
+    assert!(
+        panel.contains(
+            "{$t((\"fleet.how.\" + handlingOf(agent)) as never, { agent: agent.displayName })}"
+        ),
+        "the panel opens with how Meltemi handles the agent"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for handling in ["bundledAdapter", "adapter", "native", "custom"] {
+        assert_eq!(
+            messages
+                .matches(&format!("\"fleet.how.{handling}\":"))
+                .count(),
+            2,
+            "`{handling}` has its sentence in both languages"
+        );
+    }
+    assert!(
+        read("desktop/ui/src/lib/fleet-detail.ts").contains(
+            "export type Handling = \"bundledAdapter\" | \"adapter\" | \"native\" | \"custom\";"
+        ),
+        "and those four are all the module can answer"
+    );
+
+    // The layers with a glyph and a word, and the level with its verification.
+    assert!(
+        panel.contains("<span class={told.tone} aria-hidden=\"true\">{told.glyph}</span>")
+            && panel.contains("{layerName(layer)} · {told.word}"),
+        "each layer is a glyph and a word"
+    );
+    assert!(
+        panel.contains("state: levelState(agent, $t),"),
+        "the level says whether it was verified, and with what"
+    );
+
+    // The technical detail is born folded and holds MCP, the origin, the
+    // identifier and the paths; the remedy and the legal note are outside it.
+    let (before, detail) = panel
+        .split_once("<details class=\"tech\">")
+        .expect("the technical detail is a section that folds");
+    assert!(
+        !panel.contains("<details class=\"tech\" open"),
+        "the technical detail is born folded"
+    );
+    for inside in [
+        "{$t(\"fleet.mcp\")}",
+        "{$t(\"fleet.col.source\")}",
+        "{$t(\"fleet.id\")}",
+        "{@render pathLine(layerName(layer), layer.binaryPath!)}",
+    ] {
+        assert!(
+            detail.contains(inside),
+            "the technical detail lost `{inside}`"
+        );
+    }
+    for outside in ["agent.remedy", "agent.remedyCommand", "agent.legalNote"] {
+        assert!(
+            before.contains(outside) && !detail.contains(outside),
+            "`{outside}` must be in sight without unfolding anything"
+        );
+    }
+    assert!(
+        !before.contains("binaryPath"),
+        "no path is shown before the technical detail"
+    );
+
+    // A path is laid out in pieces that end at a separator, each a unit; what
+    // is shown is the path itself, and a button copies it.
+    let line = snippet(&fleet, "{#snippet pathLine(name: string, path: string)}");
+    assert!(
+        line.contains(
+            "{#each pathPieces(path) as piece}<span class=\"piece\">{piece}</span><wbr />{/each}"
+        ),
+        "a path is drawn piece by piece, with nothing inserted between them"
+    );
+    assert!(
+        line.contains("onclick={() => void copyPath(path)}"),
+        "a path can be copied whole"
+    );
+    let styles = fleet.split("<style>").nth(1).expect("styles");
+    let piece = styles
+        .split("\n  .piece {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }").next())
+        .expect("the piece of a path is styled");
+    assert!(
+        piece.contains("display: inline-block") && piece.contains("max-width: 100%"),
+        "a piece is a unit the line breaks before, never inside: {piece}"
+    );
+    assert!(
+        !styles.contains("word-break: break-all"),
+        "nothing in the panel breaks a path letter by letter"
+    );
+
+    assert_cases(
+        "fleet-detail.test.ts",
+        "../src/lib/fleet-detail.ts",
+        &[
+            "a Windows path is cut only after its separators, and joins back to itself",
+            "every kind of path is cut the same way",
+            "how an agent is handled goes by its layers and by who declared it",
+        ],
+    );
+    let browser = read("desktop/ui/tests/fleet-browser.mjs");
+    for witness in [
+        "The panel is not the 268 px the paths have to fit in",
+        "The panel does not say how Meltemi handles an agent with its own adapter",
+        "The layers are not a glyph and a word each",
+        "The technical detail was not born folded",
+        "A path does not read whole, character for character",
+        "A path broke inside a name",
+        "A line of a path did not end after a separator",
+        "The panel scrolls sideways to show a path",
+        "MCP, the origin and the identifier are not in the technical detail",
+        "The remedy and its command are not in sight without unfolding anything",
+        "The legal note was folded away",
+        "An agent that speaks ACP on its own is not said so",
     ] {
         assert!(
             browser.contains(witness),

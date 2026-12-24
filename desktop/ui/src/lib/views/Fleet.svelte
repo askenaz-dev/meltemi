@@ -31,6 +31,7 @@
     pushNotice,
     refreshFleet,
     type FleetAgent,
+    type FleetLayer,
   } from "../stores";
   import {
     buildFleetTree,
@@ -41,6 +42,7 @@
     type ConfigNode,
     type FleetRow,
   } from "../fleet-tree";
+  import { handlingOf, pathPieces } from "../fleet-detail";
   import { focusAfter, moveFor, visibleRows, type GridMove } from "../treegrid";
   import { setFleetFold, uiState } from "../ui-state";
   import Avatar from "../components/Avatar.svelte";
@@ -160,6 +162,43 @@
     return state === "not_detected" || state === "cli_missing"
       ? { glyph: "○", tone: "faint" }
       : { glyph: "▲", tone: "warn" };
+  }
+
+  /** A layer's own name: the provider's CLI, or the adapter and whose it is. */
+  function layerName(layer: FleetLayer): string {
+    if (layer.kind === "cli") return $t("fleet.layer.cli");
+    return $t(
+      layer.bundled || layer.source === "bundled" ? "fleet.layer.adapter.own" : "fleet.layer.adapter",
+    );
+  }
+
+  /** A layer's state as a glyph, a tone and a word. */
+  function layerMark(layer: FleetLayer): { glyph: string; tone: "ok" | "warn" | "faint"; word: string } {
+    if (layer.detected && layer.evidenceOnly) {
+      return { glyph: "▲", tone: "warn", word: $t("fleet.layer.shimOnly") };
+    }
+    if (layer.detected) {
+      return {
+        glyph: "●",
+        tone: "ok",
+        // A binary the person never installed says where it came from.
+        word: $t(layer.source === "bundled" ? "fleet.layer.included" : "fleet.layer.found"),
+      };
+    }
+    return {
+      glyph: "○",
+      tone: "faint",
+      word: $t(layer.bundled ? "fleet.layer.bundledMissing" : "fleet.layer.missing"),
+    };
+  }
+
+  async function copyPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      pushNotice($t("fleet.pathCopied"), "info");
+    } catch {
+      pushNotice($t("banner.copyFailed"), "danger");
+    }
   }
 
   /** The state of a configuration: its access, or that somebody wrote it by hand. */
@@ -327,6 +366,109 @@
   }
 
 </script>
+
+<!-- A path that reads whole and breaks only after one of its separators: each
+     piece ends with one and is laid out as a unit, so a line never ends inside
+     a name. Nothing is inserted into the text, and the button copies the path
+     itself (design D7). -->
+{#snippet pathLine(name: string, path: string)}
+  <div class="pathRow">
+    <span class="pathOf">{name}</span>
+    <span class="path mono">{#each pathPieces(path) as piece}<span class="piece">{piece}</span><wbr />{/each}</span>
+    <button class="ghost" aria-label={$t("fleet.copyPath")} onclick={() => void copyPath(path)}>
+      <Icon name="copy" size={13} />
+    </button>
+  </div>
+{/snippet}
+
+<!-- The panel of an agent (design D7): first how Meltemi handles it, in a
+     sentence, its layers in a glyph and a word, and its level. What is missing
+     and how to fix it, and the legal note, are never folded. The paths, the
+     origin, the identifier and MCP are technical detail, folded until asked. -->
+{#snippet agentPanel(agent: FleetAgent)}
+  {@const mark = stateMark(agent)}
+  <div class="head">
+    <Avatar id={agent.id} name={agent.displayName} size={32} />
+    <div>
+      <p class="dname">{agent.displayName}</p>
+      <p class="small state {mark.tone}">
+        <span aria-hidden="true">{mark.glyph}</span>
+        {$t(("fleet.state." + (agent.installState ?? (agent.detected ? "ready" : "not_detected"))) as never)}
+      </p>
+    </div>
+  </div>
+
+  <p class="how">{$t(("fleet.how." + handlingOf(agent)) as never, { agent: agent.displayName })}</p>
+
+  {#if agent.layers && agent.layers.length > 0}
+    <ul class="layers">
+      {#each agent.layers as layer (layer.kind + layer.bin)}
+        {@const told = layerMark(layer)}
+        <li>
+          <span class={told.tone} aria-hidden="true">{told.glyph}</span>
+          {layerName(layer)} · {told.word}
+        </li>
+      {/each}
+    </ul>
+  {/if}
+
+  <p class="level">
+    {$t("fleet.level", {
+      level: agent.verifiedLevel ?? agent.integrationLevel,
+      state: levelState(agent, $t),
+    })}
+  </p>
+
+  <!-- Which layer is missing, and the exact command. The command is data —
+       shown, copyable, never executed. -->
+  {#if agent.installState && agent.installState !== "ready"}
+    <div class="remedy">
+      {#if agent.remedy}
+        <p class="hint">{agent.remedy}</p>
+      {/if}
+      {#if agent.remedyCommand}
+        <div class="command">
+          <code>{agent.remedyCommand}</code>
+          <button
+            class="ghost"
+            aria-label={$t("fleet.copyCommand")}
+            onclick={() => void copyCommand(agent.remedyCommand!)}
+          >
+            <Icon name="copy" size={13} />
+          </button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  {#if agent.legalNote}
+    <p class="legal">
+      <span class="pill" class:warn={agent.legalStatus === "grey"}>
+        {$t(("fleet.legal." + (agent.legalStatus ?? "tolerated")) as never)}
+      </span>
+      {agent.legalNote}
+    </p>
+  {/if}
+
+  <details class="tech">
+    <summary>{$t("fleet.tech")}</summary>
+    <dl>
+      <dt>{$t("fleet.mcp")}</dt>
+      <dd>{agent.mcpSupport ? $t("common.yes") : $t("common.no")}</dd>
+      <dt>{$t("fleet.col.source")}</dt>
+      <dd>{$t(("fleet.source." + agent.source) as never)}</dd>
+      <dt>{$t("fleet.id")}</dt>
+      <dd class="mono">{agent.id}</dd>
+    </dl>
+    {#each (agent.layers ?? []).filter((layer) => layer.binaryPath) as layer (layer.kind + layer.bin)}
+      {@render pathLine(layerName(layer), layer.binaryPath!)}
+    {:else}
+      {#if agent.binaryPath}
+        {@render pathLine($t("fleet.binary"), agent.binaryPath)}
+      {/if}
+    {/each}
+  </details>
+{/snippet}
 
 <div class="wrap">
   <div class="main">
@@ -511,133 +653,132 @@
 
   {#if selected}
     <Drawer label={selected.displayName} takeFocus={panelTakesFocus} onClose={closePanel}>
-      <div class="head">
-        <Avatar id={selected.id} name={selected.displayName} size={32} />
-        <div>
-          <p class="dname">{selected.displayName}</p>
-          {#if selected.detected}
-            <p class="ok small">● {$t("fleet.detected")}</p>
-          {:else}
-            <p class="faint small">■ {$t("fleet.notDetected")}</p>
+      {#if selected.source !== "profile"}
+        {@render agentPanel(selected)}
+      {:else}
+        <div class="head">
+          <Avatar id={selected.id} name={selected.displayName} size={32} />
+          <div>
+            <p class="dname">{selected.displayName}</p>
+            {#if selected.detected}
+              <p class="ok small">● {$t("fleet.detected")}</p>
+            {:else}
+              <p class="faint small">■ {$t("fleet.notDetected")}</p>
+            {/if}
+          </div>
+        </div>
+
+        {#if selected.installState && selected.installState !== "ready"}
+          <p class="state">
+            <span class="pill warn">{$t(("fleet.state." + selected.installState) as never)}</span>
+          </p>
+          {#if selected.remedy}
+            <p class="hint">{selected.remedy}</p>
           {/if}
-        </div>
-      </div>
-
-      {#if selected.installState && selected.installState !== "ready"}
-        <p class="state">
-          <span class="pill warn">{$t(("fleet.state." + selected.installState) as never)}</span>
-        </p>
-        {#if selected.remedy}
-          <p class="hint">{selected.remedy}</p>
+          {#if selected.remedyCommand}
+            <div class="command">
+              <code>{selected.remedyCommand}</code>
+              <button
+                class="ghost"
+                aria-label={$t("fleet.copyCommand")}
+                onclick={() => void copyCommand(selected.remedyCommand!)}
+              >
+                <Icon name="copy" size={13} />
+              </button>
+            </div>
+          {/if}
         {/if}
-        {#if selected.remedyCommand}
-          <div class="command">
-            <code>{selected.remedyCommand}</code>
-            <button
-              class="ghost"
-              aria-label={$t("fleet.copyCommand")}
-              onclick={() => void copyCommand(selected.remedyCommand!)}
-            >
-              <Icon name="copy" size={13} />
-            </button>
+        <dl>
+          <dt>{$t("fleet.mcp")}</dt>
+          <dd>{selected.mcpSupport ? $t("common.yes") : $t("common.no")}</dd>
+          <dt>{$t("fleet.col.source")}</dt>
+          <dd>{$t(("fleet.source." + selected.source) as never)}</dd>
+          {#if selected.underlyingAgent}
+            <dt>{$t("fleet.underlyingLabel")}</dt>
+            <dd class="mono">{selected.underlyingAgent}</dd>
+          {/if}
+          <dt>{$t("fleet.binary")}</dt>
+          <dd class="mono break">{selected.binaryPath ?? "—"}</dd>
+          <dt>{$t("fleet.id")}</dt>
+          <dd class="mono">{selected.id}</dd>
+        </dl>
+
+        <!-- Two-layer entries: which layer is missing, and the exact command.
+             The command is data — shown, copyable, never executed. -->
+        {#if selected.layers && selected.layers.length > 1}
+          <div class="layers">
+            <span class="layersTitle">{$t("fleet.layers")}</span>
+            {#each selected.layers as layer (layer.kind + layer.bin)}
+              <div class="layer">
+                <span class="pill" class:ok={layer.detected && !layer.evidenceOnly}>
+                  {$t(("fleet.layer." + layer.kind) as never)}
+                </span>
+                <code class="lbin">{layer.bin}</code>
+                {#if layer.detected && layer.evidenceOnly}
+                  <span class="warnText">! {$t("fleet.layer.shimOnly")}</span>
+                {:else if layer.detected}
+                  <span class="ok">▸ {$t("fleet.layer.found")}</span>
+                {:else}
+                  <span class="faint">■ {$t("fleet.layer.missing")}</span>
+                {/if}
+                <!-- Where the find came from, when it came with Meltemi: a binary
+                     the user never installed should say so, and a missing one
+                     should say it is ours to ship (adaptadores-propios-acp D8). -->
+                {#if layer.source === "bundled"}
+                  <span class="faint">· {$t("fleet.layer.bundled")}</span>
+                {:else if layer.bundled && !layer.detected}
+                  <span class="faint">· {$t("fleet.layer.bundledMissing")}</span>
+                {/if}
+              </div>
+            {/each}
           </div>
         {/if}
-      {/if}
-      <dl>
-        <dt>{$t("fleet.col.level")}</dt>
-        <dd>
-          {selected.verifiedLevel ?? selected.integrationLevel}
-          <span class="faint">({levelState(selected, $t)})</span>
-        </dd>
-        <dt>{$t("fleet.mcp")}</dt>
-        <dd>{selected.mcpSupport ? $t("common.yes") : $t("common.no")}</dd>
-        <dt>{$t("fleet.col.source")}</dt>
-        <dd>{$t(("fleet.source." + selected.source) as never)}</dd>
-        {#if selected.underlyingAgent}
-          <dt>{$t("fleet.underlyingLabel")}</dt>
-          <dd class="mono">{selected.underlyingAgent}</dd>
+
+
+
+        {#if selected.legalNote}
+          <p class="legal">
+            <span class="pill" class:warn={selected.legalStatus === "grey"}>
+              {$t(("fleet.legal." + (selected.legalStatus ?? "tolerated")) as never)}
+            </span>
+            {selected.legalNote}
+          </p>
         {/if}
-        <dt>{$t("fleet.binary")}</dt>
-        <dd class="mono break">{selected.binaryPath ?? "—"}</dd>
-        <dt>{$t("fleet.id")}</dt>
-        <dd class="mono">{selected.id}</dd>
-      </dl>
 
-      <!-- Two-layer entries: which layer is missing, and the exact command.
-           The command is data — shown, copyable, never executed. -->
-      {#if selected.layers && selected.layers.length > 1}
-        <div class="layers">
-          <span class="layersTitle">{$t("fleet.layers")}</span>
-          {#each selected.layers as layer (layer.kind + layer.bin)}
-            <div class="layer">
-              <span class="pill" class:ok={layer.detected && !layer.evidenceOnly}>
-                {$t(("fleet.layer." + layer.kind) as never)}
-              </span>
-              <code class="lbin">{layer.bin}</code>
-              {#if layer.detected && layer.evidenceOnly}
-                <span class="warnText">! {$t("fleet.layer.shimOnly")}</span>
-              {:else if layer.detected}
-                <span class="ok">▸ {$t("fleet.layer.found")}</span>
-              {:else}
-                <span class="faint">■ {$t("fleet.layer.missing")}</span>
-              {/if}
-              <!-- Where the find came from, when it came with Meltemi: a binary
-                   the user never installed should say so, and a missing one
-                   should say it is ours to ship (adaptadores-propios-acp D8). -->
-              {#if layer.source === "bundled"}
-                <span class="faint">· {$t("fleet.layer.bundled")}</span>
-              {:else if layer.bundled && !layer.detected}
-                <span class="faint">· {$t("fleet.layer.bundledMissing")}</span>
-              {/if}
+        {#if selected.source === "profile"}
+          {@const login = $logins[selected.id]}
+          {#if login}
+            <!-- The command to sign in, as the daemon composed it when it created
+                 the configuration: shown, copyable, the person's to run. -->
+            <div class="linkBox">
+              <p class="hint">
+                {$t(login.manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", {
+                  profile: selected.displayName,
+                })}
+              </p>
+              <div class="command">
+                <code>{login.powershell}</code>
+                <button class="ghost" aria-label={$t("fleet.copyCommand")}
+                  onclick={() => void copyCommand(login.powershell)}>
+                  <Icon name="copy" size={13} />
+                </button>
+              </div>
+              <div class="command">
+                <code>{login.posix}</code>
+                <button class="ghost" aria-label={$t("fleet.copyCommand")}
+                  onclick={() => void copyCommand(login.posix)}>
+                  <Icon name="copy" size={13} />
+                </button>
+              </div>
             </div>
-          {/each}
-        </div>
-      {/if}
-
-
-
-      {#if selected.legalNote}
-        <p class="legal">
-          <span class="pill" class:warn={selected.legalStatus === "grey"}>
-            {$t(("fleet.legal." + (selected.legalStatus ?? "tolerated")) as never)}
-          </span>
-          {selected.legalNote}
-        </p>
-      {/if}
-
-      {#if selected.source === "profile"}
-        {@const login = $logins[selected.id]}
-        {#if login}
-          <!-- The command to sign in, as the daemon composed it when it created
-               the configuration: shown, copyable, the person's to run. -->
+          {/if}
           <div class="linkBox">
-            <p class="hint">
-              {$t(login.manual ? "fleet.link.manualGesture" : "fleet.link.gestureHint", {
-                profile: selected.displayName,
-              })}
-            </p>
-            <div class="command">
-              <code>{login.powershell}</code>
-              <button class="ghost" aria-label={$t("fleet.copyCommand")}
-                onclick={() => void copyCommand(login.powershell)}>
-                <Icon name="copy" size={13} />
-              </button>
-            </div>
-            <div class="command">
-              <code>{login.posix}</code>
-              <button class="ghost" aria-label={$t("fleet.copyCommand")}
-                onclick={() => void copyCommand(login.posix)}>
-                <Icon name="copy" size={13} />
-              </button>
-            </div>
+            <button onclick={() => void unlinkSubscription()}>
+              {$t("fleet.unlink.action")}
+            </button>
+            <p class="hint">{$t("fleet.unlink.keeps")}</p>
           </div>
         {/if}
-        <div class="linkBox">
-          <button onclick={() => void unlinkSubscription()}>
-            {$t("fleet.unlink.action")}
-          </button>
-          <p class="hint">{$t("fleet.unlink.keeps")}</p>
-        </div>
       {/if}
 
       <!-- The harness this agent runs under, read only, with the layer each
@@ -858,6 +999,60 @@
     margin: 0;
     font-size: var(--fs-caption);
     color: var(--text-muted);
+  }
+  .how {
+    margin: 0;
+    font-size: var(--fs-dense);
+  }
+  ul.layers {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: var(--fs-dense);
+  }
+  .level {
+    margin: 0;
+    font-size: var(--fs-dense);
+    color: var(--text-muted);
+  }
+  .remedy {
+    display: grid;
+    gap: var(--sp-1);
+  }
+  /* Left a block: what a folded detail hides is the browser's to hide, and a
+     layout of its own on the element is not something every webview honours. */
+  details.tech {
+    font-size: var(--fs-dense);
+  }
+  details.tech summary {
+    cursor: pointer;
+    color: var(--text-muted);
+  }
+  details.tech > :not(summary) {
+    margin-top: var(--sp-2);
+  }
+  .pathRow {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 0 var(--sp-1);
+    align-items: start;
+  }
+  .pathOf {
+    grid-column: 1 / 3;
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+  }
+  .path {
+    font-size: var(--fs-caption);
+    min-width: 0;
+  }
+  /* A piece is a unit: the line breaks before it, never inside it — unless
+     the piece alone is wider than the panel, and then it has to. */
+  .piece {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    vertical-align: top;
   }
   .layers {
     display: grid;

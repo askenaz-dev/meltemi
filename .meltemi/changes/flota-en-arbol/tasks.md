@@ -39,7 +39,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 2.4 Diálogo «Nueva configuración»: nombre libre, identificador en vivo con
   `dryRun`, error junto al campo con `aria-describedby`, botón que no nace
   desactivado y texto que se conserva (D4, D5). Pruebas de módulo y de navegador
-- [ ] 2.5 Panel de un agente: la frase, las capas, el nivel y «Detalle técnico» con
+- [x] 2.5 Panel de un agente: la frase, las capas, el nivel y «Detalle técnico» con
   rutas que se cortan en sus separadores; el remedio y la nota legal fuera del
   pliegue (D7). Prueba de navegador a 268 px con una ruta de Windows
 - [ ] 2.6 Panel de una configuración con sus secciones (D8), «Cambiar nombre» y

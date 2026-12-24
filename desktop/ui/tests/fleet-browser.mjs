@@ -235,6 +235,83 @@ try {
   await until(() => !root.querySelector("aside"), "Escape did not close the detail");
   await until(() => focused() === "Codex CLI", "Closing the detail did not give the keyboard back to its row");
 
+  // --- the panel of an agent: a sentence, its layers, and paths that read whole ---
+  const panel = () => root.querySelector("aside");
+  const lines = (selector) => [...panel().querySelectorAll(selector)].map((node) => node.textContent.replace(/\s+/g, " ").trim());
+  const open = async (name) => {
+    row(name).focus();
+    key(document.activeElement, "Enter");
+    await until(() => panel()?.getAttribute("aria-label") === name, "The panel of " + name + " did not open");
+  };
+  const close = async () => {
+    key(document.activeElement, "Escape");
+    await until(() => !panel(), "Escape did not close the panel");
+  };
+  await open("Claude Code");
+  assert(panel().offsetWidth === 268, "The panel is not the 268 px the paths have to fit in: " + panel().offsetWidth);
+  assert(panel().querySelector(".how").textContent
+    === "Meltemi maneja Claude Code con un adaptador propio, incluido en la instalación. El CLI oficial es el tuyo.",
+    "The panel does not say how Meltemi handles an agent with its own adapter");
+  assert(JSON.stringify(lines("ul.layers li")) === JSON.stringify(["● CLI oficial · presente", "● Adaptador de Meltemi · incluido"]),
+    "The layers are not a glyph and a word each: " + lines("ul.layers li"));
+  assert(panel().querySelector(".level").textContent.trim() === "Nivel 2 · verificado con 2.1.336",
+    "The level does not say what it was verified with");
+  const tech = panel().querySelector("details.tech");
+  assert(!tech.open && tech.querySelector("summary").textContent.trim() === "Detalle técnico", "The technical detail was not born folded");
+  assert(!tech.querySelector(".path").checkVisibility(), "A path is on screen before the technical detail is opened");
+  assert(!panel().querySelector(".remedy"), "An agent that is ready was given a remedy");
+  tech.querySelector("summary").click();
+  await until(() => tech.open && tech.querySelector(".path").checkVisibility(), "The technical detail did not open");
+  const path = [...tech.querySelectorAll(".path")].find((node) => node.textContent === BINARY);
+  assert(path, "A path does not read whole, character for character");
+  const pieces = [...path.querySelectorAll(".piece")];
+  const height = pieces[0].offsetHeight;
+  assert(pieces.every((piece) => piece.offsetHeight === height), "A path broke inside a name");
+  const rowsOfPath = [...new Set(pieces.map((piece) => piece.offsetTop))]
+    .map((top) => pieces.filter((piece) => piece.offsetTop === top));
+  assert(rowsOfPath.length >= 3, "The path was not wider than the panel, so the case proves nothing: " + rowsOfPath.length);
+  assert(rowsOfPath.slice(0, -1).every((line) => line.at(-1).textContent.endsWith("\\")),
+    "A line of a path did not end after a separator");
+  const body = panel().querySelector(".body");
+  assert(body.scrollWidth <= body.clientWidth, "The panel scrolls sideways to show a path");
+  assert(tech.querySelectorAll('button[aria-label="Copiar la ruta"]').length === 2, "A path cannot be copied");
+  const facts = lines("details.tech dd");
+  assert(facts.includes("sí") && facts.includes("registro") && facts.includes("claude-code"),
+    "MCP, the origin and the identifier are not in the technical detail: " + facts);
+  assert(panel().textContent.includes("Harness"), "The panel lost the agent's harness");
+  await close();
+
+  // What is missing and how to fix it is never folded.
+  await open("Codex CLI");
+  assert(panel().querySelector(".how").textContent.startsWith("Meltemi maneja Codex CLI con un adaptador ACP que instalas tú."),
+    "The panel does not say that the adapter is the person's to install");
+  assert(JSON.stringify(lines("ul.layers li")) === JSON.stringify(["● CLI oficial · presente", "○ Adaptador ACP · falta"]),
+    "A missing layer is not said with its glyph and its word: " + lines("ul.layers li"));
+  const remedy = panel().querySelector(".remedy");
+  const legal = panel().querySelector(".legal");
+  assert(remedy?.getClientRects().length > 0 && !panel().querySelector("details.tech").contains(remedy)
+    && remedy.querySelector("code").textContent === "npm install -g @zed-industries/codex-acp"
+    && remedy.querySelector('button[aria-label="Copiar el comando"]'),
+    "The remedy and its command are not in sight without unfolding anything");
+  assert(legal?.getClientRects().length > 0 && !panel().querySelector("details.tech").contains(legal)
+    && legal.textContent.includes("The adapter is a community project."), "The legal note was folded away");
+  assert(!panel().querySelector("details.tech").open, "The technical detail of another agent came open");
+  await close();
+
+  // An agent of a single layer is said in its own words.
+  row("Sin instalar").focus();
+  key(document.activeElement, "ArrowRight");
+  await until(() => row("Gemini CLI"), "The group did not unfold");
+  await open("Gemini CLI");
+  assert(panel().querySelector(".how").textContent === "Gemini CLI habla ACP por sí mismo: Meltemi lanza su CLI.",
+    "An agent that speaks ACP on its own is not said so: " + panel().querySelector(".how").textContent);
+  assert(JSON.stringify(lines("ul.layers li")) === JSON.stringify(["○ CLI oficial · falta"]), "The single layer is not listed");
+  assert(panel().querySelector(".remedy code").textContent === "npm install -g gemini-cli", "How to install it is not in sight");
+  await close();
+  row("Sin instalar").focus();
+  key(document.activeElement, "ArrowLeft");
+  await until(() => !row("Gemini CLI"), "The group did not fold back");
+
   // --- «Usar» ------------------------------------------------------------------
   row("Trabajo").querySelector("td:last-child button").click();
   assert(started === "trabajo", "Using a configuration did not start with its identifier: " + started);
