@@ -295,3 +295,88 @@ botones, de 48 px.
 D6, D7). 2. La conversación en el contrato y la pausa (D2, D3, D4). 3. La postura al
 continuar (D8), con su revisión. 4. Las cuatro superficies (D5, D10). 5. El informe de
 traspaso (D9), si P3 se aprueba. 6. Documentación y una sesión real.
+
+## Lo que la implementación precisó
+
+Entregas 1 a 3 y el informe de la 5, en el daemon y en el contrato (tareas 1.2 a 1.4,
+2.1 a 2.5, 3.1 a 3.3 y 5.1). Nada de lo que sigue cambia una decisión: dice dónde el
+código obligó a concretar o a apartarse.
+
+**Lo que el design daba por cierto y el código no cumple**
+
+- El registro no dice cuándo termina un turno si la sesión sigue: `turn_completed` se
+  escribe una vez, al cerrar el tramo. Una caída «con un turno en vuelo» (D3) no se
+  distingue, en el log, de una caída en espera. El daemon anota en el índice cuándo un
+  tramo empieza y deja de esperar (`waiting`; solo en el índice, como el nivel). Si el
+  índice se pierde, una caída tras un prompt se lee como turno perdido: avisa de más,
+  nunca de menos.
+- Un turno único no deja `completed`: deja `idle_disabled`, y así sigue. La pausa lo
+  lee como `turn_done`, igual que `completed`.
+- El tope, el gesto de la persona y el apagado sí dejaban `completed` los tres. Lo fijó
+  un e2e antes del cambio (2.2).
+- Un tramo retomado sin perfil ni id de catálogo (un `agent.command` literal) no pasa
+  por la Flota: sus palancas solo pueden ir por la opción que el agente anuncia.
+
+**Contrato**
+
+- La instrucción que abre un tramo se registra con `instruction_queued`, que gana `id`;
+  `prompt_sent` gana `instructionId`; `instruction_unsent.reason` repite el motivo del
+  `session_ended` que sigue. No hay un tercer evento. Una superficie que empareja por
+  texto deja una burbuja «encolada» cuando el prompt lleva referencias expandidas: la
+  1.3 no se publica sin la 1.5.
+- `continuation` y `unsent` van dentro de `pause`, con `reason`, `since`, `failed`,
+  `phase` y `cause`. Los motivos son `idle_timeout`, `no_client`, `idle_cap`, `user`,
+  `daemon_stopped`, `daemon_crashed`, `turn_done`, `start_failed`, `turn_failed` y
+  `process_exited`. Una palanca rehusada es un arranque fallido con causa
+  `lever_refused`.
+- `openedBy` ausente —todo registro anterior— se lee como flujo: lo que antes se
+  rehusaba se sigue rehusando.
+- `session/direct.mode` tiene tres formas: ausente conserva, un modo lo nombra y `null`
+  nombra la ausencia de modo. `full` se rehúsa siempre. Una sesión que abrió un flujo
+  no admite modo.
+- `session/direct.handoff` presente pide continuar con el registro aunque el agente
+  anuncie carga: es la segunda salida tras una carga rehusada (D5). Vacío, no viaja
+  informe. El de la persona admite hasta 64 KiB; el del daemon, 200 líneas y 16 KiB.
+- El informe que viajó consta en el `instruction_queued` que abre el tramo (`handoff`),
+  no en `prompt_sent`: se registra al aceptar, antes de lanzar el agente.
+- `error.cause`: cada campo se acota a 4 KiB, y un valor del entorno de lanzamiento
+  que aparezca en el texto del agente se tacha. La fase es `exit` cuando el proceso ya
+  no existe y el agente no dio una causa estructurada.
+- `conversation/watch` no rehúsa un id desconocido: lo sigue tal cual, como
+  `session/watch`.
+- `tui/tests/parity.rs` exige que todo método tenga casa en las dos superficies. Los
+  cuatro métodos nuevos la tienen en la entrada `sessions` de la paleta de la TUI, en
+  el registro de la GUI y en `docs/paridad-nucleo.md`. Sus vistas son del grupo 4.
+
+**Daemon**
+
+- La nota del id en el índice es una línea de registro completa, para que un lector
+  anterior la pliegue; y el plegado completa desde el log lo que el índice no tenga.
+- Un tramo al que el agente rehusó una palanca no cuenta como «abrió sesión del
+  agente»: no envió ningún prompt. Se reintenta, y no se lista como reanudable.
+- `resumedFrom` del tramo nuevo es siempre el último tramo, también al reintentar, y la
+  sesión del agente que se carga es la del último tramo que abrió una. Los tramos se
+  ordenan por inicio y por enlace: el instante tiene resolución de un segundo.
+- Continuar con `detach` contesta al existir el tramo; antes no volvía hasta que el
+  tramo terminaba.
+- Modelo y esfuerzo (D8): se vuelven a pedir al agente al cargar —por flag o por la
+  opción que anuncia— y se confirman antes del primer prompt. No se confía en la carga:
+  medido el 24 de diciembre de 2026, una sesión cuyo proceso murió a mitad de turno
+  carga con el modelo por defecto del CLI. Solo se piden los que alguien eligió o
+  cambió; el valor que el agente anuncia al abrir no se fija. Si el agente rehúsa el
+  valor, el tramo cierra con `lever_refused` y la conversación queda en pausa con
+  fallo. Elegir otro en la pausa es de `sesion-a-medida`.
+- El punto de restauración se toma solo en conversaciones que abrió una persona. Las de
+  un flujo continúan como antes.
+- Reglas de sesión (D8, P4): se guardan al terminar cada tramo, por conversación y con
+  el tramo del que salen. El tramo siguiente las toma solo si continúa ese mismo tramo,
+  y cualquier desajuste las descarta. El modo no se guarda con ellas.
+- Configuración ausente: el rehúso la nombra y conserva el código que ya tenía.
+
+**Lo que no se verificó**
+
+- Nada con un CLI real: toda la evidencia es del agente simulado y del adaptador real
+  de Codex sin su CLI. La medición de la 1.1 se hizo aparte.
+- Las fases `turn` y `exit` no se ejercitaron contra el proveedor simulado de los
+  adaptadores, solo contra el agente simulado. La fase `open` sí, con el adaptador real.
+- Retomar una sesión con perfil de Forge sigue sin ejercitarse.
