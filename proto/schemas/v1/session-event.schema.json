@@ -240,6 +240,16 @@
                 },
                 "projectRoot": { "type": "string", "minLength": 1 },
                 "title": { "type": "string", "minLength": 1 },
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The model this session starts with, when one was chosen: what was asked for when the conversation was opened, or, for a stretch that continues it, the last the agent confirmed in it. A stretch that continues a conversation asks its agent for it again, explicitly, and does not rely on the agent remembering. What governed is still what `agent_resolved` and `levers_applied` say; a model the agent then refuses leaves a `lever_refused` and no prompt."
+                },
+                "effort": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The effort this session starts with, on the same terms."
+                },
                 "conversationId": {
                   "type": "string",
                   "minLength": 1,

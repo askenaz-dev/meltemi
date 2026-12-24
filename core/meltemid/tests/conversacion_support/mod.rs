@@ -252,18 +252,32 @@ impl Drop for Daemon {
 pub struct Client {
     pub peer: Peer,
     notified: Arc<Mutex<Vec<(String, Value)>>>,
+    /// The permission requests the daemon pushed to this connection.
+    asked: Arc<Mutex<Vec<Value>>>,
 }
 
 impl Client {
     /// Connects as `name` and initializes. Permission requests are answered
     /// with the first option that allows.
     pub async fn connect(endpoint: &str, name: &str) -> Self {
+        Self::connect_as(endpoint, name, true).await
+    }
+
+    /// Connects as `name` and leaves every permission request unanswered: a
+    /// person decides them with [`Self::decide`], as from a tray.
+    pub async fn connect_undeciding(endpoint: &str, name: &str) -> Self {
+        Self::connect_as(endpoint, name, false).await
+    }
+
+    async fn connect_as(endpoint: &str, name: &str, answers: bool) -> Self {
         let stream = connect(endpoint).await.expect("connect");
         let (peer, mut incoming) = Peer::start(stream);
         let notified = Arc::new(Mutex::new(Vec::new()));
+        let asked = Arc::new(Mutex::new(Vec::new()));
         tokio::spawn({
             let peer = peer.clone();
             let notified = Arc::clone(&notified);
+            let asked = Arc::clone(&asked);
             async move {
                 while let Some(message) = incoming.recv().await {
                     match message {
@@ -272,6 +286,9 @@ impl Client {
                         }
                         Incoming::Request { id, method, params } => {
                             if method == methods::PERMISSION_REQUEST {
+                                asked.lock().expect("asked").push(params.clone());
+                            }
+                            if method == methods::PERMISSION_REQUEST && answers {
                                 let allow = params["options"]
                                     .as_array()
                                     .and_then(|options| {
@@ -305,7 +322,44 @@ impl Client {
         )
         .await
         .expect("initialize");
-        Self { peer, notified }
+        Self {
+            peer,
+            notified,
+            asked,
+        }
+    }
+
+    /// The permission requests the daemon pushed to this connection, in order:
+    /// what a person was asked.
+    pub fn asked(&self) -> Vec<Value> {
+        self.asked.lock().expect("asked").clone()
+    }
+
+    /// Waits until exactly `count` requests wait for a person, and hands them
+    /// over.
+    pub async fn pending(&self, count: usize) -> Vec<Value> {
+        let deadline = tokio::time::Instant::now() + STEP;
+        loop {
+            let queue = self.ok(methods::PERMISSION_PENDING, json!({})).await;
+            let waiting = queue["pending"].as_array().expect("a queue").clone();
+            if waiting.len() == count {
+                return waiting;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "{count} requests never waited at once: {waiting:#?}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    /// Allows a waiting request, making `rule` with the decision when given.
+    pub async fn decide(&self, request: &Value, rule: Option<&Value>) -> Value {
+        let mut params = json!({ "requestId": request["requestId"], "optionId": "allow" });
+        if let Some(rule) = rule {
+            params["persistRule"] = rule.clone();
+        }
+        self.ok(methods::PERMISSION_DECIDE, params).await
     }
 
     /// A request that must answer within [`STEP`].

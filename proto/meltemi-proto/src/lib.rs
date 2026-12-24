@@ -3141,6 +3141,16 @@ pub struct Stretch {
     /// which is read as a flow's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_by: Option<OpenedBy>,
+    /// The model the session starts with, when one was chosen: what was asked
+    /// for when the conversation was opened, or the last the agent confirmed
+    /// in it. A stretch that continues a conversation asks for it again,
+    /// explicitly: an agent that loads its session is not relied on to
+    /// remember it (conversacion-que-continua design D8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort the session starts with, on the same terms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 impl Stretch {
@@ -3177,7 +3187,16 @@ impl Stretch {
             conversation_id: Some(conversation_id.to_string()),
             continuity: Some(continuity),
             opened_by,
+            ..Self::default()
         }
+    }
+
+    /// With the model and the effort the session starts with.
+    #[must_use]
+    pub fn starting_with(mut self, model: Option<String>, effort: Option<String>) -> Self {
+        self.model = model;
+        self.effort = effort;
+        self
     }
 }
 

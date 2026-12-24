@@ -43,7 +43,7 @@ use crate::session_log::SessionLog;
 /// `checkpoint/list`, which filters by change and therefore keeps it apart; the
 /// competitor model is untouched, because there is no branch, no worktree and
 /// nobody to compete with (design D2, Risks).
-const FREE_CHANGE: &str = "free";
+pub(crate) const FREE_CHANGE: &str = "free";
 
 /// Handles `session/start` end to end: the recipe of `propose` without the
 /// scaffolding, closing through the shared finalizer so a completed free
@@ -197,7 +197,16 @@ pub async fn handle_session_start(
         title: title.clone(),
         // The first stretch of a conversation of its own, opened by a
         // person's instruction (conversacion-que-continua D2, D5).
-        stretch: meltemi_proto::Stretch::by_person(&session_id),
+        stretch: meltemi_proto::Stretch::by_person(&session_id).starting_with(
+            resolved
+                .model
+                .clone()
+                .or_else(|| announced_levers.model.clone()),
+            resolved
+                .effort
+                .clone()
+                .or_else(|| announced_levers.effort.clone()),
+        ),
     });
     // Which binary ran, and why that one: a reconstruction from the log alone
     // must recover the agent and its subscription, so the free session records
@@ -560,7 +569,9 @@ async fn append(log: &Arc<Mutex<SessionLog>>, kind: SessionEventKind) {
 /// for the parent with `rev-parse HEAD`, so a repository with no commit fails
 /// exactly as a non-repository does — from the outside the two are one error
 /// string, and the remedies are opposites.
-fn missing_restore_point(root: &std::path::Path) -> Option<(CheckpointUnavailable, String)> {
+pub(crate) fn missing_restore_point(
+    root: &std::path::Path,
+) -> Option<(CheckpointUnavailable, String)> {
     if !crate::git::is_repo(root) {
         return Some((
             CheckpointUnavailable::NotAGitRepo,

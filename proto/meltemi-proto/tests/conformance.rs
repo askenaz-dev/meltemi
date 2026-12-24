@@ -2708,6 +2708,48 @@ mod conversacion_que_continua {
         assert_rejected("session-direct", "result", &unknown);
     }
 
+    // Scenario: El modelo cambiado en vivo rige al retomar
+    #[test]
+    fn a_stretch_says_the_model_and_the_effort_it_starts_with() {
+        let starts = started(
+            Stretch::continuing("sess-0", Continuity::Resumed, Some(OpenedBy::Person))
+                .starting_with(Some("opus".into()), Some("high".into())),
+        );
+        assert_conforms("session-event", "sessionEvent", &starts);
+        let payload = &serde_json::to_value(&starts).unwrap()["payload"];
+        assert_eq!(payload["model"], "opus");
+        assert_eq!(payload["effort"], "high");
+        // One without the other, and neither: a lever nobody chose is absent,
+        // never empty.
+        let only_model =
+            started(Stretch::by_person("sess-1").starting_with(Some("opus".into()), None));
+        assert_conforms("session-event", "sessionEvent", &only_model);
+        assert!(
+            serde_json::to_value(&only_model).unwrap()["payload"]
+                .get("effort")
+                .is_none()
+        );
+        let neither = serde_json::to_value(started(Stretch::by_person("sess-1"))).unwrap();
+        assert!(neither["payload"].get("model").is_none(), "{neither}");
+        for lever in ["model", "effort"] {
+            let mut empty = serde_json::to_value(&starts).unwrap();
+            empty["payload"][lever] = json!("");
+            assert_rejected("session-event", "sessionEvent", &empty);
+        }
+        // A reader of a log from before the fields reads a start that names
+        // neither.
+        let older: SessionEvent = serde_json::from_value(line(
+            "session_started",
+            json!({ "sessionId": "sess-1", "agentCommand": ["mock-agent"], "projectRoot": "/repo" }),
+        ))
+        .expect("a start without levers");
+        assert!(matches!(
+            older.kind,
+            SessionEventKind::SessionStarted { stretch, .. }
+                if stretch.model.is_none() && stretch.effort.is_none()
+        ));
+    }
+
     #[test]
     fn a_session_says_who_opened_its_conversation() {
         let by_person = started(Stretch::by_person("sess-1"));

@@ -2816,6 +2816,9 @@ pub(crate) struct NextStretch<'a> {
     pub load_session_id: Option<String>,
     /// The instruction that opens it, as the person wrote it.
     pub instruction: &'a str,
+    /// The model and the effort it starts with: the last the agent confirmed
+    /// in the conversation, or what the start that failed had asked for.
+    pub levers: crate::conversation::Levers,
     /// Whether the caller is staying: answer when the stretch exists.
     pub detach: bool,
     /// Held until the stretch exists and takes instructions, so that a
@@ -2840,6 +2843,7 @@ pub(crate) async fn open_stretch(
         continuity,
         load_session_id,
         instruction,
+        levers,
         detach,
         opening,
     } = next;
@@ -2875,6 +2879,13 @@ pub(crate) async fn open_stretch(
     let mut env = Vec::new();
     let mut launch_model = None;
     let mut launch_effort = None;
+    // What the agent is asked to confirm on its own announcement once its
+    // session is open, before the first prompt. A literal command declares no
+    // place for a lever, so both go that way, as when a session is started.
+    let mut announced_levers = crate::lever_options::AnnouncedLevers {
+        model: levers.model.clone(),
+        effort: levers.effort.clone(),
+    };
     if let Some(name) = record.profile.as_ref().or(record.agent_id.as_ref()) {
         let mut resolved = crate::levels::resolve_session_agent(
             &config,
@@ -2895,12 +2906,16 @@ pub(crate) async fn open_stretch(
                  another one"
             )));
         }
-        // Do not inherit a newly edited profile default on an existing thread.
-        // Native ACP agents restore their own options through session/load.
-        resolved.model = record.model.clone();
-        resolved.effort = record.effort.clone();
+        // Do not inherit a newly edited profile default on an existing thread:
+        // the stretch starts with the model and the effort the conversation
+        // had. They are passed to the agent again, by its launch flag or on
+        // its announcement, and never left to what `session/load` restores: a
+        // session whose process died in the middle of a turn loads with the
+        // agent's own default (conversacion-que-continua D8).
+        resolved.model = levers.model.clone();
+        resolved.effort = levers.effort.clone();
         let mut launch = resolved.with_session_levers(None, None);
-        crate::levels::route_levers(&mut launch, &agent_command)?;
+        announced_levers = crate::levels::route_levers(&mut launch, &agent_command)?;
         launch_model = launch.model;
         launch_effort = launch.effort;
         env = launch.env;
@@ -2937,7 +2952,8 @@ pub(crate) async fn open_stretch(
         project_root: record.project_root.clone(),
         // The same conversation continues, so it keeps its name (design D5).
         title: record.title.clone(),
-        stretch: meltemi_proto::Stretch::continuing(conversation_id, continuity, opened_by),
+        stretch: meltemi_proto::Stretch::continuing(conversation_id, continuity, opened_by)
+            .starting_with(levers.model.clone(), levers.effort.clone()),
     });
     if crate::session_index::ended_in_full(&state.data_dir, &project_key, &record.session_id) {
         // Said in the log, so that every surface can say it: this conversation
@@ -3003,6 +3019,16 @@ pub(crate) async fn open_stretch(
         },
     );
 
+    // A restore point, taken as when the conversation was opened: without one
+    // a mode has nothing to undo a deletion with, and asks about it again. A
+    // session a flow opened is continued as it always was
+    // (conversacion-que-continua D8).
+    let restore_point = if opened_by == Some(meltemi_proto::OpenedBy::Person) {
+        crate::conversation::restore_point(&project_root, &session_id, record, &log).await
+    } else {
+        None
+    };
+
     let governance = crate::governance::Governance::new(
         crate::tree::SessionTree::new(&project_root, Some(&state.config_dir))
             .keeping(&state.data_dir),
@@ -3014,8 +3040,8 @@ pub(crate) async fn open_stretch(
         ),
         crate::governance::Posture {
             mode,
-            // No restore point is taken for the continuation.
-            restorable: false,
+            // What a mode may delete depends on the restore point just taken.
+            restorable: restore_point.is_some(),
             reads_ask: config.project_reads_ask,
         },
     );
@@ -3074,15 +3100,18 @@ pub(crate) async fn open_stretch(
                 // support). A retry has none to load, and opens a new one.
                 forge,
                 load_session_id,
-                // A managed load adds its locked Diagrams destination in the ACP projection.
-                mcp_servers: Vec::new(),
+                // The servers the project declares, as when a session is
+                // opened; a managed load adds its locked Diagrams destination
+                // in the ACP projection.
+                mcp_servers: config.mcp_servers.clone(),
                 env,
                 // The new stretch is itself directable.
                 instruction_queue,
                 edit_scope: Some(edit_scope.handle()),
-                // A resume carries no levers: it continues what already governed.
-                announced_levers: crate::lever_options::AnnouncedLevers::default(),
-                lever_wait: crate::lever_options::LEVER_WAIT,
+                // What already governed, asked of the agent again and
+                // confirmed by its answer before the first prompt.
+                announced_levers,
+                lever_wait: config.lever_wait(),
             })
             .await;
 

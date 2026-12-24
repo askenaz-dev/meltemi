@@ -44,7 +44,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 
 ## 3. La postura al continuar
 
-- [ ] 3.1 Servidores MCP declarados, punto de restauración y último modelo y esfuerzo
+- [x] 3.1 Servidores MCP declarados, punto de restauración y último modelo y esfuerzo
   confirmados en el tramo nuevo (D8), con un e2e por cada uno
 - [ ] 3.2 Reglas de sesión guardadas por conversación en la memoria del daemon; el
   registro no las devuelve (D8, P4); e2e de pausa y de reinicio

@@ -29,7 +29,9 @@
 //! fails. `--plain-errors` makes those refusals carry a message and nothing
 //! else. `--echo-load` says in the transcript which session was loaded.
 //! `--leak-marker` puts the value of `MELTEMI_MOCK_MARKER` in every refusal:
-//! the agent that quotes its own environment when it fails.
+//! the agent that quotes its own environment when it fails. A prompt line
+//! `HOLD_TURN_MS: <N>` holds that one turn open for N milliseconds, so a test
+//! can end the daemon in the middle of it without every later turn being slow.
 
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, ConfigOptionUpdate, ContentBlock, ContentChunk, Cost,
@@ -603,6 +605,18 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
     // (control-remoto-asistido). Default: no delay.
     if !hold_turn().await {
         return;
+    }
+    // And this turn alone, when its prompt says so.
+    if let Some(ms) = value_after(&prompt_text(prompt), "HOLD_TURN_MS:")
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+        while std::time::Instant::now() < deadline {
+            if CANCEL_REQUESTED.load(Ordering::SeqCst) {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
     }
 
     // 0. `--think` streams a thought chunk before speaking, so the surfaces

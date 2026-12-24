@@ -479,10 +479,14 @@ pub async fn continue_with(
 
     // Read again, now that nothing of it is alive: a stretch that was ending
     // has written how it ended, and what an instruction does depends on it.
-    let Some((_, conversation)) = located() else {
+    let Some((key, conversation)) = located() else {
         return Err(nobody());
     };
     let last = conversation.last();
+    let kept = levers_of(
+        &session_index::sessions_dir(&state.data_dir, &key),
+        &conversation,
+    );
     let (continuity, load_session_id) = match conversation.continuation() {
         Continuation::Resume => (
             Continuity::Resumed,
@@ -505,6 +509,12 @@ pub async fn continue_with(
             continuity,
             load_session_id,
             instruction: &params.instruction,
+            // A start that failed is tried again with what it had asked for.
+            // Anything else goes on with what the agent last confirmed.
+            levers: match continuity {
+                Continuity::Retried => kept.asked_by_last,
+                Continuity::Resumed | Continuity::HandedOff => kept.confirmed,
+            },
             detach: params.detach,
             opening,
         },
@@ -533,6 +543,174 @@ fn not_continued(conversation: &Conversation, named: &str) -> RpcError {
         named,
         format!("session `{named}` has ended and its agent does not support resuming"),
     )
+}
+
+/// A model and an effort, either of which may not have been chosen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Levers {
+    /// The provider's model name, as it was given.
+    pub model: Option<String>,
+    /// The effort, in the provider's vocabulary.
+    pub effort: Option<String>,
+}
+
+/// What the logs of a conversation say about its model and its effort.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptLevers {
+    /// The last the agent confirmed in the conversation (design D8): what
+    /// travelled by launch flag, what it confirmed on its announcement when a
+    /// stretch opened, and what it announced after a person changed it with
+    /// the session open. A lever nobody ever chose is not one: the agent's own
+    /// default is the agent's to keep, and is not pinned here.
+    pub confirmed: Levers,
+    /// What its last stretch started with, whether or not the agent got to
+    /// confirm it: what a start that failed is tried again with.
+    pub asked_by_last: Levers,
+}
+
+/// Reads the model and the effort of a conversation from the logs of its
+/// stretches, in order. Only the logs: no file of the agent is read.
+#[must_use]
+pub fn levers_of(sessions_dir: &Path, conversation: &Conversation) -> KeptLevers {
+    use meltemi_proto::{SessionEvent, SessionEventKind, SessionLever};
+    let mut kept = KeptLevers::default();
+    for stretch in &conversation.stretches {
+        if !safe_id(&stretch.session_id) {
+            continue;
+        }
+        // What the index says travelled by flag, for a log from before the
+        // start event said what the session starts with.
+        kept.asked_by_last = Levers {
+            model: stretch.model.clone(),
+            effort: stretch.effort.clone(),
+        };
+        // What the agent last announced in this stretch, lever by lever: a
+        // value that differs from the one before it was changed with the
+        // session open, by a person or by the agent, and governs since.
+        let mut announced: (Option<String>, Option<String>) = (None, None);
+        let mut announcements = 0;
+        let log =
+            std::fs::read_to_string(sessions_dir.join(format!("{}.jsonl", stretch.session_id)))
+                .unwrap_or_default();
+        for event in log
+            .lines()
+            .filter_map(|line| serde_json::from_str::<SessionEvent>(line).ok())
+        {
+            match event.kind {
+                SessionEventKind::SessionStarted {
+                    stretch: starts, ..
+                } => {
+                    if starts.model.is_some() || starts.effort.is_some() {
+                        kept.asked_by_last = Levers {
+                            model: starts.model,
+                            effort: starts.effort,
+                        };
+                    }
+                }
+                SessionEventKind::AgentResolved { model, effort, .. }
+                | SessionEventKind::LeversApplied { model, effort } => {
+                    if model.is_some() {
+                        kept.confirmed.model = model;
+                    }
+                    if effort.is_some() {
+                        kept.confirmed.effort = effort;
+                    }
+                }
+                SessionEventKind::ConfigOptionsAnnounced { options } => {
+                    let now = (
+                        announced_value(&options, SessionLever::Model),
+                        announced_value(&options, SessionLever::Effort),
+                    );
+                    // The first announcement of a stretch is the agent saying
+                    // where it starts; only a later one is a change.
+                    if announcements > 0 {
+                        if now.0.is_some() && now.0 != announced.0 {
+                            kept.confirmed.model.clone_from(&now.0);
+                        }
+                        if now.1.is_some() && now.1 != announced.1 {
+                            kept.confirmed.effort.clone_from(&now.1);
+                        }
+                    }
+                    announced = now;
+                    announcements += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    kept
+}
+
+/// What the agent's announcement says a lever holds, when exactly one of its
+/// options carries the lever's category. None, or more than one, says nothing:
+/// which one is "the model" is not guessed.
+fn announced_value(
+    options: &[meltemi_proto::SessionConfigOption],
+    lever: meltemi_proto::SessionLever,
+) -> Option<String> {
+    let category = crate::lever_options::category(lever);
+    let mut carrying = options
+        .iter()
+        .filter(|option| option.category.as_deref() == Some(category));
+    let only = carrying.next()?;
+    carrying
+        .next()
+        .is_none()
+        .then(|| crate::lever_options::current_of(only))
+}
+
+/// Takes the restore point of a stretch that continues a conversation, as the
+/// free session takes its own before its first turn, and records it in the
+/// stretch's log. `None` when the folder cannot be snapshotted, which starts
+/// the stretch all the same.
+pub async fn restore_point(
+    project_root: &Path,
+    session_id: &str,
+    previous: &SessionRecord,
+    log: &Arc<tokio::sync::Mutex<crate::session_log::SessionLog>>,
+) -> Option<String> {
+    if let Some((_, remedy)) = crate::free_session::missing_restore_point(project_root) {
+        tracing::info!(
+            root = %project_root.display(),
+            "a conversation continues without a restore point: {remedy}"
+        );
+        return None;
+    }
+    // The agent slot of the triple: the catalog id, or the program's own name.
+    let agent = previous.agent_id.clone().unwrap_or_else(|| {
+        previous
+            .agent_command
+            .first()
+            .map(|program| {
+                Path::new(program).file_stem().map_or_else(
+                    || program.clone(),
+                    |stem| stem.to_string_lossy().into_owned(),
+                )
+            })
+            .unwrap_or_else(|| "agent".to_string())
+    });
+    match crate::checkpoints::create(
+        project_root,
+        project_root,
+        crate::free_session::FREE_CHANGE,
+        session_id,
+        &agent,
+    ) {
+        Ok(record) => {
+            let mut log = log.lock().await;
+            let _ = log.append(meltemi_proto::SessionEventKind::CheckpointCreated {
+                git_ref: record.git_ref.clone(),
+                change: record.change,
+                task: record.task,
+                agent: record.agent,
+            });
+            Some(record.git_ref)
+        }
+        Err(error) => {
+            tracing::warn!(error = %error, "the restore point of a continued conversation failed");
+            None
+        }
+    }
 }
 
 /// How many lines `conversation/log` returns when the caller names no limit:
@@ -832,6 +1010,138 @@ mod tests {
         let conversations = fold(records);
         assert_eq!(order(&conversations[0]), ["m-first", "z-second", "a-third"]);
         assert_eq!(conversations[0].last().session_id, "a-third");
+    }
+
+    /// Writes the log of a stretch from `(type, payload)` pairs.
+    fn write_log(dir: &Path, id: &str, events: &[(&str, serde_json::Value)]) {
+        std::fs::create_dir_all(dir).expect("the folder");
+        let lines: Vec<String> = events
+            .iter()
+            .map(|(kind, payload)| {
+                serde_json::json!({
+                    "v": 1, "ts": "2026-12-24T10:00:00Z", "type": kind, "payload": payload
+                })
+                .to_string()
+            })
+            .collect();
+        std::fs::write(dir.join(format!("{id}.jsonl")), lines.join("\n")).expect("the log");
+    }
+
+    /// What an agent announces: a model selector and an effort toggle.
+    fn announced(model: &str, thinking: bool) -> serde_json::Value {
+        serde_json::json!({ "options": [
+            { "id": "model", "name": "Model", "category": "model", "type": "select",
+              "currentValue": model,
+              "values": [{ "id": "fast", "name": "Fast" }, { "id": "slow", "name": "Slow" }] },
+            { "id": "thinking", "name": "Thinking", "category": "thought_level",
+              "type": "boolean", "currentValue": thinking },
+        ]})
+    }
+
+    fn started_event(id: &str, extra: serde_json::Value) -> (&'static str, serde_json::Value) {
+        let mut payload = serde_json::json!({
+            "sessionId": id, "agentCommand": ["mock-agent"], "projectRoot": "/repo"
+        });
+        for (key, value) in extra.as_object().expect("an object") {
+            payload[key] = value.clone();
+        }
+        ("session_started", payload)
+    }
+
+    // Scenario: El modelo cambiado en vivo rige al retomar
+    #[test]
+    fn the_levers_of_a_conversation_are_the_last_its_agent_confirmed() {
+        let dir = std::env::temp_dir().join(format!("meltemi-conv-levers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let conversation = Conversation {
+            id: "a".into(),
+            stretches: vec![
+                declared(stretch("a", "2026-12-24T10:00:00Z", None), "a"),
+                declared(stretch("b", "2026-12-24T11:00:00Z", Some("a")), "a"),
+            ],
+        };
+        // Nothing chosen: what the agent announces as it opens is where it
+        // starts, not a choice, and nothing is kept.
+        write_log(
+            &dir,
+            "a",
+            &[
+                started_event("a", serde_json::json!({})),
+                ("config_options_announced", announced("fast", false)),
+            ],
+        );
+        write_log(&dir, "b", &[started_event("b", serde_json::json!({}))]);
+        assert_eq!(levers_of(&dir, &conversation), KeptLevers::default());
+
+        // Asked when it opened and confirmed; then the person changed the
+        // model with the session open, and later the effort in the next
+        // stretch. The last word of the agent on each is what is kept.
+        write_log(
+            &dir,
+            "a",
+            &[
+                started_event("a", serde_json::json!({ "model": "slow" })),
+                ("config_options_announced", announced("fast", false)),
+                ("config_options_announced", announced("slow", false)),
+                ("levers_applied", serde_json::json!({ "model": "slow" })),
+                ("config_options_announced", announced("fast", false)),
+            ],
+        );
+        write_log(
+            &dir,
+            "b",
+            &[
+                started_event("b", serde_json::json!({ "model": "fast" })),
+                ("config_options_announced", announced("fast", false)),
+                ("config_options_announced", announced("fast", true)),
+            ],
+        );
+        let kept = levers_of(&dir, &conversation);
+        assert_eq!(kept.confirmed.model.as_deref(), Some("fast"));
+        assert_eq!(kept.confirmed.effort.as_deref(), Some("true"));
+        // What its last stretch started with is its own fact.
+        assert_eq!(kept.asked_by_last.model.as_deref(), Some("fast"));
+        assert_eq!(kept.asked_by_last.effort, None);
+
+        // What travelled by launch flag is in the resolution, and is kept too.
+        write_log(
+            &dir,
+            "a",
+            &[
+                started_event("a", serde_json::json!({})),
+                (
+                    "agent_resolved",
+                    serde_json::json!({
+                        "binary": "agent", "source": "profile", "level": 1,
+                        "model": "gpt-x", "effort": "high"
+                    }),
+                ),
+            ],
+        );
+        write_log(&dir, "b", &[started_event("b", serde_json::json!({}))]);
+        let kept = levers_of(&dir, &conversation);
+        assert_eq!(kept.confirmed.model.as_deref(), Some("gpt-x"));
+        assert_eq!(kept.confirmed.effort.as_deref(), Some("high"));
+
+        // Two options of the model's category say nothing about which is the
+        // model, and nothing is guessed from them.
+        let twins = serde_json::json!({ "options": [
+            { "id": "model", "name": "Model", "category": "model", "type": "select",
+              "currentValue": "fast", "values": [{ "id": "fast", "name": "Fast" }] },
+            { "id": "backup", "name": "Backup", "category": "model", "type": "select",
+              "currentValue": "slow", "values": [{ "id": "slow", "name": "Slow" }] },
+        ]});
+        write_log(
+            &dir,
+            "a",
+            &[
+                started_event("a", serde_json::json!({})),
+                ("config_options_announced", announced("fast", false)),
+                ("config_options_announced", twins),
+            ],
+        );
+        assert_eq!(levers_of(&dir, &conversation).confirmed.model, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

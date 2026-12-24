@@ -142,3 +142,94 @@ async fn a_daemon_killed_in_the_middle_of_a_turn_leaves_a_pause_that_is_a_failur
     drop(second);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[tokio::test]
+async fn the_model_and_the_effort_are_sent_on_the_load_after_the_daemon_was_killed() {
+    // Measured with a real CLI: a session whose process was killed in the
+    // middle of a turn loads again and remembers the instruction, and comes
+    // back on the CLI's own default model. The scripted agent does the same:
+    // every process of it starts on `fast`, with thinking off.
+    let root = fixture("crash-levers", &["--load-session", "--config-options"]);
+    let mut first = DaemonProcess::spawn(MELTEMID, "crash-levers-1", "crash-levers").await;
+    let client = Client::connect(&first.endpoint, "e2e-conv").await;
+    let started = client
+        .ok(
+            methods::SESSION_START,
+            json!({
+                "projectRoot": root, "instruction": "HOLD_TURN_MS: 30000", "detach": true,
+                "model": "slow", "effort": "true"
+            }),
+        )
+        .await;
+    let session_id = started["sessionId"].as_str().expect("an id").to_string();
+    let opening = client
+        .until_logged(&root, &session_id, "its prompt", |e| {
+            e["type"] == "prompt_sent"
+        })
+        .await;
+    assert!(
+        opening.iter().any(|e| e["type"] == "levers_applied"
+            && e["payload"] == json!({ "model": "slow", "effort": "true" })),
+        "the agent had confirmed both: {opening:#?}"
+    );
+    // Killed in the middle of the turn: nothing closes the stretch.
+    first.kill();
+    client.close();
+
+    let second = DaemonProcess::spawn(MELTEMID, "crash-levers-2", "crash-levers").await;
+    let client = Client::connect(&second.endpoint, "e2e-conv").await;
+    let entry = client.conversation(&root, &session_id).await;
+    assert_eq!(entry["pause"]["reason"], "daemon_crashed", "{entry:#}");
+    assert_eq!(entry["pause"]["failed"], true, "{entry:#}");
+    let resumed = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": session_id, "instruction": "carry on", "projectRoot": root }),
+        )
+        .await;
+    assert_eq!(resumed["disposition"], "resumed", "{resumed:#}");
+    assert_eq!(resumed["status"], "completed", "{resumed:#}");
+    let events = client
+        .log(
+            &root,
+            resumed["sessionId"].as_str().expect("the new stretch"),
+        )
+        .await;
+    let at = |kind: &str| {
+        events
+            .iter()
+            .position(|e| e["type"] == kind)
+            .unwrap_or_else(|| panic!("no `{kind}` in {events:#?}"))
+    };
+    // The process that loads the session starts on the agent's default...
+    let announced = &events[at("config_options_announced")]["payload"]["options"];
+    let model = announced
+        .as_array()
+        .expect("options")
+        .iter()
+        .find(|option| option["category"] == "model")
+        .expect("a model option");
+    assert_eq!(
+        model["currentValue"], "fast",
+        "it did not remember: {announced:#}"
+    );
+    // ...so the stretch says what it starts with, and sends both again after
+    // the load and before its first prompt.
+    let starts = &events[at("session_started")]["payload"];
+    assert_eq!(starts["model"], "slow", "{starts:#}");
+    assert_eq!(starts["effort"], "true", "{starts:#}");
+    assert_eq!(
+        events[at("levers_applied")]["payload"],
+        json!({ "model": "slow", "effort": "true" }),
+        "{events:#?}"
+    );
+    assert!(
+        at("agent_session_opened") < at("levers_applied")
+            && at("levers_applied") < at("prompt_sent"),
+        "{events:#?}"
+    );
+
+    client.close();
+    drop(second);
+    let _ = std::fs::remove_dir_all(&root);
+}
