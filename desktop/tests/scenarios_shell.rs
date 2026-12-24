@@ -4701,6 +4701,94 @@ fn the_notices_float_in_a_corner_and_cover_nothing_one_writes_in() {
     }
 }
 
+// Scenario: Cambiar la esquina rige en el siguiente aviso
+// Scenario: El bloqueo del sistema se dice
+#[test]
+fn the_notices_are_configured_and_rehearsed_in_settings() {
+    // What a state file means, old or new, is executed by `notice-settings.test.ts`.
+    let cases = read("desktop/ui/tests/notice-settings.test.ts");
+    for case in [
+        "nothing chosen is the bottom right corner, ten seconds, Meltemi's popup and every class on",
+        "what was chosen is what is read back, as the state file keeps it",
+        "a state written before these fields existed keeps what its only switch said",
+        "a class switched off says nothing, and the others keep saying it",
+        "that something waits cannot be switched off inside the window, only outside",
+        "with no medium nothing is said outside, whatever the classes say",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+
+    let settings = read("desktop/ui/src/lib/views/Settings.svelte");
+    assert!(
+        settings.contains(
+            "{ id: \"settings-notices\", label: $t(\"settings.tabs.notices\"), icon: \"bell\" }"
+        ),
+        "the notices have a destination of their own in Settings"
+    );
+    // Where, how long, by which way and which ones: each offers its values and
+    // writes the one chosen.
+    for (values, setter) in [
+        (
+            "{#each NOTICE_CORNERS as corner (corner)}",
+            "onclick={() => setNoticeCorner(corner)}",
+        ),
+        (
+            "{#each NOTICE_LIVES as seconds (seconds)}",
+            "onclick={() => setNoticeLifeChoice(seconds)}",
+        ),
+        (
+            "{#each NOTICE_MEDIA as medium (medium)}",
+            "onclick={() => setNoticeMedium(medium)}",
+        ),
+        (
+            "{#each NOTICE_CLASSES as cls (cls)}",
+            "setNoticeOff(toggledOff(noticeChoice.off, cls, event.currentTarget.checked))",
+        ),
+    ] {
+        assert!(
+            settings.contains(values) && settings.contains(setter),
+            "settings offers {values} and writes the choice"
+        );
+    }
+    // The rehearsal goes through the same module as a real notice, so it shows
+    // what was chosen: the corner the shell reads and the life the module holds.
+    assert!(
+        settings.contains("notify({ kind: \"waiting\", key: \"sample\", text, detail });")
+            && settings.contains("void rehearseOutside({ title: text, body: detail });"),
+        "the test notice is a notice like any other, inside and outside"
+    );
+    let app = app();
+    assert!(
+        app.contains("corner={noticeSettings($uiState).corner}"),
+        "the corner in force is the one just chosen"
+    );
+    let ui = read("desktop/ui/src/lib/ui-state.ts");
+    assert_eq!(
+        ui.matches("setNoticeLife(noticeSettings(").count(),
+        2,
+        "the life chosen reaches the module when it is read and when it is changed"
+    );
+
+    // The system's block is read when the person comes to look, and said with
+    // its remedy.
+    assert!(
+        settings.contains("if (category === \"settings-notices\") void readNoticesBlocked();")
+            && settings.contains("{#if $noticesBlocked}")
+            && settings.contains("{$t(BLOCKED_WORD[$noticesBlocked])}"),
+        "settings says that the system is blocking the notifications"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for remedy in [
+        "Actívalas en Configuración › Notificaciones, o usa la ventana de Meltemi.",
+        "Turn them on in Settings › Notifications, or use Meltemi's own window.",
+    ] {
+        assert!(
+            messages.contains(remedy),
+            "the block is said with its remedy: {remedy}"
+        );
+    }
+}
+
 #[test]
 fn every_notice_says_its_class_and_a_form_keeps_its_error_beside_its_field() {
     // A notice pushed with no class would take the default, and the default

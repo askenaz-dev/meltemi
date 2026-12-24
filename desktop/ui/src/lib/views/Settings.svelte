@@ -10,8 +10,12 @@
     identity,
     identityGesture,
     machines,
+    noticesBlocked,
+    notify,
     probeMachine,
     pushNotice,
+    readNoticesBlocked,
+    rehearseOutside,
     refreshIdentity,
     refreshMachines,
     switchMachine,
@@ -20,6 +24,10 @@
   import { orderedMachines, presenceGlyph } from "../identity";
   import { probeLine, withPresence } from "../machines";
   import {
+    setNoticeCorner,
+    setNoticeLifeChoice,
+    setNoticeMedium,
+    setNoticeOff,
     setOpenWithTemplate,
     setStoredLocale,
     setTheme,
@@ -47,10 +55,23 @@
   import UpdateResults from "../components/UpdateResults.svelte";
   import Skeleton from "../components/Skeleton.svelte";
   import type { IconName } from "../icons";
+  import type { MessageKey } from "../messages";
+  import type { NoticeCorner } from "../notice-place";
+  import {
+    NOTICE_CLASSES,
+    NOTICE_CORNERS,
+    NOTICE_MEDIA,
+    noticeSettings,
+    toggledOff,
+    type NoticeClass,
+    type NoticeMedium,
+  } from "../notice-settings";
+  import { NOTICE_LIVES } from "../notices";
 
   const categories = $derived([
     { id: "settings-appearance", label: $t("settings.appearance"), icon: "appearance", group: $t("prefs.general") },
     { id: "settings-account", label: $t("prefs.account"), icon: "account" },
+    { id: "settings-notices", label: $t("settings.tabs.notices"), icon: "bell" },
     { id: "settings-tools", label: $t("settings.tabs.tools"), icon: "adjust", group: $t("prefs.workspace") },
     { id: "settings-project", label: $t("settings.tabs.project"), icon: "project" },
     { id: "settings-connections", label: $t("settings.tabs.connections"), icon: "network" },
@@ -95,6 +116,53 @@
      */
     onGuarded: (go: () => void) => void;
   } = $props();
+
+  // ---- the notices: where, how long, by which way and which ones ----------
+  // (avisos-que-se-van D2, D3, D5, D6). What is chosen rules from the next
+  // notice on, and the button below shows one with it.
+  const noticeChoice = $derived(noticeSettings($uiState));
+  const CORNER_WORD: Record<NoticeCorner, MessageKey> = {
+    bottom: "settings.notify.corner.bottom",
+    top: "settings.notify.corner.top",
+  };
+  const MEDIUM_WORD: Record<NoticeMedium, MessageKey> = {
+    popup: "settings.notify.medium.popup",
+    system: "settings.notify.medium.system",
+    none: "settings.notify.medium.none",
+  };
+  const MEDIUM_HINT: Record<NoticeMedium, MessageKey> = {
+    popup: "settings.notify.medium.popup.hint",
+    system: "settings.notify.medium.system.hint",
+    none: "settings.notify.medium.none.hint",
+  };
+  const CLASS_WORD: Record<NoticeClass, MessageKey> = {
+    waiting: "settings.notify.class.waiting",
+    turn: "settings.notify.class.turn",
+    failed: "settings.notify.class.failed",
+    update: "settings.notify.class.update",
+  };
+  const BLOCKED_WORD: Record<"denied" | "unavailable", MessageKey> = {
+    denied: "settings.notify.blocked.denied",
+    unavailable: "settings.notify.blocked.unavailable",
+  };
+
+  /**
+   * A notice like the one a person waits for the most, with what was just
+   * chosen: in the corner, and by the way the app speaks outside its window.
+   * A rehearsal is also the moment the system says it will not deliver.
+   */
+  function tryNotice() {
+    const text = $t("settings.notify.sample.text");
+    const detail = $t("settings.notify.sample.detail");
+    notify({ kind: "waiting", key: "sample", text, detail });
+    void rehearseOutside({ title: text, body: detail });
+  }
+
+  // Whether the system would deliver, asked when the person comes to look and
+  // without asking them for anything.
+  $effect(() => {
+    if (category === "settings-notices") void readNoticesBlocked();
+  });
 
   /**
    * The waiting notice. The command itself is not editable here on purpose: it
@@ -489,6 +557,70 @@
       <h2 id="agentAccounts">{$t("prefs.agents")}</h2>
       <p class="hint">{$t("prefs.agentsHint")}</p>
       <button onclick={onFleet}><Icon name="fleet"/>{$t("prefs.fleet")}</button>
+    </section>
+  </div>
+  <div class="settingsPanel" role="tabpanel" id="panel-settings-notices"
+    aria-labelledby="tab-settings-notices" tabindex="0" hidden={category !== "settings-notices"}>
+    <section aria-labelledby="notify">
+      <h2 id="notify">{$t("notices.title")}</h2>
+      <p class="hint">{$t("settings.notify.hint")}</p>
+      <div class="preference">
+        <div><strong>{$t("settings.notify.corner")}</strong><p class="hint">{$t("settings.notify.corner.hint")}</p></div>
+        <div class="choices" role="group" aria-label={$t("settings.notify.corner")}>
+          {#each NOTICE_CORNERS as corner (corner)}
+            <button aria-pressed={noticeChoice.corner === corner} class:sel={noticeChoice.corner === corner}
+              onclick={() => setNoticeCorner(corner)}>{$t(CORNER_WORD[corner])}</button>
+          {/each}
+        </div>
+      </div>
+      <div class="preference">
+        <div><strong>{$t("settings.notify.life")}</strong><p class="hint">{$t("settings.notify.life.hint")}</p></div>
+        <div class="choices" role="group" aria-label={$t("settings.notify.life")}>
+          {#each NOTICE_LIVES as seconds (seconds)}
+            <button aria-pressed={noticeChoice.life === seconds} class:sel={noticeChoice.life === seconds}
+              onclick={() => setNoticeLifeChoice(seconds)}>
+              {seconds === 0 ? $t("settings.notify.life.none") : $t("settings.notify.life.seconds", { n: seconds })}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <div class="preference">
+        <div>
+          <strong>{$t("settings.notify.medium")}</strong>
+          <p class="hint">{$t(MEDIUM_HINT[noticeChoice.medium])}</p>
+        </div>
+        <div class="choices" role="group" aria-label={$t("settings.notify.medium")}>
+          {#each NOTICE_MEDIA as medium (medium)}
+            <button aria-pressed={noticeChoice.medium === medium} class:sel={noticeChoice.medium === medium}
+              onclick={() => setNoticeMedium(medium)}>{$t(MEDIUM_WORD[medium])}</button>
+          {/each}
+        </div>
+      </div>
+      <!-- Silence is declared with its remedy, never faked: the system said it
+           will not deliver, and the person reads it where they choose the way. -->
+      {#if $noticesBlocked}
+        <p class="hint warn" role="status">{$t(BLOCKED_WORD[$noticesBlocked])}</p>
+      {/if}
+      <div class="noticeClasses" role="group" aria-labelledby="notify-classes">
+        <strong id="notify-classes">{$t("settings.notify.classes")}</strong>
+        {#each NOTICE_CLASSES as cls (cls)}
+          <label class="switch">
+            <input
+              type="checkbox"
+              checked={!noticeChoice.off.has(cls)}
+              onchange={(event) => setNoticeOff(toggledOff(noticeChoice.off, cls, event.currentTarget.checked))}
+            />
+            {$t(CLASS_WORD[cls])}
+          </label>
+          {#if cls === "waiting"}
+            <p class="hint">{$t("settings.notify.class.waiting.hint")}</p>
+          {/if}
+        {/each}
+      </div>
+      <div class="actions">
+        <button onclick={tryNotice}>{$t("settings.notify.test")}</button>
+      </div>
+      <p class="hint">{$t("settings.notify.test.hint")}</p>
     </section>
   </div>
   <div
@@ -976,6 +1108,7 @@
   .accountIcon { color: var(--accent); background: color-mix(in srgb, currentColor 12%, transparent); border-radius: 50%; width: 44px; height: 44px; display: grid; place-items: center; }
   .accountActions { margin-block: 4px; }
   .switch input { accent-color: var(--accent); width: 16px; height: 16px; flex-shrink: 0; }
+  .noticeClasses { display: grid; gap: var(--sp-2); padding: 17px 0; border-top: 1px solid var(--hair); }
   .updates li + li { padding-top: 10px; border-top: 1px solid var(--hair); }
   .updates .what { margin-right: auto; }
   .updates .what .mono { color: var(--text-muted); margin-left: 6px; font-weight: 400; }

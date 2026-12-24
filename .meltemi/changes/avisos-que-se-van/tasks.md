@@ -24,7 +24,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 2.1 `UiState` gana esquina, vida, medio y clases, guardados en
   `desktop-ui.json` (`desktop/src/uistate.rs`), con valores por defecto y lectura de
   un archivo anterior (D2, D3, D6)
-- [ ] 2.2 Ajustes › Avisos con sus controles y «Probar aviso»; dice el bloqueo del
+- [x] 2.2 Ajustes › Avisos con sus controles y «Probar aviso»; dice el bloqueo del
   sistema con su remedio (`noticesBlocked`, que hoy nadie muestra)
 - [ ] 2.3 `UpdateNotice.svelte` entra en la región de avisos; irse solo cuenta como
   «Más tarde» (D8), con prueba

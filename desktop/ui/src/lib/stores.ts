@@ -256,6 +256,59 @@ export const usageToday = writable<{ total?: number; unreported: number } | null
 export const noticesBlocked = writable<"denied" | "unavailable" | null>(null);
 
 /**
+ * Hands a notice to the system's own notification. Whether the system
+ * delivers is asked, never assumed: a denied permission is recorded as what it
+ * is, and nothing is counted as said that the system did not take.
+ */
+async function sayThroughSystem(notice: { title: string; body: string }): Promise<boolean> {
+  try {
+    let granted = await isPermissionGranted();
+    // Asked at the first real moment, never at startup: asking before there
+    // is anything to say is the fastest way to be refused.
+    if (!granted) granted = (await requestPermission()) === "granted";
+    if (!granted) {
+      noticesBlocked.set("denied");
+      return false;
+    }
+    noticesBlocked.set(null);
+    sendNotification({ title: notice.title, body: notice.body });
+    return true;
+  } catch {
+    // No notification service at all (a Linux box without DBus, say). The
+    // attention request still stands; the surface declares the silence.
+    noticesBlocked.set("unavailable");
+    return false;
+  }
+}
+
+/**
+ * Asks the system whether it would deliver, without asking the person for
+ * anything: for the settings, which say the block with its remedy. Not granted
+ * and never asked is not a block; that question comes with the first notice.
+ */
+export async function readNoticesBlocked(): Promise<void> {
+  try {
+    if (await isPermissionGranted()) noticesBlocked.set(null);
+    else if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      noticesBlocked.set("denied");
+    }
+  } catch {
+    noticesBlocked.set("unavailable");
+  }
+}
+
+/**
+ * Says a notice outside the window by the way the person chose, whether or not
+ * the window is in front: the rehearsal of the settings. Answers whether
+ * something was handed over.
+ */
+export async function rehearseOutside(notice: { title: string; body: string }): Promise<boolean> {
+  const { medium } = noticeSettings(get(uiState));
+  if (medium === "system") return sayThroughSystem(notice);
+  return false;
+}
+
+/**
  * The session the person is looking at, when one is in front. The shell says
  * it; what a session in view asks is already in its composer, so the corner
  * says nothing about it (avisos-que-se-van D5).
@@ -724,22 +777,7 @@ export function startIncomingRouter(
     }).catch(() => {});
     if (!plan.notice) return;
     announced = { reason: moment.reason, count: moment.count, subject: moment.subject };
-    try {
-      let granted = await isPermissionGranted();
-      // Asked at the first real moment, never at startup: asking before there
-      // is anything to say is the fastest way to be refused.
-      if (!granted) granted = (await requestPermission()) === "granted";
-      if (!granted) {
-        noticesBlocked.set("denied");
-        return;
-      }
-      noticesBlocked.set(null);
-      sendNotification({ title: plan.notice.title, body: plan.notice.body });
-    } catch {
-      // No notification service at all (a Linux box without DBus, say). The
-      // attention request still stands; the surface declares the silence.
-      noticesBlocked.set("unavailable");
-    }
+    await sayThroughSystem(plan.notice);
   };
   const attention = (count: number) => void announce({ reason: "permission", count });
   announceGate = (change: string) =>
