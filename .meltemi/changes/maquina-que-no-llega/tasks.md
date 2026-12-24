@@ -52,9 +52,12 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
 
 ## 4. Verificación
 
-- [ ] 4.1 Local: `cargo fmt --all --check`, `cargo clippy --workspace
+- [x] 4.1 Local: `cargo fmt --all --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo build --workspace`, `cargo test
-  --workspace` y las pruebas de Node
+  --workspace` y las pruebas de Node. El 2026-12-23, en Windows, sobre el árbol
+  final: los diez pasos de `ci.yml` en su orden, 144 binarios, 1808 pruebas y
+  ningún fallo. macOS y Linux no se corrieron en local: los corre la CI de la
+  pull request
 - [ ] 4.2 Tras el merge, el ensayo de design D10 sobre la ejecución real del
   2026-12-23: el token lee lo que necesita y la regla la reconoce; evidencia en
   `docs/qa/`
