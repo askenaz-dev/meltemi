@@ -233,6 +233,16 @@ pub fn request_for(
     )
 }
 
+/// The tools of this CLI the adapter declares internal: none
+/// (herramientas-internas-del-agente D6).
+///
+/// This adapter relays two approvals, of a command and of a change of files,
+/// and neither is a tool that only organises the CLI's own work. Whatever else
+/// the CLI does on its own never reaches the proxy as a request, so there is
+/// nothing to mark. A name enters here only with its measure against the real
+/// CLI, as the other adapter's did.
+pub const INTERNAL_TOOLS: &[&str] = &[];
+
 /// The answer the provider gets, from the decision the proxy made.
 #[must_use]
 pub fn decide(decision: &Decision) -> ApprovalDecision {
@@ -506,6 +516,75 @@ mod tests {
             command: Some("cargo test".to_string()),
             ..mapping::ItemFacts::default()
         }
+    }
+
+    /// Whether anything in a value is named `internal`, at any depth.
+    fn names_the_mark(value: &serde_json::Value) -> bool {
+        match value {
+            serde_json::Value::Object(fields) => fields
+                .iter()
+                .any(|(name, value)| name == "internal" || names_the_mark(value)),
+            serde_json::Value::Array(items) => items.iter().any(names_the_mark),
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn this_adapter_declares_no_tool_internal() {
+        // The list is empty, and no request it builds carries the mark: not
+        // for a command, a change of files or any of the grants, with or
+        // without the item they are about, whatever the item is titled.
+        assert!(INTERNAL_TOOLS.is_empty());
+        let titled = |title: &str| mapping::ItemFacts {
+            title: title.to_string(),
+            command: Some(title.to_string()),
+            paths: vec!["/repo/src/a.rs".to_string()],
+            kind: Some(ToolKind::Edit),
+        };
+        let items = [
+            None,
+            Some(cargo_item()),
+            Some(titled("ToolSearch")),
+            Some(titled("EnterPlanMode")),
+            Some(titled("internal")),
+        ];
+        let mut built = 0;
+        for (method, answer) in super::super::requests::POLICY {
+            if *answer != super::super::requests::Answer::Relay {
+                continue;
+            }
+            for item in &items {
+                let request = request_for(&SessionId::new("s-1"), method, &params(), item.as_ref());
+                assert_eq!(request.tool_call.meta, None, "{method}: {item:?}");
+                // On the wire the call carries no extension data at all, and
+                // nothing in the request is named like the mark: an item that
+                // is titled like it is still only a title.
+                let wire = serde_json::to_value(&request).expect("serialise");
+                assert!(wire["toolCall"].get("_meta").is_none(), "{method}: {wire}");
+                assert!(!names_the_mark(&wire), "{method}: {wire}");
+                built += 1;
+            }
+        }
+        assert_eq!(
+            built,
+            2 * items.len(),
+            "both approvals it relays, and no other"
+        );
+        // Nor does the source say the mark anywhere.
+        for source in [
+            include_str!("permission.rs"),
+            include_str!("mapping.rs"),
+            include_str!("mod.rs"),
+        ] {
+            let shipped = source.split("#[cfg(test)]").next().unwrap_or_default();
+            assert!(!shipped.contains("\"internal\""));
+        }
+        let relay = include_str!("permission.rs");
+        let shipped = relay.split("#[cfg(test)]").next().unwrap_or_default();
+        assert!(
+            !shipped.contains(".meta("),
+            "no request this adapter relays carries extension data"
+        );
     }
 
     #[test]
