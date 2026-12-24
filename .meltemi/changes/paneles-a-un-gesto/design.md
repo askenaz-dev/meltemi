@@ -240,6 +240,24 @@ No contradice D3: lo precisa.
 - Los archivos llevan la clase `touched`, sin cuentas. Uno de fuera de la carpeta va
   con la ruta que el agente escribió.
 
+**El verbo (tarea 2.4).**
+
+- **`changes` ya existía.** Sin argumentos lista las changes del método, y así sigue.
+  Con una sesión, `changes <sesión>` lee lo que esa sesión cambió: es lo que pide la
+  spec. Un mismo verbo con dos lecturas según lleve o no una sesión; la ayuda lo dice
+  en dos entradas. La sesión va primero, para que lo que siga a `--diff` solo pueda
+  ser una ruta.
+- **La salida estándar lleva solo lo pedido**: una línea por archivo, o el diff.
+  Contra qué se compara, lo que no se imprimió y por qué (un diff cortado, un binario,
+  un archivo con secretos) y la falta de punto van a la salida de error, para que una
+  tubería lea solo archivos o solo un diff.
+- **`--diff --json` sin ruta** imprime una lista con la respuesta de `session/diff` de
+  cada archivo.
+- La prueba de `--json` contra el schema lee el schema del contrato y comprueba las
+  palabras clave que usa. El validador completo lo corre la suite de conformidad del
+  contrato; traerlo a las pruebas de la CLI habría sido una dependencia nueva para ese
+  crate.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

@@ -28,7 +28,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
   en el daemon, sin tocar índice ni ramas (D3); pruebas con repositorio de prueba,
   carpeta sin repositorio y sesión en un carril
 - [x] 2.3 La salida sin punto de restauración: archivos según el registro (D3)
-- [ ] 2.4 `meltemi changes <sesión>` con `--diff` y `--json` (D3), con pruebas
+- [x] 2.4 `meltemi changes <sesión>` con `--diff` y `--json` (D3), con pruebas
 - [ ] 2.5 La vista de cambios en la TUI (D3)
 
 ## 3. Cambios en las superficies
