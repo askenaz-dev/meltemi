@@ -54,7 +54,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 - [x] 5.1 TUI: la línea de alerta caduca, la lista se acota a 50 y cuenta los no
   vistos; `[notices] life-seconds` (D10), con pruebas
-- [ ] 5.2 Android: la región de avisos bajo la cabecera sustituye a la línea `said`;
+- [x] 5.2 Android: la región de avisos bajo la cabecera sustituye a la línea `said`;
   los vencimientos se ven; la vida en los ajustes del compañero (D10); escenario en
   `npm run test:mobile-ui`
 

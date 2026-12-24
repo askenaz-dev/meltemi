@@ -229,6 +229,82 @@ meltemi-ide» · «Abrir».
 - El comportamiento en Wayland, que se da por supuesto y no se probó.
 - Con lector de pantalla no se probó nada: va en las tareas.
 
+## Lo que la implementación precisó
+
+Donde el diseño no decía cómo, o no se pudo hacer como estaba escrito, se hizo lo
+más cercano a su intención. Cada punto dice qué se hizo y por qué.
+
+**La región de avisos**
+
+- La maqueta muestra en cada aviso «Se cierra solo en N s». No se dibuja. D9 dice
+  que no hay cuenta atrás, y una región `aria-live` que cambia cada segundo se
+  volvería a leer cada segundo.
+- La región toma el hueco libre más cercano a la esquina elegida. Además del
+  compositor evita una pregunta de permiso listada en la vista, como las de la
+  bandeja de permisos. Si no queda un hueco de 56 px, no se muestra y el aviso se
+  lee en la bandeja de avisos.
+- El aviso de versión nueva no lleva X. «Más tarde» es su cierre. Mientras una
+  actualización corre, o su resultado sigue sin leer, el aviso se queda: su plazo
+  vuelve cuando ya no hay nada que decir.
+
+**La bandeja de avisos**
+
+- La bandeja lista también los avisos que siguen en la esquina. El contador «+2 más»
+  tiene que abrir algo que los muestre. La cuenta de la barra de estado solo suma
+  los que ya se fueron sin que nadie los viera.
+- Cerrar un aviso con su X lo da por visto: es un gesto de la persona. La maqueta lo
+  dejaba como no visto.
+- «Vaciar los vistos» conserva lo que estaba sin ver al abrir la bandeja. Sin eso no
+  se cumple «Vaciar no borra lo que nadie vio»: para vaciar hay que abrirla, y
+  abrirla lo marca todo como visto.
+- La tecla es `b`, en el escritorio y en el terminal. El diseño pedía un acorde y no
+  lo nombraba; `n` ya es de «nueva sesión» y `a` de los permisos.
+
+**Qué avisa**
+
+- Una sesión que termina por su propia puerta (`ended`) se dice con el tono
+  informativo. Una que se interrumpe (`interrupted`) se dice con el de error. Las
+  dos responden al interruptor «Una sesión falla» y las dos quedan sin ver hasta
+  mirarlas.
+- La compuerta avisa dentro de la ventana una vez, cuando empieza a esperar, y su
+  aviso se retira cuando deja de esperar. No tiene sesión que pueda estar a la vista.
+- El vencimiento de un permiso también avisa fuera de la ventana, como dice la tabla
+  de D5. Responde al interruptor «Algo espera tu decisión».
+- El turno terminado y el final de una sesión se leen del estado que el daemon
+  afirma para toda sesión (`session/state`), no del evento `session_ended`, que solo
+  llega a las sesiones que esta conexión observa.
+
+**Ajustes**
+
+- «Avisos» es un destino propio de Ajustes, después de «Cuenta Meltemi». El
+  apartado «Avisos de espera», que configura el comando `on-waiting`, sigue en
+  «Herramientas».
+- Los errores que impiden enviar un formulario pasaron junto a su campo en cuatro
+  sitios del escritorio: la instrucción sin proyecto, el vínculo de una suscripción,
+  la asignación de una carrera y la acción compuesta de una calle. En el teléfono,
+  el destino rechazado y la instrucción que no se pudo enviar.
+
+**Terminal**
+
+- Con `life-seconds = 0` el aviso sigue en la línea de alerta hasta que se abre la
+  lista. El terminal no tiene un control para cerrarlo.
+- La vida de un aviso empieza en el primer cuadro que lo muestra. Un shell en reposo
+  no redibuja, y contar desde su último cuadro lo daría por vencido al llegar.
+
+**Teléfono**
+
+- «Bajo su cabecera» es bajo el título de la pantalla mientras está a la vista, y
+  bajo el borde superior cuando se desplazó. El compañero no tiene una barra fija.
+- La vida elegida se guarda en el almacenamiento de la webview, igual que el idioma.
+  El compañero no tiene un archivo de estado propio en su anfitrión.
+
+**Pruebas**
+
+- El escenario `polish-browser.mjs` fallaba a veces antes de este cambio, con «The
+  option did not decide»: respondía a un permiso dentro del medio segundo en que la
+  superficie no cuenta ninguna respuesta. Ahora espera ese medio segundo antes de
+  pulsar. La comprobación es la misma.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

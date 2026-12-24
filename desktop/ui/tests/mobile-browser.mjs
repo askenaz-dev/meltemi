@@ -209,6 +209,71 @@ try {
   if (decisions !== 1) throw Error("A rapid double tap sent more than one decision.");
   finishDecision();
   await until(() => visible("Nothing is waiting on you.") && visible("Decided."), "The resolved permission remained actionable.");
+
+  // --- the notices of the phone (avisos-que-se-van) ------------------------------
+  // What used to be a line that never left is a notice at the top, and it goes
+  // by itself: a confirmation in six seconds, the rest in the life chosen.
+  const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const notice = () => app.querySelector(".notices .notice");
+  const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+  if (!notice()?.textContent.includes("Decided.")) throw Error("The confirmation was not a notice.");
+  if (app.querySelector(".said")) throw Error("The line that never left is still there.");
+  await pause(6_200);
+  if (notice()) throw Error("A confirmation stayed on the phone.");
+
+  // A permission expires while the phone is on another screen: it is said,
+  // naming the session, where nothing was said before.
+  await emit("daemon:incoming", { method: "permission/timeout", params: { sessionId } });
+  await until(() => notice()?.textContent.includes("Atlas review"),
+    "An expired permission was not said on the phone.");
+  const bar = app.querySelector("nav").getBoundingClientRect();
+  if (overlaps(app.querySelector(".notices").getBoundingClientRect(), bar)) {
+    throw Error("A notice covered the navigation.");
+  }
+  const close = notice().querySelector("button.close").getBoundingClientRect();
+  if (close.width < 44 || close.height < 44) throw Error("The control of a notice is not a touch target.");
+
+  // Touching it stops its clock, like the pointer does on the desktop.
+  const region = app.querySelector(".notices");
+  region.dispatchEvent(new PointerEvent("pointerenter"));
+  await pause(12_000);
+  if (!notice()) throw Error("A notice left under the finger that held it.");
+  region.dispatchEvent(new PointerEvent("pointerleave"));
+
+  // Tapping it opens the session it names.
+  notice().click();
+  await until(() => app.querySelector("#mobile-session-title")?.textContent === "Atlas review",
+    "Tapping a notice did not open its session.");
+  if (notice()) throw Error("The notice stayed after it was followed.");
+
+  // With the session open, a notice does not cover where one writes.
+  await until(() => app.querySelector("textarea"), "The open session lost its field.");
+  await emit("daemon:incoming", { method: "permission/timeout", params: { sessionId } });
+  await until(() => notice(), "An expiry of the session in view was not said.");
+  await pause(120);
+  const field = app.querySelector("textarea").getBoundingClientRect();
+  const corner = app.querySelector(".notices").getBoundingClientRect();
+  if (corner.height > 0 && overlaps(corner, field)) throw Error("A notice covered where one writes.");
+  if (overlaps(corner, app.querySelector("nav").getBoundingClientRect())) {
+    throw Error("A notice covered the navigation.");
+  }
+
+  // And it goes by itself when its life ends.
+  await pause(10_200);
+  if (notice()) throw Error("A notice stayed on the phone past its life.");
+
+  // The life is chosen in the companion's own settings, and rules from the
+  // next notice on.
+  button("Settings").click();
+  await until(() => button("20 s"), "The companion does not offer how long a notice lives.");
+  button("20 s").click();
+  await until(() => button("20 s").getAttribute("aria-pressed") === "true", "The life chosen was not marked.");
+  await emit("daemon:incoming", { method: "permission/timeout", params: { sessionId } });
+  await until(() => notice(), "The expiry was not said from the settings.");
+  await pause(10_200);
+  if (!notice()) throw Error("The life chosen on the phone did not rule.");
+  await pause(10_000);
+  if (notice()) throw Error("A notice outlived the life chosen on the phone.");
   result.textContent = "MOBILE-BROWSER-PASS";
 } catch (error) {
   result.textContent = String(error);

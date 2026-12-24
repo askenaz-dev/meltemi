@@ -368,6 +368,11 @@
     color: var(--text-muted);
     font-size: var(--fs-caption);
   }
+  /* A phone: every control is a touch target, and the words sit level with
+     the control beside them. */
+  .touch .notice {
+    align-items: center;
+  }
   .touch .close,
   .touch .acts button,
   .touch button.more {
