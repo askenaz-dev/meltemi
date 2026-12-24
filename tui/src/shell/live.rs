@@ -266,6 +266,20 @@ impl From<FleetAgent> for FleetRow {
     }
 }
 
+/// What the daemon would make of a new configuration's name, asked while the
+/// name is being typed: the identifier it would derive and whether a folder
+/// left by an earlier configuration would be reused. Nothing was created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPreview {
+    /// The capture field as it stood when this was asked: an answer is shown
+    /// only while the field still says this.
+    pub input: String,
+    /// The identifier; `None` when the daemon refused, which a name half
+    /// typed is no reason to announce.
+    pub id: Option<String>,
+    pub reuses_folder: bool,
+}
+
 /// The fleet catalog as last reported by the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetSnapshot {
@@ -360,6 +374,9 @@ pub enum Update {
     Sessions(Vec<SessionRow>),
     /// The fleet catalog was (re)queried.
     Fleet(FleetSnapshot),
+    /// The identifier a name being typed would get (`subscription/link` with
+    /// `dryRun`).
+    LinkPreview(LinkPreview),
     /// The effective harness was (re)read.
     Harness(HarnessSnapshot),
     /// Who the user is on their own mesh, as the mesh's client answered it.
@@ -429,6 +446,8 @@ pub struct LiveData {
     pub projects: Vec<ProjectRow>,
     /// The fleet catalog; `None` until the first `fleet/list` answer arrives.
     pub fleet: Option<FleetSnapshot>,
+    /// The last answer about the identifier of a name being typed.
+    pub link_preview: Option<LinkPreview>,
     /// The effective harness; `None` until it is asked for. It is asked for,
     /// never polled: reading four scopes off disk is not chrome.
     pub harness: Option<HarnessSnapshot>,
@@ -495,6 +514,7 @@ impl LiveData {
             sessions: Vec::new(),
             projects: Vec::new(),
             fleet: None,
+            link_preview: None,
             harness: None,
             identity: None,
             machines: None,
@@ -679,6 +699,7 @@ impl LiveData {
                 self.autonomy_changed(session_id, &change);
             }
             Update::Fleet(snapshot) => self.fleet = Some(snapshot),
+            Update::LinkPreview(preview) => self.link_preview = Some(preview),
             Update::Harness(snapshot) => self.harness = Some(snapshot),
             Update::Identity(answer) => self.identity = Some(answer),
             Update::Machines(snapshot) => self.machines = Some(snapshot),

@@ -264,14 +264,14 @@ pub const ENTRIES: &[Entry] = &[
         name: "link",
         reserved: false,
         methods: &[m::SUBSCRIPTION_LINK, m::SUBSCRIPTION_UNLINK],
-        desc_es: "vincular una suscripcion: link <agente> <nombre>",
-        desc_en: "link a subscription: link <agent> <name>",
+        desc_es: "añadir una configuración: `link <agente> <nombre libre>`; `unlink <id>` la quita",
+        desc_en: "add a configuration: `link <agent> <free name>`; `unlink <id>` removes it",
     },
     Entry {
         name: "rename",
-        reserved: true,
+        reserved: false,
         methods: &[m::SUBSCRIPTION_RENAME],
-        desc_es: "cambiar el nombre de una configuracion: rename <id> <nombre>",
+        desc_es: "cambiar el nombre de una configuración: rename <id> <nombre>",
         desc_en: "rename a configuration: rename <id> <name>",
     },
     Entry {
@@ -529,6 +529,23 @@ mod tests {
             .find(|entry| entry.name == "link")
             .expect("the link verb is in the palette");
         assert!(!entry.reserved, "it is operative, and says so");
+    }
+
+    #[test]
+    fn the_rename_verb_is_operative_and_has_a_home_of_its_own() {
+        // Scenario: Renombrar desde la paleta conserva el identificador
+        // Wired in flota-en-arbol 3.2: announcing it reserved after it works
+        // would tell the person not to bother.
+        let entry = ENTRIES
+            .iter()
+            .find(|entry| entry.name == "rename")
+            .expect("the rename verb is in the palette");
+        assert!(!entry.reserved, "it is operative, and says so");
+        assert_eq!(entry.methods, [m::SUBSCRIPTION_RENAME]);
+        assert!(
+            entry.desc_es.contains("<id>") && entry.desc_en.contains("<id>"),
+            "the description names the arguments in both languages"
+        );
     }
 
     #[test]

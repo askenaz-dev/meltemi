@@ -54,7 +54,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 
 - [x] 3.1 TUI: la Flota como árbol en texto, la línea «sin instalar» con su tecla en
   el pie y el gemelo ASCII de las ramas (D9). Pruebas de render en los dos idiomas
-- [ ] 3.2 TUI: la paleta captura `<agente> <nombre libre>`, muestra el identificador
+- [x] 3.2 TUI: la paleta captura `<agente> <nombre libre>`, muestra el identificador
   antes de confirmar y gana `rename`; el rehúso se dice por su motivo (D5, D9)
 - [ ] 3.3 CLI: `link` con nombre libre, `--id` y `--dry-run`; `rename`; `fleet`
   agrupado; ayuda y referencia regenerada. Pruebas de gramática y de salida

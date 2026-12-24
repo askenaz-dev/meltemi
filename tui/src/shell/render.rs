@@ -2265,6 +2265,7 @@ fn render_overlay(
                 InputPurpose::RegisterProject => (Msg::RegisterTitle, Msg::ProjectPathHint),
                 InputPurpose::ForgetProject => (Msg::ForgetTitle, Msg::ProjectPathHint),
                 InputPurpose::LinkSubscription => (Msg::LinkTitle, Msg::LinkHint),
+                InputPurpose::RenameSubscription => (Msg::RenameTitle, Msg::RenameHint),
             };
             let context = match purpose {
                 InputPurpose::DirectInstruction { relay } => match live.selected_session() {
@@ -2279,7 +2280,25 @@ fn render_overlay(
                 InputPurpose::RegisterProject => String::new(),
                 // What forgetting does and does not do, before it is done.
                 InputPurpose::ForgetProject => ctx.msg(Msg::ProjectForgotten).to_string(),
-                InputPurpose::LinkSubscription => String::new(),
+                // The identifier the daemon would derive from the name, as
+                // long as the answer is about what the field says now. Nothing
+                // exists until Enter (flota-en-arbol design D9).
+                InputPurpose::LinkSubscription => match &live.link_preview {
+                    Some(preview) if preview.input == *input => match &preview.id {
+                        Some(id) => {
+                            let mut said = ctx.msg(Msg::LinkId).replace("{id}", id);
+                            if preview.reuses_folder {
+                                said.push('\n');
+                                said.push_str(ctx.msg(Msg::LinkReuses));
+                            }
+                            said
+                        }
+                        None => String::new(),
+                    },
+                    _ => String::new(),
+                },
+                // What renaming does not do, before it is done.
+                InputPurpose::RenameSubscription => ctx.msg(Msg::RenameKeeps).to_string(),
             };
             (
                 ctx.msg(title).to_string(),
@@ -2293,9 +2312,9 @@ fn render_overlay(
                 "Filter sessions"
             };
             let hint = if ctx.lang == Lang::Es {
-                "por proyecto, agente, suscripcion o id | Enter aplica - Esc cancela"
+                "por proyecto, agente, configuración o id | Enter aplica - Esc cancela"
             } else {
-                "by project, agent, subscription or id | Enter applies - Esc cancels"
+                "by project, agent, configuration or id | Enter applies - Esc cancels"
             };
             (title.to_string(), format!("/{input}\n\n{hint}"))
         }
@@ -3973,6 +3992,88 @@ mod tests {
         let out = draw(&state, &live, &ctx(default_present()), 100, 24);
         assert!(out.contains("s1"), "the field names its target: {out}");
         assert!(out.contains("encolar"), "and what will become of it: {out}");
+    }
+
+    #[test]
+    fn the_capture_field_shows_the_identifier_before_anything_is_created() {
+        // Scenario: El identificador se ve antes de confirmar
+        use crate::shell::live::LinkPreview;
+        let typed = "claude-code Cuenta del trabajo";
+        let mut state = ShellState::new();
+        state.reduce(crate::shell::keymap::Action::OpenPalette);
+        for c in "link".chars() {
+            state.reduce(crate::shell::keymap::Action::InsertChar(c));
+        }
+        state.reduce(crate::shell::keymap::Action::Submit);
+        for c in typed.chars() {
+            state.reduce(crate::shell::keymap::Action::InsertChar(c));
+        }
+        let mut live = connected();
+        // Before the daemon answers the field says nothing about it.
+        let out = draw(&state, &live, &ctx(default_present()), 100, 24);
+        assert!(
+            out.contains("Nueva configuración") && out.contains(typed),
+            "{out}"
+        );
+        assert!(!out.contains("identificador:"), "{out}");
+
+        // The answer about what the field says now is shown in the field.
+        live.apply(Update::LinkPreview(LinkPreview {
+            input: typed.into(),
+            id: Some("cuenta-del-trabajo".into()),
+            reuses_folder: false,
+        }));
+        let out = draw(&state, &live, &ctx(default_present()), 100, 24);
+        assert!(out.contains("identificador: cuenta-del-trabajo"), "{out}");
+        assert!(!out.contains("se reutiliza"), "{out}");
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = draw(&state, &live, &english, 100, 24);
+        assert!(
+            out.contains("New configuration") && out.contains("identifier: cuenta-del-trabajo"),
+            "{out}"
+        );
+
+        // A folder left by an earlier configuration is said before Enter.
+        live.apply(Update::LinkPreview(LinkPreview {
+            input: typed.into(),
+            id: Some("cuenta-del-trabajo".into()),
+            reuses_folder: true,
+        }));
+        let out = draw(&state, &live, &ctx(default_present()), 100, 24);
+        assert!(out.contains("se reutiliza"), "{out}");
+
+        // One more letter: the answer is about another name, and is not shown.
+        state.reduce(crate::shell::keymap::Action::InsertChar('s'));
+        let out = draw(&state, &live, &ctx(default_present()), 100, 24);
+        assert!(
+            !out.contains("identificador:"),
+            "a stale answer is not shown: {out}"
+        );
+        // A name the daemon refuses leaves the identifier unsaid, not an error.
+        live.apply(Update::LinkPreview(LinkPreview {
+            input: format!("{typed}s"),
+            id: None,
+            reuses_folder: false,
+        }));
+        let out = draw(&state, &live, &ctx(default_present()), 100, 24);
+        assert!(!out.contains("identificador:"), "{out}");
+
+        // Renaming says what it does not change, before it is done.
+        let mut renaming = ShellState::new();
+        renaming.reduce(crate::shell::keymap::Action::OpenPalette);
+        for c in "rename".chars() {
+            renaming.reduce(crate::shell::keymap::Action::InsertChar(c));
+        }
+        renaming.reduce(crate::shell::keymap::Action::Submit);
+        let out = draw(&renaming, &live, &ctx(default_present()), 100, 24);
+        assert!(
+            out.contains("Cambiar el nombre de una configuración")
+                && out.contains("el identificador y la carpeta no cambian"),
+            "{out}"
+        );
     }
 
     #[test]

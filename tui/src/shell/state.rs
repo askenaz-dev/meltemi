@@ -71,10 +71,14 @@ pub enum InputPurpose {
     RegisterProject,
     /// A project root to drop from the listing (`project/forget`).
     ForgetProject,
-    /// `<agente> <nombre>` of a subscription to link (`subscription/link`).
-    /// Captured verbatim: the palette line lowercases and a name with capitals
-    /// would name a different directory (vincular-suscripciones).
+    /// `<agente> <nombre libre>` of a configuration to add
+    /// (`subscription/link`). Captured verbatim: the palette line lowercases,
+    /// and the name is the person's — its capitals and its spaces travel to
+    /// the daemon as they were typed (flota-en-arbol design D9).
     LinkSubscription,
+    /// `<identificador> <nombre nuevo>` of a configuration to rename
+    /// (`subscription/rename`). Captured verbatim, for the same reason.
+    RenameSubscription,
 }
 
 /// An overlay stacked above the views. [`Overlay::Palette`],
@@ -132,6 +136,17 @@ pub enum AutonomyChoice {
     Mode(Option<AutonomyMode>),
     /// The mode that stops asking: apart from the others, behind its warning.
     Full,
+}
+
+/// Splits what was typed in a capture field into its first word and the rest,
+/// verbatim: `claude-code Cuenta del trabajo` is the agent `claude-code` and the
+/// name `Cuenta del trabajo`, with its capitals and the spaces inside it.
+/// `None` when either half is missing.
+#[must_use]
+pub fn first_word_and_rest(raw: &str) -> Option<(&str, &str)> {
+    let (first, rest) = raw.trim().split_once(char::is_whitespace)?;
+    let rest = rest.trim_start();
+    (!rest.is_empty()).then_some((first, rest))
 }
 
 /// The letter that unfolds, and folds again, the agents that are not installed
@@ -212,6 +227,12 @@ pub enum Effect {
     /// Link a subscription: the Input overlay's raw `<agente> <nombre>` text,
     /// parsed by the loop so a malformed line becomes a notice, not a guess.
     LinkSubscription(String),
+    /// The capture field of a new configuration changed: ask the daemon what
+    /// identifier that text would get, creating nothing. Carries the field as
+    /// it stands, so a late answer is told apart from the current one.
+    PreviewLink(String),
+    /// Rename a configuration: the Input overlay's raw `<id> <nombre nuevo>`.
+    RenameSubscription(String),
     /// Unlink a subscription by name (`subscription/unlink`).
     UnlinkSubscription(String),
     /// Read the lanes of a task for the race board (`worktree/diff`).
@@ -656,9 +677,8 @@ impl ShellState {
                         self.drill = None;
                         Some(Effect::ProjectContext)
                     }
-                    // A bare `link` opens the capture field empty; `unlink
-                    // <nombre>` resolves inline (valid link names are lowercase
-                    // by rule, so the palette's lowercasing is harmless here).
+                    // A bare `link` opens the capture field empty: the name
+                    // is free, and the palette line would lowercase it.
                     "link" | "vincular" => {
                         self.overlays.push(Overlay::Input {
                             purpose: InputPurpose::LinkSubscription,
@@ -666,7 +686,25 @@ impl ShellState {
                         });
                         None
                     }
-                    _ if command.starts_with("unlink ") || command.starts_with("desvincular ") => {
+                    // So does a bare `rename`; with its arguments it resolves
+                    // inline, from what was typed and not from its lowercase.
+                    "rename" | "renombrar" => {
+                        self.overlays.push(Overlay::Input {
+                            purpose: InputPurpose::RenameSubscription,
+                            input: String::new(),
+                        });
+                        None
+                    }
+                    _ if command.starts_with("rename ") || command.starts_with("renombrar ") => {
+                        let rest = raw.split_once(' ').map(|(_, r)| r.trim()).unwrap_or("");
+                        Some(Effect::RenameSubscription(rest.to_string()))
+                    }
+                    // `unlink <identificador>` resolves inline: an identifier
+                    // is lowercase by rule, so the lowercasing is harmless.
+                    _ if command.starts_with("unlink ")
+                        || command.starts_with("desvincular ")
+                        || command.starts_with("quitar ") =>
+                    {
                         let name = command.split_once(' ').map(|(_, r)| r.trim()).unwrap_or("");
                         if name.is_empty() {
                             None
@@ -743,13 +781,13 @@ impl ShellState {
                 if let Some(Overlay::Input { input, .. }) = self.overlays.last_mut() {
                     input.push(c);
                 }
-                None
+                self.link_preview()
             }
             Action::DeleteBack => {
                 if let Some(Overlay::Input { input, .. }) = self.overlays.last_mut() {
                     input.pop();
                 }
-                None
+                self.link_preview()
             }
             Action::Back => {
                 self.overlays.pop();
@@ -791,8 +829,22 @@ impl ShellState {
                     InputPurpose::RegisterProject => Some(Effect::RegisterProject(value)),
                     InputPurpose::ForgetProject => Some(Effect::ForgetProject(value)),
                     InputPurpose::LinkSubscription => Some(Effect::LinkSubscription(value)),
+                    InputPurpose::RenameSubscription => Some(Effect::RenameSubscription(value)),
                 }
             }
+            _ => None,
+        }
+    }
+
+    /// While a new configuration is being typed, every change of the field asks
+    /// what identifier it would get: the field shows it before Enter, and
+    /// nothing exists until Enter (flota-en-arbol design D9).
+    fn link_preview(&self) -> Option<Effect> {
+        match self.overlays.last() {
+            Some(Overlay::Input {
+                purpose: InputPurpose::LinkSubscription,
+                input,
+            }) => Some(Effect::PreviewLink(input.clone())),
             _ => None,
         }
     }
@@ -1028,8 +1080,10 @@ mod tests {
     #[test]
     fn the_link_verb_captures_the_name_exactly_as_typed() {
         // Scenario: El verbo de vínculo captura el nombre tal cual
-        // The palette line lowercases; the Input overlay does not. What the
-        // daemon refuses, it refuses having seen what was typed.
+        // Scenario: El identificador se ve antes de confirmar
+        // The palette line lowercases; the Input overlay does not. The first
+        // word is the agent and everything after it is the name, with its
+        // capitals and its spaces.
         let mut s = ShellState::new();
         palette(&mut s, "link");
         assert!(matches!(
@@ -1039,22 +1093,106 @@ mod tests {
                 ..
             })
         ));
-        for c in "claude-code Personal".chars() {
-            press(&mut s, Key::Char(c));
+        // Every change of the field asks for the identifier it would get, and
+        // carries the field as it stands. Nothing is created by asking.
+        let mut asked = Vec::new();
+        for c in "claude-code Cuenta del  Trabajo".chars() {
+            asked.push(press(&mut s, Key::Char(c)));
         }
+        assert_eq!(
+            asked.last().unwrap(),
+            &Some(Effect::PreviewLink(
+                "claude-code Cuenta del  Trabajo".into()
+            ))
+        );
+        assert!(
+            asked
+                .iter()
+                .all(|effect| matches!(effect, Some(Effect::PreviewLink(_)))),
+            "typing only ever asks: {asked:?}"
+        );
+        assert_eq!(
+            press(&mut s, Key::Backspace),
+            Some(Effect::PreviewLink("claude-code Cuenta del  Trabaj".into())),
+            "deleting asks again"
+        );
+        press(&mut s, Key::Char('o'));
         let effect = press(&mut s, Key::Enter);
         assert_eq!(
             effect,
-            Some(Effect::LinkSubscription("claude-code Personal".into())),
-            "capitals survive the capture"
+            Some(Effect::LinkSubscription(
+                "claude-code Cuenta del  Trabajo".into()
+            )),
+            "capitals and the spaces inside the name survive the capture"
         );
-
-        // And `unlink <name>` resolves inline: valid link names are lowercase
-        // by rule, so the palette's lowercasing cannot corrupt one.
-        let mut s2 = ShellState::new();
         assert_eq!(
-            palette(&mut s2, "unlink personal-2"),
-            Some(Effect::UnlinkSubscription("personal-2".into()))
+            first_word_and_rest("claude-code Cuenta del  Trabajo"),
+            Some(("claude-code", "Cuenta del  Trabajo")),
+            "the agent is the first word and the rest is the name, verbatim"
+        );
+        assert_eq!(
+            first_word_and_rest("  claude-code   Trabajo  "),
+            Some(("claude-code", "Trabajo"))
+        );
+        assert_eq!(first_word_and_rest("claude-code"), None);
+        assert_eq!(first_word_and_rest("claude-code   "), None);
+        assert_eq!(first_word_and_rest(""), None);
+
+        // No other field asks for an identifier.
+        let mut other = ShellState::new();
+        palette(&mut other, "projects register");
+        assert_eq!(press(&mut other, Key::Char('x')), None);
+
+        // And `unlink <identificador>` resolves inline: an identifier is
+        // lowercase by rule, so the palette's lowercasing cannot corrupt one.
+        for line in ["unlink personal-2", "quitar personal-2"] {
+            let mut s2 = ShellState::new();
+            assert_eq!(
+                palette(&mut s2, line),
+                Some(Effect::UnlinkSubscription("personal-2".into())),
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_rename_verb_keeps_the_new_name_as_typed() {
+        // Scenario: Renombrar desde la paleta conserva el identificador
+        // Bare, it opens the capture field…
+        let mut s = ShellState::new();
+        palette(&mut s, "rename");
+        assert!(matches!(
+            s.top_overlay(),
+            Some(Overlay::Input {
+                purpose: InputPurpose::RenameSubscription,
+                ..
+            })
+        ));
+        for c in "trabajo Cliente A".chars() {
+            assert_eq!(
+                press(&mut s, Key::Char(c)),
+                None,
+                "renaming derives no identifier: there is nothing to ask"
+            );
+        }
+        assert_eq!(
+            press(&mut s, Key::Enter),
+            Some(Effect::RenameSubscription("trabajo Cliente A".into()))
+        );
+        // …and with its arguments it resolves inline, from what was typed: the
+        // palette's own lowercase copy is only used to recognise the verb.
+        for line in ["rename trabajo Cliente A", "renombrar trabajo Cliente A"] {
+            let mut inline = ShellState::new();
+            assert_eq!(
+                palette(&mut inline, line),
+                Some(Effect::RenameSubscription("trabajo Cliente A".into())),
+                "{line}"
+            );
+        }
+        // The identifier is the first word; the name is everything after it.
+        assert_eq!(
+            first_word_and_rest("trabajo Cliente A"),
+            Some(("trabajo", "Cliente A"))
         );
     }
 
