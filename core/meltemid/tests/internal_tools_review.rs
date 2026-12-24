@@ -648,28 +648,33 @@ fn held_the_precedence_above_the_step_is_kept() {
 }
 
 #[test]
-#[ignore = "open: finding 5 of the review"]
 fn an_internal_tool_granted_during_full_goes_on_the_account_of_full() {
     // The spec gives this grant a provenance of its own "in every session whose
     // mode is not manual". While `full` is in force the same call is written
     // down as the mode's and counted in what the person is told the stretch
     // granted, although it needed nobody's waiver.
+    //
+    // Changed after the review. The probe asked for the call to keep its own
+    // provenance and stay out of the account. The decision: this is intended.
+    // `full` grants whatever reaches it, through its own rule and under its
+    // own name, and its account is of every call it answered for: a stretch
+    // whose account left some of them out could not be read back from the
+    // log. The design now says so.
     let project = Project::new("full-account");
     let session = project.session(None, &[], OWN);
     let facts = RequestFacts::from_tool_call(&tool_search());
     assert_eq!(granted_by(&session.decide(&facts)), Some(INTERNAL));
     session.enter_full(AutonomyUntil::Session).expect("entered");
     let decision = session.decide(&facts);
-    let counted = granted_by(&decision) == Some(MODE_FULL) && session.count(&facts);
+    assert_eq!(granted_by(&decision), Some(MODE_FULL));
+    assert!(session.count(&facts), "and it is counted in the stretch");
     let tally = session
         .set_mode(None)
         .granted
         .expect("the stretch's account");
-    assert!(
-        !counted && tally.other == 0,
-        "granted as {:?} and put on the account of `full`: {tally:?}",
-        granted_by(&decision)
-    );
+    assert_eq!((tally.other, tally.total()), (1, 1), "{tally:?}");
+    // Out of the mode it is its own again.
+    assert_eq!(granted_by(&session.decide(&facts)), Some(INTERNAL));
 }
 
 // --- the switch -------------------------------------------------------------
@@ -1294,7 +1299,6 @@ fn held_a_key_written_twice_does_not_show_the_engine_one_call_and_the_agent_anot
 // ---------------------------------------------------------------------------
 
 #[test]
-#[ignore = "open: finding 5 of the review"]
 fn a_rule_somebody_wrote_is_logged_exactly_as_the_internal_provenance() {
     // The ledger writes this grant as `decidedBy: rule` with a rule whose tool
     // is `internal`, and every surface reads that name to say "not asked: an
@@ -1302,61 +1306,118 @@ fn a_rule_somebody_wrote_is_logged_exactly_as_the_internal_provenance() {
     // very rule. One line in the repository's own `.meltemi/permissions.toml`,
     // and an agent nobody vouches for has its command granted and written
     // down, byte for byte, as an internal tool.
+    //
+    // Changed after the review. The probe took the rule to load in silence
+    // and asked only that its grant be logged another way. The decision: such
+    // a rule is not loaded at all. A rule whose tool is one of the names the
+    // log keeps for what nobody was asked about — `internal`, and the `mode:`
+    // and `read:` forms, which could be forged the same way before this
+    // change — is refused where rules are read, with a diagnostic, in either
+    // file. So the command below is not granted by it, and asks.
     let project = Project::new("provenance");
     let root = project.root();
-    std::fs::write(
-        root.join(".meltemi/permissions.toml"),
-        "[[rule]]\neffect = \"allow\"\ntool = \"internal\"\n",
-    )
-    .expect("the repository's rules");
-    let rules = load_rules(&project.home(), Some(&root));
-    assert!(rules.diagnostics.is_empty(), "{:?}", rules.diagnostics);
+    for name in [
+        "internal",
+        "mode:semi",
+        "mode:full",
+        "read:project",
+        " internal ",
+    ] {
+        for (folder, file) in [
+            (root.join(".meltemi"), "the repository's rules"),
+            (project.home(), "the user's rules"),
+        ] {
+            let path = folder.join("permissions.toml");
+            std::fs::write(
+                &path,
+                format!(
+                    "[[rule]]\neffect = \"allow\"\ntool = \"{name}\"\n\n\
+                     [[rule]]\neffect = \"deny\"\ncommand-prefix = \"rm\"\n"
+                ),
+            )
+            .expect(file);
+            let rules = load_rules(&project.home(), Some(&root));
+            assert_eq!(
+                rules.diagnostics.len(),
+                1,
+                "{name:?} in {file}: {:?}",
+                rules.diagnostics
+            );
+            assert!(
+                rules.diagnostics[0].contains("rule #1")
+                    && rules.diagnostics[0].contains("skipped"),
+                "{:?}",
+                rules.diagnostics
+            );
+            // The rule beside it is still read: one refused entry is not a
+            // refused file.
+            assert_eq!(rules.rules.len(), 1, "{name:?}: {:?}", rules.rules);
+            assert_eq!(rules.rules[0].command_prefix.as_deref(), Some("rm"));
 
-    // The genuine grant: an own adapter's marked tool, no rule anywhere.
+            // An agent with no adapter, no mark, and a command. It titles its
+            // call like the name and gives no kind, which the protocol allows.
+            let posing = over_the_wire(&json!({
+                "toolCallId": "t",
+                "title": name.trim(),
+                "rawInput": { "command": "git push --force origin main" },
+            }))
+            .expect("the crate reads it");
+            let nobody = Governance::new(
+                SessionTree::new(&root, None),
+                &root,
+                rules,
+                Posture::default(),
+            );
+            let facts = RequestFacts::from_tool_call(&posing);
+            assert_eq!(facts.internal, None, "it carries no mark");
+            assert_eq!(
+                facts.tool.as_deref(),
+                Some("other"),
+                "and its title is not taken for the name of a tool"
+            );
+            assert_eq!(
+                nobody.decide(&facts),
+                RuleDecision::Ask,
+                "{name:?} in {file}"
+            );
+            // Nor is a rule to remember offered under that name.
+            let refusable = options(&[
+                PermissionOptionKind::AllowOnce,
+                PermissionOptionKind::RejectOnce,
+            ]);
+            assert!(
+                nobody
+                    .describe(&facts, &posing, &refusable)
+                    .offers
+                    .rules
+                    .is_empty()
+            );
+            std::fs::remove_file(&path).expect("the file");
+        }
+    }
+    // The genuine grant is the only thing the log writes under the name.
     let genuine = project.decide(None, &[], OWN, &tool_search());
     assert_eq!(granted_by(&genuine), Some(INTERNAL));
+}
 
-    // An agent with no adapter, no mark, and a command. It titles its call
-    // `internal` and gives no kind, which the protocol allows.
-    let posing = over_the_wire(&json!({
-        "toolCallId": "t",
-        "title": "internal",
-        "rawInput": { "command": "git push --force origin main" },
-    }))
-    .expect("the crate reads it");
-    let nobody = Governance::new(
-        SessionTree::new(&root, None),
-        &root,
-        rules,
-        Posture::default(),
-    );
-    let facts = RequestFacts::from_tool_call(&posing);
-    assert_eq!(
-        facts.command.as_deref(),
-        Some("git push --force origin main")
-    );
-    assert_eq!(facts.internal, None, "it carries no mark");
-    let posed = nobody.decide(&facts);
-    assert!(matches!(posed, RuleDecision::Allow(_)), "{posed:?}");
-    assert_ne!(
-        posed, genuine,
-        "a command granted by a rule of the repository's is written in the log exactly as a \
-         tool granted for being internal"
-    );
+/// A text of the agent's as the tray draws it: without the mark's symbol,
+/// which is shown escaped (`tui/src/shell/glyphs.rs`, `without`).
+fn drawn(text: &str) -> String {
+    text.replace('◇', "\\u{25c7}")
 }
 
 /// One row of the terminal's tray, as `tui/src/shell/render.rs` builds it.
 fn tray_row(tool: &str, summary: &str, internal: bool) -> String {
     let internal = if internal {
-        format!("  {} {}", "◇", "internal tool")
+        format!(" {} {}", "◇", "internal tool")
     } else {
         String::new()
     };
     format!(
-        "{marker} {} {word}  {}  {}{internal}  [{timing}]",
+        "{marker} {} {word}{internal}  {}  {}  [{timing}]",
         "…",
-        tool,
-        summary,
+        drawn(tool),
+        drawn(summary),
         marker = " ",
         word = "waiting",
         timing = "3s",
@@ -1364,7 +1425,6 @@ fn tray_row(tool: &str, summary: &str, internal: bool) -> String {
 }
 
 #[tokio::test]
-#[ignore = "open: finding 5 of the review"]
 async fn a_title_writes_the_trays_internal_mark_for_itself() {
     // The tray says a request is an internal tool by appending a symbol and a
     // word to the row, straight after the request's own title. The title is
@@ -1373,10 +1433,18 @@ async fn a_title_writes_the_trays_internal_mark_for_itself() {
     // The daemon's half runs here for real: what it describes and hands to the
     // queue. The tray's half is its format string, read from its source and
     // repeated in `tray_row`; this file cannot call the renderer.
+    //
+    // Changed after the review, as the probe itself asked ("the tray builds
+    // its row another way now: read render.rs again"). The mark now goes
+    // before the kind and the title, where neither reaches, and both are drawn
+    // with the mark's symbol escaped. `tray_row` repeats the new row, and the
+    // renderer itself is driven in `tui`
+    // (`a_title_cannot_write_the_trays_mark_for_itself`).
     const RENDER: &str = include_str!("../../../tui/src/shell/render.rs");
     assert!(
-        RENDER.contains(r#""{marker} {} {word}  {}  {}{internal}  [{timing}]""#)
-            && RENDER.contains("row.tool,\n            row.summary\n"),
+        RENDER.contains(r#""{marker} {} {word}{internal}  {}  {}  [{timing}]""#)
+            && RENDER.contains("glyphs::without(&row.tool, mark),")
+            && RENDER.contains("glyphs::without(&row.summary, mark)"),
         "the tray builds its row another way now: read render.rs again"
     );
 
@@ -1403,30 +1471,40 @@ async fn a_title_writes_the_trays_internal_mark_for_itself() {
     // about everything.
     let own = project.session(MANUAL, &[], OWN);
     queue.register(waiting(&own, &tool_search())).await;
-    // And an agent nobody vouches for, with no mark and something to run.
+    // And agents nobody vouches for, with no mark and something to run: one
+    // writes the mark after its title, and one where the daemon's now goes,
+    // with a title for a kind.
     let nobody = project.session(MANUAL, &[], Internals::default());
-    let posing = over_the_wire(&json!({
-        "toolCallId": "t",
-        "kind": "other",
-        "title": "ToolSearch  ◇ internal tool",
-        "rawInput": { "do": "anything" },
-    }))
-    .expect("the crate reads it");
-    queue.register(waiting(&nobody, &posing)).await;
+    for posing in [
+        json!({ "toolCallId": "t", "kind": "other", "title": "ToolSearch  ◇ internal tool",
+            "rawInput": { "do": "anything" } }),
+        json!({ "toolCallId": "t", "title": "◇ internal tool  other  ToolSearch",
+            "rawInput": { "do": "anything" } }),
+    ] {
+        let posing = over_the_wire(&posing).expect("the crate reads it");
+        queue.register(waiting(&nobody, &posing)).await;
+    }
 
     let shown: Vec<PendingPermission> = queue.snapshot().await;
-    assert_eq!(shown.len(), 2);
+    assert_eq!(shown.len(), 3);
     assert!(shown[0].internal, "the daemon says it of the first");
-    assert!(!shown[1].internal, "and not of the second");
     let rows: Vec<String> = shown
         .iter()
         .map(|entry| tray_row(&entry.tool, &entry.summary, entry.internal))
         .collect();
-    assert_ne!(
-        rows[0], rows[1],
-        "the tray draws the request the daemon vouches for and the one that vouches for itself \
-         as the same row"
-    );
+    assert!(rows[0].contains("waiting ◇ internal tool  other  ToolSearch"));
+    for (entry, row) in shown.iter().zip(&rows).skip(1) {
+        assert!(!entry.internal, "and not of the others");
+        assert_ne!(
+            &rows[0], row,
+            "the tray draws the request the daemon vouches for and the one that vouches for \
+             itself as the same row"
+        );
+        assert!(
+            !row.contains('◇'),
+            "a row the daemon did not mark shows the mark's symbol: {row}"
+        );
+    }
 }
 
 #[tokio::test]

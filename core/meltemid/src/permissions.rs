@@ -99,10 +99,12 @@ impl RequestFacts {
                 .filter(|s| !s.is_empty())
         };
         // A title that happens to read like a kind is not one: without a kind
-        // the protocol says a call is `other`.
+        // the protocol says a call is `other`. Nor is one that reads like what
+        // the ledger says decided a request nobody was asked about: a rule
+        // made from it would be logged as the daemon's own grant.
         let tool = str_at(tool_call, "kind").or_else(|| {
             str_at(tool_call, "title").map(|title| {
-                if KINDS.contains(&title.as_str()) {
+                if KINDS.contains(&title.as_str()) || crate::governance::is_provenance(&title) {
                     "other".to_string()
                 } else {
                     title
@@ -1037,9 +1039,19 @@ fn convert_rule(raw: RawRule, scope: PermissionRuleScope) -> Result<PermissionRu
         other => return Err(format!("unknown effect `{other}` (expected allow|deny)")),
     };
     let non_empty = |o: Option<String>| o.filter(|s| !s.trim().is_empty());
+    let tool = non_empty(raw.tool);
+    if let Some(tool) = tool.as_deref().map(str::trim)
+        && crate::governance::is_provenance(tool)
+    {
+        return Err(format!(
+            "tool `{tool}` is a name the log keeps for what decided a request nobody was asked \
+             about; no rule can be written under it (name a kind of tool: read, edit, execute, \
+             other…)"
+        ));
+    }
     Ok(PermissionRule {
         effect,
-        tool: non_empty(raw.tool),
+        tool,
         command_prefix: non_empty(raw.command_prefix),
         exact: raw.exact,
         path_prefix: non_empty(raw.path_prefix),
@@ -2344,6 +2356,52 @@ mod tests {
         );
         assert_eq!(set.rules[0].scope, PermissionRuleScope::Global);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_rule_under_a_name_the_log_keeps_for_itself_is_refused() {
+        // The ledger says what decided a request nobody was asked about with a
+        // name in the rule's place. A rule written under one of those names
+        // would be logged, and read on every surface, as the daemon's own.
+        let dir = std::env::temp_dir().join(format!("meltemi-perm-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("permissions.toml"),
+            "[[rule]]\neffect = \"allow\"\ntool = \"internal\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"mode:full\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"read:project\"\n\n\
+             [[rule]]\neffect = \"deny\"\ntool = \"mode:semi\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"other\"\ncommand-prefix = \"echo\"\n\n\
+             [[rule]]\neffect = \"deny\"\ntool = \"internals\"\n",
+        )
+        .unwrap();
+        let set = load_rules(&dir, None);
+        assert_eq!(set.diagnostics.len(), 4, "{:?}", set.diagnostics);
+        for (said, name) in
+            set.diagnostics
+                .iter()
+                .zip(["internal", "mode:full", "read:project", "mode:semi"])
+        {
+            assert!(
+                said.contains(&format!("`{name}`")) && said.contains("skipped"),
+                "{said}"
+            );
+        }
+        // The rest of the file is read: one refused entry is not a refused
+        // file, and a name that only begins like one of them is a name.
+        let kept: Vec<_> = set.rules.iter().map(|rule| rule.tool.as_deref()).collect();
+        assert_eq!(kept, [Some("other"), Some("internals")]);
+        std::fs::remove_dir_all(&dir).ok();
+
+        // And a call that gives no kind is not named by a title that reads
+        // like one: no rule could be made from it under that name.
+        for title in ["internal", "mode:full", "read:project"] {
+            let facts = RequestFacts::from_tool_call(&json!({ "title": title }));
+            assert_eq!(facts.tool.as_deref(), Some("other"), "{title}");
+        }
+        let named = RequestFacts::from_tool_call(&json!({ "title": "internals" }));
+        assert_eq!(named.tool.as_deref(), Some("internals"));
     }
 
     #[test]

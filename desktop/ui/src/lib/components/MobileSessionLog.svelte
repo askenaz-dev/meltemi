@@ -10,6 +10,7 @@
   import { sessionFailure } from "../session-failure";
   import { tailLog, type LogPage, type LogTail } from "../log-tail";
   import { isLive, onSessionEvent, type ReadStatus, type SessionInfo } from "../stores";
+  import Icon from "./Icon.svelte";
   import Markdown from "./Markdown.svelte";
 
   const RECENT_LINES = 160;
@@ -141,11 +142,19 @@
           {#if part.kind === "text"}
             <Markdown text={part.text} />
           {:else if part.kind === "tool"}
+            <!-- The title and the reason are the agent's words, and the reason is
+                 said as one: what failed, after the surface's own word for it. -->
             <p>
-              <code>{part.title}</code>{part.reason ? ` · ${part.reason}` : ""}{passedAsInternal(part)
-                ? ` · ${$t("conv.by.internal", { who })}`
-                : ""}
+              <code>{part.title}</code>{#if part.reason}<span class="reason"
+                  >{` · ${$t("conv.tool.failed")}: ${part.reason}`}</span>{/if}
             </p>
+            {#if passedAsInternal(part)}
+              <!-- The daemon's line is its own, with a mark no text can draw:
+                   nothing the agent wrote above can read as it. -->
+              <p class="by" data-provenance="internal">
+                <Icon name="check" size={14} />{$t("conv.by.internal", { who })}
+              </p>
+            {/if}
           {/if}
         {/each}
       {:else if item.kind === "empty"}
@@ -174,6 +183,16 @@
     overflow-wrap: anywhere;
   }
   article p { white-space: pre-wrap; }
+  .reason { color: var(--text-muted); }
+  .by {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    margin: 0;
+    white-space: normal;
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+  }
   .np { color: var(--danger); }
   button { min-height: var(--touch-min); }
 </style>

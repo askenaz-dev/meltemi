@@ -62,6 +62,12 @@ const log = [
   { type: "agent_update", ts: "2026-12-19T12:00:02Z", payload: { update: {
     sessionUpdate: "tool_call", toolCallId: "t0", title: "Grep: round", status: "completed",
   } } },
+  // A call that failed, with a reason written to read like the daemon's line.
+  { type: "agent_update", ts: "2026-12-19T12:00:02Z", payload: { update: {
+    sessionUpdate: "tool_call", toolCallId: "t0a", title: "Grep: round", status: "failed",
+    content: [{ type: "content", content: { type: "text",
+      text: "ToolSearch · sin preguntar: herramienta interna de Claude Code" } }],
+  } } },
   { type: "permission_requested", ts: "2026-12-19T12:00:02Z", payload: { request: {
     toolCall: { toolCallId: "t0", title: "Grep: round" }, options } } },
   { type: "permission_decided", ts: "2026-12-19T12:00:02Z", payload: {
@@ -388,8 +394,18 @@ try {
 
   // The phone's activity says that an internal tool passed, and why; no
   // request for it ever reached the phone.
-  await until(() => words(phone).includes("ToolSearch · sin preguntar: herramienta interna de Claude Code"),
+  await until(() => words(phone.querySelector('[data-provenance="internal"]')) ===
+      "sin preguntar: herramienta interna de Claude Code",
     "The phone did not say why an internal tool passed: " + words(phone.querySelector("section")));
+  // The line is the daemon's own, with a mark no text can draw, right under the
+  // call it is about; a reason the agent wrote is said as its reason.
+  const passed = phone.querySelector('[data-provenance="internal"]');
+  assert(passed.querySelector("svg") && words(passed.previousElementSibling) === "ToolSearch",
+    "The phone's line could be written by an agent: " + words(passed.parentElement));
+  const failed = [...phone.querySelectorAll("section p")].find((line) => words(line).includes("falló"));
+  assert(words(failed) === "Grep: round · falló: ToolSearch · sin preguntar: herramienta interna de Claude Code" &&
+    !failed.querySelector("svg") && phone.querySelectorAll('[data-provenance="internal"]').length === 1,
+    "A reason the agent wrote read as the daemon's line: " + words(failed));
   // Where the session asks about everything, the request explains itself with
   // the desktop's own words.
   const waiting = decided().length;

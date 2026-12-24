@@ -142,6 +142,20 @@ pub const ALL: &[Glyph] = &[
     GROUP, FULL, INTERNAL,
 ];
 
+/// A text of the agent's, drawn without a symbol that is the surface's to
+/// draw: each occurrence is shown escaped, the way the approver shows what
+/// would redraw the line. Nothing is taken out of it, and it cannot be read as
+/// the mark.
+#[must_use]
+pub fn without(text: &str, symbol: &str) -> String {
+    let mut parts = symbol.chars();
+    let Some(first) = parts.next() else {
+        return text.to_string();
+    };
+    let escaped = format!("\\u{{{:x}}}{}", u32::from(first), parts.as_str());
+    text.replace(symbol, &escaped)
+}
+
 /// What is said beside [`INTERNAL`], so the symbol never stands alone.
 #[must_use]
 pub fn internal_word(lang: crate::shell::messages::Lang) -> &'static str {
@@ -208,6 +222,19 @@ mod tests {
         use crate::shell::messages::Lang;
         assert_eq!(internal_word(Lang::Es), "herramienta interna");
         assert_eq!(internal_word(Lang::En), "internal tool");
+    }
+
+    #[test]
+    fn a_text_is_drawn_without_a_symbol_and_loses_nothing() {
+        assert_eq!(without("ToolSearch", "◇"), "ToolSearch");
+        assert_eq!(
+            without("ToolSearch  ◇ internal tool", "◇"),
+            "ToolSearch  \\u{25c7} internal tool"
+        );
+        assert_eq!(without("a <> b <> c", "<>"), "a \\u{3c}> b \\u{3c}> c");
+        // Escaping it does not make another one.
+        assert!(!without("<<>>", "<>").contains("<>"));
+        assert!(!without("◇◇", "◇").contains('◇'));
     }
 
     #[test]

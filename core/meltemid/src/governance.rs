@@ -681,6 +681,19 @@ pub const MODE_FULL: &str = "mode:full";
 /// (herramientas-internas-del-agente D4).
 pub const INTERNAL: &str = "internal";
 
+/// Whether a name is one the ledger writes in a rule's place to say what
+/// decided a request nobody was asked about: `internal`, and the forms
+/// `mode:<name>` and `read:<what>`.
+///
+/// No rule of a person's goes by one of them. The log tells the two apart by
+/// that name alone, so a rule written under it would be logged, and read on
+/// every surface, as the daemon's own grant: it is refused where rules are
+/// loaded, and a call whose title reads like one is not named by it.
+#[must_use]
+pub fn is_provenance(name: &str) -> bool {
+    name == INTERNAL || name.starts_with("mode:") || name.starts_with("read:")
+}
+
 /// Whether a decision was `full`'s.
 #[must_use]
 pub fn granted_by_full(rule: Option<&PermissionRule>) -> bool {

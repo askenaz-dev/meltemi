@@ -41,6 +41,14 @@ test("the row of an internal tool says that nobody was asked, and whose tool it 
   for (const view of ["lib/views/SessionDetail.svelte", "lib/components/MobileSessionLog.svelte"]) {
     assert.ok(source(view).includes('$t("conv.by.internal", { who'), view);
   }
+  // On the phone the daemon's line is an element of its own with a mark no
+  // text can draw, and the agent's reason is said as a reason: nothing the
+  // agent wrote can read as the line.
+  const phone = source("lib/components/MobileSessionLog.svelte");
+  const line = phone.split('<p class="by" data-provenance="internal">')[1]?.split("</p>")[0] ?? "";
+  assert.ok(line.includes("<Icon name=") && line.includes('$t("conv.by.internal", { who })'), line);
+  assert.ok(!line.includes("part.reason") && !line.includes("part.title"), line);
+  assert.ok(phone.includes('${$t("conv.tool.failed")}: ${part.reason}'));
 });
 
 // Scenario: El menú de autonomía nombra las herramientas internas

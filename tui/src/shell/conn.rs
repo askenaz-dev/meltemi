@@ -936,10 +936,14 @@ fn internal_said(
 ) -> Option<String> {
     let payload = payload.filter(|_| kind == "permission_decided")?;
     let rule = payload.get("rule")?;
+    // The ledger's own entry and nothing that only names the same tool: a
+    // rule somebody made says what it reaches, and this one reaches nothing.
     let granted = payload["decidedBy"] == "rule"
         && payload["denied"] != true
         && rule["effect"] == "allow"
-        && rule["tool"] == "internal";
+        && rule["tool"] == "internal"
+        && rule.get("commandPrefix").is_none_or(Value::is_null)
+        && rule.get("pathPrefix").is_none_or(Value::is_null);
     let not_asked = match lang {
         Lang::Es => "sin preguntar",
         Lang::En => "not asked",
@@ -1873,6 +1877,8 @@ mod tests {
             with(&|d| d["rule"]["tool"] = serde_json::json!("Internal")),
             with(&|d| d["rule"]["tool"] = serde_json::json!("internal-tools")),
             with(&|d| d["rule"]["effect"] = serde_json::json!("deny")),
+            with(&|d| d["rule"]["commandPrefix"] = serde_json::json!("git push")),
+            with(&|d| d["rule"]["pathPrefix"] = serde_json::json!("src/")),
             with(&|d| d["denied"] = serde_json::json!(true)),
             with(&|d| d["rule"] = Value::Null),
         ] {

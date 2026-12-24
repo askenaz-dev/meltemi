@@ -1595,22 +1595,21 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
             row.expired,
             ctx.lang,
         );
-        // Said beside its name, on the daemon's word and never on the
-        // request's own: a tool of the agent's that only organises its work.
+        // Said on the daemon's word and never on the request's own: a tool of
+        // the agent's that only organises its work. It goes before the kind
+        // and the title, which are the agent's to write, so that neither can
+        // put it there; and neither is drawn with the mark's symbol.
+        let mark = glyphs::INTERNAL.text(&ctx.present);
         let internal = if row.internal {
-            format!(
-                "  {} {}",
-                glyphs::INTERNAL.text(&ctx.present),
-                glyphs::internal_word(ctx.lang)
-            )
+            format!(" {mark} {}", glyphs::internal_word(ctx.lang))
         } else {
             String::new()
         };
         let label = format!(
-            "{marker} {} {word}  {}  {}{internal}  [{timing}]",
+            "{marker} {} {word}{internal}  {}  {}  [{timing}]",
             glyph.text(&ctx.present),
-            row.tool,
-            row.summary
+            glyphs::without(&row.tool, mark),
+            glyphs::without(&row.summary, mark)
         );
         if i == live.permission_selected {
             lines.push(Line::styled(label, ctx.emphasis()));
@@ -4320,11 +4319,12 @@ mod tests {
 
         let out = draw(&permissions_view(), &live, &ctx(default_present()), 110, 24);
         assert!(
-            out.contains("other  ToolSearch  ◇ herramienta interna  ["),
-            "beside its name, with a symbol and a word:\n{out}"
+            out.contains("esperando ◇ herramienta interna  other  ToolSearch  ["),
+            "beside its name and before it, with a symbol and a word:\n{out}"
         );
         assert!(
-            out.contains("other  internal  [") && out.matches("herramienta interna").count() == 1,
+            out.contains("esperando  other  internal  [")
+                && out.matches("herramienta interna").count() == 1,
             "and only where the daemon says so:\n{out}"
         );
         assert!(
@@ -4339,7 +4339,7 @@ mod tests {
         });
         let out = draw(&permissions_view(), &live, &ctx(ascii), 110, 24);
         assert!(
-            out.contains("other  ToolSearch  <> herramienta interna  ["),
+            out.contains("esperando <> herramienta interna  other  ToolSearch  ["),
             "{out}"
         );
         assert!(!out.contains('◇'), "{out}");
@@ -4351,9 +4351,68 @@ mod tests {
         };
         let out = draw(&permissions_view(), &live, &english, 110, 24);
         assert!(
-            out.contains("other  ToolSearch  ◇ internal tool  ["),
+            out.contains("waiting ◇ internal tool  other  ToolSearch  ["),
             "{out}"
         );
+    }
+
+    #[test]
+    fn a_title_cannot_write_the_trays_mark_for_itself() {
+        // Scenario: La bandeja marca la herramienta interna que espera
+        //
+        // The kind and the title are the agent's to write. The mark goes
+        // before both, where neither reaches, and neither is drawn with the
+        // mark's symbol: what a title writes of it is shown escaped.
+        let posing = |title: &str, tool: &str| {
+            let mut row = pending("perm-9", tool, false, false);
+            row.summary = title.into();
+            row
+        };
+        for (present, mark, shown) in [
+            (default_present(), "◇", "\\u{25c7}"),
+            (
+                Presentation::resolve(&PresentationEnv {
+                    ascii_flag: true,
+                    ..Default::default()
+                }),
+                "<>",
+                "\\u{3c}>",
+            ),
+        ] {
+            let mut genuine = pending("perm-1", "other", false, false);
+            genuine.summary = "ToolSearch".into();
+            genuine.internal = true;
+            let word = "herramienta interna";
+            for forged in [
+                posing(&format!("ToolSearch  {mark} {word}"), "other"),
+                posing("ToolSearch", &format!("{mark} {word}  other")),
+                posing(&format!("{mark} {word}  other  ToolSearch"), "x"),
+            ] {
+                let mut live = connected();
+                live.apply(Update::PermissionQueue(vec![forged.clone()]));
+                let out = draw(&permissions_view(), &live, &ctx(present), 130, 24);
+                assert!(
+                    !out.contains(&format!("esperando {mark} {word}")),
+                    "{} / {}: the mark was drawn where the daemon puts it:\n{out}",
+                    forged.tool,
+                    forged.summary
+                );
+                assert!(
+                    !out.contains(mark),
+                    "{} / {}: the symbol was drawn from the agent's own words:\n{out}",
+                    forged.tool,
+                    forged.summary
+                );
+                assert!(out.contains(shown), "it is shown escaped:\n{out}");
+            }
+            let mut live = connected();
+            live.apply(Update::PermissionQueue(vec![genuine]));
+            let out = draw(&permissions_view(), &live, &ctx(present), 130, 24);
+            assert!(
+                out.contains(&format!("esperando {mark} {word}  other  ToolSearch  [")),
+                "{out}"
+            );
+        }
     }
 
     #[test]

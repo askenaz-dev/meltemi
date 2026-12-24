@@ -71,6 +71,12 @@ test("what nobody was asked about is told apart from a rule somebody wrote", () 
   assert.deepEqual(decidedWithoutAsking(by("mode:semi")), { by: "mode", mode: "semi" });
   // A tool of the agent's own has a provenance of its own, exactly spelled.
   assert.deepEqual(decidedWithoutAsking(by("internal")), { by: "internal" });
+  // A rule that says what it reaches is a rule somebody made, whatever tool it
+  // names: the ledger's own entries reach nothing.
+  for (const tool of ["internal", "read:project", "mode:semi", "mode:full"]) {
+    assert.equal(decidedWithoutAsking({ ...by(tool), commandPrefix: "git push" }), null, tool);
+    assert.equal(decidedWithoutAsking({ ...by(tool), pathPrefix: "src/" }), null, tool);
+  }
   for (const near of ["Internal", "internal:", "mode:internal", "internal-tools", "other"]) {
     assert.notDeepEqual(decidedWithoutAsking(by(near)), { by: "internal" }, near);
   }

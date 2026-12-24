@@ -654,6 +654,24 @@ fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
         ) && log.contains("$t(\"conv.by.internal\", { who })"),
         "the phone's activity names the provenance in words"
     );
+    // The line is an element of the daemon's own, with a mark no text can
+    // draw, and the agent's reason is said as a reason: neither the title nor
+    // the reason, which are the agent's to write, can read as it.
+    let line = log
+        .split("<p class=\"by\" data-provenance=\"internal\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</p>").next())
+        .expect("the daemon's line");
+    assert!(
+        line.contains("<Icon name=")
+            && !line.contains("part.reason")
+            && !line.contains("part.title"),
+        "{line}"
+    );
+    assert!(
+        log.contains("${$t(\"conv.tool.failed\")}: ${part.reason}"),
+        "a reason is said after the surface's own word for what failed"
+    );
     assert!(
         mobile.contains(
             "<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)} />"
@@ -666,6 +684,8 @@ fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
     let browser = read("desktop/ui/tests/decisions-browser.mjs");
     for witness in [
         "The phone did not say why an internal tool passed: ",
+        "The phone's line could be written by an agent: ",
+        "A reason the agent wrote read as the daemon's line: ",
         "The phone did not show the internal tool that waits",
         "The phone did not explain the internal tool: ",
         "The phone offered more than once or no: ",

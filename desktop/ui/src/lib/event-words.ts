@@ -79,6 +79,9 @@ export function ruleCovers(rule: DecidingRule, root: string | null): string {
 export function decidedWithoutAsking(
   rule: DecidingRule | null,
 ): { by: "read" } | { by: "internal" } | { by: "mode"; mode: string } | null {
+  // The ledger's own entry reaches nothing: a rule somebody made, which says a
+  // command or a path, is a rule whatever its tool is called.
+  if (rule?.commandPrefix || rule?.pathPrefix) return null;
   if (rule?.tool === "read:project") return { by: "read" };
   if (rule?.tool === "internal") return { by: "internal" };
   const mode = /^mode:(.+)$/.exec(rule?.tool ?? "");
