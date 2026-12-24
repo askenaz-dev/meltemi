@@ -20,7 +20,8 @@
 //!    the shell (docs/research/terminal-en-el-panel-medida.md).
 //!
 //! The webview reaches it through the four commands of the `terminal` plugin —
-//! `open`, `write`, `resize`, `close` — and the output comes back on the
+//! `open`, `write`, `resize`, `close` — which `capabilities/terminal.json`
+//! grants to the main window alone, and the output comes back on the
 //! [`Channel`] it hands to `open`. A channel answers the webview that created
 //! it and no other, which is why the output does not travel as an app event:
 //! any window may listen to those.

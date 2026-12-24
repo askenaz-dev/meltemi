@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "terminal",
+  "description": "The person's own terminal in the side panel (terminal-en-el-panel design D1, D2): the main window may open a shell in a pseudoterminal, type into it, resize it and close it, through the four commands of the host's `terminal` plugin, and nothing else. Its output comes back on the channel the main window hands to `open`, so no other window receives it, the notice popup included. No shell, fs or process plugin: the host decides which program runs, always the person's shell, never one that the webview or a project names. The daemon is not involved.",
+  "windows": ["main"],
+  "permissions": [
+    "terminal:allow-open",
+    "terminal:allow-write",
+    "terminal:allow-resize",
+    "terminal:allow-close"
+  ]
+}

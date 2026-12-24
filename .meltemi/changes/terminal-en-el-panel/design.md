@@ -212,6 +212,20 @@ cercano a su intención. La medida completa está en
 - Un `write` lleva como mucho 1 MiB; un tamaño, como mucho 1.000 columnas o
   filas. Un tamaño de cero se rehúsa.
 
+**Los permisos (tarea 2.2)**
+
+- Una capacidad propia, `desktop/capabilities/terminal.json`, y no una línea más
+  en `default.json`: concede a la ventana principal los cuatro permisos
+  (`terminal:allow-open`, `-write`, `-resize`, `-close`) y nada más. La ventana
+  emergente de avisos no los tiene.
+- Los permisos existen porque `desktop/build.rs` declara el plugin con sus
+  cuatro comandos. Una prueba comprueba que la capacidad, el script de
+  compilación y el registro del plugin nombran los mismos.
+- Los comandos de la aplicación siguen como estaban: Tauri solo los comprueba
+  contra las capacidades si la aplicación declara un manifiesto propio, y
+  entonces tendría que conceder uno a uno todos los que ya existen. Eso no es de
+  este cambio.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

@@ -16,7 +16,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
 - [x] 2.1 El módulo del escritorio que lanza el shell en un pseudoterminal: carpeta,
   entorno sin variables internas, tamaño, y cierre del árbol de procesos con
   `meltemi-process` (design D2, D4); pruebas en las tres plataformas
-- [ ] 2.2 Permisos de `desktop/capabilities/` al mínimo para los comandos nuevos
+- [x] 2.2 Permisos de `desktop/capabilities/` al mínimo para los comandos nuevos
 - [ ] 2.3 La pestaña Terminal en el panel: emulador empaquetado, tema desde los tokens
   en claro y oscuro, ajuste al ancho, historial de 5.000 líneas, varias con tope (D5)
 - [ ] 2.4 Teclado: el acorde alterna el foco, Esc y los dígitos llegan al shell, copiar
