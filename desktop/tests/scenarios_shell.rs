@@ -2476,6 +2476,8 @@ fn the_active_tab_joins_its_panel_instead_of_wearing_an_accent() {
 // Scenario: El permiso se pide cuando hay algo que decir
 // Scenario: Sin permiso, se dice y no se finge
 // Scenario: El aviso se puede apagar
+// Scenario: Un turno que termina pide atención
+// Scenario: Una clase apagada no avisa
 #[test]
 fn the_surface_claims_attention_and_says_what_happened() {
     // The rules are executed by `attention.test.ts`; this pins the cases and
@@ -2489,6 +2491,10 @@ fn the_surface_claims_attention_and_says_what_happened() {
         "a burst becomes one moment with a count",
         "switched off, nothing is raised",
         "no turn text ever leaves the window",
+        "a turn that finishes is raised when the window is behind, naming who finished",
+        "a turn finished when a session that worked comes to wait for the next instruction",
+        "a session that starts waiting, or says again where it stands, finished nothing",
+        "each session has its own moment outside the window too",
     ] {
         assert!(cases.contains(case), "the executed case is missing: {case}");
     }
@@ -2498,8 +2504,10 @@ fn the_surface_claims_attention_and_says_what_happened() {
     // shape, which is stronger than a promise not to pass prose.
     let module = read("desktop/ui/src/lib/attention.ts");
     assert!(
-        module.contains("export type Reason = \"permission\" | \"gate\" | \"session\""),
-        "the three moments are the module's whole vocabulary"
+        module.contains(
+            "export type Reason = \"permission\" | \"gate\" | \"session\" | \"turn\" | \"expired\";"
+        ),
+        "the moments a person is needed are the module's whole vocabulary"
     );
     assert!(
         !module.contains("prompt") && !module.contains("transcript"),
@@ -2507,14 +2515,45 @@ fn the_surface_claims_attention_and_says_what_happened() {
     );
 
     let stores = read("desktop/ui/src/lib/stores.ts");
-    // All three moments route through it.
+    // Every moment routes through it: what waits, a gate, a turn that
+    // finished or a session that left life, and a permission that was lost.
     for moment in [
         "reason: \"permission\"",
         "reason: \"gate\"",
-        "reason: \"session\"",
+        "reason: what === \"turn\" ? \"turn\" : \"session\"",
+        "reason: \"expired\"",
     ] {
         assert!(stores.contains(moment), "the surface announces {moment}");
     }
+    // A finished turn and an ended session are read from the state every
+    // session affirms, on its transition and nowhere else.
+    assert!(
+        stores.contains("sayWhatHappened(patched[at], sessionMoment(known[at].state, state));"),
+        "what a change of state means is decided from the transition"
+    );
+    // Each class answers to its own switch, and what waits keeps saying it
+    // when another class is off.
+    assert!(
+        stores.contains(
+            "enabled: classOn(noticeSettings(get(uiState)), CLASS_OF[moment.reason], \"outside\"),"
+        ),
+        "a class the person switched off says nothing outside"
+    );
+    // What travels outside is who and where, never the session's title.
+    let outside = stores
+        .split("const outside = waitingTransitions(waitingBefore, now, null).raise;")
+        .nth(1)
+        .and_then(|rest| {
+            rest.split("for (const { sessionId, count } of change.raise)")
+                .next()
+        })
+        .expect("what is said outside about a queue that grew");
+    assert!(
+        outside.contains("who: owner && agentNameOf(owner),")
+            && !outside.contains("title")
+            && !outside.contains("sessionName("),
+        "outside the window a session is named by its agent and its project: {outside}"
+    );
     // Asked at the first real moment, not at startup.
     assert!(
         stores.contains("if (!granted) granted = (await requestPermission())"),
@@ -2543,7 +2582,8 @@ fn the_surface_claims_attention_and_says_what_happened() {
         "a denied permission stops before sending: {denied}"
     );
     // And the choice is persisted, so turning it off stays off: "nothing" is
-    // one of the media, and the switch older files carry is kept in step.
+    // one of the media, and the switch older files carry is kept in step. With
+    // no medium no class says anything outside, which `classOn` decides.
     let ui = read("desktop/ui/src/lib/ui-state.ts");
     assert!(
         ui.contains("noticesEnabled: boolean")
@@ -2552,8 +2592,9 @@ fn the_surface_claims_attention_and_says_what_happened() {
             ),
         "the notices can be turned off and stay off"
     );
+    let chosen = read("desktop/ui/src/lib/notice-settings.ts");
     assert!(
-        stores.contains("enabled: noticeSettings(get(uiState)).medium !== \"none\","),
+        chosen.contains("if (where === \"outside\" && settings.medium === \"none\") return false;"),
         "and the surface asks the choice, not a default"
     );
 }
@@ -7798,6 +7839,43 @@ fn an_ending_session_is_read_once_more() {
             "if (isLive(known[at].state) && !isLive(state)) void refreshSessions().catch(() => {});"
         ),
         "the affirmation does not say whether it can be resumed, so the list does: {state}"
+    );
+}
+
+// Scenario: Un turno que termina fuera de la vista avisa
+// Scenario: Un turno que termina a la vista no avisa
+#[test]
+fn a_turn_that_finishes_out_of_view_leaves_a_notice_that_leads_to_its_session() {
+    let cases = read("desktop/ui/tests/attention.test.ts");
+    for case in [
+        "a turn finished when a session that worked comes to wait for the next instruction",
+        "a session that starts waiting, or says again where it stands, finished nothing",
+        "a session that leaves life by itself is said once, by the door it left through",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    let said = stores
+        .split("const sayWhatHappened = (")
+        .nth(1)
+        .and_then(|rest| rest.split("const watching = [").next())
+        .expect("what a change of state says");
+    // Never for the session in front, and only if the person kept the class on.
+    assert!(
+        said.contains(
+            "if (sessionId !== get(viewedSession) && classOn(noticeSettings(get(uiState)), cls, \"inside\")) {"
+        ),
+        "the session in view gets no notice for its own turn: {said}"
+    );
+    assert!(
+        said.contains("say(\"notices.turn.text\", named)")
+            && said.contains("target: { type: \"session\", sessionId },"),
+        "the notice names the session and leads to it: {said}"
+    );
+    // A turn that starts again takes the notice back.
+    assert!(
+        said.contains("if (session.state === \"active\") withdrawNotice(`turn:${sessionId}`);"),
+        "a notice that stopped being true is not left in the corner: {said}"
     );
 }
 

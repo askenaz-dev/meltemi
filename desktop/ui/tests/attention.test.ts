@@ -4,7 +4,13 @@ import { test } from "node:test";
 
 import { get } from "svelte/store";
 
-import { decide, isNew, waitingBySession, waitingTransitions } from "../src/lib/attention.ts";
+import {
+  decide,
+  isNew,
+  sessionMoment,
+  waitingBySession,
+  waitingTransitions,
+} from "../src/lib/attention.ts";
 import { amendNotice, notices, notify, resetNotices, withdrawNotice } from "../src/lib/notices.ts";
 
 const translate = (key: string, vars: Record<string, string> = {}) =>
@@ -154,4 +160,50 @@ test("a request that expired waits for nobody", () => {
     { sessionId: "s2", expired: true },
   ]);
   assert.deepEqual([...counts], [["s1", 1]]);
+});
+
+// ---- a turn that finishes -------------------------------------------------------
+
+// Scenario: Un turno que termina pide atención
+test("a turn that finishes is raised when the window is behind, naming who finished", () => {
+  const out = decide(
+    { reason: "turn", count: 1, sessionId: "s1", who: "Codex", subject: "meltemi-ide" },
+    base,
+  );
+  assert.ok(out.notice);
+  assert.match(out.notice!.title, /attention\.turn/);
+  assert.equal(out.notice!.body, "meltemi-ide", "the project, never what was asked or answered");
+  // The window title counts what waits for a decision, and a finished turn is not that.
+  assert.match(decide({ reason: "turn", count: 1 }, { ...base, pending: 0 }).title, /window\.title$/);
+  assert.match(decide({ reason: "turn", count: 1 }, { ...base, pending: 3 }).title, /window\.title\.pending/);
+});
+
+// Scenario: Un turno que termina fuera de la vista avisa
+test("a turn finished when a session that worked comes to wait for the next instruction", () => {
+  assert.equal(sessionMoment("active", "waiting_instruction"), "turn");
+  // A question was answered by the agent's own rules, and the turn ended.
+  assert.equal(sessionMoment("waiting_permission", "waiting_instruction"), "turn");
+});
+
+test("a session that starts waiting, or says again where it stands, finished nothing", () => {
+  assert.equal(sessionMoment("starting", "waiting_instruction"), null);
+  assert.equal(sessionMoment("waiting_instruction", "waiting_instruction"), null, "a repaint");
+  assert.equal(sessionMoment(undefined, "waiting_instruction"), null, "a session just met");
+  assert.equal(sessionMoment("waiting_instruction", "active"), null, "a turn that starts");
+  assert.equal(sessionMoment("active", "waiting_permission"), null, "that is a question, said as one");
+});
+
+test("a session that leaves life by itself is said once, by the door it left through", () => {
+  assert.equal(sessionMoment("active", "ended"), "ended");
+  assert.equal(sessionMoment("waiting_instruction", "ended"), "ended");
+  assert.equal(sessionMoment("active", "interrupted"), "interrupted");
+  // Already over: nothing new happened.
+  assert.equal(sessionMoment("ended", "interrupted"), null);
+  assert.equal(sessionMoment("ended", "ended"), null);
+});
+
+test("each session has its own moment outside the window too", () => {
+  const first = { reason: "permission" as const, count: 1, sessionId: "s1" };
+  assert.equal(isNew({ ...first, sessionId: "s2" }, first), true, "another session is another notice");
+  assert.equal(isNew(first, first), false);
 });

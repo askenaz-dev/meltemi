@@ -45,7 +45,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 4. Ir a lo que espera
 
-- [ ] 4.1 El turno terminado como momento que avisa (`attention.ts`, `stores.ts`), con
+- [x] 4.1 El turno terminado como momento que avisa (`attention.ts`, `stores.ts`), con
   su regla de transición y su interruptor (D5)
 - [ ] 4.2 Activar un aviso, de dentro o de fuera, abre la sesión con el foco en la
   pregunta (D7); prueba con la ventana minimizada

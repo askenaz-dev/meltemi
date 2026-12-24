@@ -5,15 +5,27 @@
 // function of the transition, not of the state, so a repaint cannot ring twice
 // and an executed test can hold the rule. Nothing here talks to the OS.
 
-/** The three moments a person is actually needed. */
-export type Reason = "permission" | "gate" | "session";
+/**
+ * The moments a person is actually needed: something waits for a decision, a
+ * turn finished and the next instruction is theirs, a session ended or stopped
+ * on its own, or a permission was lost for lack of an answer.
+ */
+export type Reason = "permission" | "gate" | "session" | "turn" | "expired";
 
 export interface Moment {
   reason: Reason;
   /** How many of them, for the moments that can arrive in a burst. */
   count: number;
-  /** What the moment is about — a change name, a session's title. Never turn text. */
+  /**
+   * What the moment is about, as the surface composed it — a change's name, a
+   * project and a count. Never turn text, and outside the window never a
+   * session's title either: a title is made of the instruction.
+   */
   subject?: string;
+  /** The session it is about, when it is about one: each has a notice of its own. */
+  sessionId?: string;
+  /** Who is waiting or finished: the agent's name. */
+  who?: string;
 }
 
 /** What the surface should do about a moment, if anything. */
@@ -33,6 +45,17 @@ export interface Announced {
   reason: Reason;
   count: number;
   subject?: string;
+  sessionId?: string;
+}
+
+/** The window title: the product's name, with how much waits when something does. */
+export function windowTitle(
+  waiting: number,
+  translate: (key: string, vars?: Record<string, string>) => string,
+): string {
+  return waiting > 0
+    ? translate("window.title.pending", { n: String(waiting) })
+    : translate("window.title", {});
 }
 
 /** Whether a moment is new, or the same one the user was already told about. */
@@ -42,6 +65,7 @@ export function isNew(moment: Moment, last: Announced | null): boolean {
   return (
     last.reason !== moment.reason ||
     last.subject !== moment.subject ||
+    last.sessionId !== moment.sessionId ||
     last.count !== moment.count
   );
 }
@@ -63,15 +87,18 @@ export function decide(
   opts: {
     focused: boolean;
     last: Announced | null;
+    /** Whether this class of moment says anything outside, by the person's choice. */
     enabled: boolean;
+    /**
+     * Everything that waits for a decision, in every session: what the window
+     * title counts. Absent, it is the moment's own count.
+     */
+    pending?: number;
     translate: (key: string, vars?: Record<string, string>) => string;
   },
 ): Attention {
   const { focused, last, enabled, translate } = opts;
-  const title =
-    moment.count > 0
-      ? translate("window.title.pending", { n: String(moment.count) })
-      : translate("window.title", {});
+  const title = windowTitle(opts.pending ?? moment.count, translate);
 
   if (focused || !enabled || !isNew(moment, last)) {
     return { title, notice: null };
@@ -81,6 +108,7 @@ export function decide(
     notice: {
       title: translate(`attention.${moment.reason}` as string, {
         n: String(moment.count),
+        who: moment.who ?? translate("attention.who", {}),
       }),
       body: moment.subject ?? translate("attention.body", {}),
     },
@@ -134,4 +162,38 @@ export function waitingTransitions(
     if (!now.has(sessionId)) change.withdraw.push(sessionId);
   }
   return change;
+}
+
+// ---- what a session's state says happened -------------------------------------
+
+/** Where a session stands, as the contract names it. */
+type State =
+  | "starting"
+  | "active"
+  | "waiting_permission"
+  | "waiting_instruction"
+  | "ended"
+  | "interrupted";
+
+/**
+ * What a change of state means for a person, or `null` when it means nothing.
+ *
+ * A turn finished when a session that was working —or stopped on a question—
+ * comes to wait for the next instruction: "I am done, your move". A session
+ * that starts straight into waiting has finished nothing. A session ended on
+ * its own when it leaves life by any door; `interrupted` is the door nobody
+ * closed. Decided from the transition, so a state affirmed twice says it once.
+ */
+export function sessionMoment(
+  before: State | undefined,
+  now: State,
+): "turn" | "ended" | "interrupted" | null {
+  if (before === undefined || before === now) return null;
+  const alive = before !== "ended" && before !== "interrupted";
+  if (!alive) return null;
+  if (now === "ended" || now === "interrupted") return now;
+  if (now === "waiting_instruction" && (before === "active" || before === "waiting_permission")) {
+    return "turn";
+  }
+  return null;
 }

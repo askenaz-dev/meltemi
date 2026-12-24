@@ -66,6 +66,8 @@ export interface NoticeInput {
   target?: NoticeTarget;
   key?: string;
   count?: number;
+  /** A tone other than its class's own, for a class that covers two consequences. */
+  tone?: NoticeTone;
   /** Runs when the clock retires it, and only then. */
   onExpire?: () => void;
 }
@@ -247,7 +249,7 @@ export function notify(input: NoticeInput): number {
   const notice: Notice = {
     id,
     kind: input.kind,
-    tone: TONES[input.kind],
+    tone: input.tone ?? TONES[input.kind],
     text: input.text,
     detail: input.detail,
     target: input.target,

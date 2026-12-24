@@ -12,13 +12,16 @@ import { amendNotice, notify, pushNotice, visitSession, withdrawNotice } from ".
 import { t } from "./i18n";
 import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
-import { noticeSettings } from "./notice-settings";
+import { classOn, noticeSettings, type NoticeClass } from "./notice-settings";
 import {
   decide,
+  sessionMoment,
   waitingBySession,
   waitingTransitions,
+  windowTitle,
   type Announced,
   type Moment,
+  type Reason,
 } from "./attention";
 import { agentNameOf, projectName } from "./tree";
 import { kindWord, type PermissionWord } from "./permission-words";
@@ -331,7 +334,16 @@ function sessionWhere(owner: SessionInfo | undefined): string[] {
  * at startup does not ring — the router seeds within milliseconds, and ringing
  * without words would be worse than ringing late.
  */
-let announceGate: (change: string) => void = () => {};
+let announceGate: (gate: ChangeInfo | undefined) => void = () => {};
+
+/** The switch of Settings each moment answers to (avisos-que-se-van D5). */
+const CLASS_OF: Record<Reason, NoticeClass> = {
+  permission: "waiting",
+  gate: "waiting",
+  expired: "waiting",
+  turn: "turn",
+  session: "failed",
+};
 
 // Notices live in their own pure module so their policy is driven by an
 // executed test; re-exported here because every view already imports them from
@@ -467,9 +479,9 @@ export async function refreshChanges(): Promise<void> {
     });
     if (revision !== changeListRevision || root !== get(activeProject)) return;
     changes.set(result.changes);
-    // A gate waiting is one of the three moments a person is needed.
-    const gate = gateWaiting(result.changes);
-    if (gate) announceGate(gate.name);
+    // A gate waiting is one of the moments a person is needed, and one that
+    // stopped waiting takes its notice back.
+    announceGate(gateWaiting(result.changes));
   } catch {
     // A project that cannot answer leaves the bar without a change segment,
     // never with a wrong one.
@@ -751,51 +763,86 @@ export function startIncomingRouter(
 ): Promise<() => void> {
   // The last moment announced, so a repaint cannot ring twice.
   let announced: Announced | null = null;
+  // The announcer composes its key from the reason; the router's signature is
+  // narrowed to the keys IT uses, so widen here and nowhere else.
+  const words = (key: string, vars?: Record<string, string>) =>
+    (translate as (k: string, v: Record<string, string>) => string)(key, vars ?? {});
+  /** Everything that waits for a decision, in every session. */
+  const waitingTotal = () => get(pending).filter((item) => !item.expired).length;
 
   /**
-   * Claims attention AND says what happened: the flash is seen if you come
-   * back, the notice is seen even if you do not (avisos-de-escritorio D1).
-   * Whether the OS actually delivers is asked, never assumed — a denied
-   * permission leaves the flash doing its job and says so rather than
-   * pretending it notified (D1, "nunca finge que avisó").
+   * Claims the taskbar and says in the window title how much waits. The flash
+   * is seen if you come back; it follows its own rule, whatever the notices do.
+   */
+  const attention = () => {
+    const total = waitingTotal();
+    void invoke("request_attention", {
+      pending: total,
+      title: windowTitle(total, words),
+    }).catch(() => {});
+  };
+
+  /**
+   * Says what happened outside the window, by the way the person chose and
+   * only if they chose to hear that class (avisos-de-escritorio D1,
+   * avisos-que-se-van D5, D6). Whether the OS actually delivers is asked,
+   * never assumed — a denied permission leaves the flash doing its job and
+   * says so rather than pretending it notified ("nunca finge que avisó").
    */
   const announce = async (moment: Moment) => {
     const focused = document.hasFocus();
     const plan = decide(moment, {
       focused,
       last: announced,
-      enabled: noticeSettings(get(uiState)).medium !== "none",
-      // The announcer composes its key from the reason; the router's
-      // signature is narrowed to the keys IT uses, so widen here and
-      // nowhere else.
-      translate: (key, vars) =>
-        (translate as (k: string, v: Record<string, string>) => string)(key, vars ?? {}),
+      enabled: classOn(noticeSettings(get(uiState)), CLASS_OF[moment.reason], "outside"),
+      pending: waitingTotal(),
+      translate: words,
     });
-    void invoke("request_attention", {
-      pending: moment.count,
-      title: plan.title,
-    }).catch(() => {});
+    attention();
     if (!plan.notice) return;
-    announced = { reason: moment.reason, count: moment.count, subject: moment.subject };
+    announced = {
+      reason: moment.reason,
+      count: moment.count,
+      subject: moment.subject,
+      sessionId: moment.sessionId,
+    };
     await sayThroughSystem(plan.notice);
   };
-  const attention = (count: number) => void announce({ reason: "permission", count });
-  announceGate = (change: string) =>
-    void announce({ reason: "gate", count: 1, subject: change });
+
+  // A gate that starts waiting is said once, inside and outside; one that
+  // stopped waiting takes its notice back.
+  let gateBefore: string | null = null;
+  announceGate = (gate) => {
+    const name = gate?.name ?? null;
+    if (name === gateBefore) return;
+    if (gateBefore) withdrawNotice(`gate:${gateBefore}`);
+    gateBefore = name;
+    if (!gate) return;
+    const root = get(activeProject);
+    notify({
+      kind: "waiting",
+      key: `gate:${gate.name}`,
+      text: get(t)("notices.gate.text", { change: gate.name }),
+      detail: root ? projectName(root) : undefined,
+      target: { type: "gate", change: gate.name, artifact: gate.gateArtifact },
+    });
+    void announce({ reason: "gate", count: 1, subject: gate.name });
+  };
+
+  /** How many wait, in words. */
+  const countWord = (count: number) =>
+    get(t)(count === 1 ? "notices.waiting.one" : "notices.waiting.many", { n: count });
+  const ownerOf = (sessionId: string) => get(allSessions).find((s) => s.sessionId === sessionId);
 
   // Inside the window: one notice for each session that asks and is not in
   // view, renewed with its count, and none for the one in front. Decided from
   // the transition of the queue, so reading the same queue again says nothing.
   let waitingBefore: ReadonlyMap<string, number> = new Map();
   const raiseWaiting = (sessionId: string, count: number, owner?: SessionInfo) => {
-    const say = get(t);
     notify({
       kind: "waiting",
-      text: say("notices.waiting.text", { session: sessionName(owner, sessionId) }),
-      detail: [
-        ...sessionWhere(owner),
-        say(count === 1 ? "notices.waiting.one" : "notices.waiting.many", { n: count }),
-      ].join(" · "),
+      text: get(t)("notices.waiting.text", { session: sessionName(owner, sessionId) }),
+      detail: [...sessionWhere(owner), countWord(count)].join(" · "),
       count,
       target: { type: "session", sessionId, ask: true },
     });
@@ -805,9 +852,24 @@ export function startIncomingRouter(
     if (get(pendingStatus) !== "ready") return;
     const now = waitingBySession(get(pending));
     const change = waitingTransitions(waitingBefore, now, get(viewedSession));
+    // Outside the window every session counts, the one in front too: whoever
+    // is away is not looking at any of them. What travels is who waits, where
+    // and how many — never the session's title, which is made of the
+    // instruction (design D6).
+    const outside = waitingTransitions(waitingBefore, now, null).raise;
     waitingBefore = now;
+    for (const { sessionId, count } of outside) {
+      const owner = ownerOf(sessionId);
+      void announce({
+        reason: "permission",
+        count,
+        sessionId,
+        who: owner && agentNameOf(owner),
+        subject: [...(owner ? [projectName(owner.projectRoot)] : []), countWord(count)].join(" · "),
+      });
+    }
     for (const { sessionId, count } of change.raise) {
-      const owner = get(allSessions).find((s) => s.sessionId === sessionId);
+      const owner = ownerOf(sessionId);
       if (owner) {
         raiseWaiting(sessionId, count, owner);
         continue;
@@ -819,21 +881,57 @@ export function startIncomingRouter(
         .then(() => {
           const still = waitingBefore.get(sessionId);
           if (!still || sessionId === get(viewedSession)) return;
-          raiseWaiting(sessionId, still, get(allSessions).find((s) => s.sessionId === sessionId));
+          raiseWaiting(sessionId, still, ownerOf(sessionId));
         });
     }
     for (const { sessionId, count } of change.amend) {
-      const owner = get(allSessions).find((s) => s.sessionId === sessionId);
       amendNotice(`waiting:${sessionId}`, {
         count,
-        detail: [
-          ...sessionWhere(owner),
-          get(t)(count === 1 ? "notices.waiting.one" : "notices.waiting.many", { n: count }),
-        ].join(" · "),
+        detail: [...sessionWhere(ownerOf(sessionId)), countWord(count)].join(" · "),
       });
     }
     for (const sessionId of change.withdraw) withdrawNotice(`waiting:${sessionId}`);
+    attention();
   };
+
+  /**
+   * A session's state changed: what that means for a person, said once. A turn
+   * that finished is "I am done, your move"; a session that left life did it
+   * by itself. Neither is said in the corner for the session in front, where
+   * the conversation already shows it (design D5).
+   */
+  const sayWhatHappened = (session: SessionInfo, what: ReturnType<typeof sessionMoment>) => {
+    const sessionId = session.sessionId;
+    // A turn that starts again takes back the notice that it had finished.
+    if (session.state === "active") withdrawNotice(`turn:${sessionId}`);
+    if (!what) return;
+    const say = get(t);
+    const cls = what === "turn" ? "turn" : "failed";
+    const named = { session: sessionName(session, sessionId) };
+    if (sessionId !== get(viewedSession) && classOn(noticeSettings(get(uiState)), cls, "inside")) {
+      notify({
+        kind: cls,
+        text:
+          what === "turn"
+            ? say("notices.turn.text", named)
+            : what === "ended"
+              ? say("notices.ended.text", named)
+              : say("notices.interrupted.text", named),
+        // An end by the session's own door is news; one nobody closed is a failure.
+        tone: what === "ended" ? "info" : undefined,
+        detail: sessionWhere(session).join(" · "),
+        target: { type: "session", sessionId },
+      });
+    }
+    void announce({
+      reason: what === "turn" ? "turn" : "session",
+      count: 1,
+      sessionId,
+      who: agentNameOf(session),
+      subject: projectName(session.projectRoot),
+    });
+  };
+
   const watching = [
     pending.subscribe(syncWaiting),
     pendingStatus.subscribe(syncWaiting),
@@ -879,6 +977,7 @@ export function startIncomingRouter(
         allSessions.set(patched);
         const root = get(activeProject);
         sessions.set(root ? scopedTo(root, patched) : patched);
+        sayWhatHappened(patched[at], sessionMoment(known[at].state, state));
         return;
       }
       case "permission/changed": {
@@ -889,7 +988,7 @@ export function startIncomingRouter(
           pending.set(queue);
           pendingStatus.set("ready");
         }
-        attention(queue.length);
+        attention();
         return;
       }
       case "permission/request": {
@@ -898,7 +997,7 @@ export function startIncomingRouter(
         // the surface: a request is something waiting, and it waits in the
         // conversation, the tray and the counter (pulido-de-la-sesion D3).
         void refreshPending()
-          .then(() => attention(get(pending).length))
+          .then(() => attention())
           .catch(() => {});
         return;
       }
@@ -928,8 +1027,15 @@ export function startIncomingRouter(
           detail: translate("permissions.timeout.detail", { tool }),
           target: sessionId ? { type: "session", sessionId } : undefined,
         });
+        void announce({
+          reason: "expired",
+          count: 1,
+          sessionId: sessionId || undefined,
+          who: owner && agentNameOf(owner),
+          subject: owner ? projectName(owner.projectRoot) : undefined,
+        });
         void refreshPending()
-          .then(() => attention(get(pending).length))
+          .then(() => attention())
           .catch(() => {});
         return;
       }
@@ -941,10 +1047,9 @@ export function startIncomingRouter(
         // The list is what says how autonomous a session is, and another client
         // may have changed it.
         if (event.event?.type === "autonomy_changed") void refreshSessions().catch(() => {});
-        if (event.event?.type === "session_ended") {
-          void refreshUsage().catch(() => {});
-          void announce({ reason: "session", count: 1 });
-        }
+        // That it ended is said from its state, which every session affirms;
+        // this event only reaches the sessions this connection watches.
+        if (event.event?.type === "session_ended") void refreshUsage().catch(() => {});
         return;
       }
       default:
