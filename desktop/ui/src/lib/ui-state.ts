@@ -40,6 +40,11 @@ export interface UiState {
    * (primer-arranque-del-home design D3).
    */
   fleetGreeted: boolean;
+  /**
+   * What the person folded and unfolded in the fleet tree, by node. A node
+   * that is not here is shown as it is born (flota-en-arbol design D1).
+   */
+  fleetFolds: Record<string, boolean>;
   /** Whether OS notices are on. Absent means on: the surface asks for the
       permission at the first real moment, so the default costs nothing until
       there is something to say (avisos-de-escritorio design D1). */
@@ -67,6 +72,7 @@ const EMPTY: UiState = {
   navWidth: null,
   navOpenExpanded: false,
   fleetGreeted: false,
+  fleetFolds: {},
   noticesEnabled: true,
   updatesEnabled: true,
   updateOnExit: false,
@@ -88,6 +94,7 @@ export async function loadUiState(): Promise<UiState> {
   state.workGroups ??= {};
   state.editorRecents ??= {};
   state.paletteUsage ??= {};
+  state.fleetFolds ??= {};
   store.set(state);
   loaded = true;
   applyTheme(state.theme ?? "system");
@@ -191,6 +198,13 @@ export function setUpdateOnExit(on: boolean): void {
 /** Marks the fleet acknowledgement as said, so it is never said twice. */
 export function markFleetGreeted(): void {
   persist({ ...get(store), fleetGreeted: true });
+}
+
+/** Remembers that the person folded or unfolded a node of the fleet tree. */
+export function setFleetFold(node: string, expanded: boolean): void {
+  const current = get(store);
+  if (current.fleetFolds[node] === expanded) return;
+  persist({ ...current, fleetFolds: { ...current.fleetFolds, [node]: expanded } });
 }
 
 /** Records a palette invocation: recency + count drive the frecency order. */

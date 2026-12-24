@@ -85,6 +85,13 @@ pub struct UiState {
     #[serde(default)]
     pub fleet_greeted: bool,
 
+    /// What the person folded and unfolded in the fleet tree, by node key: an
+    /// agent, or one of the two groups (flota-en-arbol design D1). A node that
+    /// is absent is shown as it is born, which is all a profile written before
+    /// this field has.
+    #[serde(default)]
+    pub fleet_folds: HashMap<String, bool>,
+
     /// Whether OS notices are on (avisos-de-escritorio D1). Absent means on, so
     /// it stays absent until the user decides: a `false` default here would
     /// turn notices off for every profile written before the field existed.
@@ -247,6 +254,24 @@ mod tests {
         assert!(!old.fleet_greeted);
         let saved = serde_json::to_value(&old).expect("serializes");
         assert!(saved.get("noticesEnabled").is_none(), "{saved}");
+    }
+
+    // Scenario: Lo plegado se recuerda
+    #[test]
+    fn what_was_folded_in_the_fleet_tree_round_trips() {
+        let raw = r#"{"fleetFolds": {"agent:claude-code": false, "group:not-installed": true}}"#;
+        let state: super::UiState = serde_json::from_str(raw).expect("parses");
+        assert_eq!(state.fleet_folds.get("agent:claude-code"), Some(&false));
+        assert_eq!(state.fleet_folds.get("group:not-installed"), Some(&true));
+        let saved = serde_json::to_value(&state).expect("serializes");
+        assert_eq!(saved["fleetFolds"]["agent:claude-code"], false);
+        assert_eq!(saved["fleetFolds"]["group:not-installed"], true);
+
+        // A profile written before the tree existed: nothing folded, and the
+        // key is still written so the surface's own save does not drop it.
+        let old: super::UiState = serde_json::from_str(r#"{"locale": "es"}"#).expect("parses");
+        assert!(old.fleet_folds.is_empty());
+        assert!(serde_json::to_value(&old).expect("serializes")["fleetFolds"].is_object());
     }
 
     use super::*;

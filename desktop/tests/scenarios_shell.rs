@@ -4430,79 +4430,25 @@ fn the_strips_measurements_have_a_single_owner() {
     }
 }
 
-// Scenario: Varias suscripciones del mismo agente se leen juntas
-// Scenario: La suscripción sin agente conocido no desaparece
-// Scenario: La relación no depende de la sangría
 // Scenario: Declarado no es verificado
 #[test]
-fn the_fleet_reads_by_agent_and_by_subscription() {
-    // The grouping and the orphan are executed by `fleet-groups.test.ts`; this
-    // pins that the cases exist and that the view consumes that module rather
-    // than sorting inline where the executed test cannot see it.
-    let tests = read("desktop/ui/tests/fleet-groups.test.ts");
-    for case in [
-        "each agent is followed by its own subscriptions, counted, in name order",
-        "a subscription whose agent is not in the catalog is listed, marked, at the end",
-        "agents keep the order the catalog gave them",
-    ] {
-        assert!(tests.contains(case), "the executed case is missing: {case}");
-    }
-
-    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
-    assert!(
-        fleet.contains("import { groupFleet, levelState } from \"../fleet-groups\"")
-            && fleet.contains("$derived(groupFleet($fleet))"),
-        "the table consumes the tested grouping"
-    );
-    assert!(
-        fleet.contains("{#each rows as row (row.agent.id)}"),
-        "the table iterates the grouped rows, not the flat listing"
-    );
-
-    // The relation is TEXT. A screen reader and a copied table must carry it,
-    // so the indent may only accompany what the row already says.
-    assert!(
-        fleet.contains("$t(\"fleet.subscription.of\", { agent: row.belongsTo ?? \"\" })"),
-        "a subscription row names its agent in its own content"
-    );
-    assert!(
-        fleet.contains("$t(\"fleet.subscription.orphan\", { agent: row.belongsTo || \"—\" })"),
-        "and one whose agent is unknown says so, with the id it declares"
-    );
-    assert!(
-        fleet.contains("$t(\"fleet.subscriptions\", { n: String(row.subscriptions) })")
-            && fleet.contains("row.subscriptions === 1")
-            && fleet.contains("$t(\"fleet.subscriptions.one\")"),
-        "an agent declares how many, and one is not \"1 subscriptions\""
-    );
-    let styles = fleet.split("<style>").nth(1).expect("styles");
-    // After `.agent`, or its `padding: 0` wins on equal specificity — a rule
-    // that looks right and does nothing, which the packaged build showed.
-    let agent_at = styles
-        .find(
-            "
-  .agent {",
-        )
-        .expect("the agent rule");
-    let child_at = styles
-        .find(".agent.childAgent {")
-        .expect("the child indent, qualified so it can win");
-    assert!(
-        child_at > agent_at && styles.contains("padding-left"),
-        "the indent is declared where it actually applies"
-    );
-
+fn the_fleet_says_declared_and_verified_in_words() {
+    // How the fleet reads by agent and by configuration is the tree's business
+    // now, and is linked in `scenarios_fleet.rs` (flota-en-arbol). What stays
+    // here is the level.
+    //
     // The level distinction is a WORD, which is what the living requirement
     // asks for: a bare check mark is exactly what it forbids. The words live in
     // the tested module — with the version the level was measured against
-    // (codex-al-dia D11) — and the view says them through it, in the table and
-    // in the detail.
-    let groups = read("desktop/ui/src/lib/fleet-groups.ts");
+    // (codex-al-dia D11) — and the view says them through it, in the detail.
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    let tree = read("desktop/ui/src/lib/fleet-tree.ts");
+    let tests = read("desktop/ui/tests/fleet-tree.test.ts");
     assert!(
-        groups.contains("export function levelState(")
-            && groups.contains("t(\"fleet.level.verified\")")
-            && groups.contains("t(\"fleet.level.declared\")")
-            && groups.contains("t(\"fleet.level.verifiedWith\""),
+        tree.contains("export function levelState(")
+            && tree.contains("t(\"fleet.level.verified\")")
+            && tree.contains("t(\"fleet.level.declared\")")
+            && tree.contains("t(\"fleet.level.verifiedWith\""),
         "declared and verified are said in words"
     );
     assert_eq!(
@@ -5615,7 +5561,17 @@ fn every_action_of_the_shell_is_reachable_from_the_keyboard() {
                     // nothing is unreachable; `the_tab_strip_is_traversable_by_
                     // arrow_keys` is what pays for this exemption.
                     let roving_tab = tag.contains("role=\"tab\"");
-                    if interactive && !roving_tab {
+                    // A second exemption, as narrow as the first and for the
+                    // same reason: the WAI-ARIA treegrid pattern makes a tree
+                    // ONE tab stop — the row the keyboard is on — and puts the
+                    // controls of that row, and of no other, in the tab order.
+                    // Every row is reached with the arrows and its controls
+                    // with Tab from it, so nothing is unreachable;
+                    // `the_fleet_is_a_tree_grid_with_one_tab_stop`, in
+                    // `scenarios_fleet.rs`, is what pays for this one and keeps
+                    // the mark inside the fleet's tree (flota-en-arbol D1).
+                    let row_control = tag.contains("data-row-control");
+                    if interactive && !roving_tab && !row_control {
                         offenders.push(format!("{}:{}", path.display(), index + 1));
                     }
                 }

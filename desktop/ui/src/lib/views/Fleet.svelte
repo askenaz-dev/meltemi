@@ -9,16 +9,154 @@
     fleet,
     pushNotice,
     refreshFleet,
+    type FleetAgent,
   } from "../stores";
-  import { groupFleet, levelState } from "../fleet-groups";
+  import {
+    buildFleetTree,
+    fleetRows,
+    foldKey,
+    isReady,
+    levelState,
+    type ConfigNode,
+    type FleetRow,
+  } from "../fleet-tree";
+  import { focusAfter, moveFor, visibleRows, type GridMove } from "../treegrid";
+  import { setFleetFold, uiState } from "../ui-state";
   import Avatar from "../components/Avatar.svelte";
   import Drawer from "../components/Drawer.svelte";
   import EmptyState from "../components/EmptyState.svelte";
   import Skeleton from "../components/Skeleton.svelte";
   import Icon from "../components/Icon.svelte";
 
-  let selectedId: string | null = $state(null);
+  /** The row whose detail is open, by key. */
+  let selectedKey: string | null = $state(null);
   let refreshing = $state(false);
+
+  /** The fleet as a tree: agents, and under each its configurations (D1). */
+  const tree = $derived(buildFleetTree($fleet));
+  /** Every row, each with whether it is open: what the person folded, or how it is born. */
+  const rows = $derived(fleetRows(tree, $uiState.fleetFolds));
+  /** The rows in sight: those whose every ancestor is open. */
+  const shown = $derived(visibleRows(rows));
+  /** The row the keyboard is on, as the person left it. */
+  let focusKey: string | null = $state(null);
+  /**
+   * The one row that is a tab stop. It follows the focus, and when that row is
+   * folded away or gone it is the nearest one still in sight: a tree with no
+   * tab stop cannot be entered.
+   */
+  const activeKey = $derived(focusAfter(rows, focusKey));
+  let grid: HTMLElement | undefined = $state();
+
+  const selectedRow = $derived(rows.find((row) => row.key === selectedKey) ?? null);
+  /**
+   * The catalog row the detail panel describes: the agent's, a profile's, or —
+   * for the default configuration, which is the agent under another light —
+   * the agent's again.
+   */
+  const selected: FleetAgent | null = $derived.by(() => {
+    const node = selectedRow?.node;
+    if (node?.kind === "agent") return node.agent;
+    if (node?.kind === "config") return node.profile ?? node.owner;
+    return null;
+  });
+  const selectedId = $derived(selected?.id ?? null);
+
+  /** Moves the keyboard to a row, which makes it the tree's tab stop. */
+  async function focusRow(key: string) {
+    focusKey = key;
+    await tick();
+    grid?.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  }
+
+  /** Folds or unfolds a node, and remembers it as the person's choice. */
+  function setExpanded(row: FleetRow, expanded: boolean) {
+    const node = row.node;
+    if (node.kind !== "agent" && node.kind !== "group") return;
+    setFleetFold(foldKey(tree, node), expanded);
+  }
+
+  /** Opens the detail of a row; a group has none, so it folds or unfolds. */
+  function openRow(row: FleetRow) {
+    if (row.node.kind === "group") {
+      setExpanded(row, !row.expanded);
+      return;
+    }
+    selectedKey = row.key;
+  }
+
+  function apply(move: GridMove) {
+    const row = rows.find((candidate) => candidate.key === move.key);
+    if (!row) return;
+    if (move.type === "focus") void focusRow(row.key);
+    else if (move.type === "expand") setExpanded(row, true);
+    else if (move.type === "collapse") setExpanded(row, false);
+    else openRow(row);
+  }
+
+  /**
+   * The keys of the tree (D1). Only with the focus on the row itself: on one of
+   * its buttons, Enter is that button's and the arrows are nobody's. A key the
+   * walk has no answer for is left to the browser, which is how Tab goes through
+   * the row's buttons and then out of the tree.
+   */
+  function onRowKey(event: KeyboardEvent, row: FleetRow) {
+    if (event.target !== event.currentTarget) return;
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    const move = moveFor(rows, row.key, event.key);
+    if (!move) return;
+    event.preventDefault();
+    apply(move);
+  }
+
+  /**
+   * A click opens the row's detail, or closes it when it is the open one. On
+   * the mark that says whether the row is open, it folds or unfolds instead.
+   */
+  function onRowClick(event: MouseEvent, row: FleetRow) {
+    focusKey = row.key;
+    if (row.expandable && (event.target as Element | null)?.closest(".twisty")) {
+      setExpanded(row, !row.expanded);
+      return;
+    }
+    if (row.key === selectedKey) selectedKey = null;
+    else openRow(row);
+  }
+
+  /** Closing the panel gives the keyboard back to the row it was opened from. */
+  function closePanel() {
+    const key = selectedKey;
+    selectedKey = null;
+    if (key) void focusRow(key);
+  }
+
+  /** The glyph and the tone of an agent's state: never the colour alone. */
+  function stateMark(agent: FleetAgent): { glyph: string; tone: "ok" | "warn" | "faint" } {
+    if (isReady(agent)) return { glyph: "●", tone: "ok" };
+    const state = agent.installState ?? "not_detected";
+    return state === "not_detected" || state === "cli_missing"
+      ? { glyph: "○", tone: "faint" }
+      : { glyph: "▲", tone: "warn" };
+  }
+
+  /** The state of a configuration: its access, or that somebody wrote it by hand. */
+  function configState(node: ConfigNode): string {
+    return node.isDefault || node.origin === null || node.origin === "managed"
+      ? $t("fleet.config.account")
+      : $t("fleet.config.handWritten");
+  }
+
+  /**
+   * What a screen reader is told a configuration is: its name, whose it is, and
+   * its state — in words, so the relation never rests on the indent (D1).
+   */
+  function configLabel(node: ConfigNode): string {
+    const name = node.isDefault ? $t("fleet.config.default") : (node.name ?? node.id);
+    const state = configState(node);
+    return node.owner
+      ? $t("fleet.config.a11y", { name, agent: node.ownerName, state })
+      : $t("fleet.config.a11y.orphan", { name, state });
+  }
 
   /** One front-matter entry of a harness piece, verbatim. */
   interface HarnessField {
@@ -71,11 +209,6 @@
       });
   });
 
-  const selected = $derived($fleet.find((agent) => agent.id === selectedId) ?? null);
-  const detected = $derived($fleet.filter((agent) => agent.detected).length);
-  /** Each catalog agent followed by its subscriptions (design D1). */
-  const rows = $derived(groupFleet($fleet));
-
   $effect(() => {
     void refreshFleet().catch(() => {});
   });
@@ -109,7 +242,7 @@
   let linkField: HTMLInputElement | undefined = $state();
 
   async function addAccount(agent: string) {
-    selectedId = agent;
+    selectedKey = `agent:${agent}`;
     await tick();
     linkField?.focus();
   }
@@ -166,7 +299,7 @@
         { name: selected.id },
       );
       pushNotice($t("fleet.unlink.done", { dir: result.contextDir }), "info");
-      selectedId = null;
+      selectedKey = null;
       await refreshFleet();
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
@@ -235,7 +368,15 @@
       </EmptyState>
     {:else}
       <div class="fleetTools">
-        <p class="summary">{$t("fleet.summary", { total: $fleet.length, detected })}</p>
+        <p class="summary">
+          {tree.installed === 1
+            ? $t("fleet.summary.agents.one")
+            : $t("fleet.summary.agents", { n: tree.installed })}
+          ·
+          {tree.configurations === 1
+            ? $t("fleet.configs.one")
+            : $t("fleet.configs", { n: tree.configurations })}
+        </p>
         <button class="ghost" disabled={refreshing} onclick={() => void refresh()}>
           <Icon name="refresh" size={15}/>
           <span class="steady">
@@ -244,73 +385,149 @@
           </span>
         </button>
       </div>
-      <table class="dense">
+      <!-- A tree of rows with cells: `treegrid`, as the WAI-ARIA pattern itself
+           builds it, on a table. One tab stop — the row the keyboard is on —
+           and the arrows walk the rows in sight (design D1). -->
+      <!-- svelte-ignore a11y_no_noninteractive_element_to_interactive_role -->
+      <table class="dense tree" role="treegrid" aria-label={$t("fleet.title")} bind:this={grid}>
         <thead>
           <tr>
-            <th scope="col">{$t("fleet.col.agent")}</th>
-            <th scope="col">{$t("fleet.status")}</th>
-            <th scope="col">{$t("fleet.next")}</th>
+            <th scope="col">{$t("fleet.col.name")}</th>
+            <th scope="col">{$t("fleet.col.state")}</th>
+            <th scope="col">{$t("fleet.col.actions")}</th>
           </tr>
         </thead>
         <tbody>
-          {#each rows as row (row.agent.id)}
-            {@const agent = row.agent}
-            {@const ready = !row.orphan && (agent.installState ? agent.installState === "ready" : agent.detected)}
-            <tr aria-selected={agent.id === selectedId} class:child={row.child}>
-              <td>
-                <button
-                  class="agent ghost"
-                  class:childAgent={row.child}
-                  onclick={() => (selectedId = agent.id === selectedId ? null : agent.id)}
-                >
-                  <Avatar id={agent.id} name={agent.displayName} size={row.child ? 18 : 22} />
-                  <span class="names">
-                    <span class="name">
-                      {agent.displayName}
-                      {#if row.subscriptions}
-                        <!-- One is not "1 suscripciones": the singular is its
-                             own string, in both languages. -->
-                        <span class="pill sub">
-                          {row.subscriptions === 1
-                            ? $t("fleet.subscriptions.one")
-                            : $t("fleet.subscriptions", { n: String(row.subscriptions) })}
+          {#each shown as row (row.key)}
+            {@const node = row.node}
+            <tr
+              data-key={row.key}
+              class:under={row.level === 2}
+              aria-level={row.level}
+              aria-posinset={row.position}
+              aria-setsize={row.setSize}
+              aria-expanded={row.expandable ? row.expanded : undefined}
+              aria-selected={row.key === selectedKey}
+              aria-label={node.kind === "config" ? configLabel(node) : undefined}
+              tabindex={row.key === activeKey ? 0 : -1}
+              onfocusin={() => (focusKey = row.key)}
+              onkeydown={(event) => onRowKey(event, row)}
+              onclick={(event) => onRowClick(event, row)}
+            >
+              {#if node.kind === "agent"}
+                {@const agent = node.agent}
+                {@const mark = stateMark(agent)}
+                <td role="gridcell">
+                  <span class="who">
+                    <!-- For the pointer only, and not a control: the keyboard
+                         folds with the arrows, and the row itself says whether
+                         it is open. The row's own click reads it. -->
+                    <span class="twisty" class:fold={row.expandable} aria-hidden="true">
+                      {#if row.expandable}
+                        <Icon name={row.expanded ? "chevronDown" : "chevronRight"} size={14} />
+                      {/if}
+                    </span>
+                    <Avatar id={agent.id} name={agent.displayName} size={row.level === 1 ? 22 : 18} />
+                    <span class="names">
+                      <span class="name">{agent.displayName}</span>
+                      {#if node.configurations > 0 || agent.configured}
+                        <span class="sub">
+                          {#if node.configurations > 0}
+                            <!-- One is not "1 configuraciones": the singular is
+                                 its own string, in both languages. -->
+                            {node.configurations === 1
+                              ? $t("fleet.configs.one")
+                              : $t("fleet.configs", { n: node.configurations })}
+                          {/if}
+                          {#if node.configurations > 0 && agent.configured}·{/if}
+                          {#if agent.configured}{$t("fleet.projectAgent")}{/if}
                         </span>
                       {/if}
                     </span>
-                    {#if row.child}
-                      <!-- In words, never by indentation: a screen reader and a
-                           copied table must carry the same relation. -->
-                      <span class="bin">
-                        {row.orphan
-                          ? $t("fleet.subscription.orphan", { agent: row.belongsTo || "—" })
-                          : $t("fleet.subscription.of", { agent: row.belongsTo ?? "" })}
-                      </span>
-                    {:else if agent.configured}
-                      <span class="bin">{$t("fleet.col.configured")}</span>
-                    {/if}
                   </span>
-                </button>
-              </td>
-              <td>
-                <span class:ok={ready} class:warn={!ready}>
-                  {$t(("fleet.state." + (row.orphan ? "not_launchable" : agent.installState ?? (ready ? "ready" : "not_detected"))) as never)}
-                </span>
-              </td>
-              <td>
-                {#if !row.child}
-                  <button class="ghost" onclick={() => void addAccount(agent.id)}>
-                    <Icon name="plus" size={14}/>{$t(agent.authContextVar ? "fleet.addAccount" : "fleet.addProfile")}
-                  </button>
-                {/if}
-                {#if ready}
-                  <button class="ghost configure" onclick={() => (selectedId = agent.id)}>
-                    <Icon name="adjust" size={14}/>{$t("prefs.agentSettings")}
-                  </button>
-                  <button onclick={() => onStart(agent.id)}>{$t("fleet.start")}</button>
-                {:else}
-                  <button onclick={() => (selectedId = agent.id)}>{$t("fleet.setup")}</button>
-                {/if}
-              </td>
+                </td>
+                <td role="gridcell">
+                  <span class="state {mark.tone}">
+                    <span aria-hidden="true">{mark.glyph}</span>
+                    {$t(("fleet.state." + (agent.installState ?? (agent.detected ? "ready" : "not_detected"))) as never)}
+                  </span>
+                </td>
+                <td role="gridcell">
+                  {#if node.installed}
+                    <button
+                      class="ghost"
+                      data-row-control
+                      tabindex={row.key === activeKey ? 0 : -1}
+                      onclick={(event) => {
+                        event.stopPropagation();
+                        void addAccount(agent.id);
+                      }}
+                    >
+                      <Icon name="plus" size={14}/>{$t("fleet.config.add")}
+                    </button>
+                  {/if}
+                  {#if !isReady(agent)}
+                    <button
+                      data-row-control
+                      tabindex={row.key === activeKey ? 0 : -1}
+                      onclick={(event) => {
+                        event.stopPropagation();
+                        selectedKey = row.key;
+                      }}
+                    >
+                      {$t(node.installed ? "fleet.howToFix" : "fleet.howToInstall")}
+                    </button>
+                  {/if}
+                </td>
+              {:else if node.kind === "group"}
+                <td role="gridcell">
+                  <span class="who">
+                    <span class="twisty fold" aria-hidden="true">
+                      <Icon name={row.expanded ? "chevronDown" : "chevronRight"} size={14} />
+                    </span>
+                    <span class="name">
+                      {$t(node.group === "notInstalled" ? "fleet.group.notInstalled" : "fleet.group.orphans")}
+                    </span>
+                  </span>
+                </td>
+                <td role="gridcell"><span class="count">{node.count}</span></td>
+                <td role="gridcell"></td>
+              {:else if node.kind === "config"}
+                <td role="gridcell">
+                  <span class="who">
+                    <span class="twisty" aria-hidden="true"></span>
+                    <span class="names">
+                      <span class="name">
+                        {node.isDefault ? $t("fleet.config.default") : (node.name ?? node.id)}
+                      </span>
+                      {#if node.isDefault}
+                        <span class="sub">{$t("fleet.config.default.hint")}</span>
+                      {:else if !node.owner}
+                        <span class="sub">
+                          {node.ownerName
+                            ? $t("fleet.config.orphan", { agent: node.ownerName })
+                            : $t("fleet.config.orphan.unknown")}
+                        </span>
+                      {/if}
+                    </span>
+                  </span>
+                </td>
+                <td role="gridcell"><span class="state">{configState(node)}</span></td>
+                <td role="gridcell">
+                  {#if node.owner && isReady(node.owner)}
+                    <button
+                      data-row-control
+                      tabindex={row.key === activeKey ? 0 : -1}
+                      onclick={(event) => {
+                        event.stopPropagation();
+                        onStart(node.id);
+                      }}
+                    >
+                      {$t("fleet.config.use")}
+                    </button>
+                  {/if}
+                </td>
+              {/if}
             </tr>
           {/each}
         </tbody>
@@ -319,7 +536,7 @@
   </div>
 
   {#if selected}
-    <Drawer label={selected.displayName} onClose={() => (selectedId = null)}>
+    <Drawer label={selected.displayName} onClose={closePanel}>
       <div class="head">
         <Avatar id={selected.id} name={selected.displayName} size={32} />
         <div>
@@ -529,27 +746,48 @@
   .fleetTools { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; font-size: var(--fs-dense); }
   .fleetTools .summary { margin: 0; font-size: var(--fs-body); color: var(--text-muted); }
   .fleetTools button { color: var(--text-muted); }
-  table.dense :is(th,td):last-child { text-align: right; }
-  .configure { color: var(--text-muted); margin-right: 6px; }
-  .main .agent .name { font-weight: 600; font-size: var(--fs-body); }
-  .pill.sub {
-    margin-left: var(--sp-1);
+  table.tree :is(th, td):last-child { text-align: right; white-space: nowrap; }
+  table.tree td:last-child button + button { margin-left: var(--sp-1); }
+  table.tree tbody tr { cursor: pointer; }
+  /* The focus is drawn on the cells: an outline on a table row is not painted
+     by every webview this surface runs in, and a row that has the keyboard and
+     does not show it is a row nobody can find. */
+  table.tree tbody tr:focus-visible { outline: none; }
+  table.tree tbody tr:focus-visible > td {
+    box-shadow: inset 0 2px 0 var(--focus), inset 0 -2px 0 var(--focus);
   }
-  .agent {
+  table.tree tbody tr:focus-visible > td:first-child {
+    box-shadow: inset 2px 0 0 var(--focus), inset 0 2px 0 var(--focus), inset 0 -2px 0 var(--focus);
+  }
+  table.tree tbody tr:focus-visible > td:last-child {
+    box-shadow: inset -2px 0 0 var(--focus), inset 0 2px 0 var(--focus), inset 0 -2px 0 var(--focus);
+  }
+  .who {
     display: flex;
-    gap: 12px;
+    align-items: center;
+    gap: var(--sp-2);
     padding: var(--nav-y) 0;
-    background: transparent;
-    border-color: transparent;
-    text-align: left;
-    width: 100%;
+    min-width: 0;
   }
-  /* After `.agent`, or its `padding: 0` wins on equal specificity. The indent
-     only accompanies — the relation is in the row's own words. */
-  .agent.childAgent {
+  /* The indent only accompanies: a row says whose it is in its own words. */
+  tr.under .who {
     padding-left: var(--sp-6);
   }
-  tr.child .name {
+  .twisty {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: var(--radius-control);
+    color: var(--text-muted);
+  }
+  .twisty.fold:hover {
+    background: var(--surface-2);
+  }
+  .who .name { font-weight: 600; font-size: var(--fs-body); }
+  tr.under .name {
     font-weight: 400;
   }
   .names {
@@ -561,9 +799,22 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .bin {
+  .sub {
     color: var(--text-faint);
     font-size: var(--fs-caption);
+  }
+  .state {
+    display: inline-flex;
+    gap: var(--sp-1);
+    align-items: baseline;
+    white-space: nowrap;
+  }
+  .state.warn {
+    color: var(--warn);
+  }
+  .count {
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
   }
   .ok {
     color: var(--ok);

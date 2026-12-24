@@ -132,3 +132,203 @@ fn the_walk_of_the_tree_is_a_tested_module_with_a_case_per_key() {
         assert!(walk.contains(answer), "the walk can answer {answer}");
     }
 }
+
+// ---- the view ----------------------------------------------------------------
+
+/// The markup of the tree, i.e. the table of the Fleet view.
+fn tree_markup(fleet: &str) -> &str {
+    let start = fleet
+        .find("<table class=\"dense tree\"")
+        .expect("the fleet draws a tree");
+    let end = fleet[start..].find("</table>").expect("the tree closes") + start;
+    &fleet[start..end]
+}
+
+// Scenario: La relación no depende de la sangría
+// Scenario: El nivel se anuncia
+// Scenario: Tab no recorre todas las filas
+#[test]
+fn the_fleet_is_a_tree_grid_with_one_tab_stop() {
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    // The view draws what the tested modules decide, and decides nothing of
+    // its own about order, visibility or keys.
+    for wiring in [
+        "const tree = $derived(buildFleetTree($fleet));",
+        "const rows = $derived(fleetRows(tree, $uiState.fleetFolds));",
+        "const shown = $derived(visibleRows(rows));",
+        "const activeKey = $derived(focusAfter(rows, focusKey));",
+        "const move = moveFor(rows, row.key, event.key);",
+        "{#each shown as row (row.key)}",
+    ] {
+        assert!(fleet.contains(wiring), "the view no longer has `{wiring}`");
+    }
+    assert!(
+        !fleet.contains(".sort(") && !fleet.contains(".filter("),
+        "the view does not sort or filter the fleet where no test can see it"
+    );
+
+    // A grid in a tree: rows with cells, each row saying its level, its place
+    // among its sisters and, when it has children, whether it is open.
+    let tree = tree_markup(&fleet);
+    assert!(
+        tree.contains("role=\"treegrid\"") && tree.contains("aria-label={$t(\"fleet.title\")}"),
+        "the table is a named tree grid"
+    );
+    for told in [
+        "aria-level={row.level}",
+        "aria-posinset={row.position}",
+        "aria-setsize={row.setSize}",
+        "aria-expanded={row.expandable ? row.expanded : undefined}",
+    ] {
+        assert!(tree.contains(told), "a row no longer says `{told}`");
+    }
+    assert!(
+        !tree.contains("<td>") && tree.contains("<td role=\"gridcell\">"),
+        "every cell of the tree is a grid cell"
+    );
+
+    // One tab stop: the row the keyboard is on, and its own controls. Every
+    // other row and every control of another row is out of the tab order, so
+    // Tab goes through the row's controls and then leaves the tree.
+    let roving = "tabindex={row.key === activeKey ? 0 : -1}";
+    let buttons = tree.matches("<button").count();
+    assert!(buttons > 0, "the rows of the tree have controls");
+    assert_eq!(
+        tree.matches(roving).count(),
+        buttons + 1,
+        "the row, and every control of a row, takes its place in the tab order from the focus"
+    );
+    assert_eq!(
+        tree.matches("data-row-control").count(),
+        buttons,
+        "every control of a row is marked as one"
+    );
+    // That mark is what `scenarios_shell.rs` exempts from "no control leaves
+    // the tab order". It exists in the tree of the fleet and nowhere else: a
+    // control outside a tree that wore it would be hiding from that rule.
+    let mut stack = vec![repo_root().join("desktop/ui/src")];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read src").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "svelte") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let inside = if path.ends_with("views/Fleet.svelte") {
+                    buttons
+                } else {
+                    0
+                };
+                assert_eq!(
+                    text.matches("data-row-control").count(),
+                    inside,
+                    "{} marks a control as a row's outside the fleet's tree",
+                    path.display()
+                );
+            }
+        }
+    }
+    // Nothing else in the tree is a control: the mark that shows a row open or
+    // folded is for the pointer, and the keyboard folds with the arrows.
+    assert!(
+        !tree.contains("tabindex=\"-1\""),
+        "no control of the tree is out of the tab order for good"
+    );
+    // The keys are the row's own: on one of its buttons Enter is that button's.
+    assert!(
+        fleet.contains("if (event.target !== event.currentTarget) return;"),
+        "a key pressed on a control of the row is not taken for the row"
+    );
+
+    // The relation is TEXT, in the row's accessible name: a screen reader must
+    // carry it, so the indent may only accompany what the row already says.
+    assert!(
+        tree.contains("aria-label={node.kind === \"config\" ? configLabel(node) : undefined}"),
+        "a configuration is named with its agent"
+    );
+    assert!(
+        fleet.contains("$t(\"fleet.config.a11y\", { name, agent: node.ownerName, state })"),
+        "and that name says whose it is"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for said in [
+        "\"fleet.config.a11y\": \"{name}, configuración de {agent}, {state}\"",
+        "\"fleet.config.a11y\": \"{name}, configuration of {agent}, {state}\"",
+    ] {
+        assert!(
+            messages.contains(said),
+            "the catalog no longer says: {said}"
+        );
+    }
+
+    // And all of it on the real view, over a fake daemon.
+    let browser = read("desktop/ui/tests/fleet-browser.mjs");
+    for witness in [
+        "An agent does not say its level, its place and that it is open",
+        "A configuration does not say it is of level 2 and its place among its sisters",
+        "A configuration does not name its agent",
+        "The tree is not a single tab stop on its first row",
+        "Tab would walk every row",
+        "Tab does not go through the row's own controls and out",
+        "ArrowLeft did not go up to the agent",
+        "The second ArrowRight did not go to the first configuration",
+        "End unfolded something",
+        "Enter did not open the detail of the row",
+        "Closing the detail did not give the keyboard back to its row",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    assert!(
+        read("desktop/ui/package.json").contains("\"test:fleet-ui\""),
+        "the browser scenario has its command"
+    );
+}
+
+// Scenario: Lo plegado se recuerda
+#[test]
+fn what_the_person_folds_is_kept_with_the_other_preferences() {
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    // Folding goes through one function, which remembers it under the key the
+    // tested module gives the node.
+    assert!(
+        fleet.contains("setFleetFold(foldKey(tree, node), expanded);"),
+        "a fold is remembered as the person's choice"
+    );
+    let state = read("desktop/ui/src/lib/ui-state.ts");
+    assert!(
+        state.contains("fleetFolds: Record<string, boolean>;")
+            && state
+                .contains("export function setFleetFold(node: string, expanded: boolean): void {"),
+        "the surface keeps the folds in its persisted state"
+    );
+    // The host writes back only the fields it declares: without this one every
+    // save would drop what was folded.
+    let host = read("desktop/src/uistate.rs");
+    assert!(
+        host.contains("pub fleet_folds: HashMap<String, bool>,"),
+        "the host persists the folds"
+    );
+    assert!(
+        host.contains("fn what_was_folded_in_the_fleet_tree_round_trips()"),
+        "and a test of the host reads them back"
+    );
+    assert_cases(
+        "fleet-tree.test.ts",
+        "../src/lib/fleet-tree.ts",
+        &["what the person folded is what is shown, and nothing else changes"],
+    );
+    let browser = read("desktop/ui/tests/fleet-browser.mjs");
+    for witness in [
+        "What was folded was not remembered",
+        "The agent the person folded came back open",
+        "The host was not given what to remember",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}

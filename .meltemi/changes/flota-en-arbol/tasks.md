@@ -33,7 +33,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
   Pruebas con `node --test`, incluido el catálogo sin ningún agente instalado
 - [x] 2.2 Módulo puro del recorrido con teclado de un `treegrid` (D1): una prueba por
   tecla, y las filas plegadas no reciben el foco
-- [ ] 2.3 `Fleet.svelte` como `treegrid`: roles, nivel, posición y `aria-expanded`;
+- [x] 2.3 `Fleet.svelte` como `treegrid`: roles, nivel, posición y `aria-expanded`;
   una sola parada de tabulador; lo plegado se guarda en las preferencias
   (`desktop/src/uistate.rs`). Prueba de navegador sobre un daemon simulado
 - [ ] 2.4 Diálogo «Nueva configuración»: nombre libre, identificador en vivo con

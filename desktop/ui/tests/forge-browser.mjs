@@ -242,7 +242,7 @@ try {
   document.body.append(fleetTarget);
   const fleetView = mount(Fleet, {target:fleetTarget, props:{onStart() {}}});
   await settled();
-  button(fleetTarget, "Add account").click();
+  button(fleetTarget, "Add configuration").click();
   await settled();
   const accountField = fleetTarget.querySelector(".linkForm input");
   assert(document.activeElement === accountField, "Add account did not focus the Claude profile field");
