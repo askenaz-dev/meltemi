@@ -41,7 +41,7 @@ aprobó la propuesta y sus cuatro decisiones el 2026-12-23.
 - [x] 3.1 `docs/release.md` y `docs/es/release.md`: que una publicación puede
   tardar cuando GitHub no entrega una máquina, que el pipeline lo reintenta
   solo y dónde se ve; sin prometer un plazo
-- [ ] 3.2 `docs/plan-de-cambios.md`: la change, y las dos propuestas futuras que
+- [x] 3.2 `docs/plan-de-cambios.md`: la change, y las dos propuestas futuras que
   anota (la arquitectura de la descarga de macOS y fijar la imagen)
 
 ## 4. Verificación
