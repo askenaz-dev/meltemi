@@ -21,7 +21,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 2. Ajustes y versión nueva
 
-- [ ] 2.1 `UiState` gana esquina, vida, medio y clases, guardados en
+- [x] 2.1 `UiState` gana esquina, vida, medio y clases, guardados en
   `desktop-ui.json` (`desktop/src/uistate.rs`), con valores por defecto y lectura de
   un archivo anterior (D2, D3, D6)
 - [ ] 2.2 Ajustes › Avisos con sus controles y «Probar aviso»; dice el bloqueo del

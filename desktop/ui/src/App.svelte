@@ -28,6 +28,7 @@
   } from "./lib/stores";
   import { loadUiState, setLastView, uiState } from "./lib/ui-state";
   import { closeTray, openTray, trayOpen, type NoticeTarget } from "./lib/notices";
+  import { noticeSettings } from "./lib/notice-settings";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -927,7 +928,7 @@
 
 <!-- Outside the shell, like every floating surface: a notice that arrives or
      leaves takes no height from the column and moves nothing in it. -->
-<Notices frame={noticeFrame} onGo={goToNotice} />
+<Notices frame={noticeFrame} onGo={goToNotice} corner={noticeSettings($uiState).corner} />
 
 <UpdateNotice />
 

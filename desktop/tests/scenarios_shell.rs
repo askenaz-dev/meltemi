@@ -2542,11 +2542,19 @@ fn the_surface_claims_attention_and_says_what_happened() {
         denied.contains("return"),
         "a denied permission stops before sending: {denied}"
     );
-    // And the switch is persisted, so turning it off stays off.
+    // And the choice is persisted, so turning it off stays off: "nothing" is
+    // one of the media, and the switch older files carry is kept in step.
     let ui = read("desktop/ui/src/lib/ui-state.ts");
     assert!(
-        ui.contains("noticesEnabled: boolean") && ui.contains("setNoticesEnabled"),
+        ui.contains("noticesEnabled: boolean")
+            && ui.contains(
+                "persist({ ...get(store), noticeMedium: medium, noticesEnabled: medium !== \"none\" });"
+            ),
         "the notices can be turned off and stay off"
+    );
+    assert!(
+        stores.contains("enabled: noticeSettings(get(uiState)).medium !== \"none\","),
+        "and the surface asks the choice, not a default"
     );
 }
 

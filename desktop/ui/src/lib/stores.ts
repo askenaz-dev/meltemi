@@ -12,6 +12,7 @@ import { amendNotice, notify, pushNotice, visitSession, withdrawNotice } from ".
 import { t } from "./i18n";
 import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
+import { noticeSettings } from "./notice-settings";
 import {
   decide,
   waitingBySession,
@@ -710,7 +711,7 @@ export function startIncomingRouter(
     const plan = decide(moment, {
       focused,
       last: announced,
-      enabled: get(uiState).noticesEnabled !== false,
+      enabled: noticeSettings(get(uiState)).medium !== "none",
       // The announcer composes its key from the reason; the router's
       // signature is narrowed to the keys IT uses, so widen here and
       // nowhere else.
