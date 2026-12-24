@@ -24,6 +24,7 @@
     refreshProjects,
     refreshSessions,
     startIncomingRouter,
+    viewedSession,
   } from "./lib/stores";
   import { loadUiState, setLastView, uiState } from "./lib/ui-state";
   import { closeTray, openTray, trayOpen, type NoticeTarget } from "./lib/notices";
@@ -155,6 +156,15 @@
   let composerView = $state<Home>();
   let settingsCategory = $state("settings-appearance");
   const showSessions = $derived(view === "sessions" && !editorContext && !reviewOpen);
+  // The session in front, said to the stores: what it asks is already in its
+  // composer, so the corner says nothing about it (avisos-que-se-van D5).
+  $effect(() => {
+    viewedSession.set(
+      showSessions && activeSession !== null && activeSession !== NEW_SESSION_TAB
+        ? activeSession
+        : null,
+    );
+  });
   let paletteOpen = $state(false);
   let paletteOrigin: HTMLElement | null = null;
 

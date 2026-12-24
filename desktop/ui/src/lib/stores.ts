@@ -8,11 +8,18 @@ import { invoke } from "@tauri-apps/api/core";
 import { conn, onIncoming, request } from "./daemon";
 // Imported, not only re-exported below: `export … from` creates no local
 // binding, so the push handlers in this module need the name in scope.
-import { pushNotice } from "./notices";
+import { amendNotice, notify, pushNotice, visitSession, withdrawNotice } from "./notices";
 import { t } from "./i18n";
 import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
-import { decide, type Announced, type Moment } from "./attention";
+import {
+  decide,
+  waitingBySession,
+  waitingTransitions,
+  type Announced,
+  type Moment,
+} from "./attention";
+import { agentNameOf, projectName } from "./tree";
 import { kindWord, type PermissionWord } from "./permission-words";
 import type { AutonomyUntil, Governing } from "./full-mode";
 import type { IdentityStatus } from "./identity";
@@ -246,6 +253,23 @@ export const usageToday = writable<{ total?: number; unreported: number } | null
  * settings view shows this with its remedy — silence is declared, never faked.
  */
 export const noticesBlocked = writable<"denied" | "unavailable" | null>(null);
+
+/**
+ * The session the person is looking at, when one is in front. The shell says
+ * it; what a session in view asks is already in its composer, so the corner
+ * says nothing about it (avisos-que-se-van D5).
+ */
+export const viewedSession = writable<string | null>(null);
+
+/** What a notice calls a session: its title, or who works in it. */
+function sessionName(owner: SessionInfo | undefined, sessionId: string): string {
+  return owner?.title || (owner ? agentNameOf(owner) : "") || sessionId || "?";
+}
+
+/** Who and where, for a notice's second line: the agent and the project. */
+function sessionWhere(owner: SessionInfo | undefined): string[] {
+  return owner ? [agentNameOf(owner), projectName(owner.projectRoot)] : [];
+}
 
 /**
  * Set by the incoming router once it is running: announcing needs the surface's
@@ -663,6 +687,7 @@ export function startIncomingRouter(
   translate: (
     key:
       | "permissions.timeout.notice"
+      | "permissions.timeout.detail"
       | "permissions.timeout.unknownTool"
       | PermissionWord
       | "window.title"
@@ -718,7 +743,68 @@ export function startIncomingRouter(
   const attention = (count: number) => void announce({ reason: "permission", count });
   announceGate = (change: string) =>
     void announce({ reason: "gate", count: 1, subject: change });
-  return onIncoming((message) => {
+
+  // Inside the window: one notice for each session that asks and is not in
+  // view, renewed with its count, and none for the one in front. Decided from
+  // the transition of the queue, so reading the same queue again says nothing.
+  let waitingBefore: ReadonlyMap<string, number> = new Map();
+  const raiseWaiting = (sessionId: string, count: number, owner?: SessionInfo) => {
+    const say = get(t);
+    notify({
+      kind: "waiting",
+      text: say("notices.waiting.text", { session: sessionName(owner, sessionId) }),
+      detail: [
+        ...sessionWhere(owner),
+        say(count === 1 ? "notices.waiting.one" : "notices.waiting.many", { n: count }),
+      ].join(" · "),
+      count,
+      target: { type: "session", sessionId, ask: true },
+    });
+  };
+  const syncWaiting = () => {
+    // A queue that is being read again is not a queue that emptied.
+    if (get(pendingStatus) !== "ready") return;
+    const now = waitingBySession(get(pending));
+    const change = waitingTransitions(waitingBefore, now, get(viewedSession));
+    waitingBefore = now;
+    for (const { sessionId, count } of change.raise) {
+      const owner = get(allSessions).find((s) => s.sessionId === sessionId);
+      if (owner) {
+        raiseWaiting(sessionId, count, owner);
+        continue;
+      }
+      // A session the list has not named yet: the notice waits for its title
+      // rather than showing an identifier nobody recognises.
+      void refreshSessions()
+        .catch(() => {})
+        .then(() => {
+          const still = waitingBefore.get(sessionId);
+          if (!still || sessionId === get(viewedSession)) return;
+          raiseWaiting(sessionId, still, get(allSessions).find((s) => s.sessionId === sessionId));
+        });
+    }
+    for (const { sessionId, count } of change.amend) {
+      const owner = get(allSessions).find((s) => s.sessionId === sessionId);
+      amendNotice(`waiting:${sessionId}`, {
+        count,
+        detail: [
+          ...sessionWhere(owner),
+          get(t)(count === 1 ? "notices.waiting.one" : "notices.waiting.many", { n: count }),
+        ].join(" · "),
+      });
+    }
+    for (const sessionId of change.withdraw) withdrawNotice(`waiting:${sessionId}`);
+  };
+  const watching = [
+    pending.subscribe(syncWaiting),
+    pendingStatus.subscribe(syncWaiting),
+    // Looking at a session is seeing what the corner and the tray say of it.
+    viewedSession.subscribe((sessionId) => {
+      if (sessionId) visitSession(sessionId);
+    }),
+  ];
+
+  const unlisten = onIncoming((message) => {
     const params = (message.params ?? {}) as Record<string, unknown>;
     switch (message.method) {
       case "session/state": {
@@ -793,13 +879,16 @@ export function startIncomingRouter(
             ? params.toolCallId
             : translate("permissions.timeout.unknownTool", {}));
         const owner = get(allSessions).find((s) => s.sessionId === sessionId);
-        pushNotice(
-          translate("permissions.timeout.notice", {
+        // What was lost is said in every case, the session in view or not, and
+        // it stays unseen in the tray until somebody looks (design D4, D5).
+        notify({
+          kind: "expired",
+          text: translate("permissions.timeout.notice", {
             session: owner?.title || sessionId || "?",
-            tool,
           }),
-          "warn",
-        );
+          detail: translate("permissions.timeout.detail", { tool }),
+          target: sessionId ? { type: "session", sessionId } : undefined,
+        });
         void refreshPending()
           .then(() => attention(get(pending).length))
           .catch(() => {});
@@ -822,5 +911,9 @@ export function startIncomingRouter(
       default:
         return;
     }
+  });
+  return unlisten.then((stop) => () => {
+    stop();
+    for (const unsubscribe of watching) unsubscribe();
   });
 }

@@ -13,7 +13,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
   de posición y de que no cubre el compositor ni un permiso en espera
 - [x] 1.3 La bandeja de avisos en la barra de estado: tope de 50, vistos y no vistos,
   «Ir» y «Vaciar los vistos» (D4), con pruebas
-- [ ] 1.4 Un aviso por sesión cuando no está a la vista y ninguno cuando lo está (D5);
+- [x] 1.4 Un aviso por sesión cuando no está a la vista y ninguno cuando lo está (D5);
   corrige la prueba que hoy exige que un permiso no deje aviso nunca
 - [ ] 1.5 Revisar cada sitio que empuja un aviso (la tabla del informe de exploración
   tiene 60): clase correcta, y los errores de formulario junto a su campo

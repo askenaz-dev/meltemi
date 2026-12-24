@@ -7573,28 +7573,77 @@ fn an_ending_session_is_read_once_more() {
 }
 
 // Scenario: Doce permisos no apilan nada
+// Scenario: Doce permisos fuera de la vista son un aviso
 // Scenario: El vencimiento nombra la sesión
 #[test]
-fn a_permission_leaves_no_notice_unless_it_is_lost() {
+fn a_permission_leaves_one_notice_per_session_out_of_view_and_none_in_view() {
+    // The rule is a function of how the queue changed, executed by
+    // `attention.test.ts` through the same notices module the surface uses.
+    let cases = read("desktop/ui/tests/attention.test.ts");
+    for case in [
+        "twelve permissions of a session that is not in view are one notice, with its count",
+        "a session in view gets no notice for what it asks: the question is in its composer",
+        "the same queue read twice raises nothing, and a count that goes down is not news",
+        "a request that expired waits for nobody",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+
     let stores = read("desktop/ui/src/lib/stores.ts");
+    // The arrival itself still says nothing: it calls the person, and the
+    // corner follows the queue, not each push.
     let arrival = stores
         .split("case \"permission/request\": {")
         .nth(1)
         .and_then(|rest| rest.split("case \"permission/timeout\"").next())
         .expect("the arrival of a request");
     assert!(
-        !arrival.contains("pushNotice(") && arrival.contains("attention("),
+        !arrival.contains("pushNotice(")
+            && !arrival.contains("notify(")
+            && arrival.contains("attention("),
         "a request calls the person and piles nothing: {arrival}"
     );
+    assert!(
+        stores.contains("waitingTransitions(waitingBefore, now, get(viewedSession))"),
+        "the corner follows the transitions of the queue, and knows which session is in view"
+    );
+    assert!(
+        stores.contains("kind: \"waiting\"")
+            && stores.contains("target: { type: \"session\", sessionId, ask: true }")
+            && stores.contains("withdrawNotice(`waiting:${sessionId}`)"),
+        "one notice per session, which leads to its question and leaves when nothing waits"
+    );
+    assert!(
+        stores.contains("if (get(pendingStatus) !== \"ready\") return;"),
+        "a queue being read again is not a queue that emptied"
+    );
+    // The shell is what knows which session is in front.
+    let app = app();
+    assert!(
+        app.contains("viewedSession.set(")
+            && app.contains(
+                "showSessions && activeSession !== null && activeSession !== NEW_SESSION_TAB"
+            ),
+        "the shell says which session is in view"
+    );
+    assert!(
+        stores.contains("if (sessionId) visitSession(sessionId);"),
+        "and looking at a session is seeing what the corner said of it"
+    );
+
     let timeout = stores
         .split("case \"permission/timeout\": {")
         .nth(1)
         .and_then(|rest| rest.split("case \"session/event\"").next())
         .expect("a request that timed out");
     assert!(
-        timeout.contains("pushNotice(")
+        timeout.contains("kind: \"expired\"")
             && timeout.contains("session: owner?.title || sessionId || \"?\""),
         "what was lost is said, by the session's title: {timeout}"
+    );
+    assert!(
+        timeout.contains("target: sessionId ? { type: \"session\", sessionId } : undefined"),
+        "and it leads to the session it names: {timeout}"
     );
     for view in ["SessionDetail", "Permissions"] {
         let source = read(&format!("desktop/ui/src/lib/views/{view}.svelte"));

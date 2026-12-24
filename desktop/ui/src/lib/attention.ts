@@ -86,3 +86,52 @@ export function decide(
     },
   };
 }
+
+// ---- inside the window: one notice per session (avisos-que-se-van D5) -------
+
+/** How many requests wait in each session. One that expired waits for nobody. */
+export function waitingBySession(
+  queue: { sessionId: string; expired?: boolean }[],
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of queue) {
+    if (item.expired) continue;
+    counts.set(item.sessionId, (counts.get(item.sessionId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+/** What the corner has to do about a queue that changed. */
+export interface WaitingChange {
+  /** Sessions with more waiting than before: their notice arrives, or comes back with its count. */
+  raise: { sessionId: string; count: number }[];
+  /** Sessions with less waiting than before, and still some: the count changes in place. */
+  amend: { sessionId: string; count: number }[];
+  /** Sessions where nothing waits any more: their notice stopped being true. */
+  withdraw: string[];
+}
+
+/**
+ * Decides it from the transition, like the attention outside the window: the
+ * same queue read twice raises nothing. A session in view gets no notice at
+ * all —the question is already in its composer— and every other session gets
+ * one, whatever the number of requests: twelve permissions are one notice that
+ * comes back with its count.
+ */
+export function waitingTransitions(
+  before: ReadonlyMap<string, number>,
+  now: ReadonlyMap<string, number>,
+  viewed: string | null,
+): WaitingChange {
+  const change: WaitingChange = { raise: [], amend: [], withdraw: [] };
+  for (const [sessionId, count] of now) {
+    const had = before.get(sessionId) ?? 0;
+    if (count === had || sessionId === viewed) continue;
+    if (count > had) change.raise.push({ sessionId, count });
+    else change.amend.push({ sessionId, count });
+  }
+  for (const sessionId of before.keys()) {
+    if (!now.has(sessionId)) change.withdraw.push(sessionId);
+  }
+  return change;
+}

@@ -185,8 +185,8 @@ const es = {
   "permissions.waitingFor": "esperando hace {s} s",
   "permissions.expiresIn": "vence en {s} s",
   "permissions.expired": "vencida",
-  "permissions.timeout.notice":
-    "permiso vencido: denegado por plazo (sesión {session}, operación {tool})",
+  "permissions.timeout.notice": "Venció un permiso en {session}",
+  "permissions.timeout.detail": "Se denegó por falta de respuesta: {tool}",
   "permissions.option.once": "Permitir una vez",
   "permissions.option.session": "Permitir durante esta sesión",
   "permissions.option.always": "Permitir siempre",
@@ -1022,6 +1022,9 @@ const es = {
   "notices.go.open": "Abrir",
   "notices.go.see": "Ver",
   "notices.go": "Ir",
+  "notices.waiting.text": "{session} espera tu decisión",
+  "notices.waiting.one": "1 permiso",
+  "notices.waiting.many": "{n} permisos",
 
   "editor.guard.message": "Hay cambios sin guardar en: {files}. Si sales ahora se descartan.",
   "editor.guard.tab": "El archivo {file} tiene cambios sin guardar.",
@@ -1452,8 +1455,8 @@ const en: Record<MessageKey, string> = {
   "permissions.waitingFor": "waiting for {s} s",
   "permissions.expiresIn": "expires in {s} s",
   "permissions.expired": "expired",
-  "permissions.timeout.notice":
-    "permission expired: denied on deadline (session {session}, operation {tool})",
+  "permissions.timeout.notice": "A permission timed out in {session}",
+  "permissions.timeout.detail": "Denied for lack of an answer: {tool}",
   "permissions.option.once": "Allow once",
   "permissions.option.session": "Allow for this session",
   "permissions.option.always": "Always allow",
@@ -2289,6 +2292,9 @@ const en: Record<MessageKey, string> = {
   "notices.go.open": "Open",
   "notices.go.see": "View",
   "notices.go": "Go",
+  "notices.waiting.text": "{session} is waiting for your decision",
+  "notices.waiting.one": "1 permission",
+  "notices.waiting.many": "{n} permissions",
 
   "editor.guard.message": "There are unsaved changes in: {files}. Leaving now discards them.",
   "editor.guard.tab": "The file {file} has unsaved changes.",
