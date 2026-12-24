@@ -15,8 +15,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use meltemi_proto::{
-    AutonomyExit, AutonomyMode, Continuity, FleetResolutionSource, SessionEvent, SessionEventKind,
-    TurnStatus,
+    AutonomyExit, AutonomyMode, Continuity, FailureCause, FailurePhase, FleetResolutionSource,
+    OpenedBy, SessionEvent, SessionEventKind, TurnStatus,
 };
 
 /// What a record knows of its session as one stretch of a conversation
@@ -33,14 +33,63 @@ pub struct StretchFacts {
     /// How the session continues the stretch before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuity: Option<Continuity>,
+    /// Who opened the conversation. Absent reads as a flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_by: Option<OpenedBy>,
+    /// Why the session ended: the reason of its `session_ended`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
+    /// Where its agent failed, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_phase: Option<FailurePhase>,
+    /// The cause of that failure, as the agent gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_cause: Option<FailureCause>,
+    /// How many instructions it accepted and never sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<u32>,
+    /// Whether the session was last known waiting for an instruction, with no
+    /// turn in flight. The log has no event for a turn that ends while the
+    /// session goes on, so this is what tells a daemon that died in the middle
+    /// of a turn from one that died while the session waited. Kept in the
+    /// index alone, like the level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<bool>,
+    /// How many prompts the log says went out. Read from the log, never
+    /// written to the index.
+    #[serde(skip)]
+    pub prompts: u32,
+    /// When the log recorded its last event. Read from the log only.
+    #[serde(skip)]
+    pub last_event_at: Option<String>,
 }
 
 impl StretchFacts {
-    /// The first stretch of a conversation of its own.
+    /// The first stretch of a conversation a flow opened.
     #[must_use]
     pub fn first(session_id: &str) -> Self {
         Self {
             conversation_id: Some(session_id.to_string()),
+            opened_by: Some(OpenedBy::Flow),
+            ..Self::default()
+        }
+    }
+
+    /// The first stretch of a conversation a person opened.
+    #[must_use]
+    pub fn by_person(session_id: &str) -> Self {
+        Self {
+            opened_by: Some(OpenedBy::Person),
+            ..Self::first(session_id)
+        }
+    }
+
+    /// How a session ended, for the record that closes it.
+    #[must_use]
+    pub fn ended(reason: &str, unsent: u32) -> Self {
+        Self {
+            end_reason: Some(reason.to_string()),
+            unsent: Some(unsent),
             ..Self::default()
         }
     }
@@ -53,13 +102,92 @@ impl StretchFacts {
         if later.continuity.is_some() {
             self.continuity = later.continuity;
         }
+        if later.opened_by.is_some() {
+            self.opened_by = later.opened_by;
+        }
+        if later.end_reason.is_some() {
+            self.end_reason = later.end_reason;
+        }
+        if later.failure_phase.is_some() {
+            self.failure_phase = later.failure_phase;
+        }
+        if later.failure_cause.is_some() {
+            self.failure_cause = later.failure_cause;
+        }
+        if later.unsent.is_some() {
+            self.unsent = later.unsent;
+        }
+        if later.waiting.is_some() {
+            self.waiting = later.waiting;
+        }
     }
 
-    /// Takes from the log whatever the index never said.
+    /// Takes from the log whatever the index never said, and what only the
+    /// log says.
     fn fill(&mut self, from_log: Self) {
         self.conversation_id = self.conversation_id.take().or(from_log.conversation_id);
         self.continuity = self.continuity.or(from_log.continuity);
+        self.opened_by = self.opened_by.or(from_log.opened_by);
+        self.end_reason = self.end_reason.take().or(from_log.end_reason);
+        self.failure_phase = self.failure_phase.or(from_log.failure_phase);
+        self.failure_cause = self.failure_cause.take().or(from_log.failure_cause);
+        self.unsent = self.unsent.or(from_log.unsent);
+        self.prompts = from_log.prompts;
+        self.last_event_at = from_log.last_event_at;
     }
+}
+
+/// Notes in the index whether a session is waiting for its next instruction,
+/// with no turn in flight (conversacion-que-continua design D3). Written when
+/// it starts to wait and when a prompt goes out again; the last note is what a
+/// daemon that finds the session without an end reads.
+///
+/// The line is a record of the session like any other of the index: a reader
+/// built before the note folds it and ignores what it does not know.
+///
+/// # Errors
+///
+/// Returns the I/O error when the index cannot be written.
+pub fn note_waiting(
+    session_log: &Path,
+    session_id: &str,
+    agent_command: &[String],
+    project_root: &Path,
+    waiting: bool,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let note = SessionRecord {
+        session_id: session_id.to_string(),
+        agent_command: agent_command.to_vec(),
+        project_root: project_root.display().to_string(),
+        level: 1,
+        // Folded into the record the session already has, which keeps its own
+        // start: this one is never the first line of a session that waits.
+        started_at: crate::clock::now_rfc3339(),
+        ended_at: None,
+        final_status: None,
+        agent_session_id: None,
+        supports_load: false,
+        resumed_from: None,
+        agent_id: None,
+        profile: None,
+        mode: None,
+        model: None,
+        effort: None,
+        source: None,
+        title: None,
+        stretch: StretchFacts {
+            waiting: Some(waiting),
+            ..StretchFacts::default()
+        },
+    };
+    let mut line = serde_json::to_string(&note).expect("SessionRecord serializes");
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(session_log.with_file_name("index.jsonl"))?
+        .write_all(line.as_bytes())
 }
 
 /// One session's persisted metadata (one JSON line in `index.jsonl`). A start
@@ -142,7 +270,17 @@ impl SessionRecord {
     /// session id is known.
     #[must_use]
     pub fn resumable(&self) -> bool {
-        self.supports_load && self.agent_session_id.is_some()
+        self.supports_load && self.opened_agent_session()
+    }
+
+    /// Whether the session opened a session of its agent that a continuation
+    /// can go back to. One whose lever was refused opened one and never sent
+    /// it a prompt: there is nothing in it to go back to, and going back to
+    /// it would be going on with a model nobody chose.
+    #[must_use]
+    pub fn opened_agent_session(&self) -> bool {
+        self.agent_session_id.is_some()
+            && self.stretch.end_reason.as_deref() != Some("lever_refused")
     }
 }
 
@@ -444,6 +582,8 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
     let mut agent_session_id = None;
     let mut supports_load = false;
     let mut stretch = StretchFacts::default();
+    // The instructions accepted and not yet sent, by id.
+    let mut accepted: Vec<String> = Vec::new();
 
     for line in contents.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(event) = serde_json::from_str::<SessionEvent>(line) else {
@@ -452,6 +592,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         if started_at.is_none() {
             started_at = Some(event.ts.clone());
         }
+        stretch.last_event_at = Some(event.ts.clone());
         match event.kind {
             SessionEventKind::SessionStarted {
                 resumed_from: parent,
@@ -466,6 +607,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                 // it: the log says so too (conversacion-que-continua D2).
                 stretch.conversation_id = stands.conversation_id;
                 stretch.continuity = stands.continuity;
+                stretch.opened_by = stands.opened_by;
                 resumed_from = parent;
                 agent_command = cmd;
                 project_root = root;
@@ -527,9 +669,50 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                 supports_load = load;
             }
             SessionEventKind::TurnCompleted { stop_reason } => final_status = Some(stop_reason),
-            SessionEventKind::SessionEnded { .. } => ended_at = Some(event.ts.clone()),
+            SessionEventKind::SessionEnded { reason } => {
+                ended_at = Some(event.ts.clone());
+                stretch.end_reason = Some(reason);
+                stretch.unsent.get_or_insert(0);
+            }
+            // How the stretch stands as a pause, from the log alone
+            // (conversacion-que-continua design D3, D6, D7).
+            SessionEventKind::InstructionQueued { id: Some(id), .. } => accepted.push(id),
+            SessionEventKind::PromptSent { instruction_id, .. } => {
+                stretch.prompts += 1;
+                accepted.retain(|id| Some(id) != instruction_id.as_ref());
+            }
+            SessionEventKind::InstructionUnsent { .. } => {
+                stretch.unsent = Some(stretch.unsent.unwrap_or(0) + 1);
+            }
+            SessionEventKind::Error { phase, cause, .. } => {
+                stretch.failure_phase = phase;
+                stretch.failure_cause = cause;
+            }
+            // No prompt went out and the agent did not fail: the daemon's own
+            // account of what was refused, for a pause that has to say why.
+            SessionEventKind::LeverRefused(refusal) => {
+                stretch.failure_phase = Some(FailurePhase::Open);
+                stretch.failure_cause = Some(FailureCause {
+                    kind: Some("lever_refused".into()),
+                    detail: format!(
+                        "the agent did not take the {} `{}`",
+                        match refusal.lever {
+                            meltemi_proto::SessionLever::Model => "model",
+                            meltemi_proto::SessionLever::Effort => "effort",
+                        },
+                        refusal.requested
+                    ),
+                    ..FailureCause::default()
+                });
+            }
             _ => {}
         }
+    }
+
+    // A session nobody closed wrote no account of what it never sent: what it
+    // had accepted and not sent when it was last heard of is that account.
+    if ended_at.is_none() && !accepted.is_empty() {
+        stretch.unsent = Some(accepted.len() as u32);
     }
 
     // A log with no start event is not a usable session record.

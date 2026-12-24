@@ -33,7 +33,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   pruebas del plegado, incluida una cadena ramificada
 - [x] 2.2 Motivos propios `idle_cap`, `user` y `daemon_stopped` en `session_ended`
   (D3). Primero, un e2e que fije lo que hoy se registra en los tres casos
-- [ ] 2.3 `conversation/list` con estado, pausa, `continuation` y lo que no salió (D2,
+- [x] 2.3 `conversation/list` con estado, pausa, `continuation` y lo que no salió (D2,
   D3, D5); el registro dice si la abrió una persona o un flujo; conformidad y e2e por
   cada motivo y cada continuación
 - [ ] 2.4 `conversation/log` y `conversation/watch` (D2), con e2e de paginación entre

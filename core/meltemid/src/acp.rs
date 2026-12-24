@@ -383,6 +383,8 @@ async fn drive(params: SessionParams, progress: Progress) -> anyhow::Result<Sess
     let session_end = (forge.clone(), meltemi_session_id.clone());
     // Who a failure is reported to, and what must not travel with it.
     let failures = (sessions.clone(), meltemi_session_id.clone());
+    // What a note of the index names the session by.
+    let waits = (agent_command.clone(), project_root.clone());
     let secrets: Vec<String> = env.iter().map(|(_, value)| value.clone()).collect();
     let reached = progress.clone();
     let did_bind = Arc::new(AtomicBool::new(false));
@@ -874,6 +876,12 @@ async fn drive(params: SessionParams, progress: Progress) -> anyhow::Result<Sess
                                     "idle cap reached: closing the oldest waiting session"
                                 );
                             }
+                            // On the record that no turn is in flight: the
+                            // log has no event for a turn that ends while the
+                            // session goes on, and a daemon that dies here must
+                            // not be read as one that lost a turn
+                            // (conversacion-que-continua design D3).
+                            note_waiting(&log, &meltemi_session_id, &waits, true).await;
                             match wait_for_instruction(
                                 queue,
                                 &cancel,
@@ -884,6 +892,7 @@ async fn drive(params: SessionParams, progress: Progress) -> anyhow::Result<Sess
                             .await
                             {
                                 Waking::Instruction(next) => {
+                                    note_waiting(&log, &meltemi_session_id, &waits, false).await;
                                     sessions.end_idle(&meltemi_session_id).await;
                                     sessions
                                         .set_state(&meltemi_session_id, SessionState::Active)
@@ -1227,6 +1236,21 @@ async fn answer_or_stop<T>(
             answer = &mut answer => return Waited::Answer(answer),
             () = &mut expiry => return Waited::Expired,
         }
+    }
+}
+
+/// Notes in the index whether the session waits for its next instruction.
+async fn note_waiting(
+    log: &Arc<Mutex<SessionLog>>,
+    session_id: &str,
+    (agent_command, project_root): &(Vec<String>, PathBuf),
+    waiting: bool,
+) {
+    let path = log.lock().await.path().to_path_buf();
+    if let Err(error) =
+        crate::session_index::note_waiting(&path, session_id, agent_command, project_root, waiting)
+    {
+        tracing::warn!(%error, "the session's wait was not noted in the index");
     }
 }
 

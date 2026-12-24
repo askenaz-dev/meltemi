@@ -1761,7 +1761,7 @@ fn session_events_conform() {
             agent_command: vec!["mock-agent".into()],
             project_root: "C:\\repos\\fixture".into(),
             title: Some("Corregir el login del portal".into()),
-            stretch: Stretch::continuing("grandparent", Continuity::Resumed),
+            stretch: Stretch::continuing("grandparent", Continuity::Resumed, None),
         },
         // The same event without a title: what a dispatched lane writes, and
         // what every session recorded before titles existed looks like.
@@ -2251,7 +2251,7 @@ mod conversacion_que_continua {
             &started(Stretch::first("sess-1")),
         );
         for continuity in Continuity::ALL {
-            let continued = started(Stretch::continuing("sess-0", continuity));
+            let continued = started(Stretch::continuing("sess-0", continuity, None));
             assert_conforms("session-event", "sessionEvent", &continued);
             let payload = &serde_json::to_value(&continued).unwrap()["payload"];
             // Beside the other fields of the event, not nested under a name.
@@ -2358,6 +2358,217 @@ mod conversacion_que_continua {
         let mut unnamed = encoded;
         unnamed["conversationId"] = json!("");
         assert_rejected("session-list", "sessionInfo", &unnamed);
+    }
+
+    /// The enum a `$defs` entry of the conversation schema lists.
+    fn listed(def: &str) -> Value {
+        schema_doc("conversation")["$defs"][def]["enum"].clone()
+    }
+
+    fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> Value {
+        Value::Array(all.iter().map(|value| json!(name(*value))).collect())
+    }
+
+    /// A conversation that is paused after a start that failed.
+    fn paused() -> ConversationInfo {
+        ConversationInfo {
+            conversation_id: "sess-1".into(),
+            project_root: "/repo".into(),
+            title: Some("Corregir el login del portal".into()),
+            agent_command: vec!["mock-agent".into()],
+            agent_id: Some("claude-code".into()),
+            profile: Some("work".into()),
+            state: ConversationState::Paused,
+            session_id: "sess-3".into(),
+            stretches: 3,
+            started_at: "2026-08-16T08:36:00Z".into(),
+            last_activity_at: "2026-12-18T16:42:00Z".into(),
+            mode: Some(AutonomyMode::Semi),
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+            pending_permissions: 0,
+            pause: Some(ConversationPause {
+                reason: PauseReason::StartFailed,
+                since: "2026-12-18T16:42:00Z".into(),
+                failed: true,
+                phase: Some(FailurePhase::Open),
+                cause: Some(FailureCause {
+                    kind: Some("provider_refused_session".into()),
+                    layer: Some("the official `claude` CLI".into()),
+                    detail: "the CLI did not answer in 60 seconds".into(),
+                    remedy: Some("Try again.".into()),
+                }),
+                continuation: Continuation::Resume,
+                unsent: 1,
+            }),
+        }
+    }
+
+    // Scenario: Una conversación de tres tramos es una entrada
+    // Scenario: La entrada en pausa dice qué hará escribir
+    #[test]
+    fn a_conversation_is_listed_with_its_state_its_pause_and_what_writing_will_do() {
+        assert_conforms(
+            "conversation",
+            "listParams",
+            &ConversationListParams::default(),
+        );
+        assert_conforms(
+            "conversation",
+            "listParams",
+            &ConversationListParams {
+                project_root: Some("/repo".into()),
+                state: Some(ConversationState::Paused),
+                limit: Some(20),
+            },
+        );
+
+        let paused = paused();
+        assert_conforms("conversation", "conversationInfo", &paused);
+        // Every reason and every answer, in an entry that is otherwise whole.
+        for reason in PauseReason::ALL {
+            for continuation in Continuation::ALL {
+                let mut entry = paused.clone();
+                let pause = entry.pause.as_mut().unwrap();
+                pause.reason = reason;
+                pause.continuation = continuation;
+                pause.failed = reason.is_failure();
+                assert_conforms("conversation", "conversationInfo", &entry);
+            }
+        }
+        // A pause that is not a failure names no phase and no cause, and still
+        // says whether it failed and how many instructions did not leave.
+        let idle = ConversationPause {
+            reason: PauseReason::IdleTimeout,
+            since: "2026-12-18T16:42:00Z".into(),
+            failed: false,
+            phase: None,
+            cause: None,
+            continuation: Continuation::Handoff,
+            unsent: 0,
+        };
+        assert_conforms("conversation", "pause", &idle);
+        assert_eq!(
+            serde_json::to_value(&idle).unwrap(),
+            json!({
+                "reason": "idle_timeout", "since": "2026-12-18T16:42:00Z", "failed": false,
+                "continuation": "handoff", "unsent": 0
+            })
+        );
+
+        // A conversation with a live stretch, in each of its states: no pause.
+        for state in ConversationState::ALL {
+            if state == ConversationState::Paused {
+                continue;
+            }
+            let live = ConversationInfo {
+                state,
+                pending_permissions: 2,
+                pause: None,
+                ..paused.clone()
+            };
+            assert_conforms("conversation", "conversationInfo", &live);
+            assert!(serde_json::to_value(&live).unwrap().get("pause").is_none());
+        }
+        assert_conforms(
+            "conversation",
+            "listResult",
+            &ConversationListResult {
+                conversations: vec![paused.clone()],
+            },
+        );
+        assert_conforms(
+            "conversation",
+            "listResult",
+            &ConversationListResult::default(),
+        );
+
+        // The schema's words are the types', one for one.
+        assert_eq!(
+            listed("conversationState"),
+            names(&ConversationState::ALL, ConversationState::as_str)
+        );
+        assert_eq!(
+            listed("pauseReason"),
+            names(&PauseReason::ALL, PauseReason::as_str)
+        );
+        assert_eq!(
+            listed("continuation"),
+            names(&Continuation::ALL, Continuation::as_str)
+        );
+        assert_eq!(
+            listed("failurePhase"),
+            names(&FailurePhase::ALL, FailurePhase::as_str)
+        );
+        // And the state of a conversation is the state of its stretch, with
+        // the two endings of a session read as a pause.
+        for state in ALL_SESSION_STATES {
+            let conversation = ConversationState::of(state);
+            if state.is_live() {
+                assert_eq!(
+                    serde_json::to_value(conversation).unwrap(),
+                    serde_json::to_value(state).unwrap()
+                );
+            } else {
+                assert_eq!(conversation, ConversationState::Paused, "{state:?}");
+            }
+        }
+
+        // What is not a conversation: one without an id, with no stretch, in a
+        // state or for a reason nobody defined.
+        let whole = serde_json::to_value(&paused).unwrap();
+        for (pointer, broken) in [
+            ("/conversationId", json!("")),
+            ("/stretches", json!(0)),
+            ("/state", json!("ended")),
+            ("/pause/reason", json!("finished")),
+            ("/pause/continuation", json!("fork")),
+            ("/pause/unsent", json!(-1)),
+            ("/pause/phase", json!("stderr")),
+        ] {
+            let mut instance = whole.clone();
+            *instance.pointer_mut(pointer).expect(pointer) = broken;
+            assert_rejected("conversation", "conversationInfo", &instance);
+        }
+        let mut without_reason = whole.clone();
+        without_reason["pause"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reason");
+        assert_rejected("conversation", "conversationInfo", &without_reason);
+
+        // A client reads an entry a later daemon added a field to.
+        let mut later = whole;
+        later["somethingNew"] = json!(1);
+        later["pause"]["somethingNew"] = json!(1);
+        let read: ConversationInfo = serde_json::from_value(later).expect("unknown fields");
+        assert_eq!(read, paused);
+    }
+
+    #[test]
+    fn a_session_says_who_opened_its_conversation() {
+        let by_person = started(Stretch::by_person("sess-1"));
+        assert_conforms("session-event", "sessionEvent", &by_person);
+        assert_eq!(
+            serde_json::to_value(&by_person).unwrap()["payload"]["openedBy"],
+            "person"
+        );
+        let by_flow = started(Stretch::first("sess-1"));
+        assert_conforms("session-event", "sessionEvent", &by_flow);
+        assert_eq!(
+            serde_json::to_value(&by_flow).unwrap()["payload"]["openedBy"],
+            "flow"
+        );
+        // A stretch that continues carries over who opened the conversation.
+        let continued = started(Stretch::continuing(
+            "sess-0",
+            Continuity::Retried,
+            Some(OpenedBy::Person),
+        ));
+        assert_conforms("session-event", "sessionEvent", &continued);
+        let mut nobody = serde_json::to_value(&by_person).unwrap();
+        nobody["payload"]["openedBy"] = json!("agent");
+        assert_rejected("session-event", "sessionEvent", &nobody);
     }
 
     // Scenario: La causa del adaptador llega entera

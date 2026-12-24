@@ -18,8 +18,24 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
+use serde_json::Value;
+
+use meltemi_proto::{
+    Continuation, ConversationInfo, ConversationListParams, ConversationListResult,
+    ConversationPause, ConversationState, FailurePhase, OpenedBy, PauseReason, SessionStateParams,
+};
+
+use crate::rpc::RpcError;
+use crate::server::DaemonState;
 use crate::session_index::{self, SessionRecord};
+
+/// What a conversation whose agent cannot load its session is told an
+/// instruction will do. Continuing with a report of the record is its own
+/// delivery (design D9); until the daemon composes one, such a conversation is
+/// not continued, which is what it was before.
+const WITHOUT_LOAD: Continuation = Continuation::None;
 
 /// A conversation and its stretches, oldest first. Never empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +59,87 @@ impl Conversation {
         self.stretches
             .first()
             .expect("a conversation has a stretch")
+    }
+
+    /// Who opened it. Every stretch carries it over from the first, so any of
+    /// them says it when the first is not among the records.
+    #[must_use]
+    pub fn opened_by(&self) -> Option<OpenedBy> {
+        self.stretches
+            .iter()
+            .find_map(|stretch| stretch.stretch.opened_by)
+    }
+
+    /// The last stretch that opened a session of the agent a continuation can
+    /// go back to. A start that failed after it does not take its place: an
+    /// attempt that fails does not degrade the conversation (design D5).
+    #[must_use]
+    pub fn last_opened(&self) -> Option<&SessionRecord> {
+        self.stretches
+            .iter()
+            .rev()
+            .find(|stretch| stretch.opened_agent_session())
+    }
+
+    /// What an instruction will do to it once it is paused (design D5). The
+    /// daemon decides, from what it knows; no client chooses.
+    #[must_use]
+    pub fn continuation(&self) -> Continuation {
+        let opened = self.last_opened();
+        match self.opened_by() {
+            Some(OpenedBy::Person) => match opened {
+                Some(stretch) if stretch.supports_load => Continuation::Resume,
+                Some(_) => WITHOUT_LOAD,
+                // No stretch got as far as a session of the agent: there is
+                // nothing to go back to, and nothing was lost by starting over.
+                None => Continuation::Retry,
+            },
+            // A flow composed its first prompt, so it is continued from its
+            // flow: neither retried nor handed off. It is resumed where its
+            // agent loads, as it always was. A record written before anybody
+            // said who opened it is read the same way: what it did before is
+            // what it still does.
+            Some(OpenedBy::Flow) | None => match opened {
+                Some(stretch) if stretch.supports_load => Continuation::Resume,
+                _ => Continuation::None,
+            },
+        }
+    }
+
+    /// Why it has no process, and what an instruction will do, read from its
+    /// last stretch. Meaningful for a conversation none of whose stretches is
+    /// alive.
+    #[must_use]
+    pub fn pause(&self) -> ConversationPause {
+        let last = self.last();
+        let facts = &last.stretch;
+        let (reason, since) = match &last.ended_at {
+            Some(ended) => (reason_of(last), ended.clone()),
+            // No end on record and no process: the daemon ended without
+            // closing it. It paused when it was last heard of.
+            None => (
+                PauseReason::DaemonCrashed,
+                facts
+                    .last_event_at
+                    .clone()
+                    .unwrap_or_else(|| last.started_at.clone()),
+            ),
+        };
+        // What the crash took with it is a turn, when one was in flight: a
+        // prompt had gone out and the session was not known to be waiting.
+        let lost_a_turn = reason == PauseReason::DaemonCrashed
+            && facts.prompts > 0
+            && facts.waiting != Some(true);
+        let failed = reason.is_failure() || lost_a_turn;
+        ConversationPause {
+            reason,
+            since,
+            failed,
+            phase: facts.failure_phase.filter(|_| reason.is_failure()),
+            cause: facts.failure_cause.clone().filter(|_| reason.is_failure()),
+            continuation: self.continuation(),
+            unsent: facts.unsent.unwrap_or(0),
+        }
     }
 
     /// Whether `session_id` names this conversation: its own id, or the id of
@@ -110,12 +207,8 @@ pub fn fold(records: Vec<SessionRecord>) -> Vec<Conversation> {
     }
     let mut conversations: Vec<Conversation> = grouped
         .into_iter()
-        .map(|(id, mut stretches)| {
-            stretches.sort_by(|a, b| {
-                a.started_at
-                    .cmp(&b.started_at)
-                    .then_with(|| a.session_id.cmp(&b.session_id))
-            });
+        .map(|(id, stretches)| {
+            let stretches = in_order(stretches);
             Conversation { id, stretches }
         })
         .collect();
@@ -123,11 +216,159 @@ pub fn fold(records: Vec<SessionRecord>) -> Vec<Conversation> {
     conversations
 }
 
+/// The stretches of one conversation in the order they happened: by when each
+/// started, and a stretch always after the one it continued. The instant is
+/// kept to the second, and two stretches of one second are still one after the
+/// other; the link says which.
+fn in_order(mut stretches: Vec<SessionRecord>) -> Vec<SessionRecord> {
+    stretches.sort_by(|a, b| {
+        a.started_at
+            .cmp(&b.started_at)
+            .then_with(|| a.session_id.cmp(&b.session_id))
+    });
+    let mut ordered: Vec<SessionRecord> = Vec::with_capacity(stretches.len());
+    while !stretches.is_empty() {
+        // The earliest one whose parent is not still waiting its turn. A chain
+        // written in a circle has none: the earliest goes, and the rest follow.
+        let next = stretches
+            .iter()
+            .position(|stretch| {
+                !stretch.resumed_from.as_deref().is_some_and(|parent| {
+                    stretches.iter().any(|other| {
+                        other.session_id == parent && other.session_id != stretch.session_id
+                    })
+                })
+            })
+            .unwrap_or(0);
+        ordered.push(stretches.remove(next));
+    }
+    ordered
+}
+
 /// When a conversation was last heard of, as far as its records say: the end
 /// of its last stretch, or its start when it has none.
 fn last_heard(conversation: &Conversation) -> &str {
     let last = conversation.last();
     last.ended_at.as_deref().unwrap_or(&last.started_at)
+}
+
+/// Why a stretch that ended left its conversation paused, from the reason its
+/// end recorded.
+fn reason_of(last: &SessionRecord) -> PauseReason {
+    let facts = &last.stretch;
+    match facts.end_reason.as_deref() {
+        Some("idle_timeout") => PauseReason::IdleTimeout,
+        Some("no_client") => PauseReason::NoClient,
+        Some("idle_cap") => PauseReason::IdleCap,
+        Some("user") => PauseReason::User,
+        Some("daemon_stopped") => PauseReason::DaemonStopped,
+        // No prompt went out: the agent did not take what was asked of it.
+        Some("lever_refused") => PauseReason::StartFailed,
+        Some("error") => match facts.failure_phase {
+            Some(FailurePhase::Launch | FailurePhase::Handshake | FailurePhase::Open) => {
+                PauseReason::StartFailed
+            }
+            Some(FailurePhase::Turn) => PauseReason::TurnFailed,
+            Some(FailurePhase::Exit) => PauseReason::ProcessExited,
+            // A log from before the phase: a session that sent no prompt did
+            // not start, and one that did failed in a turn.
+            None if facts.prompts == 0 => PauseReason::StartFailed,
+            None => PauseReason::TurnFailed,
+        },
+        // `completed`, the one turn of a caller that was not staying, and any
+        // ending a later daemon words that this one does not know.
+        _ => PauseReason::TurnDone,
+    }
+}
+
+/// `conversation/list`: one entry per conversation, with where it stands, why
+/// it is paused and what an instruction will do to it. Reading it launches
+/// nothing.
+///
+/// # Errors
+///
+/// Invalid params.
+pub async fn handle_list(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    let params: ConversationListParams = if params.is_null() {
+        ConversationListParams::default()
+    } else {
+        serde_json::from_value(params)
+            .map_err(|e| RpcError::invalid_params(format!("conversation/list: {e}")))?
+    };
+    // Where every session the registry holds stands, by id.
+    let live: HashMap<String, SessionStateParams> = state
+        .sessions
+        .affirmations()
+        .await
+        .into_iter()
+        .map(|affirmation| (affirmation.session_id.clone(), affirmation))
+        .collect();
+    let keys = match &params.project_root {
+        Some(root) => vec![crate::paths::project_key(Path::new(root))],
+        None => session_index::all_project_keys(&state.data_dir),
+    };
+
+    let mut conversations: Vec<ConversationInfo> = keys
+        .iter()
+        .flat_map(|key| of_project(&state.data_dir, key))
+        .map(|conversation| entry(&conversation, &live))
+        .collect();
+    if let Some(wanted) = params.state {
+        conversations.retain(|conversation| conversation.state == wanted);
+    }
+    conversations.sort_by(|a, b| b.last_activity_at.cmp(&a.last_activity_at));
+    if let Some(limit) = params.limit {
+        conversations.truncate(limit as usize);
+    }
+    Ok(
+        serde_json::to_value(ConversationListResult { conversations })
+            .expect("ConversationListResult serializes"),
+    )
+}
+
+/// One conversation as the list reports it, given where the live sessions
+/// stand.
+fn entry(
+    conversation: &Conversation,
+    live: &HashMap<String, SessionStateParams>,
+) -> ConversationInfo {
+    // Its live stretch, when it has one: a conversation has at most one.
+    let alive = conversation.stretches.iter().rev().find_map(|stretch| {
+        live.get(&stretch.session_id)
+            .filter(|standing| standing.state.is_live())
+            .map(|standing| (stretch, standing))
+    });
+    let current = alive.map_or_else(|| conversation.last(), |(stretch, _)| stretch);
+    let pause = alive.is_none().then(|| conversation.pause());
+    let latest = |of: fn(&SessionRecord) -> Option<&String>| {
+        conversation.stretches.iter().rev().find_map(of).cloned()
+    };
+    ConversationInfo {
+        conversation_id: conversation.id.clone(),
+        project_root: current.project_root.clone(),
+        title: latest(|stretch| stretch.title.as_ref()),
+        agent_command: current.agent_command.clone(),
+        agent_id: current.agent_id.clone(),
+        profile: current.profile.clone(),
+        state: alive.map_or(ConversationState::Paused, |(_, standing)| {
+            ConversationState::of(standing.state)
+        }),
+        session_id: current.session_id.clone(),
+        stretches: conversation.stretches.len() as u32,
+        started_at: conversation.first().started_at.clone(),
+        last_activity_at: match (&alive, &pause) {
+            (Some((_, standing)), _) => standing.since.clone(),
+            (None, Some(pause)) => pause.since.clone(),
+            (None, None) => current.started_at.clone(),
+        },
+        // What governs the live stretch, or what the next one starts under:
+        // the record never says `full`.
+        mode: alive.map_or(current.mode, |(_, standing)| standing.mode),
+        model: latest(|stretch| stretch.model.as_ref()),
+        effort: latest(|stretch| stretch.effort.as_ref()),
+        pending_permissions: alive.map_or(0, |(_, standing)| standing.pending_permissions),
+        pause,
+    }
 }
 
 /// The conversations of one project, by the key its sessions are logged under.
@@ -272,6 +513,21 @@ mod tests {
             "late-branch",
             "what a continuation continues is the stretch that started last"
         );
+    }
+
+    #[test]
+    fn stretches_of_the_same_second_follow_the_chain_not_their_ids() {
+        // Three stretches started within one second: the instant cannot order
+        // them, and their ids are random. The link does.
+        let now = "2026-12-24T10:00:00Z";
+        let records = vec![
+            declared(stretch("a-third", now, Some("z-second")), "m-first"),
+            declared(stretch("m-first", now, None), "m-first"),
+            declared(stretch("z-second", now, Some("m-first")), "m-first"),
+        ];
+        let conversations = fold(records);
+        assert_eq!(order(&conversations[0]), ["m-first", "z-second", "a-third"]);
+        assert_eq!(conversations[0].last().session_id, "a-third");
     }
 
     #[test]

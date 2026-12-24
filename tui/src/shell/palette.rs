@@ -65,6 +65,10 @@ pub const ENTRIES: &[Entry] = &[
             m::SESSION_LIST,
             m::SESSION_LOG,
             m::SESSION_WATCH,
+            // The same sessions, one entry per conversation
+            // (conversacion-que-continua): their view arrives with its task
+            // 4.4, and until then this is the home the parity gate asks for.
+            m::CONVERSATION_LIST,
             m::LEAD_STATUS,
             m::LEAD_STOP,
         ],

@@ -382,6 +382,7 @@ async fn dispatch_request(
         methods::HARNESS_EFFECTIVE => crate::harness::handle_harness_effective(params, state),
         methods::SESSION_LIST => handle_session_list(params, state).await,
         methods::SESSION_LOG => handle_session_log(params, state).await,
+        methods::CONVERSATION_LIST => crate::conversation::handle_list(params, state).await,
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
         methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,
@@ -2865,12 +2866,17 @@ async fn resume_with_instruction(
     let session_id = uuid::Uuid::new_v4().to_string();
     // The new session is one more stretch of the conversation it continues
     // (conversacion-que-continua D2).
-    let conversation_id = crate::conversation::find(
+    let conversation = crate::conversation::find(
         &state.data_dir,
         Some(&record.project_root),
         &record.session_id,
-    )
-    .map_or_else(
+    );
+    // Opened by whoever opened the conversation: a stretch does not change it.
+    let opened_by = conversation
+        .as_ref()
+        .and_then(|(_, conversation)| conversation.opened_by())
+        .or(record.stretch.opened_by);
+    let conversation_id = conversation.map_or_else(
         || record.session_id.clone(),
         |(_, conversation)| conversation.id,
     );
@@ -2903,6 +2909,7 @@ async fn resume_with_instruction(
         stretch: meltemi_proto::Stretch::continuing(
             &conversation_id,
             meltemi_proto::Continuity::Resumed,
+            opened_by,
         ),
     });
     if crate::session_index::ended_in_full(&state.data_dir, &project_key, &record.session_id) {
@@ -2960,6 +2967,8 @@ async fn resume_with_instruction(
             stretch: crate::session_index::StretchFacts {
                 conversation_id: Some(conversation_id.clone()),
                 continuity: Some(meltemi_proto::Continuity::Resumed),
+                opened_by,
+                ..crate::session_index::StretchFacts::default()
             },
         },
     );

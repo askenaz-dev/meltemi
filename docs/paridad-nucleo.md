@@ -26,6 +26,7 @@ future change — never a silent omission.
 | `harness/effective` | `harness` | `harness [agente]` (bajo Flota) | registry + drill-in de Flota |
 | `session/list` | `sessions` | `sessions` | registry + Sessions view |
 | `session/log` | `log` | `sessions` (drill-in) | registry + session drill-in |
+| `conversation/list` | — (`conversations`, with `conversacion-que-continua` 4.5) | `sessions` (its view by conversation, with 4.4) | registry |
 | `forge/profiles` | `forge profiles` | `forge` (reserved in the palette) | registry + session composer |
 | `forge/session` | `forge session` | `forge` (reserved in the palette) | registry + session Forge panel |
 | `forge/drawing` | `forge drawing` | `forge` (reserved in the palette) | registry + saved revision in the Forge panel |

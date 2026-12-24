@@ -153,6 +153,13 @@ pub fn write_profile(root: &Path, mock_args: &[&str], env: &[(&str, &str)]) {
     );
 }
 
+/// Appends a section to the project's configuration.
+pub fn configure(root: &Path, section: &str) {
+    let config = root.join(".meltemi").join("config.toml");
+    let existing = std::fs::read_to_string(&config).expect("the fixture's configuration");
+    std::fs::write(&config, format!("{existing}\n{section}\n")).expect("configuration written");
+}
+
 /// Replaces the project's configuration.
 pub fn write_config(root: &Path, config: &str) {
     std::fs::write(root.join(".meltemi").join("config.toml"), config)
@@ -376,6 +383,37 @@ impl Client {
             .as_array()
             .expect("sessions")
             .clone()
+    }
+
+    /// The entry of `conversation/list` for the conversation `id` names, by
+    /// its own id or by the id of any of its stretches.
+    pub async fn conversation(&self, root: &Path, id: &str) -> Value {
+        let list = self
+            .ok(methods::CONVERSATION_LIST, json!({ "projectRoot": root }))
+            .await;
+        let found = list["conversations"]
+            .as_array()
+            .expect("conversations")
+            .iter()
+            .find(|entry| entry["conversationId"] == id || entry["sessionId"] == id)
+            .cloned();
+        found.unwrap_or_else(|| panic!("no conversation `{id}` in {list:#}"))
+    }
+
+    /// Waits until the conversation is paused, and answers its entry.
+    pub async fn until_paused(&self, root: &Path, id: &str) -> Value {
+        let deadline = tokio::time::Instant::now() + STEP;
+        loop {
+            let entry = self.conversation(root, id).await;
+            if entry["state"] == "paused" {
+                return entry;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "`{id}` never paused: {entry:#}"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
     }
 
     /// Waits until the session's log holds an event `found` accepts, and

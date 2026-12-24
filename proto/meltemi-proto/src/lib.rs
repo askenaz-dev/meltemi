@@ -119,6 +119,10 @@ pub mod methods {
     /// its stream without asking; any other must declare it
     /// (eventos-para-tardios).
     pub const SESSION_WATCH: &str = "session/watch";
+    /// Request (client -> daemon): one entry per conversation, with its state,
+    /// why it is paused and what an instruction will do to it
+    /// (conversacion-que-continua design D2).
+    pub const CONVERSATION_LIST: &str = "conversation/list";
     /// Request (daemon -> client): permission passthrough from the agent.
     pub const PERMISSION_REQUEST: &str = "permission/request";
     /// Notification (daemon -> client): a permission request timed out.
@@ -3117,26 +3121,314 @@ pub struct Stretch {
     /// How it continues the stretch before it. Absent for a first stretch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continuity: Option<Continuity>,
+    /// Who opened the conversation: a person's instruction, or a flow that
+    /// composed its first prompt. Absent in a log written before the field,
+    /// which is read as a flow's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_by: Option<OpenedBy>,
 }
 
 impl Stretch {
-    /// The first stretch of a conversation of its own.
+    /// The first stretch of a conversation a flow of the method opened: its
+    /// first prompt is the flow's.
     #[must_use]
     pub fn first(session_id: &str) -> Self {
         Self {
             conversation_id: Some(session_id.to_string()),
+            opened_by: Some(OpenedBy::Flow),
             ..Self::default()
         }
     }
 
-    /// A stretch that continues `conversation_id`.
+    /// The first stretch of a conversation a person opened with an
+    /// instruction.
     #[must_use]
-    pub fn continuing(conversation_id: &str, continuity: Continuity) -> Self {
+    pub fn by_person(session_id: &str) -> Self {
+        Self {
+            opened_by: Some(OpenedBy::Person),
+            ..Self::first(session_id)
+        }
+    }
+
+    /// A stretch that continues `conversation_id`, opened by whoever opened
+    /// the conversation.
+    #[must_use]
+    pub fn continuing(
+        conversation_id: &str,
+        continuity: Continuity,
+        opened_by: Option<OpenedBy>,
+    ) -> Self {
         Self {
             conversation_id: Some(conversation_id.to_string()),
             continuity: Some(continuity),
+            opened_by,
         }
     }
+}
+
+/// Who opened a conversation (conversacion-que-continua design D5). It decides
+/// what an instruction does once the conversation is paused: one a person
+/// opened is resumed, retried or handed off; one a flow opened is continued
+/// from its flow, which is what composed its first prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenedBy {
+    /// Somebody wrote an instruction.
+    Person,
+    /// A flow of the method, or a race lane, composed its first prompt.
+    Flow,
+}
+
+/// Where a conversation stands (conversacion-que-continua design D3): the
+/// state of its live stretch, or paused. There is no `ended`: a stretch ends,
+/// a conversation pauses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConversationState {
+    /// Its stretch is being launched.
+    Starting,
+    /// Its stretch is running a turn.
+    Active,
+    /// Its stretch is blocked on a decision a person owes.
+    WaitingPermission,
+    /// Its stretch finished a turn and waits, alive, for the next instruction.
+    WaitingInstruction,
+    /// No stretch of it is alive. Nothing is launched until an instruction
+    /// arrives.
+    Paused,
+}
+
+impl ConversationState {
+    /// Every state, for the tests that must walk all of them.
+    pub const ALL: [Self; 5] = [
+        Self::Starting,
+        Self::Active,
+        Self::WaitingPermission,
+        Self::WaitingInstruction,
+        Self::Paused,
+    ];
+
+    /// The state of a conversation whose current stretch is in `state`. An
+    /// exhaustive `match`, so that a new state of a session is a compile error
+    /// here rather than a conversation in no state.
+    #[must_use]
+    pub fn of(state: SessionState) -> Self {
+        match state {
+            SessionState::Starting => Self::Starting,
+            SessionState::Active => Self::Active,
+            SessionState::WaitingPermission => Self::WaitingPermission,
+            SessionState::WaitingInstruction => Self::WaitingInstruction,
+            SessionState::Ended | SessionState::Interrupted => Self::Paused,
+        }
+    }
+
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Active => "active",
+            Self::WaitingPermission => "waiting_permission",
+            Self::WaitingInstruction => "waiting_instruction",
+            Self::Paused => "paused",
+        }
+    }
+}
+
+/// Why a conversation has no process (conversacion-que-continua design D3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseReason {
+    /// It waited for an instruction longer than configured.
+    IdleTimeout,
+    /// It was waiting and no client had been connected for the grace.
+    NoClient,
+    /// It was the oldest conversation waiting when the cap was reached.
+    IdleCap,
+    /// A person paused it.
+    User,
+    /// The daemon was shut down.
+    DaemonStopped,
+    /// The daemon ended without closing it.
+    DaemonCrashed,
+    /// The one turn that was asked for ended.
+    TurnDone,
+    /// Its agent did not get to take a prompt.
+    StartFailed,
+    /// A turn ended in an error.
+    TurnFailed,
+    /// Its agent's process ended before the stretch did.
+    ProcessExited,
+}
+
+impl PauseReason {
+    /// Every reason, for the tests that must walk all of them.
+    pub const ALL: [Self; 10] = [
+        Self::IdleTimeout,
+        Self::NoClient,
+        Self::IdleCap,
+        Self::User,
+        Self::DaemonStopped,
+        Self::DaemonCrashed,
+        Self::TurnDone,
+        Self::StartFailed,
+        Self::TurnFailed,
+        Self::ProcessExited,
+    ];
+
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::IdleTimeout => "idle_timeout",
+            Self::NoClient => "no_client",
+            Self::IdleCap => "idle_cap",
+            Self::User => "user",
+            Self::DaemonStopped => "daemon_stopped",
+            Self::DaemonCrashed => "daemon_crashed",
+            Self::TurnDone => "turn_done",
+            Self::StartFailed => "start_failed",
+            Self::TurnFailed => "turn_failed",
+            Self::ProcessExited => "process_exited",
+        }
+    }
+
+    /// Whether the reason is, by itself, a failure. A daemon that crashed is
+    /// one only when a turn was in flight, which the reason does not say.
+    #[must_use]
+    pub const fn is_failure(self) -> bool {
+        matches!(
+            self,
+            Self::StartFailed | Self::TurnFailed | Self::ProcessExited
+        )
+    }
+}
+
+/// What an instruction will do to a paused conversation
+/// (conversacion-que-continua design D5). The daemon decides it and says it
+/// before anything is sent; the client does not choose.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Continuation {
+    /// Load the agent's own session: the agent remembers.
+    Resume,
+    /// No stretch opened a session of the agent: start again, as the first
+    /// time.
+    Retry,
+    /// The agent cannot load its session: open a new one of the same agent
+    /// with a report of the record. The agent does not remember.
+    Handoff,
+    /// Nothing: the conversation is continued from the flow that opened it.
+    None,
+}
+
+impl Continuation {
+    /// Every answer, for the tests that must walk all of them.
+    pub const ALL: [Self; 4] = [Self::Resume, Self::Retry, Self::Handoff, Self::None];
+
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Resume => "resume",
+            Self::Retry => "retry",
+            Self::Handoff => "handoff",
+            Self::None => "none",
+        }
+    }
+}
+
+/// Params of `conversation/list`: the filters of `session/list`, over
+/// conversations.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationListParams {
+    /// Restrict to one project root; when absent, list across projects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+    /// Restrict to one state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<ConversationState>,
+    /// Cap the number returned (the latest activity first).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<u32>,
+}
+
+/// Why a conversation is paused, and what an instruction will do to it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationPause {
+    /// Why it has no process.
+    pub reason: PauseReason,
+    /// When it paused (RFC 3339, UTC).
+    pub since: String,
+    /// Whether the pause is a failure.
+    pub failed: bool,
+    /// Where the agent failed, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<FailurePhase>,
+    /// The cause of the failure, as the agent gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<FailureCause>,
+    /// What an instruction will do.
+    pub continuation: Continuation,
+    /// How many instructions its last stretch accepted and never sent.
+    pub unsent: u32,
+}
+
+/// One conversation, as `conversation/list` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationInfo {
+    /// The id of its first stretch.
+    pub conversation_id: String,
+    /// Absolute repository root it runs in.
+    pub project_root: String,
+    /// What it is about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// The agent binary and arguments (program first).
+    pub agent_command: Vec<String>,
+    /// The catalog id of its agent, when the resolution named one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
+    /// The configuration it runs under: the NAME of the launch profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
+    /// Where it stands.
+    pub state: ConversationState,
+    /// Its current stretch: the live one, or the last.
+    pub session_id: String,
+    /// How many stretches it has.
+    pub stretches: u32,
+    /// When its first stretch started (RFC 3339, UTC).
+    pub started_at: String,
+    /// When it was last heard of.
+    pub last_activity_at: String,
+    /// The autonomy in force in its live stretch, or the one its next stretch
+    /// starts under, which is never `full`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<AutonomyMode>,
+    /// The model that governed last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The effort that governed last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
+    /// How many permission requests of its live stretch wait for a person.
+    #[serde(default)]
+    pub pending_permissions: u32,
+    /// Why it is paused; present exactly when it is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause: Option<ConversationPause>,
+}
+
+/// Result of `conversation/list`, the latest activity first.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationListResult {
+    /// One entry per conversation.
+    pub conversations: Vec<ConversationInfo>,
 }
 
 /// Where in a session's life its agent failed (conversacion-que-continua

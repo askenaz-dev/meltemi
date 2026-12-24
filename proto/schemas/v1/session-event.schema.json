@@ -249,6 +249,11 @@
                   "type": "string",
                   "enum": ["resumed", "retried", "handed_off"],
                   "description": "How this stretch continues the one before it. resumed: the agent's own session was loaded, and the agent remembers. retried: no stretch had opened a session of the agent, and it was started again as the first time. handed_off: a new session of the same agent, opened with a report of the record; the agent does not remember. Absent for a first stretch."
+                },
+                "openedBy": {
+                  "type": "string",
+                  "enum": ["person", "flow"],
+                  "description": "Who opened the conversation this session is a stretch of. person: somebody wrote an instruction. flow: a flow of the method or a race lane composed its first prompt. It decides what an instruction does to the conversation once it is paused: one a flow opened is continued from its flow, and is neither retried nor handed off. Absent in logs written before the field, which are read as opened by a flow: what they did before is what they still do."
                 }
               }
             }

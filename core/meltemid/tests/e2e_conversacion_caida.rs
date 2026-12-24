@@ -54,6 +54,20 @@ async fn a_daemon_killed_with_a_session_open_leaves_it_resumable() {
         "the daemon closed nothing: {events:#?}"
     );
 
+    // The conversation is listed paused, not ended, and an instruction will
+    // resume it. No turn was in flight when the daemon died: nothing was lost,
+    // so it is not a failure.
+    let entry = client.conversation(&root, &session_id).await;
+    assert_eq!(entry["state"], "paused", "{entry:#}");
+    assert_eq!(entry["pause"]["reason"], "daemon_crashed", "{entry:#}");
+    assert_eq!(entry["pause"]["failed"], false, "{entry:#}");
+    assert_eq!(entry["pause"]["continuation"], "resume", "{entry:#}");
+    assert_eq!(
+        entry["pause"]["since"],
+        events.last().expect("an event")["ts"],
+        "it paused when it was last heard of: {entry:#}"
+    );
+
     let resumed = client
         .ok(
             methods::SESSION_DIRECT,
@@ -71,6 +85,57 @@ async fn a_daemon_killed_with_a_session_open_leaves_it_resumable() {
     assert!(
         said(&continued).contains("loaded session mock-session"),
         "{continued:#?}"
+    );
+
+    client.close();
+    drop(second);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn a_daemon_killed_in_the_middle_of_a_turn_leaves_a_pause_that_is_a_failure() {
+    // The turn stays open long enough to be the one the daemon dies in.
+    let root = fixture(
+        "crash-turn",
+        &["--load-session", "--turn-delay-ms", "30000"],
+    );
+    let mut first = DaemonProcess::spawn(MELTEMID, "crash-turn-1", "crash-turn").await;
+    let client = Client::connect(&first.endpoint, "e2e-conv").await;
+    let started = client
+        .ok(
+            methods::SESSION_START,
+            json!({ "projectRoot": root, "instruction": "a long turn", "detach": true }),
+        )
+        .await;
+    let session_id = started["sessionId"].as_str().expect("an id").to_string();
+    client
+        .until_logged(&root, &session_id, "its prompt", |e| {
+            e["type"] == "prompt_sent"
+        })
+        .await;
+    // A second instruction waits behind the turn: accepted, not sent.
+    client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": session_id, "instruction": "and then this", "projectRoot": root }),
+        )
+        .await;
+    first.kill();
+    client.close();
+
+    let second = DaemonProcess::spawn(MELTEMID, "crash-turn-2", "crash-turn").await;
+    let client = Client::connect(&second.endpoint, "e2e-conv").await;
+    let entry = client.conversation(&root, &session_id).await;
+    assert_eq!(entry["state"], "paused", "{entry:#}");
+    assert_eq!(entry["pause"]["reason"], "daemon_crashed", "{entry:#}");
+    assert_eq!(
+        entry["pause"]["failed"], true,
+        "the turn in flight was lost, and that is said: {entry:#}"
+    );
+    assert_eq!(entry["pause"]["continuation"], "resume", "{entry:#}");
+    assert_eq!(
+        entry["pause"]["unsent"], 1,
+        "what was accepted and never sent is counted: {entry:#}"
     );
 
     client.close();

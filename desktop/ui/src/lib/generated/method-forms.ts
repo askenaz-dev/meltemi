@@ -165,6 +165,34 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       }
     ]
   },
+  "conversation/list": {
+    "schema": "conversation.schema.json",
+    "def": "listParams",
+    "fields": [
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "state",
+        "kind": "string",
+        "required": false,
+        "options": [
+          "starting",
+          "active",
+          "waiting_permission",
+          "waiting_instruction",
+          "paused"
+        ]
+      },
+      {
+        "name": "limit",
+        "kind": "number",
+        "required": false
+      }
+    ]
+  },
   "session/watch": {
     "schema": "session-watch.schema.json",
     "def": "params",

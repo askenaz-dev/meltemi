@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://meltemi.dev/proto/v1/conversation.schema.json",
+  "title": "conversation/list",
+  "description": "A conversation is what lasts: every stretch of it, under the id of the first. A stretch is a session — a process, a session of the agent and a log that only grows — and `session/list`, `session/log` and `session/watch` go on answering by session. These verbs answer by conversation, so that no surface joins stretches its own way. Every one of them takes a conversation by its own id or by the id of any of its stretches. A conversation has no end: with no process it is paused, and says why.",
+  "$defs": {
+    "conversationState": {
+      "type": "string",
+      "enum": ["starting", "active", "waiting_permission", "waiting_instruction", "paused"],
+      "description": "Where a conversation stands. The first four are the states of its live stretch (see session-state.schema.json). paused: no stretch of it is alive; its agent's process is gone and nothing is launched until an instruction arrives. There is no `ended`: a stretch ends, a conversation pauses."
+    },
+    "pauseReason": {
+      "type": "string",
+      "enum": [
+        "idle_timeout", "no_client", "idle_cap", "user", "daemon_stopped",
+        "daemon_crashed", "turn_done", "start_failed", "turn_failed", "process_exited"
+      ],
+      "description": "Why the conversation has no process. idle_timeout: it waited for an instruction longer than configured. no_client: it was waiting and no client had been connected for the grace. idle_cap: it was the oldest conversation waiting when one more than the cap came to wait. user: a person paused it. daemon_stopped: the daemon was shut down. daemon_crashed: the daemon ended without closing it. turn_done: the one turn that was asked for ended. start_failed: its agent did not get to take a prompt. turn_failed: a turn ended in an error. process_exited: its agent's process ended before the stretch did."
+    },
+    "continuation": {
+      "type": "string",
+      "enum": ["resume", "retry", "handoff", "none"],
+      "description": "What an instruction will do to a paused conversation, decided by the daemon and said before anything is sent. resume: load the agent's own session; the agent remembers. retry: no stretch opened a session of the agent, so start again as the first time. handoff: the agent cannot load its session, so open a new one of the same agent with a report of the record; the agent does not remember. none: nothing; the conversation is continued from the flow that opened it."
+    },
+    "failurePhase": {
+      "type": "string",
+      "enum": ["launch", "handshake", "open", "turn", "exit"]
+    },
+    "failureCause": {
+      "type": "object",
+      "required": ["detail"],
+      "description": "The cause of a failure as the agent gave it (see session-event.schema.json, `error`).",
+      "properties": {
+        "kind": { "type": "string", "minLength": 1 },
+        "layer": { "type": "string", "minLength": 1 },
+        "detail": { "type": "string" },
+        "remedy": { "type": "string", "minLength": 1 }
+      }
+    },
+    "pause": {
+      "type": "object",
+      "required": ["reason", "since", "failed", "continuation", "unsent"],
+      "properties": {
+        "reason": { "$ref": "#/$defs/pauseReason" },
+        "since": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When it paused: the end of its last stretch, or the last thing that stretch recorded when the daemon ended without closing it."
+        },
+        "failed": {
+          "type": "boolean",
+          "description": "Whether the pause is a failure: a start that failed, a turn that failed, a process that exited, or a daemon that crashed with a turn in flight. A pause a person asked for, a wait that ran out and a shutdown are not."
+        },
+        "phase": {
+          "$ref": "#/$defs/failurePhase",
+          "description": "Where the agent failed, when it did."
+        },
+        "cause": { "$ref": "#/$defs/failureCause" },
+        "continuation": { "$ref": "#/$defs/continuation" },
+        "unsent": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many instructions its last stretch accepted and never sent. Their texts are its `instruction_unsent` events. Nothing sends them on its own."
+        }
+      }
+    },
+    "conversationInfo": {
+      "type": "object",
+      "required": [
+        "conversationId", "projectRoot", "agentCommand", "state", "sessionId",
+        "stretches", "startedAt", "lastActivityAt", "pendingPermissions"
+      ],
+      "properties": {
+        "conversationId": { "type": "string", "minLength": 1, "description": "The id of its first stretch." },
+        "projectRoot": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "agentCommand": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+        "agentId": { "type": "string", "minLength": 1 },
+        "profile": { "type": "string", "minLength": 1, "description": "The configuration it runs under: the NAME of the launch profile, never its environment." },
+        "state": { "$ref": "#/$defs/conversationState" },
+        "sessionId": { "type": "string", "minLength": 1, "description": "Its current stretch: the live one, or the last." },
+        "stretches": { "type": "integer", "minimum": 1, "description": "How many stretches it has." },
+        "startedAt": { "type": "string", "format": "date-time", "description": "When its first stretch started." },
+        "lastActivityAt": { "type": "string", "format": "date-time", "description": "When it was last heard of: since when its live stretch is in its state, or since when it is paused." },
+        "mode": { "type": "string", "enum": ["manual", "semi", "autonomous", "full"], "description": "The autonomy in force in its live stretch, or the one its next stretch starts under, which is never `full`. Absent means the rules decide alone." },
+        "model": { "type": "string", "minLength": 1 },
+        "effort": { "type": "string", "minLength": 1 },
+        "pendingPermissions": { "type": "integer", "minimum": 0, "description": "How many permission requests of its live stretch wait for a person." },
+        "pause": {
+          "$ref": "#/$defs/pause",
+          "description": "Present exactly when `state` is `paused`."
+        }
+      }
+    },
+    "listParams": {
+      "type": "object",
+      "description": "Params of `conversation/list` (client -> daemon): the filters of `session/list`, over conversations.",
+      "properties": {
+        "projectRoot": { "type": "string", "minLength": 1, "description": "Restrict to one project; absent lists across projects." },
+        "state": { "$ref": "#/$defs/conversationState" },
+        "limit": { "type": "integer", "minimum": 1, "description": "Cap the number returned, the latest activity first." }
+      }
+    },
+    "listResult": {
+      "type": "object",
+      "required": ["conversations"],
+      "properties": {
+        "conversations": {
+          "type": "array",
+          "description": "One entry per conversation, the latest activity first.",
+          "items": { "$ref": "#/$defs/conversationInfo" }
+        }
+      }
+    }
+  }
+}

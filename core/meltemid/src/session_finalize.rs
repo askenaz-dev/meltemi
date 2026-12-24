@@ -127,7 +127,8 @@ pub async fn finalize_ok(ctx: &SessionContext<'_>, outcome: SessionOutcome) -> F
         .ended_reason
         .clone()
         .unwrap_or_else(|| "completed".to_string());
-    record_unsent(ctx, &reason).await;
+    let unsent = record_unsent(ctx, &reason).await;
+    let ended = crate::session_index::StretchFacts::ended(&reason, unsent);
     append(ctx.log, SessionEventKind::SessionEnded { reason }).await;
     let _ = session_index::append(
         ctx.data_dir,
@@ -153,8 +154,9 @@ pub async fn finalize_ok(ctx: &SessionContext<'_>, outcome: SessionOutcome) -> F
             source: ctx.source,
             // The fold keeps the title the opening record set (design D4).
             title: None,
-            // And which conversation the session is a stretch of.
-            stretch: crate::session_index::StretchFacts::default(),
+            // And which conversation the session is a stretch of. What this
+            // record adds is how the stretch ended.
+            stretch: ended,
         },
     );
     ctx.sessions.deregister(ctx.session_id).await;
@@ -175,7 +177,8 @@ pub async fn finalize_ok(ctx: &SessionContext<'_>, outcome: SessionOutcome) -> F
 /// status and nothing to resume; deregister. The refusal itself is already in
 /// the log — `run_session` wrote it before handing it back.
 pub async fn finalize_refused(ctx: &SessionContext<'_>) {
-    record_unsent(ctx, "lever_refused").await;
+    let unsent = record_unsent(ctx, "lever_refused").await;
+    let ended = crate::session_index::StretchFacts::ended("lever_refused", unsent);
     append(
         ctx.log,
         SessionEventKind::SessionEnded {
@@ -207,8 +210,9 @@ pub async fn finalize_refused(ctx: &SessionContext<'_>) {
             source: ctx.source,
             // The fold keeps the title the opening record set (design D4).
             title: None,
-            // And which conversation the session is a stretch of.
-            stretch: crate::session_index::StretchFacts::default(),
+            // And which conversation the session is a stretch of. What this
+            // record adds is how the stretch ended.
+            stretch: ended,
         },
     );
     ctx.sessions.deregister(ctx.session_id).await;
@@ -230,11 +234,16 @@ pub async fn finalize_err(ctx: &SessionContext<'_>, kind: &str, detail: String) 
             kind: kind.to_string(),
             detail,
             phase,
-            cause,
+            cause: cause.clone(),
         },
     )
     .await;
-    record_unsent(ctx, "error").await;
+    let unsent = record_unsent(ctx, "error").await;
+    let ended = crate::session_index::StretchFacts {
+        failure_phase: phase,
+        failure_cause: cause.clone(),
+        ..crate::session_index::StretchFacts::ended("error", unsent)
+    };
     append(
         ctx.log,
         SessionEventKind::SessionEnded {
@@ -264,8 +273,9 @@ pub async fn finalize_err(ctx: &SessionContext<'_>, kind: &str, detail: String) 
             source: ctx.source,
             // The fold keeps the title the opening record set (design D4).
             title: None,
-            // And which conversation the session is a stretch of.
-            stretch: crate::session_index::StretchFacts::default(),
+            // And which conversation the session is a stretch of. What this
+            // record adds is how the stretch ended.
+            stretch: ended,
         },
     );
     ctx.sessions.deregister(ctx.session_id).await;
