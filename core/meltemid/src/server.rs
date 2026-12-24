@@ -2397,6 +2397,31 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
         None => crate::session_index::all_project_keys(&state.data_dir),
     };
 
+    // The name each session's profile goes by TODAY (flota-en-arbol D10): a
+    // record keeps the identifier, which never changes, and the name is read
+    // from the configuration when listing, once per project — a project may
+    // declare profiles of its own.
+    let mut names: std::collections::HashMap<String, Vec<(String, String)>> =
+        std::collections::HashMap::new();
+    let mut profile_label = |project_root: &str, profile: Option<&String>| -> Option<String> {
+        let profile = profile?;
+        names
+            .entry(project_root.to_string())
+            .or_insert_with(|| {
+                crate::config::Config::load(
+                    &state.config_dir,
+                    Some(std::path::Path::new(project_root)),
+                )
+                .fleet_profiles
+                .iter()
+                .map(|p| (p.name.clone(), p.display_name().to_string()))
+                .collect()
+            })
+            .iter()
+            .find(|(name, _)| name == profile)
+            .map(|(_, label)| label.clone())
+    };
+
     let mut infos: Vec<SessionInfo> = Vec::new();
     for key in keys {
         for record in crate::session_index::records_for_project(&state.data_dir, &key) {
@@ -2423,6 +2448,7 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
                 ended_at: record.ended_at.clone(),
                 resumable: record.resumable(),
                 agent_id: record.agent_id.clone(),
+                profile_label: profile_label(&record.project_root, record.profile.as_ref()),
                 profile: record.profile.clone(),
                 title: record.title.clone(),
                 mode,

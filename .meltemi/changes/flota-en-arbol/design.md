@@ -269,6 +269,59 @@ sesión.
 - Que 268 px basten para el panel cuando `configuracion-con-lo-suyo` lo llene.
 - La tecla de la TUI para desplegar. `i` es un ejemplo: se elige una libre.
 
+## Lo que la implementación precisó
+
+Lo que el diseño no decía y hubo que decidir al escribir el código. Nada de esto
+cambia una decisión de arriba.
+
+**Contrato y daemon (grupo 1)**
+
+- **El nombre se guarda sin los espacios de los extremos**, y un nombre con
+  cualquier carácter de control se rehúsa (`label_invalid`): el tabulador y el
+  escape, además del salto de línea. Un salto de línea al final no se recorta en
+  silencio: se rehúsa.
+- **Un nombre igual a su identificador no se escribe dos veces.** `label` solo se
+  guarda cuando difiere de `name`; un vínculo de un cliente anterior deja el mismo
+  archivo que antes.
+- **Las marcas diacríticas combinantes se descartan** al derivar el identificador:
+  «n» seguida de U+0303 da `n`, como «ñ». La tabla de letras con signo cubre el
+  latín de Europa; una letra que no está en ella pasa a guion, como cualquier otro
+  carácter.
+- **El sufijo cabe en los 40 caracteres.** Si el identificador está ocupado y ya
+  mide 40, se recorta lo justo para que `-2` entre.
+- **Un nombre reservado por Windows se rehúsa también como identificador
+  explícito** (`name_invalid`), en las tres plataformas: el directorio de datos de
+  un equipo puede leerse desde otro.
+- **`label_taken` compara nombres visibles.** Un perfil sin `label` se llama como
+  su identificador, así que «trabajo» choca con el perfil `trabajo` del mismo
+  agente aunque ninguno de los dos tenga `label`.
+- **Renombrar mira el perfil que rige.** Si un perfil escrito a mano pisa por
+  nombre a uno del almacén, `subscription/rename` rehúsa con `hand_written`: el
+  nombre que se vería es el del archivo del usuario.
+- **Un perfil declarado por un proyecto no se ve al renombrar ni al desvincular**:
+  esos verbos no reciben proyecto y contestan `not_found`. Las superficies no los
+  ofrecen para ese origen.
+- **`fleet/list` gana también `contextVars`** en cada fila de perfil: los nombres
+  de las variables que fija, nunca un valor. El panel de una configuración pide su
+  variable (Pantallas 4) y, cuando el agente no declara ninguna, solo el perfil la
+  sabe. `authContextVar` no servía: su presencia dice que la fila es vinculable.
+- **La consulta devuelve también el gesto de inicio de sesión**, con la ruta que
+  tendría la carpeta. Es la misma respuesta que la creación, con `dryRun: true`.
+- **Un motivo, un campo o un origen que el cliente no conoce se lee como
+  «desconocido»**, no como un error de formato: los tipos Rust del contrato llevan
+  una variante `Unknown` que nunca se envía. Así un daemon más nuevo no rompe el
+  catálogo ni el error de un cliente anterior.
+- **Un cliente nuevo contra un daemon anterior**: una petición con `label` y sin
+  `name` no es un vínculo para ese daemon, que la rehúsa sin crear nada. Un daemon
+  anterior ignoraría `dryRun`; por eso ninguna superficie envía `dryRun` con `name`
+  sin haber comprobado antes que el daemon entiende la consulta (tarea 3.3).
+- **El error del puente de escritorio** lleva `candidates` y `subscriptionRefused`
+  en una sola caja (`RefusalPayload`), aplanada al serializar: la forma que ve la
+  interfaz no cambia y el tipo no crece.
+- **`subscription/rename` entra en las dos paletas con la tarea 1.4**, porque la
+  prueba de paridad no deja un método sin casa: la del escritorio lo invoca desde
+  ese momento y la del terminal lo anuncia como reservado hasta la tarea 3.2.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

@@ -637,6 +637,13 @@ pub struct SessionInfo {
     /// NAME only: no field ever carries the profile's env overlay (§2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The name that profile is shown by TODAY, resolved when listing: its
+    /// free name, or its identifier when it has none (flota-en-arbol design
+    /// D10). Absent when the session ran under no profile, when the profile no
+    /// longer exists — `profile` still says which it was — and from a daemon
+    /// that predates free names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_label: Option<String>,
     /// What the session is about, derived by the daemon from the instruction
     /// that opened it. Absent when no user sentence started the session — a
     /// dispatched race lane — and for sessions recorded before titles existed
@@ -1595,6 +1602,33 @@ pub struct FleetAgent {
     /// The effort this entry runs by default, on the same terms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// For a profile row, which file declares it (flota-en-arbol design D8).
+    /// Only a profile of the managed store is renamed and unlinked from a
+    /// surface. Absent on registry and custom rows, and from a daemon that
+    /// predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<FleetProfileOrigin>,
+    /// For a profile row, the names of the environment variables it sets for
+    /// the agent's process — the ones that point the provider's CLI at this
+    /// profile's own context. Names only: never a value, never a path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_vars: Vec<String>,
+}
+
+/// Which file declares a launch profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FleetProfileOrigin {
+    /// The daemon-owned store: created from Meltemi with `subscription/link`.
+    Managed,
+    /// The user's own `config.toml`, written by hand.
+    User,
+    /// The project's `.meltemi/config.toml`, which travels with the repository.
+    Project,
+    /// An origin this build does not know. Never sent by this build; a surface
+    /// treats it as not its own to rename or remove.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// A per-session lever an agent can take: which model runs, and how much it

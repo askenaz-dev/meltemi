@@ -19,7 +19,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
   conformidad y e2e: el identificador y la carpeta no cambian
 - [x] 1.5 `data.subscriptionRefused` con `reason` y `field` en el error 2005 (D5).
   Un caso de conformidad por motivo; el detalle y el remedio en prosa se conservan
-- [ ] 1.6 `fleet/list` con `origin` en cada perfil y el nombre libre como nombre
+- [x] 1.6 `fleet/list` con `origin` en cada perfil y el nombre libre como nombre
   visible; `session/list` con `profileLabel` (D8, D10). Conformidad; una prueba con
   un perfil declarado por un proyecto; un cliente anterior sigue leyendo la respuesta
 - [ ] 1.7 La spec viva dice que vincular sin variable declarada rehúsa, y el código

@@ -720,6 +720,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
                 FleetAgent {
                     model: None,
@@ -743,6 +745,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
                 FleetAgent {
                     model: None,
@@ -766,6 +770,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
                 // A launch profile row: a catalog agent under a selected auth
                 // context (flota-multiproveedor).
@@ -791,6 +797,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
             ],
         },
@@ -835,6 +843,7 @@ fn session_list_and_log_conform() {
         // The additive resolution fields (multiproyecto-suscripciones D4).
         agent_id: Some("opencode".into()),
         profile: Some("work".into()),
+        profile_label: None,
         // And what the session is about (titulo-de-sesion D3).
         title: Some("Corregir el login del portal".into()),
     };
@@ -3885,6 +3894,8 @@ fn a_fleet_row_may_declare_its_auth_context_variable() {
         legal_status: None,
         legal_note: None,
         auth_context_var: None,
+        origin: None,
+        context_vars: Vec::new(),
     };
     let declared = FleetAgent {
         model: None,
@@ -3933,6 +3944,8 @@ fn a_fleet_row_names_the_version_its_level_was_verified_against() {
         legal_status: None,
         legal_note: None,
         auth_context_var: None,
+        origin: None,
+        context_vars: Vec::new(),
     };
     assert_conforms("fleet", "fleetAgent", &verified);
     let value = serde_json::to_value(&verified).unwrap();
@@ -4449,6 +4462,166 @@ fn a_refusal_holds_between_a_client_and_a_daemon_of_different_ages() {
     // What this build does not know it never sends.
     assert!(serde_json::to_value(SubscriptionRefusalReason::Unknown).is_err());
     assert!(serde_json::to_value(SubscriptionRefusalField::Unknown).is_err());
+}
+
+/// A catalog row as `fleet/list` required it before a configuration said its
+/// origin (flota-por-suscripcion), frozen: the older side of the cases below.
+fn fleet_row_before_origins() -> jsonschema::Validator {
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["id", "displayName", "source", "integrationLevel", "detected", "configured"],
+        "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "displayName": { "type": "string", "minLength": 1 },
+            "source": { "type": "string", "enum": ["registry", "custom", "profile"] },
+            "integrationLevel": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "detected": { "type": "boolean" },
+            "configured": { "type": "boolean" },
+            "underlyingAgent": { "type": "string", "minLength": 1 }
+        }
+    });
+    jsonschema::options()
+        .build(&schema)
+        .expect("the frozen contract compiles")
+}
+
+fn profile_row(origin: Option<FleetProfileOrigin>) -> FleetAgent {
+    FleetAgent {
+        id: "trabajo".into(),
+        display_name: "Cuenta del trabajo".into(),
+        source: FleetAgentSource::Profile,
+        integration_level: 2,
+        verified_level: None,
+        verified_at: None,
+        verified_version: None,
+        mcp_support: true,
+        detected: true,
+        binary_path: None,
+        configured: false,
+        underlying_agent: Some("claude-code".into()),
+        layers: Vec::new(),
+        install_state: Some(FleetInstallState::Ready),
+        remedy: None,
+        remedy_command: None,
+        legal_status: None,
+        legal_note: None,
+        auth_context_var: None,
+        model: None,
+        effort: None,
+        context_vars: if origin.is_some() {
+            vec!["CLAUDE_CONFIG_DIR".into()]
+        } else {
+            Vec::new()
+        },
+        origin,
+    }
+}
+
+/// `fleet/list` says where each configuration was declared, and shows it by its
+/// free name (flota-en-arbol design D8).
+// Scenario: Una creada desde Meltemi se declara gestionada
+// Scenario: La que declara un proyecto no se confunde con la del usuario
+// Scenario: El contrato conserva sus nombres
+#[test]
+fn a_profile_row_declares_its_origin_and_an_older_client_still_reads_it() {
+    for (origin, word) in [
+        (FleetProfileOrigin::Managed, "managed"),
+        (FleetProfileOrigin::User, "user"),
+        (FleetProfileOrigin::Project, "project"),
+    ] {
+        let row = profile_row(Some(origin));
+        assert_conforms("fleet", "fleetAgent", &row);
+        let wire = serde_json::to_value(&row).unwrap();
+        assert_eq!(wire["origin"], word);
+        assert_eq!(wire["contextVars"], json!(["CLAUDE_CONFIG_DIR"]));
+        // The identifier is still in `id` and the name in `displayName`: an
+        // older client reads this row as it read every profile row.
+        assert_eq!(wire["id"], "trabajo");
+        assert_eq!(wire["displayName"], "Cuenta del trabajo");
+        assert!(
+            fleet_row_before_origins().is_valid(&wire),
+            "an older client still reads this row: {wire}"
+        );
+    }
+    // The three words are the schema's three.
+    let schema = schema_doc("fleet");
+    assert_eq!(
+        schema["$defs"]["fleetProfileOrigin"]["enum"],
+        json!(["managed", "user", "project"])
+    );
+
+    // A row from an older daemon says neither, and both read as their absence.
+    let older = serde_json::to_value(profile_row(None)).unwrap();
+    assert!(older.get("origin").is_none() && older.get("contextVars").is_none());
+    assert_conforms("fleet", "fleetAgent", &older);
+    let read: FleetAgent = serde_json::from_value(older).unwrap();
+    assert_eq!(read.origin, None);
+    assert!(read.context_vars.is_empty());
+
+    // An origin a newer daemon learns does not break the whole catalog here.
+    let mut newer = serde_json::to_value(profile_row(Some(FleetProfileOrigin::User))).unwrap();
+    newer["origin"] = json!("team_vault");
+    let read: FleetAgent = serde_json::from_value(newer.clone()).unwrap();
+    assert_eq!(read.origin, Some(FleetProfileOrigin::Unknown));
+    assert_eq!(read.display_name, "Cuenta del trabajo");
+    assert!(serde_json::to_value(FleetProfileOrigin::Unknown).is_err());
+    // By schema it is not an origin, and a variable has a name.
+    assert_rejected("fleet", "fleetAgent", &newer);
+    let mut nameless = serde_json::to_value(profile_row(Some(FleetProfileOrigin::User))).unwrap();
+    nameless["contextVars"] = json!([""]);
+    assert_rejected("fleet", "fleetAgent", &nameless);
+}
+
+/// A session carries the name its configuration goes by today, beside the
+/// identifier it ran under (flota-en-arbol design D10).
+// Scenario: La lista trae el nombre vigente
+// Scenario: Una configuración que ya no existe deja el identificador
+#[test]
+fn a_session_carries_the_name_of_its_configuration() {
+    let named = SessionInfo {
+        mode: None,
+        model: None,
+        effort: None,
+        session_id: "sess-1".into(),
+        agent_command: vec!["mock-agent".into()],
+        project_root: "C:\\repos\\fixture".into(),
+        state: SessionState::Ended,
+        level: 1,
+        final_status: Some(TurnStatus::Completed),
+        started_at: "2026-07-11T12:00:00Z".into(),
+        ended_at: Some("2026-07-11T12:05:00Z".into()),
+        resumable: false,
+        agent_id: Some("claude-code".into()),
+        profile: Some("trabajo".into()),
+        profile_label: Some("Cliente A".into()),
+        title: None,
+    };
+    assert_conforms("session-list", "sessionInfo", &named);
+    let wire = serde_json::to_value(&named).unwrap();
+    assert_eq!(wire["profile"], "trabajo");
+    assert_eq!(wire["profileLabel"], "Cliente A");
+
+    // The configuration is gone: the identifier stays and no name is sent.
+    let gone = SessionInfo {
+        profile_label: None,
+        ..named.clone()
+    };
+    assert_conforms("session-list", "sessionInfo", &gone);
+    let wire = serde_json::to_value(&gone).unwrap();
+    assert_eq!(wire["profile"], "trabajo");
+    assert!(
+        wire.get("profileLabel").is_none(),
+        "an absent name is omitted, never sent as null: {wire}"
+    );
+    // Which is byte for byte what an older daemon sends, and it reads here.
+    let read: SessionInfo = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.profile_label, None);
+    assert_eq!(read.profile.as_deref(), Some("trabajo"));
+    // An empty name is a broken record, not an unknown.
+    let mut empty = serde_json::to_value(&named).unwrap();
+    empty["profileLabel"] = json!("");
+    assert_rejected("session-list", "sessionInfo", &empty);
 }
 
 #[test]

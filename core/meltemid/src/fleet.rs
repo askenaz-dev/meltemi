@@ -26,8 +26,8 @@ use serde_json::Value;
 
 use meltemi_proto::{
     ConformanceResult, FleetAgent, FleetAgentSource, FleetInstallState, FleetLayer, FleetLayerKind,
-    FleetLayerSource, FleetLegalStatus, FleetListParams, FleetListResult, SessionLever,
-    error_codes,
+    FleetLayerSource, FleetLegalStatus, FleetListParams, FleetListResult, FleetProfileOrigin,
+    SessionLever, error_codes,
 };
 
 use crate::config::Config;
@@ -961,6 +961,9 @@ pub fn list(
                 // and not to the agent itself.
                 model: None,
                 effort: None,
+                // Only a launch profile is declared in a file of its own.
+                origin: None,
+                context_vars: Vec::new(),
             }
         })
         .collect();
@@ -978,7 +981,9 @@ pub fn list(
         let (install_state, remedy, remedy_command) = compose_state(&layers, binary.is_some());
         agents.push(FleetAgent {
             id: profile.name.clone(),
-            display_name: profile.name.clone(),
+            // The free name, when the profile has one: the identifier stays
+            // in `id`, which is what a session names (flota-en-arbol D4).
+            display_name: profile.display_name().to_string(),
             source: FleetAgentSource::Profile,
             integration_level: underlying.map_or(1, |e| e.level),
             verified_level: None,
@@ -1002,6 +1007,16 @@ pub fn list(
             // instead of asking them to remember it.
             model: profile.model.clone(),
             effort: profile.effort.clone(),
+            // Which file declares it: what a surface may rename and remove
+            // (flota-en-arbol D8).
+            origin: Some(match profile.origin {
+                crate::config::ProfileOrigin::Managed => FleetProfileOrigin::Managed,
+                crate::config::ProfileOrigin::User => FleetProfileOrigin::User,
+                crate::config::ProfileOrigin::Project => FleetProfileOrigin::Project,
+            }),
+            // The NAMES of what it sets, never a value: an env overlay points
+            // at an account, and what it points with is not ours to publish.
+            context_vars: profile.env.iter().map(|(name, _)| name.clone()).collect(),
         });
     }
 
@@ -1856,6 +1871,78 @@ login-hint = \"other login\"
         assert_eq!(profile.underlying_agent.as_deref(), Some("reg"));
         assert!(profile.detected, "underlying binary is detected");
         assert_eq!(profile.integration_level, 2);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_profile_row_says_its_name_where_it_was_declared_and_what_it_sets() {
+        // Scenario: Una creada desde Meltemi se declara gestionada
+        // Scenario: La que declara un proyecto no se confunde con la del usuario
+        use crate::config::{FleetProfile, ProfileOrigin};
+        let dir = temp_dir("profiles-origin");
+        let registry = dir.join("registry.toml");
+        std::fs::write(
+            &registry,
+            "version=\"fixture-1\"\n[[agents]]\nid=\"reg\"\nname=\"Reg\"\nlevel=2\n\
+             bin=\"reg-agent\"\nacp-args=[\"--acp\"]\nauth-context-var=\"REG_HOME\"\n",
+        )
+        .unwrap();
+        let profile = |name: &str, label: Option<&str>, origin: ProfileOrigin| FleetProfile {
+            name: name.into(),
+            label: label.map(str::to_string),
+            origin,
+            agent: "reg".into(),
+            env: vec![
+                ("REG_HOME".into(), "/home/u/ctx/secret-looking-path".into()),
+                ("XDG_CONFIG_HOME".into(), "${WORK_HOME}".into()),
+            ],
+            ..Default::default()
+        };
+        let config = Config {
+            fleet_registry: Some(registry),
+            fleet_profiles: vec![
+                profile(
+                    "trabajo",
+                    Some("Cuenta del trabajo"),
+                    ProfileOrigin::Managed,
+                ),
+                profile("mine", None, ProfileOrigin::User),
+                profile("team", Some("Equipo B"), ProfileOrigin::Project),
+            ],
+            ..Config::default()
+        };
+        let result = list(&config, None, OsStr::new(""), None);
+        let row = |id: &str| {
+            result
+                .agents
+                .iter()
+                .find(|a| a.id == id)
+                .unwrap_or_else(|| panic!("{id} listed"))
+        };
+        // The free name is what is shown; the identifier is what is named.
+        assert_eq!(row("trabajo").display_name, "Cuenta del trabajo");
+        assert_eq!(row("trabajo").origin, Some(FleetProfileOrigin::Managed));
+        assert_eq!(
+            row("mine").display_name,
+            "mine",
+            "no free name: its identifier"
+        );
+        assert_eq!(row("mine").origin, Some(FleetProfileOrigin::User));
+        assert_eq!(row("team").display_name, "Equipo B");
+        assert_eq!(row("team").origin, Some(FleetProfileOrigin::Project));
+        // The names of what it sets, and nothing of what it sets them to.
+        assert_eq!(row("trabajo").context_vars, ["REG_HOME", "XDG_CONFIG_HOME"]);
+        let wire = serde_json::to_string(&result).unwrap();
+        assert!(
+            !wire.contains("secret-looking-path") && !wire.contains("WORK_HOME"),
+            "no value of a profile's environment is ever listed"
+        );
+        // A catalog entry is not declared in a profile file, and says nothing.
+        let reg = row("reg");
+        assert_eq!(reg.origin, None);
+        assert!(reg.context_vars.is_empty());
+        let reg_wire = serde_json::to_value(reg).unwrap();
+        assert!(reg_wire.get("origin").is_none() && reg_wire.get("contextVars").is_none());
         std::fs::remove_dir_all(&dir).ok();
     }
 

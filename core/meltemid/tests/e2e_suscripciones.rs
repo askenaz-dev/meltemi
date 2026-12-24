@@ -1016,6 +1016,187 @@ async fn every_refusal_says_its_reason_and_its_field_as_data() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+#[tokio::test]
+async fn the_catalog_and_the_sessions_show_a_configuration_by_its_name() {
+    // Scenario: Un nombre con comillas sobrevive al almacén
+    // Scenario: Una creada desde Meltemi se declara gestionada
+    // Scenario: La que declara un proyecto no se confunde con la del usuario
+    // Scenario: La lista trae el nombre vigente
+    // Scenario: Una configuración que ya no existe deja el identificador
+    // Scenario: El contrato conserva sus nombres
+    if Command::new("git").arg("--version").output().is_err() {
+        eprintln!("skipping: git not on PATH");
+        return;
+    }
+    let root = fixture("names");
+    // A profile the PROJECT declares, committed with it.
+    std::fs::write(
+        root.join(".meltemi/config.toml"),
+        "[[fleet.profile]]\nname = \"team\"\nlabel = \"Equipo B\"\nagent = \"provider-a\"\nenv = { MELTEMI_MOCK_MARKER = 'C:/ctx/team' }\n",
+    )
+    .unwrap();
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-q", "-m", "declare a profile"]);
+    let (endpoint, base, daemon) =
+        spawn_daemon("names", &root.join(".meltemi/registry.toml")).await;
+    // And one the USER wrote by hand.
+    let config_path = base.join("config").join("config.toml");
+    let mut config = std::fs::read_to_string(&config_path).unwrap();
+    config.push_str(
+        "\n[[fleet.profile]]\nname = \"manual\"\nagent = \"provider-a\"\nenv = { MELTEMI_MOCK_MARKER = 'C:/ctx/manual' }\n",
+    );
+    std::fs::write(&config_path, config).unwrap();
+    let peer = init_client(&endpoint).await;
+    let root_str = root.display().to_string();
+
+    // A name with quotes and a backslash, and a plain one.
+    let quoted = r#"El "equipo" de C:\trabajo"#;
+    let linked = peer
+        .request(
+            methods::SUBSCRIPTION_LINK,
+            &json!({ "agent": "provider-a", "label": quoted }),
+        )
+        .await
+        .expect("link ok");
+    assert_eq!(linked["profile"], "el-equipo-de-c-trabajo");
+    peer.request(
+        methods::SUBSCRIPTION_LINK,
+        &json!({ "agent": "provider-a", "label": "Trabajo" }),
+    )
+    .await
+    .expect("link ok");
+
+    // The catalog reloads the configuration on every query: the name comes
+    // back character for character, under the identifier.
+    let fleet = peer
+        .request(methods::FLEET_LIST, &json!({}))
+        .await
+        .expect("fleet ok");
+    let row = |fleet: &serde_json::Value, id: &str| {
+        fleet["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["id"] == id)
+            .cloned()
+    };
+    let named = row(&fleet, "el-equipo-de-c-trabajo").expect("the link is a row");
+    assert_eq!(named["displayName"], quoted);
+    assert_eq!(named["origin"], "managed");
+    assert_eq!(named["contextVars"], json!(["MELTEMI_MOCK_MARKER"]));
+    // What a client that predates all this reads is still there.
+    assert_eq!(named["source"], "profile");
+    assert_eq!(named["underlyingAgent"], "provider-a");
+    for key in ["integrationLevel", "detected", "configured"] {
+        assert!(named.get(key).is_some(), "{key} is still in the row");
+    }
+    assert!(
+        !named.to_string().contains("subscriptions"),
+        "the row names the variable, never the directory it points at: {named}"
+    );
+    let manual = row(&fleet, "manual").expect("the hand-written one is a row");
+    assert_eq!(manual["origin"], "user");
+    assert_eq!(manual["displayName"], "manual");
+    assert!(
+        row(&fleet, "team").is_none(),
+        "a project's profile is not listed when no project is asked about"
+    );
+    // A catalog entry is not declared in a profile file.
+    assert!(row(&fleet, "provider-a").unwrap().get("origin").is_none());
+
+    // Asked about the project, its own profile is listed as the project's.
+    let scoped = peer
+        .request(methods::FLEET_LIST, &json!({ "projectRoot": root_str }))
+        .await
+        .expect("fleet ok");
+    let team = row(&scoped, "team").expect("the project's profile is a row");
+    assert_eq!(team["origin"], "project");
+    assert_eq!(team["displayName"], "Equipo B");
+    assert_eq!(row(&scoped, "manual").unwrap()["origin"], "user");
+    assert_eq!(row(&scoped, "trabajo").unwrap()["origin"], "managed");
+
+    // Two sessions: one under a link, one under the project's profile.
+    for agent in ["trabajo", "team"] {
+        let dispatched = peer
+            .request(
+                methods::WORKTREE_DISPATCH,
+                &json!({
+                    "projectRoot": root_str,
+                    "change": "dark-mode",
+                    "task": "1.1",
+                    "agent": agent,
+                }),
+            )
+            .await
+            .unwrap_or_else(|e| panic!("dispatch {agent}: {e}"));
+        assert_eq!(dispatched["resolution"]["profile"], agent);
+    }
+    let label_of = |sessions: &serde_json::Value, profile: &str| {
+        let session = sessions["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["profile"] == profile)
+            .unwrap_or_else(|| panic!("a session ran under {profile}"))
+            .clone();
+        session.get("profileLabel").cloned()
+    };
+    let sessions = peer
+        .request(methods::SESSION_LIST, &json!({}))
+        .await
+        .expect("session/list ok");
+    assert_eq!(label_of(&sessions, "trabajo"), Some(json!("Trabajo")));
+    assert_eq!(
+        label_of(&sessions, "team"),
+        Some(json!("Equipo B")),
+        "a project's profile is named from that project's configuration"
+    );
+
+    // Renamed: the session that already ran shows the name of today.
+    peer.request(
+        methods::SUBSCRIPTION_RENAME,
+        &json!({ "name": "trabajo", "label": "Cliente A" }),
+    )
+    .await
+    .expect("rename ok");
+    let sessions = peer
+        .request(methods::SESSION_LIST, &json!({ "projectRoot": root_str }))
+        .await
+        .expect("session/list ok");
+    assert_eq!(label_of(&sessions, "trabajo"), Some(json!("Cliente A")));
+    assert_eq!(
+        row(
+            &peer
+                .request(methods::FLEET_LIST, &json!({}))
+                .await
+                .expect("fleet ok"),
+            "trabajo"
+        )
+        .unwrap()["displayName"],
+        "Cliente A"
+    );
+
+    // Unlinked: the identifier stays in the record and no name is sent.
+    peer.request(methods::SUBSCRIPTION_UNLINK, &json!({ "name": "trabajo" }))
+        .await
+        .expect("unlink ok");
+    let sessions = peer
+        .request(methods::SESSION_LIST, &json!({}))
+        .await
+        .expect("session/list ok");
+    assert_eq!(
+        label_of(&sessions, "trabajo"),
+        None,
+        "a configuration that no longer exists leaves its identifier alone"
+    );
+    assert_eq!(label_of(&sessions, "team"), Some(json!("Equipo B")));
+
+    peer.close();
+    daemon.abort();
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 /// The founding example, end to end: two subscriptions of one provider and
 /// three of another, linked by gesture, racing with distinct contexts, each
 /// session recording which subscription ran it.
