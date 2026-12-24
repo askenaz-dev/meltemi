@@ -438,3 +438,41 @@ algo escrito más arriba en esta sección, vale lo de abajo.
   catálogo de archivo se retiró. Ese agente pregunta siempre. El camino en que la
   marca se honra se recorre con el adaptador real junto al daemon y el proveedor
   simulado (grupo 5).
+
+**El adaptador (grupo 5).**
+
+- La lista está en `core/meltemi-adapters/src/claude/internal.rs` y son dos
+  nombres: `ToolSearch` y `EnterPlanMode`, medidos con Claude Code 2.1.336. Se
+  comparan con el nombre de la herramienta tal como lo da el gancho, por
+  igualdad: nunca con el título, con un prefijo ni sin distinguir mayúsculas.
+- Un nombre de la lista no basta. El adaptador marca la llamada solo si sus
+  argumentos tienen la forma medida, y ninguna otra:
+  - `ToolSearch`: un `query` que es un texto y, si acaso, un `max_results` que es
+    un entero no negativo. Ningún otro argumento. El `query` solo trae letras y
+    dígitos ASCII, guion bajo, coma, más, guion y espacio, con un `select:` como
+    mucho y solo al principio. Una consulta con letras acentuadas o de otro
+    alfabeto no es lo que se midió, y pregunta.
+  - `EnterPlanMode`: ningún argumento, sea porque no llega ninguno o porque llega
+    un objeto vacío.
+- La petición marcada lleva el nombre de la herramienta como título, la clase que
+  la herramienta ya tenía (`other`), sus argumentos tal como llegaron y la marca.
+  No lleva lugares ni nada que mostrar: el daemon pregunta por una llamada
+  marcada que traiga cualquiera de los dos. Sin argumentos, `rawInput` viaja como
+  objeto vacío, porque el daemon exige que la llamada se describa.
+- La llamada que no se marca viaja igual que antes de este cambio, con sus
+  argumentos mostrados.
+- El módulo de la lista construye peticiones y no decide nada. La respuesta al
+  CLI sigue saliendo de lo que decidió el proxy, con marca o sin ella.
+- La prueba que fija la lista lee la nota de la medida y falla si la lista y la
+  tabla de la nota dejan de nombrar las mismas herramientas.
+- El adaptador de Codex declara una lista vacía. Su prueba recorre las dos
+  aprobaciones que releva y comprueba que ninguna petición lleva la marca ni
+  datos de extensión.
+- El camino en que la marca se honra se recorre con el binario real del daemon,
+  arrancado en un extremo, unos datos y una configuración propios de la prueba, y
+  con el adaptador real en su carpeta (`e2e_herramientas_internas_adaptador`).
+  «Junto al daemon» es un hecho del proceso que corre, y un daemon dentro del
+  proceso de la prueba no lo tiene. La prueba le da al daemon un `PATH` sin
+  ninguna carpeta que tenga otro `meltemi-claude-acp`, porque lo instalado por el
+  usuario tiene precedencia y ese no sería el propio, ni ninguna que tenga el CLI
+  del proveedor.
