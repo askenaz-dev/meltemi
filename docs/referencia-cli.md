@@ -24,10 +24,21 @@ SUBCOMMANDS:
     forge drawing <id> <input|output>
     forge capture <id> <input|output> <file> <diagram> [revision]
                         inspect a session or its saved drawing with the IDE daemon
-    fleet               list the agent fleet catalog (detection and levels)
-    link <agent> <name> link a subscription of a catalog agent: creates the
-                        launch profile and prints the login gesture to run
-    unlink <name>       unlink a subscription; its auth context is not deleted
+    fleet               list the fleet as a tree: each installed agent with its
+                        level, its state and its configurations, then the
+                        agents that are not installed, with how to install them
+    link <agent> <name…> [--id <identifier>] [--dry-run]
+                        add a configuration to a catalog agent. The name is
+                        free: capitals and spaces are welcome, in several words
+                        or in quotes. Its identifier is derived from it and
+                        printed with how to sign in. `--id` fixes the
+                        identifier; `--dry-run` prints the one it would get
+                        and creates nothing
+    rename <identifier> <name…>
+                        give a configuration another name; its identifier and
+                        the folder its CLI signed in to do not change
+    unlink <identifier> remove a configuration; the folder its CLI signed in to
+                        is not deleted
     project             regenerate the projected context (AGENTS.md, ...)
     session <instruction> [project-root] [--agent <id|profile>] [--mode <mode>]
             [--model <name>] [--effort <level>] [--forge-profile <id|lock> | --forge-installation <id>]

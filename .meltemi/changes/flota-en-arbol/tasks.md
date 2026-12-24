@@ -56,7 +56,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
   el pie y el gemelo ASCII de las ramas (D9). Pruebas de render en los dos idiomas
 - [x] 3.2 TUI: la paleta captura `<agente> <nombre libre>`, muestra el identificador
   antes de confirmar y gana `rename`; el rehúso se dice por su motivo (D5, D9)
-- [ ] 3.3 CLI: `link` con nombre libre, `--id` y `--dry-run`; `rename`; `fleet`
+- [x] 3.3 CLI: `link` con nombre libre, `--id` y `--dry-run`; `rename`; `fleet`
   agrupado; ayuda y referencia regenerada. Pruebas de gramática y de salida
 - [ ] 3.4 Android: `Mobile.svelte` muestra el nombre de la configuración en la
   cabecera de la sesión y en cada permiso (D10). Prueba en
