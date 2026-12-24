@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use meltemi_proto::{InitializeParams, PROTOCOL_VERSION, PeerInfo, methods};
-use meltemid::rpc::Peer;
+use meltemid::rpc::{Incoming, Peer};
 use meltemid::server::{DaemonState, serve_until_shutdown};
 use meltemid::transport::{Listener, connect};
 
@@ -42,6 +42,9 @@ enum Pilot {
 struct Bench {
     root: PathBuf,
     peer: Peer,
+    /// Every request the daemon pushed to this client and every queue it was
+    /// told holds something: what a surface would have shown a person.
+    shown: std::sync::Arc<std::sync::Mutex<Vec<Value>>>,
     daemon: tokio::task::JoinHandle<()>,
 }
 
@@ -129,8 +132,30 @@ impl Bench {
         let daemon = tokio::spawn(serve_until_shutdown(listener, state, shutdown_rx));
 
         let (peer, mut incoming) = Peer::start(connect(&endpoint).await.expect("connect"));
-        tokio::spawn(async move { while incoming.recv().await.is_some() {} });
-        let bench = Self { root, peer, daemon };
+        let shown = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        tokio::spawn({
+            let shown = shown.clone();
+            async move {
+                while let Some(message) = incoming.recv().await {
+                    let (method, params) = match message {
+                        Incoming::Request { method, params, .. }
+                        | Incoming::Notification { method, params } => (method, params),
+                    };
+                    let asks = method == methods::PERMISSION_REQUEST
+                        || (method == methods::PERMISSION_CHANGED
+                            && params["pending"].as_array().is_some_and(|q| !q.is_empty()));
+                    if asks {
+                        shown.lock().expect("shown").push(params);
+                    }
+                }
+            }
+        });
+        let bench = Self {
+            root,
+            peer,
+            shown,
+            daemon,
+        };
         bench
             .ask(
                 methods::INITIALIZE,
@@ -377,6 +402,7 @@ async fn an_agent_that_marks_itself_is_asked_in_every_mode() {
 async fn a_bundled_adapters_internal_tool_passes_and_the_log_says_why() {
     // Scenario: Una herramienta interna pasa sin preguntar y deja rastro
     // Scenario: Manual pregunta también por una herramienta interna
+    // Scenario: Una interna concedida no llega al teléfono
     let bench = Bench::new("bundled", Pilot::Bundled).await;
     let session = bench.start(INTERNAL, None).await;
 
@@ -399,6 +425,10 @@ async fn a_bundled_adapters_internal_tool_passes_and_the_log_says_why() {
         assert!(bench.queue().await.is_empty(), "{mode:?}: nobody was asked");
         assert_eq!(bench.internal_tools(&session).await, "pass", "{mode:?}");
     }
+    // Nor was any surface: no request was pushed for it and no queue that
+    // holds it was announced, to this client or to a phone beside it.
+    let shown = bench.shown.lock().expect("shown").clone();
+    assert!(shown.is_empty(), "a person was shown {shown:#?}");
     // The request is logged before the decision, with the name of the tool:
     // the pair says which tool it was and why it passed.
     let events = bench.events(&session).await;

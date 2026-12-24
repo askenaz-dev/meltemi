@@ -69,6 +69,11 @@ test("what nobody was asked about is told apart from a rule somebody wrote", () 
   const by = (tool: string | null) => ({ scope: "project", tool, commandPrefix: null, pathPrefix: null });
   assert.deepEqual(decidedWithoutAsking(by("read:project")), { by: "read" });
   assert.deepEqual(decidedWithoutAsking(by("mode:semi")), { by: "mode", mode: "semi" });
+  // A tool of the agent's own has a provenance of its own, exactly spelled.
+  assert.deepEqual(decidedWithoutAsking(by("internal")), { by: "internal" });
+  for (const near of ["Internal", "internal:", "mode:internal", "internal-tools", "other"]) {
+    assert.notDeepEqual(decidedWithoutAsking(by(near)), { by: "internal" }, near);
+  }
   assert.equal(decidedWithoutAsking(by("edit")), null);
   assert.equal(decidedWithoutAsking(null), null);
   assert.equal(ruleReach({ ...by("edit"), pathPrefix: "notes/" }, ROOT), "notes/");

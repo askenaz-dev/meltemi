@@ -2,7 +2,8 @@
 <script lang="ts">
   import { get } from "svelte/store";
   import { conn, request } from "../daemon";
-  import { fold, type FoldEvent, type SystemLine } from "../conversation";
+  import { fold, type AgentTool, type FoldEvent, type SystemLine } from "../conversation";
+  import { decidedWithoutAsking } from "../event-words";
   import { changeOf, changeWords, enters, leaves, type AutonomyChange } from "../full-mode";
   import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
@@ -12,7 +13,14 @@
   import Markdown from "./Markdown.svelte";
 
   const RECENT_LINES = 160;
-  let { session }: { session: SessionInfo } = $props();
+  let {
+    session,
+    who,
+  }: {
+    session: SessionInfo;
+    /** The agent, as the person knows it. */
+    who: string;
+  } = $props();
   let status: ReadStatus = $state("loading");
   let events: FoldEvent[] = $state([]);
   let restart = $state(0);
@@ -29,6 +37,15 @@
     // the account of what it granted (modo-sin-preguntas D9).
     (item.kind === "system" && item.type === "autonomy_changed" && aboutFull(changeOf(item.payload))),
   ));
+
+  /**
+   * Whether a tool passed for being one of the agent's own. It never reached
+   * this phone as a request, so the activity is where it is said
+   * (herramientas-internas-del-agente, Pantallas).
+   */
+  function passedAsInternal(tool: AgentTool): boolean {
+    return decidedWithoutAsking(tool.permission?.decided?.rule ?? null)?.by === "internal";
+  }
 
   /** Whether a change of autonomy is about the mode that stops asking. */
   function aboutFull(change: AutonomyChange): boolean {
@@ -124,7 +141,11 @@
           {#if part.kind === "text"}
             <Markdown text={part.text} />
           {:else if part.kind === "tool"}
-            <p><code>{part.title}</code>{part.reason ? ` · ${part.reason}` : ""}</p>
+            <p>
+              <code>{part.title}</code>{part.reason ? ` · ${part.reason}` : ""}{#if passedAsInternal(part)}
+                · {$t("conv.by.internal", { who })}
+              {/if}
+            </p>
           {/if}
         {/each}
       {:else if item.kind === "empty"}

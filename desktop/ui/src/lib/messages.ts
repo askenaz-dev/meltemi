@@ -211,6 +211,9 @@ const es = {
   "ask.execute": "{who} quiere ejecutar un comando",
   "ask.fetch": "{who} quiere consultar la red",
   "ask.other": "{who} quiere usar una herramienta",
+  "ask.internal": "{who} quiere usar una herramienta interna",
+  "ask.internal.what":
+    "Organiza su propio trabajo: no toca tus archivos, no ejecuta comandos y no sale a la red.",
   "ask.change": "Lo que cambiaría",
   "ask.more": "{n} líneas más",
   "ask.governs": "Este archivo cambia lo que el agente puede hacer.",
@@ -778,8 +781,9 @@ const es = {
   "mode.semi": "Edita solo",
   "mode.autonomous": "Autónomo",
   "mode.none": "Según tus reglas",
-  "mode.manual.hint": "También lo que tus reglas permiten.",
-  "mode.none.hint": "Leer el proyecto pasa. Lo demás, lo que digan tus reglas.",
+  "mode.manual.hint": "También lo que tus reglas permiten y las herramientas internas del agente.",
+  "mode.none.hint":
+    "Leer el proyecto y las herramientas internas del agente pasan. Lo demás, lo que digan tus reglas.",
   "mode.semi.hint": "Además, editar archivos del proyecto.",
   "mode.autonomous.hint":
     "Además, borrar y mover lo que se puede restaurar. Un comando sin regla sigue preguntando.",
@@ -886,6 +890,7 @@ const es = {
   "conv.by.client": "por ti",
   "conv.by.rule": "por una regla",
   "conv.by.read": "sin preguntar: lectura del proyecto",
+  "conv.by.internal": "sin preguntar: herramienta interna de {who}",
   "conv.by.mode": "sin preguntar: {mode}",
   "conv.by.mode.semi": "la sesión edita sola",
   "conv.by.mode.autonomous": "la sesión es autónoma",
@@ -1461,6 +1466,9 @@ const en: Record<MessageKey, string> = {
   "ask.execute": "{who} wants to run a command",
   "ask.fetch": "{who} wants to reach the network",
   "ask.other": "{who} wants to use a tool",
+  "ask.internal": "{who} wants to use an internal tool",
+  "ask.internal.what":
+    "It organises its own work: it does not touch your files, run commands or reach the network.",
   "ask.change": "What would change",
   "ask.more": "{n} more lines",
   "ask.governs": "This file changes what the agent may do.",
@@ -2028,8 +2036,9 @@ const en: Record<MessageKey, string> = {
   "mode.semi": "Edits alone",
   "mode.autonomous": "Autonomous",
   "mode.none": "By your rules",
-  "mode.manual.hint": "Also what your rules allow.",
-  "mode.none.hint": "Reading the project passes. The rest, as your rules say.",
+  "mode.manual.hint": "Also what your rules allow and the agent's internal tools.",
+  "mode.none.hint":
+    "Reading the project and the agent's internal tools pass. The rest, as your rules say.",
   "mode.semi.hint": "Also editing files of the project.",
   "mode.autonomous.hint":
     "Also deleting and moving what can be restored. A command with no rule still asks.",
@@ -2136,6 +2145,7 @@ const en: Record<MessageKey, string> = {
   "conv.by.client": "by you",
   "conv.by.rule": "by a rule",
   "conv.by.read": "not asked: reading the project",
+  "conv.by.internal": "not asked: an internal tool of {who}",
   "conv.by.mode": "not asked: {mode}",
   "conv.by.mode.semi": "the session edits alone",
   "conv.by.mode.autonomous": "the session is autonomous",

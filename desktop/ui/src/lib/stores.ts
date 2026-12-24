@@ -129,6 +129,12 @@ export interface PendingPermission {
    * one that stops asking: a person asks for that, and it is not proposed.
    */
   offeredMode?: ListedMode;
+  /**
+   * Whether it is a tool of the agent's own, which only organises its work. The
+   * daemon says it, on the word of an adapter of Meltemi's that pilots the
+   * session: nothing the agent wrote on the request is read for it here.
+   */
+  internal?: boolean;
 }
 
 /** A rule that reaches a live session, and the file it is written in. */

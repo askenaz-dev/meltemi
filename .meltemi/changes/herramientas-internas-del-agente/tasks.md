@@ -33,10 +33,10 @@ El 5 no se abre hasta cerrar el 4: hasta entonces nada deja de preguntar.
 
 ## 3. Superficies
 
-- [ ] 3.1 Escritorio: la procedencia en la fila de la herramienta, los dos textos
+- [x] 3.1 Escritorio: la procedencia en la fila de la herramienta, los dos textos
   del menú de autonomía y la pregunta en «Pregunta todo» (design, Pantallas), con
   pruebas de módulo y los dos idiomas
-- [ ] 3.2 Android: lo mismo en la conversación y en la petición de
+- [x] 3.2 Android: lo mismo en la conversación y en la petición de
   `Mobile.svelte`; delta de `mobile-companion`
 - [ ] 3.3 TUI: la bandeja y la conversación lo dicen, con gemelo ASCII
 - [ ] 3.4 CLI: la línea de `meltemi rules`, la marca en `meltemi permissions`, ayuda y

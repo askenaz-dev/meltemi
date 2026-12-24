@@ -624,3 +624,40 @@ fn the_companion_keeps_still_and_says_what_waits() {
         4
     );
 }
+
+// Scenario: La petición del teléfono explica la herramienta interna
+#[test]
+fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
+    // The request is the desktop's own component, so its title and what the
+    // tool does not touch are the same text, read from the same catalogue.
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    assert!(mobile.contains("<PermissionAsk"));
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(
+        ask.contains("const internal = $derived(isInternal(item));")
+            && ask.contains("$t(\"ask.internal.what\")"),
+        "what it is and what it does not touch, where the daemon says it is one"
+    );
+    // The words are executed by `npm test`.
+    assert!(
+        read("desktop/ui/tests/internal-tools.test.ts")
+            .contains("the question says that it is an internal tool and what it does not touch")
+    );
+
+    // In the session's activity, a tool that passed for being internal says
+    // so: no request for it ever reached the phone, which
+    // `e2e_herramientas_internas` asserts on the daemon.
+    let log = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
+    assert!(
+        log.contains(
+            "decidedWithoutAsking(tool.permission?.decided?.rule ?? null)?.by === \"internal\""
+        ) && log.contains("$t(\"conv.by.internal\", { who })"),
+        "the phone's activity names the provenance in words"
+    );
+    assert!(
+        mobile.contains(
+            "<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)} />"
+        ),
+        "with the name of the agent that pilots the session"
+    );
+}

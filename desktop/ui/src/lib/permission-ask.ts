@@ -25,6 +25,24 @@ export function isQuestion(item: PendingPermission): boolean {
   return !item.options.some((option) => option.kind?.startsWith("reject"));
 }
 
+/**
+ * Whether the request is one of the agent's own tools, which only organises its
+ * work (herramientas-internas-del-agente D4). The daemon's word, and held to
+ * what that word means: one that named a command or a file, changed something
+ * or was a question would not be told that it touches nothing.
+ */
+export function isInternal(item: PendingPermission): boolean {
+  return (
+    item.internal === true &&
+    !isQuestion(item) &&
+    item.command === undefined &&
+    item.path === undefined &&
+    !item.morePaths?.length &&
+    !item.preview &&
+    !item.governs
+  );
+}
+
 const once = (item: PendingPermission) =>
   item.options.find((option) => option.kind === "allow_once");
 
@@ -111,9 +129,11 @@ export type AskTitle =
   | "ask.search"
   | "ask.execute"
   | "ask.fetch"
-  | "ask.other";
+  | "ask.other"
+  | "ask.internal";
 
 export function askTitle(item: PendingPermission): AskTitle {
+  if (isInternal(item)) return "ask.internal";
   if (item.command !== undefined) return "ask.execute";
   if (item.preview?.created) return "ask.create";
   switch (item.tool) {

@@ -316,3 +316,21 @@ Este cambio no produce avisos y no pide nada a la barra lateral ni a la franja.
   interruptor, no solo en manual: quien pidió que le pregunten sabe por qué se
   le pregunta. No lo dice de una pregunta del agente, ni de una petición que
   trae más que palabras, ni de la marca de un agente sin adaptador propio.
+
+**Superficies (grupo 3).**
+
+- La pregunta numera sus respuestas como todas las demás, por su posición. Sin
+  regla que ofrecer son `1` Permitir una vez y `2` Rechazar, no `1` y `4`.
+- La superficie presenta una petición como interna solo cuando el daemon lo
+  dice y la entrada no trae comando, ruta, cambio ni aviso de que gobierna. Nada
+  de lo que la petición diga de sí misma se lee para eso.
+- En inglés: «{agente} wants to use an internal tool», «It organises its own
+  work: it does not touch your files, run commands or reach the network.» y
+  «not asked: an internal tool of {agente}». El menú: «Also what your rules
+  allow and the agent's internal tools.» y «Reading the project and the agent's
+  internal tools pass. The rest, as your rules say.»
+- El teléfono no decía ninguna procedencia en la actividad de la sesión. Ahora
+  dice la de una herramienta interna, junto al título de la llamada y con el
+  nombre del agente. Las demás procedencias siguen sin decirse allí.
+- Los dos textos del menú salen del mismo catálogo en el compositor, en el
+  lanzador y en el teléfono, así que cambian en los tres.

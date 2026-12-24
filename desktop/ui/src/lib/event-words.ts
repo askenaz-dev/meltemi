@@ -72,13 +72,15 @@ export function ruleCovers(rule: DecidingRule, root: string | null): string {
 
 /**
  * What decided a request nobody was asked about. The daemon names the project's
- * reads and the session's autonomy in the rule's place, because the log has to
- * say what it was and neither is a rule somebody wrote.
+ * reads, the agent's internal tools and the session's autonomy in the rule's
+ * place, because the log has to say what it was and none is a rule somebody
+ * wrote.
  */
 export function decidedWithoutAsking(
   rule: DecidingRule | null,
-): { by: "read" } | { by: "mode"; mode: string } | null {
+): { by: "read" } | { by: "internal" } | { by: "mode"; mode: string } | null {
   if (rule?.tool === "read:project") return { by: "read" };
+  if (rule?.tool === "internal") return { by: "internal" };
   const mode = /^mode:(.+)$/.exec(rule?.tool ?? "");
   return mode ? { by: "mode", mode: mode[1] } : null;
 }
