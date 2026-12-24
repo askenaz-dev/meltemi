@@ -1039,7 +1039,12 @@ fn render_race_board(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shell
         // one absent says so on its own, because a lane can know one and not
         // the others.
         let source = lane.source.as_deref().unwrap_or(unknown);
-        let profile = lane.profile.as_deref().unwrap_or(unknown);
+        // A lane names its configuration by identifier; the catalog, when it
+        // has been read, knows what it is called today.
+        let profile = lane
+            .profile
+            .as_deref()
+            .map_or(unknown, |id| config_name(live, id));
         let level = lane
             .level
             .map(|l| format!("L{l}"))
@@ -1263,7 +1268,17 @@ fn root_leaf(root: &str) -> &str {
     }
 }
 
-/// Whether a row matches the typed filter: id, agent, subscription or root.
+/// The name a configuration is shown by, from its identifier: what the catalog
+/// calls it today, and the identifier itself when the catalog has not been
+/// read or no longer has it (flota-en-arbol design D2).
+fn config_name<'a>(live: &'a LiveData, id: &'a str) -> &'a str {
+    live.fleet
+        .as_ref()
+        .and_then(|fleet| fleet.rows.iter().find(|row| row.profile && row.id == id))
+        .map_or(id, |row| row.name.as_str())
+}
+
+/// Whether a row matches the typed filter: id, agent, configuration or root.
 fn row_matches(session: &SessionRow, needle: &str) -> bool {
     if needle.is_empty() {
         return true;
@@ -1271,10 +1286,11 @@ fn row_matches(session: &SessionRow, needle: &str) -> bool {
     let needle = needle.to_lowercase();
     session.id.to_lowercase().contains(&needle)
         || session.agent_label().to_lowercase().contains(&needle)
-        || session
-            .profile
-            .as_deref()
-            .is_some_and(|p| p.to_lowercase().contains(&needle))
+        // A configuration is found by its name and by its identifier alike.
+        || [&session.profile, &session.profile_label]
+            .into_iter()
+            .flatten()
+            .any(|p| p.to_lowercase().contains(&needle))
         || session.project_root.to_lowercase().contains(&needle)
 }
 
@@ -1402,8 +1418,9 @@ fn render_sessions(
                 } else {
                     " "
                 };
-                let subscription = match &session.profile {
-                    Some(profile) => format!("  [{profile}]"),
+                // The configuration the session runs with, by its name.
+                let subscription = match session.configuration() {
+                    Some(name) => format!("  [{name}]"),
                     None => String::new(),
                 };
                 // What the session is about, after the id and the agent it
@@ -2461,6 +2478,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
             mode: None,
             model: Some("some-provider-model".into()),
@@ -2530,6 +2548,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
             mode,
             model: None,
@@ -3038,6 +3057,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         };
         assert!(!waiting.is_historical(), "alive, not history");
@@ -3500,6 +3520,7 @@ mod tests {
                 resumable: false,
                 agent_id: Some("claude-code".into()),
                 profile: Some("work".into()),
+                profile_label: None,
                 title: None,
             },
             SessionRow {
@@ -3514,6 +3535,7 @@ mod tests {
                 resumable: true,
                 agent_id: Some("claude-code".into()),
                 profile: Some("personal".into()),
+                profile_label: None,
                 title: None,
             },
             SessionRow {
@@ -3528,6 +3550,7 @@ mod tests {
                 resumable: false,
                 agent_id: Some("codex-cli".into()),
                 profile: None,
+                profile_label: None,
                 title: None,
             },
         ]));
@@ -3605,6 +3628,7 @@ mod tests {
             resumable: false,
             agent_id: Some("claude-code".into()),
             profile: None,
+            profile_label: None,
             title: None,
         };
         // Deliberately out of signal order in the listing: the view is what
@@ -3679,6 +3703,7 @@ mod tests {
             resumable: false,
             agent_id: Some("claude-code".into()),
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         let out = draw(&ShellState::new(), &live, &ctx(default_present()), 110, 24);
@@ -3875,6 +3900,64 @@ mod tests {
         let out = draw(&by_profile, &live, &ctx(default_present()), 100, 24);
         assert!(out.contains("personal"));
         assert!(!out.contains("codex-cli"), "beta has no such subscription");
+    }
+
+    #[test]
+    fn a_session_shows_its_configuration_by_its_name() {
+        // Scenario: La lista trae el nombre vigente
+        // Scenario: Una configuración que ya no existe deja el identificador
+        let mut live = two_project_live();
+        // `trabajo` is called «Cliente A» today; `personal` no longer exists,
+        // so the daemon sent no name for it.
+        let mut rows = live.sessions.clone();
+        rows[0].profile = Some("trabajo".into());
+        rows[0].profile_label = Some("Cliente A".into());
+        live.apply(Update::Sessions(rows));
+        let out = draw(&ShellState::new(), &live, &ctx(default_present()), 110, 24);
+        assert!(
+            out.contains("[Cliente A]"),
+            "the name of today is shown: {out}"
+        );
+        assert!(
+            !out.contains("[work]"),
+            "not the identifier beside it: {out}"
+        );
+        assert!(
+            out.contains("[personal]"),
+            "a configuration that is gone leaves its identifier: {out}"
+        );
+        assert_eq!(live.sessions[0].configuration(), Some("Cliente A"));
+        assert_eq!(live.sessions[1].configuration(), Some("personal"));
+
+        // The filter finds it by its name and by its identifier alike.
+        for typed in ["cliente", "trabajo"] {
+            let mut state = ShellState::new();
+            state.reduce(crate::shell::keymap::Action::Filter);
+            for c in typed.chars() {
+                state.reduce(crate::shell::keymap::Action::InsertChar(c));
+            }
+            let out = draw(&state, &live, &ctx(default_present()), 110, 24);
+            assert!(out.contains("[Cliente A]"), "`{typed}` finds it: {out}");
+            assert!(
+                !out.contains("[personal]"),
+                "`{typed}` finds only it: {out}"
+            );
+        }
+
+        // A lane of the race names its configuration from the catalog, once it
+        // has been read, and by its identifier until then.
+        assert_eq!(config_name(&live, "trabajo"), "trabajo");
+        live.apply(Update::Fleet(FleetSnapshot {
+            registry_version: "v".into(),
+            rows: vec![fleet_config(
+                "trabajo",
+                "Cliente A",
+                "claude-code",
+                meltemi_proto::FleetProfileOrigin::Managed,
+            )],
+        }));
+        assert_eq!(config_name(&live, "trabajo"), "Cliente A");
+        assert_eq!(config_name(&live, "antigua"), "antigua");
     }
 
     #[test]
@@ -4103,6 +4186,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         let out = draw(&ShellState::new(), &live, &ctx(ascii), 80, 24);
@@ -4151,6 +4235,7 @@ mod tests {
             resumable: false,
             agent_id: Some("mock-agent".into()),
             profile: Some("work".into()),
+            profile_label: None,
             title: None,
         };
         live.apply(Update::Sessions(vec![
@@ -5021,6 +5106,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
             mode: None,
             model: None,

@@ -671,6 +671,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
 
@@ -718,6 +719,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
 
@@ -745,6 +747,7 @@ mod tests {
             resumable: true,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         direct_from_palette(&mut state, &mut live, &tx, "algo");
@@ -788,6 +791,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         handle_action(&mut state, &mut live, Action::DrillIn, Lang::Es, &tx);
@@ -889,6 +893,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         live

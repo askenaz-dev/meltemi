@@ -322,6 +322,71 @@ cambia una decisión de arriba.
   prueba de paridad no deja un método sin casa: la del escritorio lo invoca desde
   ese momento y la del terminal lo anuncia como reservado hasta la tarea 3.2.
 
+**Escritorio (grupo 2)**
+
+- **Un agente sin su CLI que tiene configuraciones se queda a la vista**, en el
+  primer nivel, con las suyas debajo y sin predeterminada: en el grupo plegado
+  esconderían lo que la persona escribió, y el árbol es de dos niveles (D1).
+- **El grupo «Sin instalar» tiene dos memorias**: plegado o desplegado cuando hay
+  algún agente instalado, y cuando no hay ninguno. Así nace desplegado en una
+  pantalla vacía aunque la persona lo plegara teniendo agentes (D6).
+- **La cabecera cuenta todas las configuraciones a la vista**, las predeterminadas
+  incluidas, como la maqueta. La fila que invita a añadir no cuenta.
+- **La marca de plegado no es un control.** Es para el puntero: el teclado pliega
+  con las flechas y la fila dice si está desplegada. Los botones de una fila solo
+  entran en el orden de tabulación mientras su fila tiene el foco; la prueba que
+  prohíbe sacar un control de ese orden gana una segunda excepción, estrecha, y
+  `scenarios_fleet.rs` vigila que la marca que la concede no salga del árbol.
+- **El panel de una configuración muestra el comando para iniciar sesión solo en
+  las creadas en esa ejecución de la aplicación.** `fleet/list` nunca repite una
+  ruta, y el gesto solo viaja en la respuesta de crear. Para las demás, el panel
+  dice cómo inicia sesión el CLI; el botón es de `entrar-desde-la-flota`.
+- **Renombrar y quitar se ofrecen también cuando el daemon no dice el origen** (un
+  daemon anterior): rehúsa lo que no es suyo, con el archivo donde se cambia. Un
+  origen que la interfaz no conoce se trata como ajeno.
+- **Una configuración declarada por el proyecto dice «Escrita a mano»** en la celda
+  de estado; su panel dice «Declarada por este proyecto» y nombra
+  `.meltemi/config.toml`.
+- **Una sesión sin configuración propia dice «predeterminada»** donde antes decía
+  «sin perfil».
+- **El consumo y la carrera reciben un identificador y nada más**: nombran la
+  configuración a partir del catálogo, que piden al abrirse, y por el
+  identificador cuando el catálogo no la trae.
+- **El velo del diálogo cancela al pulsarlo**, como todos: una prueba viva lo exige
+  («Ningún velo queda sin cierre»).
+- **Un motivo que atañe al identificador** (`name_invalid`, `name_taken`) no tiene
+  campo en el formulario: se muestra junto al botón, con el texto del daemon.
+- **Las columnas del árbol son fijas** y el detalle técnico pone cada rótulo sobre
+  su valor: con el panel abierto en una ventana de 900 px el árbol mide unos
+  400 px y nada queda fuera de la vista.
+
+**TUI, CLI y Android (grupo 3)**
+
+- **La tecla de la Flota es `i`**, libre en todas las vistas. Con ningún agente
+  instalado el grupo se muestra desplegado y la tecla no tiene nada que hacer.
+- **El remedio de un agente va justo bajo su línea**, antes de sus
+  configuraciones.
+- **Las configuraciones se ordenan por nombre sin distinguir mayúsculas**; el
+  escritorio usa el orden del idioma. Con letras con signo pueden diferir.
+- **El campo de captura no trae lo ya escrito tras un rehúso**: el aviso lo repite
+  entre comillas, que es lo que la spec pide («no descartar en silencio»).
+- **`quitar <id>` se suma a `unlink`** en la paleta, y `renombrar` a `rename`.
+- **`--id` y `--dry-run` van después de `link`**, como las demás opciones propias
+  de un verbo. Con las dos a la vez el CLI pregunta primero sin identificador: un
+  daemon anterior ignoraría `dryRun` y crearía la configuración.
+- **`meltemi fleet` dice el estado en la primera columna** («ready», «adapter
+  missing», «not installed») donde decía «detected»; la coletilla «(profile →
+  agente)» desaparece, porque la configuración va bajo su agente.
+- **Ni el CLI ni la TUI pueden dar la variable del proveedor** de un agente que no
+  la declara. Ya era así; el rehúso lo dice y remite al escritorio y a
+  `config.toml`. Propuesta futura: `link --context-var`.
+- **La TUI también nombra la configuración de una sesión por su nombre**
+  (`profileLabel`), y su filtro la encuentra por nombre o por identificador: la
+  lista de sesiones ya mostraba el identificador entre corchetes, y dejarlo así
+  habría hecho de `profileLabel` algo que solo el escritorio consume (§4). La
+  salida humana de `meltemi sessions` no lista la configuración, ni antes ni
+  ahora; bajo `--json` el campo viaja.
+
 ## Riesgos
 
 | Riesgo | Mitigación |

@@ -77,8 +77,13 @@ pub struct SessionRow {
     /// The catalog id the agent resolved to, when the daemon recorded one
     /// (multiproyecto-suscripciones D5).
     pub agent_id: Option<String>,
-    /// The launch profile — the subscription — by name only, never its env.
+    /// The launch profile — the configuration the session runs with — by its
+    /// identifier only, never its env.
     pub profile: Option<String>,
+    /// The name that configuration goes by today, as the daemon resolved it
+    /// when listing; `None` when it no longer exists or the daemon does not
+    /// say (flota-en-arbol design D10).
+    pub profile_label: Option<String>,
     /// What the session is about, when the daemon could derive it from the
     /// instruction that opened it (titulo-de-sesion D6).
     pub title: Option<String>,
@@ -143,6 +148,16 @@ impl SessionRow {
     }
 }
 
+impl SessionRow {
+    /// The configuration the session runs with, as it is shown: its name, and
+    /// its identifier when the name is not known. `None` for a session that
+    /// runs with its agent's default.
+    #[must_use]
+    pub fn configuration(&self) -> Option<&str> {
+        self.profile_label.as_deref().or(self.profile.as_deref())
+    }
+}
+
 impl From<SessionInfo> for SessionRow {
     fn from(s: SessionInfo) -> Self {
         Self {
@@ -152,6 +167,7 @@ impl From<SessionInfo> for SessionRow {
             project_root: s.project_root,
             resumable: s.resumable,
             agent_id: s.agent_id,
+            profile_label: s.profile_label,
             profile: s.profile,
             title: s.title,
             mode: s.mode,
@@ -882,6 +898,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }
     }

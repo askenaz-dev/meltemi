@@ -61,7 +61,7 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 3.4 Android: `Mobile.svelte` muestra el nombre de la configuración en la
   cabecera de la sesión y en cada permiso (D10). Prueba en
   `desktop/tests/scenarios_mobile.rs`; la prueba de los cuatro destinos sigue verde
-- [ ] 3.5 Matriz de paridad (`docs/paridad-nucleo.md`) con `subscription/rename` y la
+- [x] 3.5 Matriz de paridad (`docs/paridad-nucleo.md`) con `subscription/rename` y la
   consulta sin efecto, en las tres superficies
 
 ## 4. Documentación

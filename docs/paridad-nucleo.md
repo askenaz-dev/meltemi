@@ -57,9 +57,9 @@ future change — never a silent omission.
 | `sdd/implement` | `implement` | `implement` | registry |
 | `sdd/validate` | `validate` | `validate` | registry |
 | `project/list` | `projects` | `projects` | registry + project switcher |
-| `subscription/link` | `link` | `link` (captura verbatim) | registry + ficha de Flota |
-| `subscription/unlink` | `unlink` | `unlink` | registry + ficha de Flota |
-| `subscription/rename` | `rename` | `rename` (captura verbatim) | registry + panel de la configuración en Flota |
+| `subscription/link` | `link` (nombre libre, `--id`, `--dry-run`) | `link` (captura verbatim, identificador en vivo) | registry + diálogo «Nueva configuración» de la Flota |
+| `subscription/unlink` | `unlink` | `unlink` | registry + panel de la configuración en la Flota |
+| `subscription/rename` | `rename` | `rename` (captura verbatim) | registry + panel de la configuración en la Flota |
 | `project/register` | `projects register <path>` | `projects register` (ruta tecleada) | registry |
 | `project/forget` | `projects forget <path>` | `projects forget` (ruta tecleada) | registry |
 | `analytics/usage` | `usage` | `usage` | registry + Usage view |
@@ -98,6 +98,34 @@ the agent version it was measured against (`verifiedVersion`, codex-al-dia
 D11): «verified L2 with 0.156.1» in the scriptable subcommand, «verif L2
 0.156.1» in the Fleet view, «verificado con 0.156.1» in the desktop pill and
 detail.
+
+### A configuration, and what each surface does with it
+
+What hangs from an agent is one thing with one name on every surface — a
+configuration — and the contract behind it is `subscription/*` and the profile
+rows of `fleet/list` (flota-en-arbol). The three methods have a home in the
+three surfaces; so does everything they carry:
+
+| What the contract carries | CLI | TUI | GUI |
+|---|---|---|---|
+| `label`: the free name, sent as written; the daemon derives the identifier | `link <agent> <name…>`, several words or quoted | `link`, whose capture field takes the agent and then the name verbatim | the name field of the «Nueva configuración» dialog |
+| `name`: the identifier, when the client fixes it | `link … --id <identifier>` | — (the palette derives; the identifier is shown, not typed) | — (the form derives; the palette's typed form takes `name`) |
+| `dryRun`: the query that creates nothing | `link … --dry-run` | every change of the capture field; the identifier is shown before Enter | every change of the name field; the identifier is shown before «Crear» |
+| `reusesContextDir` | a line of the answer, for the query and for the link | a line in the capture field | a line under the name field |
+| `subscription/rename` | `rename <identifier> <name…>` | `rename`, bare or with its arguments | «Cambiar nombre» in the configuration's panel |
+| `data.subscriptionRefused` on 2005 | the daemon's English detail and remedy: the CLI's human output is English | a sentence of the shell, in its language, with what was typed | a sentence beside the field the refusal is about, in the interface's language |
+| `origin` of a profile row | «account» or «written by hand» beside each configuration of `fleet` | «cuenta» or «escrita a mano» on each branch of the Fleet | the state of the row; «Cambiar nombre» and «Quitar» only for `managed` |
+| `displayName` of a profile row: the free name | name and identifier under the agent, in `fleet` | name and identifier on its branch | the row, the composer, the sessions, the usage and the race |
+| `profileLabel` of `session/list` | — in human output (`sessions` lists the agent's command and never listed the configuration); it travels under `--json` | the configuration beside each session, by its name, and the filter finds it by name or identifier | the sessions, the session's header, the sidebar; and the phone's header and requests |
+
+The identifier is never derived outside the daemon: the three surfaces ask.
+`--id` is the CLI's alone because a script is who needs a fixed identifier; the
+other two show the one the daemon derives. Two gaps are declared, and neither
+is of this change: no terminal surface can give the provider's variable for an
+agent that declares none (the desktop dialog asks for it; the refusal in the
+terminal says so and names `config.toml`), and the human output of `meltemi
+sessions` does not list a session's configuration at all, by name or by
+identifier.
 
 ### `detach`, and why one surface declines it
 
