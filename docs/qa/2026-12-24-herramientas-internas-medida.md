@@ -82,8 +82,12 @@ aprobación de un comando y la de un cambio de archivos.
 | Adaptador | Herramienta | Versión medida |
 | --- | --- | --- |
 | Claude | `ToolSearch` | Claude Code 2.1.336 |
-| Claude | `EnterPlanMode` | Claude Code 2.1.336, a confirmar por la revisión independiente |
+| Claude | `EnterPlanMode` | Claude Code 2.1.336. Restringe lo que hace el agente, no lo amplía; lo que sigue pregunta por su cuenta |
 | Codex | ninguna | sin medir con el CLI real |
+
+El adaptador marca una llamada solo si, además del nombre, sus argumentos tienen la
+forma medida: `ToolSearch` con un `query` de palabras y, si acaso, `max_results`;
+`EnterPlanMode` sin argumentos. Cualquier otra forma viaja sin marca y pregunta.
 
 ## Lo que no se observó
 
