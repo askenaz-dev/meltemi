@@ -239,6 +239,15 @@ try {
   field().dispatchEvent(new Event("input", { bubbles: true }));
   changesTab().querySelector('button[aria-label="Copiar ruta"]').click();
   await until(() => world.copied.at(-1) === "src/lib/notices.ts", "Copying did not put the file's path on the clipboard");
+  // What was done is said by a notice, which keeps its corner with the panel
+  // open: over the panel, and never over the composer.
+  const said = () => [...root.querySelectorAll(".notices .notice")].find((node) => words(node).includes("ruta copiada"));
+  await until(() => said(), "Copying a path raised no notice");
+  const corner = box(said());
+  assert(!overlaps(corner, box(composer())), "A notice sits over the composer with the panel open");
+  const onTop = document.elementFromPoint(corner.left + corner.width / 2, corner.top + corner.height / 2);
+  assert(onTop && said().contains(onTop), "A notice is drawn under the session's panel");
+  assert(Math.abs(box(panel()).right - box(area()).right) < 1, "A notice pushed the panel out of its place");
   const openedBefore = world.opened.length;
   button("Abrir en el editor", changesTab()).click();
   await until(() => world.opened.length === openedBefore + 1 && world.opened.at(-1)[0] === "src/lib/notices.ts",

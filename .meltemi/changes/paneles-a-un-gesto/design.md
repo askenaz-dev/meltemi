@@ -174,6 +174,15 @@ el Editor».
   filtro `clean` corre al leer un archivo cambiado, como con `git status`.
 - Que copiar el índice de la persona no estorbe a un `git` suyo que lo reemplace en ese
   instante. Se lee de una vez y sin retenerlo; no se provocó la carrera.
+- **Las superficies se probaron sobre un daemon simulado.** Los escenarios de navegador
+  (`npm run test:panels-ui`, `npm run test:mobile-ui`) montan el armazón real sobre
+  respuestas de prueba; no corren en CI. Ninguna pestaña se abrió contra el daemon
+  real ni con un agente real: es la tarea 5.4.
+- **El recorrido con lector de pantalla** (tarea 5.2). Los nombres accesibles, los
+  roles y el foco se comprueban en las pruebas; no se escuchó con un lector.
+- **La aplicación Android empaquetada.** Las hojas se probaron en el navegador a
+  390 px, no en un teléfono ni en el emulador.
+- **macOS**: los acordes aceptan `Cmd` en lugar de `Ctrl`; no se pulsaron en un Mac.
 
 ## Lo que la implementación precisó
 

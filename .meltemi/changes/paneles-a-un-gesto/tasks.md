@@ -52,7 +52,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 
 ## 5. Cierre
 
-- [ ] 5.1 Escenario de navegador: abrir cada pestaña con su acorde, estrechar la
+- [x] 5.1 Escenario de navegador: abrir cada pestaña con su acorde, estrechar la
   ventana hasta el modo «encima» y volver
 - [ ] 5.2 Recorrido con teclado y con lector de pantalla
 - [ ] 5.3 `docs/ux/design-system.md` («Shell architecture»), la guía del escritorio, la

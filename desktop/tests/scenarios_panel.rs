@@ -1310,3 +1310,46 @@ fn the_header_of_the_session_is_one_row_and_the_rest_is_the_session_tab() {
         "The Session tab does not say the session's folder, its agent and its id",
     ]);
 }
+
+#[test]
+fn the_panel_has_a_browser_scenario_of_its_own() {
+    // Task 5.1. The scenario drives the real shell over a fake daemon; it is
+    // run by hand (`npm run test:panels-ui`), like the other browser scenarios.
+    let package = read("desktop/ui/package.json");
+    assert!(
+        package.contains("\"test:panels-ui\": \"node scripts/forge-browser-smoke.mjs panels\""),
+        "the scenario has its own script"
+    );
+    assert!(
+        read("desktop/ui/scripts/forge-browser-smoke.mjs").contains("\n  panels: \"Passed "),
+        "and the harness knows it"
+    );
+    let browser = browser();
+    assert!(
+        browser
+            .contains("document.getElementById(\"result\").textContent = \"PANELS-BROWSER-PASS\";"),
+        "it says when every step held"
+    );
+    // Each tab that has a chord is opened by it.
+    for chord in [
+        "chord(\"D\", { shiftKey: true });",
+        "chord(\"F\", { shiftKey: true });",
+        "chord(\"L\", { shiftKey: true });",
+        "chord(\"b\", { altKey: true });",
+    ] {
+        assert!(browser.contains(chord), "the scenario presses {chord}");
+    }
+    // The window is narrowed until the panel sits over the conversation, and
+    // widened back, at the three widths the design names.
+    for width in ["narrow(900);", "narrow(1600);", "narrow(0);"] {
+        assert!(browser.contains(width), "the scenario goes through {width}");
+    }
+    // A notice keeps its corner with the panel open.
+    driven(&[
+        "A notice sits over the composer with the panel open",
+        "A notice is drawn under the session's panel",
+        "A notice pushed the panel out of its place",
+        "At 1600 px the panel does not stop at sixty per cent of the area",
+        "Back at 1280 px the panel kept a width that leaves the conversation under its minimum",
+    ]);
+}
