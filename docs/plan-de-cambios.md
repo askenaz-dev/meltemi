@@ -2098,6 +2098,20 @@ el CLI real, Claude Code vuelve con su modelo predeterminado tras un corte. En l
 cuatro superficies. Una revisión independiente encontró cinco huecos antes del merge,
 todos cerrados.
 
+### `reglas-de-un-repositorio-ajeno` — del diseño completo del 2026-12-19, aprobada e implementada el 2026-12-24, vía completa
+
+Un repositorio clonado puede traer `.meltemi/permissions.toml`. Desde ahora lo que
+concede no rige hasta que la persona lo acepta en este equipo, regla por regla o
+todas a la vez, viéndolas escritas en palabras; las restricciones rigen siempre. Lo
+aceptado se guarda fuera del repositorio con la huella del archivo: si el archivo
+cambia, una regla nueva vuelve a esperar y lo que se quitó deja de regir. Sin
+aceptarlas se trabaja igual, solo se pregunta más. En las cuatro superficies; el
+teléfono dice por qué pregunta y no acepta. Una revisión independiente no encontró
+cómo hacer regir una regla sin aceptarla y dejó dos límites escritos: el daemon no
+distingue desde qué dispositivo se acepta (propuesta futura
+`aceptar-desde-el-equipo`) y una regla aceptada del proyecto pesa más que una
+denegación global, la precedencia de siempre, dicha en la pantalla.
+
 ### `terminal-en-el-panel` — del diseño completo del 2026-12-19, aprobada e implementada el 2026-12-24, vía completa
 
 Una terminal de la persona, en una pestaña del panel lateral. La lanza el lado Rust de
