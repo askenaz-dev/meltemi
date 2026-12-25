@@ -625,6 +625,82 @@ fn the_companion_keeps_still_and_says_what_waits() {
     );
 }
 
+// Scenario: La petición del teléfono explica la herramienta interna
+// Scenario: Una razón del agente no se lee como la procedencia
+#[test]
+fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
+    // The request is the desktop's own component, so its title and what the
+    // tool does not touch are the same text, read from the same catalogue.
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    assert!(mobile.contains("<PermissionAsk"));
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(
+        ask.contains("const internal = $derived(isInternal(item));")
+            && ask.contains("$t(\"ask.internal.what\")"),
+        "what it is and what it does not touch, where the daemon says it is one"
+    );
+    // The words are executed by `npm test`.
+    assert!(
+        read("desktop/ui/tests/internal-tools.test.ts")
+            .contains("the question says that it is an internal tool and what it does not touch")
+    );
+
+    // In the session's activity, a tool that passed for being internal says
+    // so: no request for it ever reached the phone, which
+    // `e2e_herramientas_internas` asserts on the daemon.
+    let log = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
+    assert!(
+        log.contains(
+            "decidedWithoutAsking(tool.permission?.decided?.rule ?? null)?.by === \"internal\""
+        ) && log.contains("$t(\"conv.by.internal\", { who })"),
+        "the phone's activity names the provenance in words"
+    );
+    // The line is an element of the daemon's own, with a mark no text can
+    // draw, and the agent's reason is said as a reason: neither the title nor
+    // the reason, which are the agent's to write, can read as it.
+    let line = log
+        .split("<p class=\"by\" data-provenance=\"internal\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</p>").next())
+        .expect("the daemon's line");
+    assert!(
+        line.contains("<Icon name=")
+            && !line.contains("part.reason")
+            && !line.contains("part.title"),
+        "{line}"
+    );
+    assert!(
+        log.contains("${$t(\"conv.tool.failed\")}: ${part.reason}"),
+        "a reason is said after the surface's own word for what failed"
+    );
+    assert!(
+        mobile.contains(
+            "<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)} />"
+        ),
+        "with the name of the agent that pilots the session"
+    );
+
+    // And driven on the real companion, at a phone's width, over a fake
+    // daemon (`npm run test:decisions-ui`).
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "The phone did not say why an internal tool passed: ",
+        "The phone's line could be written by an agent: ",
+        "A reason the agent wrote read as the daemon's line: ",
+        "The phone did not show the internal tool that waits",
+        "The phone did not explain the internal tool: ",
+        "The phone offered more than once or no: ",
+        "A target under 48 px on the internal tool: ",
+        "The internal tool widened the phone to ",
+        "The phone did not allow the internal tool once",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
 // Scenario: El vencimiento se ve en el teléfono
 // Scenario: El aviso se va solo en el teléfono
 // Scenario: El aviso no tapa dónde se escribe
@@ -699,6 +775,270 @@ fn the_companion_shows_the_notices_and_they_leave_by_themselves() {
         "A notice covered the navigation.",
         "The control of a notice is not a touch target.",
         "Tapping a notice did not open its session.",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// ---- paneles-a-un-gesto: the changes and the log of a session, as sheets ------
+
+// Scenario: Los cambios se leen desde el teléfono
+#[test]
+fn the_changes_of_a_session_are_read_on_the_phone_with_the_companions_own_reader() {
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    let nav = read("desktop/ui/src/lib/mobile-sheets.ts");
+    // A control in the session's header, which is a touch target, opens what the
+    // session offers besides itself.
+    assert!(
+        mobile.contains(r#"id="mobile-session-more" class="more" aria-haspopup="menu" aria-expanded={sheetMenu}"#)
+            && mobile.contains(r#"aria-label={$t("mobile.session.more")}"#),
+        "the session's header has a named control for its sheets"
+    );
+    let more = mobile
+        .split("\n  .actions button.more {")
+        .nth(1)
+        .expect("the style of the control")
+        .split('}')
+        .next()
+        .expect("its block");
+    assert!(
+        more.contains("min-width: var(--touch-min);"),
+        "the control of one sign is as wide as a target: {more}"
+    );
+    assert!(
+        nav.contains(r#"{ id: "changes", label: "panel.tab.changes" },"#)
+            && nav.contains(r#"{ id: "log", label: "panel.tab.log" },"#)
+            && nav.contains(r#"{ id: "tasks", label: "panel.tab.tasks" },"#),
+        "it offers the changes, the log and the tasks, under the desktop's own names"
+    );
+    assert!(
+        !nav.contains(r#"id: "files""#) && !nav.contains(r#"id: "terminal""#),
+        "the files and the terminal are not on the phone"
+    );
+    assert!(
+        read("desktop/ui/tests/mobile-sheets.test.ts").contains(
+            "// Scenario: Los cambios se leen desde el teléfono\ntest(\"a session offers its changes \
+             and its log, and nothing the phone does not have\""
+        ),
+        "an executed case holds what the control offers"
+    );
+    // The changes are the daemon's answer, the same one the desktop reads, and
+    // a file's diff is read with the reader the review of a lane uses.
+    let sheet = read("desktop/ui/src/lib/components/MobileSessionChanges.svelte");
+    assert!(
+        sheet.contains(r#"request<SessionChanges>("session/changes", asked)"#)
+            && sheet.contains(r#"request<SessionDiff>("session/diff", { ...asked, path })"#),
+        "the sheet asks by contract"
+    );
+    assert!(
+        sheet.contains("<MobileDiffReader diff={readableDiff(diff.diff)} pick={false} />"),
+        "a file's diff is read with the companion's reader"
+    );
+    let review = read("desktop/ui/src/lib/components/MobileReviewDiff.svelte");
+    assert!(
+        review.contains("<MobileDiffReader diff={lane.diff}>"),
+        "which is the one the review of a lane reads with"
+    );
+    // It only reads: nothing to open, to mention or to adopt.
+    for forbidden in ["openWith", "onMention", "worktree/", "<textarea", "<input"] {
+        assert!(
+            !sheet.contains(forbidden),
+            "the sheet of the changes only reads: `{forbidden}`"
+        );
+    }
+    // Every control of the sheets is a target.
+    for component in [
+        "MobileSessionChanges.svelte",
+        "MobileSessionRecord.svelte",
+        "MobileDiffReader.svelte",
+    ] {
+        let source = read(&format!("desktop/ui/src/lib/components/{component}"));
+        assert!(
+            source.contains("min-height: var(--touch-min);"),
+            "{component}: its controls measure at least the touch target"
+        );
+    }
+    let matrix = read("docs/paridad-nucleo.md");
+    assert!(
+        matrix.contains("session/changes") && matrix.contains("session/diff"),
+        "and what the sheet consumes has a home on every surface"
+    );
+    let browser = read("desktop/ui/tests/mobile-browser.mjs");
+    for witness in [
+        "The opened session offers no control for what else it has.",
+        "The control did not offer the session's changes and its log.",
+        "The phone offers what it does not have.",
+        "The session's changes did not open as a sheet.",
+        "The sheet does not take the whole screen.",
+        "A changed file does not say its kind and its lines: ",
+        "Tapping a changed file did not show its diff in the companion's reader.",
+        "The diff shown is not the daemon's for that file.",
+        "The next hunk of a session's diff could not be opened.",
+        "A binary file does not say why it has no diff.",
+        "under the touch target.",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// Scenario: Volver regresa a la sesión
+#[test]
+fn coming_back_from_a_sheet_lands_in_the_session_where_one_was_reading() {
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    // The session stays mounted under its sheet: what was read and what was
+    // being written are still there.
+    assert!(
+        mobile.contains("<div hidden={sheet !== null}>"),
+        "the session is hidden under its sheet, not taken down"
+    );
+    assert!(
+        mobile.contains(
+            r#"<button onclick={() => void closeSheet()}>{$t("mobile.back.session")}</button>"#
+        ),
+        "every sheet has its way back, said in words"
+    );
+    let back = mobile
+        .split("async function closeSheet() {")
+        .nth(1)
+        .expect("the way back")
+        .split("\n  }")
+        .next()
+        .expect("its body");
+    assert!(
+        back.contains("sheet = null;")
+            && back.contains("content?.scrollTo(0, sheetScroll);")
+            && back.contains(
+                r#"document.getElementById("mobile-session-more")?.focus({ preventScroll: true });"#
+            ),
+        "it returns to the place and to the control it left from: {back}"
+    );
+    // The place is taken before the entries move the page.
+    assert!(
+        mobile.contains("if (!sheetMenu) sheetScroll = content?.scrollTop ?? 0;"),
+        "where one was reading is taken when the control is touched"
+    );
+    // The log sheet reads the same log, with the same lines, as the desktop's tab.
+    let record = read("desktop/ui/src/lib/components/MobileSessionRecord.svelte");
+    assert!(
+        record.contains(
+            r#"request<LogPage>("session/log", { sessionId, projectRoot, offset, limit })"#
+        ) && record.contains("logLine(line, first + at)"),
+        "the log sheet reads the session's log"
+    );
+    assert!(
+        read("desktop/ui/src/lib/views/SessionDetail.svelte")
+            .contains(r#"import { logLine as lineOf } from "../log-line";"#),
+        "with the lines the desktop reads it with"
+    );
+    let browser = read("desktop/ui/tests/mobile-browser.mjs");
+    for witness in [
+        "Opening a sheet did not take the focus to it.",
+        "The way back did not return to the session.",
+        "Coming back did not return to where one was reading: ",
+        "Coming back lost what was being written.",
+        "Coming back did not return the focus to the control.",
+        "Coming back read the conversation again.",
+        "Coming back from a diff did not land on the file it was opened from.",
+        "The session's log did not open as a sheet.",
+        "An event that arrived did not reach the open log.",
+        "The way back from the log did not return to the session.",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// Scenario: Detener un trabajador se confirma
+#[test]
+fn stopping_a_worker_from_the_phone_asks_first() {
+    let sheet = read("desktop/ui/src/lib/components/MobileSessionTasks.svelte");
+    // The control only names the worker to the confirmation; it stops nothing.
+    assert!(
+        sheet.contains("<button onclick={() => (stopping = worker)}>"),
+        "asking to stop opens the question"
+    );
+    let confirmation = sheet
+        .split("<ConfirmDialog")
+        .nth(1)
+        .expect("the confirmation")
+        .split("/>")
+        .next()
+        .expect("its attributes");
+    assert!(
+        confirmation.contains(r#"title={$t("mobile.tasks.stop.ask", { task: worker.task })}"#)
+            && confirmation.contains("onCancel={() => (stopping = null)}")
+            && confirmation.contains("onConfirm={() => void stop(worker)}"),
+        "the question names the worker, and only its yes stops it"
+    );
+    // The one place the daemon is told to stop anything: after the yes.
+    assert_eq!(
+        sheet.matches("session/cancel").count(),
+        1,
+        "the worker's turn is cancelled from one place"
+    );
+    let stop = sheet
+        .split("async function stop(worker: LeadWorker) {")
+        .nth(1)
+        .expect("what the yes does")
+        .split("\n  }")
+        .next()
+        .expect("its body");
+    assert!(
+        stop.contains(r#"await invoke("daemon_notify", { method: "session/cancel", params: { sessionId: worker.sessionId } });"#),
+        "the yes cancels the worker's own session's turn"
+    );
+    // The shared confirmation rests on the safe answer.
+    let dialog = read("desktop/ui/src/lib/components/ConfirmDialog.svelte");
+    assert!(
+        dialog.contains("cancelButton?.focus();") && dialog.contains(r#"role="alertdialog""#),
+        "the confirmation is the shared accessible one, and its focus lands on Cancel"
+    );
+    // The rest of the sheet reads: the team is the coordinator's own account,
+    // and the queue is what the log holds as written and not sent.
+    assert!(
+        sheet.contains("return followLead({ sessionId: session.sessionId, projectRoot: session.projectRoot }, (status) => {")
+            && sheet.contains("const queued = $derived(queuedOf(fold(events)));"),
+        "the workers and the queue are read as the desktop reads them"
+    );
+    for forbidden in ["lead/stop", "session/direct", "<textarea", "<input"] {
+        assert!(
+            !sheet.contains(forbidden),
+            "the tasks sheet does nothing else: `{forbidden}`"
+        );
+    }
+    assert!(
+        sheet.contains("min-height: var(--touch-min);"),
+        "its controls measure at least the touch target"
+    );
+    let matrix = read("docs/paridad-nucleo.md");
+    assert!(
+        matrix.contains("lead/status") && matrix.contains("session/cancel"),
+        "and what it consumes has a home on every surface"
+    );
+    let browser = read("desktop/ui/tests/mobile-browser.mjs");
+    for witness in [
+        "A session with nothing else running does not say so on the phone.",
+        "The workers of a coordinator are not on the phone.",
+        "A worker does not say its state in a glyph and a word: ",
+        "A message that waits for the turn is not on the phone.",
+        "A worker that is not running is offered to stop.",
+        "The tasks sheet offers more than its way back and stopping a worker: ",
+        "Stopping a worker did not ask for confirmation.",
+        "The worker was stopped before the person confirmed.",
+        "The confirmation does not name the worker.",
+        "The confirmation rests on the destructive answer.",
+        "Cancelling the confirmation stopped the worker.",
+        "Confirming did not stop the worker.",
+        "Stopping a worker cancelled another session: ",
+        "The way back from the tasks did not return to the session.",
     ] {
         assert!(
             browser.contains(witness),

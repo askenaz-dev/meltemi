@@ -7,6 +7,7 @@ import {
   agentMemories,
   askTitle,
   choices,
+  isInternal,
   isQuestion,
   lineTone,
   reachOf,
@@ -126,4 +127,51 @@ test("a request is announced by what it would do", () => {
 
 test("a change reads line by line", () => {
   assert.deepEqual(["+a", "-b", " c", "@ d.ts"].map(lineTone), ["added", "removed", "same", "file"]);
+});
+
+// Scenario: Pregunta todo explica la herramienta interna
+test("an internal tool is announced as one only on the daemon's word", () => {
+  const tool = request({ tool: "other", summary: "ToolSearch", noRule: "manual", internal: true });
+  assert.ok(isInternal(tool));
+  assert.equal(askTitle(tool), "ask.internal");
+  // Two answers and no rule to make: it is asked because the session asks.
+  assert.deepEqual(acts(tool), ["allow-once", "reject"]);
+
+  // Without the daemon saying so it is a tool like any other, whatever the
+  // request calls itself.
+  for (const unsaid of [
+    request({ tool: "other", summary: "ToolSearch" }),
+    request({ tool: "other", summary: "internal" }),
+    request({ tool: "internal", summary: "ToolSearch" }),
+    request({ tool: "other", summary: "ToolSearch", internal: false }),
+    request({ tool: "other", summary: "ToolSearch", internal: "true" as unknown as boolean }),
+    request({ tool: "other", summary: "ToolSearch", internal: 1 as unknown as boolean }),
+  ]) {
+    assert.ok(!isInternal(unsaid), JSON.stringify(unsaid));
+    assert.equal(askTitle(unsaid), "ask.other");
+  }
+});
+
+test("a request that brings more than words is never told that it touches nothing", () => {
+  const said = { tool: "other", summary: "ToolSearch", internal: true } as const;
+  for (const more of [
+    { command: "rm -rf build" },
+    { path: "src/cart.ts" },
+    { morePaths: ["src/cart.ts"] },
+    { preview: { created: false, lines: ["+a"], omittedLines: 0 } },
+    { governs: true },
+  ]) {
+    assert.ok(!isInternal(request({ ...said, ...more })), JSON.stringify(more));
+  }
+  assert.equal(askTitle(request({ ...said, command: "npm test" })), "ask.execute");
+  // Nor a question, which is the agent's and is put in its own words.
+  const question = request({
+    ...said,
+    noRule: "question",
+    options: [
+      { optionId: "a", name: "This one", kind: "allow_once" },
+      { optionId: "b", name: "That one", kind: "allow_once" },
+    ],
+  });
+  assert.ok(isQuestion(question) && !isInternal(question));
 });

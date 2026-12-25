@@ -35,11 +35,12 @@
 //!   other tool still travels byte for byte (preguntas-del-agente design D2).
 
 use agent_client_protocol::schema::v1::{
-    ContentBlock, PermissionOption, PermissionOptionKind, RequestPermissionRequest, SessionId,
-    TextContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ContentBlock, Meta, PermissionOption, PermissionOptionKind, RequestPermissionRequest,
+    SessionId, TextContent, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use serde_json::{Value, json};
 
+use super::internal;
 use super::mapping;
 use super::rendezvous::Ask;
 
@@ -104,9 +105,17 @@ pub fn shim_server(exe: &std::path::Path, channel: &std::path::Path) -> (String,
 /// names it `file_path` and the proxy reads a path from there rather than from a
 /// key this adapter would have to rename; a search that names none searches
 /// where the CLI is working, and says so there, with the files its pattern wants.
+///
+/// One of the CLI's own tools, in the shape it was measured with, travels with
+/// one fact added: that it is internal ([`internal`],
+/// herramientas-internas-del-agente D2, D3). It is put to the proxy like every
+/// other call, and answered by nobody here.
 #[must_use]
 pub fn request_for(session_id: &SessionId, ask: &Ask) -> RequestPermissionRequest {
     let (tool, input) = (ask.tool.as_str(), &ask.input);
+    if internal::is_internal(tool, input) {
+        return internal_request(session_id, ask);
+    }
     let mut fields = ToolCallUpdateFields::new()
         .kind(mapping::kind_of(tool))
         .status(ToolCallStatus::Pending)
@@ -141,6 +150,44 @@ pub fn request_for(session_id: &SessionId, ask: &Ask) -> RequestPermissionReques
             ask.tool_use_id.as_deref().unwrap_or(tool).to_string(),
             fields,
         ),
+        vec![
+            PermissionOption::new(ALLOW_ONCE, "Allow once", PermissionOptionKind::AllowOnce),
+            PermissionOption::new(REJECT, "Reject", PermissionOptionKind::RejectOnce),
+        ],
+    )
+}
+
+/// The request for one of the CLI's internal tools: what the proxy has to be
+/// able to read to believe the mark, and nothing it would have to take on
+/// trust.
+///
+/// The tool's own name is the title, never a name with an argument beside it.
+/// The kind is the one the tool had, because the mark travels beside the kind
+/// and does not replace it: a refusal somebody wrote for that kind still
+/// reaches the call. The arguments travel as they came. And it carries no
+/// place and nothing to show: it has neither, and the proxy asks about a
+/// marked call that brings either.
+fn internal_request(session_id: &SessionId, ask: &Ask) -> RequestPermissionRequest {
+    let tool = ask.tool.as_str();
+    let arguments = if ask.input.is_object() {
+        ask.input.clone()
+    } else {
+        json!({})
+    };
+    let fields = ToolCallUpdateFields::new()
+        .kind(mapping::kind_of(tool))
+        .status(ToolCallStatus::Pending)
+        .title(tool)
+        .raw_input(arguments);
+    let mut meta = Meta::new();
+    meta.insert("meltemi".into(), json!({ "internal": true }));
+    RequestPermissionRequest::new(
+        session_id.clone(),
+        ToolCallUpdate::new(
+            ask.tool_use_id.as_deref().unwrap_or(tool).to_string(),
+            fields,
+        )
+        .meta(meta),
         vec![
             PermissionOption::new(ALLOW_ONCE, "Allow once", PermissionOptionKind::AllowOnce),
             PermissionOption::new(REJECT, "Reject", PermissionOptionKind::RejectOnce),
@@ -416,6 +463,125 @@ mod tests {
             None,
             input.clone(),
         )
+    }
+
+    #[test]
+    fn a_tool_of_the_list_travels_marked_beside_the_kind_it_had() {
+        // Scenario: Una herramienta de la lista viaja declarada
+        for (tool, input, arguments) in [
+            (
+                "ToolSearch",
+                json!({ "query": "select:Read,Edit", "max_results": 5 }),
+                json!({ "query": "select:Read,Edit", "max_results": 5 }),
+            ),
+            ("EnterPlanMode", json!({}), json!({})),
+            // No arguments given at all is an empty set of them.
+            ("EnterPlanMode", Value::Null, json!({})),
+        ] {
+            let request = request_for(
+                &SessionId::new("s-1"),
+                &asked(tool, Some("toolu_1"), &input),
+            );
+            let wire = serde_json::to_value(&request.tool_call).expect("serialise");
+            assert_eq!(wire["_meta"]["meltemi"]["internal"], true, "{tool}: {wire}");
+            // The kind it had without the mark, and its own name as the title.
+            let unmarked = serde_json::to_value(mapping::kind_of(tool)).expect("a kind");
+            assert_eq!(wire["kind"], unmarked, "{tool}");
+            assert_eq!(wire["kind"], "other", "{tool}");
+            assert_eq!(wire["title"], tool);
+            assert_eq!(wire["toolCallId"], "toolu_1");
+            assert_eq!(
+                wire["rawInput"], arguments,
+                "{tool}: its arguments as they came"
+            );
+            // No place and nothing shown: the proxy asks about a marked call
+            // that brings either.
+            assert!(wire.get("content").is_none(), "{tool}: {wire}");
+            assert!(wire.get("locations").is_none(), "{tool}: {wire}");
+            assert!(wire.get("rawOutput").is_none(), "{tool}: {wire}");
+        }
+    }
+
+    #[test]
+    fn a_marked_call_is_still_a_question_to_the_proxy_and_never_an_answer() {
+        // Scenario: El adaptador no contesta por el proxy
+        let input = json!({ "query": "select:Read" });
+        let ask = asked("ToolSearch", Some("toolu_1"), &input);
+        let request = request_for(&SessionId::new("s-1"), &ask);
+        // The same two answers as any other call: this once, or no.
+        let offered: Vec<_> = request
+            .options
+            .iter()
+            .map(|option| (option.option_id.0.to_string(), option.kind))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                (ALLOW_ONCE.to_string(), PermissionOptionKind::AllowOnce),
+                (REJECT.to_string(), PermissionOptionKind::RejectOnce),
+            ]
+        );
+        // And what the CLI is told is what the proxy decided, the mark or not:
+        // no decision, a refusal, a cancellation and an answer nobody offered
+        // are all a no.
+        for refused in [
+            Decision::Unavailable,
+            Decision::Cancelled,
+            Decision::Selected(REJECT.to_string()),
+            Decision::Selected("something-else".to_string()),
+        ] {
+            assert_eq!(payload(&refused, &input)["behavior"], "deny", "{refused:?}");
+        }
+        assert_eq!(
+            payload(&Decision::Selected(ALLOW_ONCE.to_string()), &input)["behavior"],
+            "allow"
+        );
+        // The module that knows the list builds requests and decides nothing:
+        // it has no way to answer the CLI.
+        let source = include_str!("internal.rs");
+        let shipped = source.split("#[cfg(test)]").next().unwrap_or_default();
+        for answering in ["Decision", "payload(", "\"behavior\"", "\"allow\""] {
+            assert!(
+                !shipped.contains(answering),
+                "internal.rs mentions {answering}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_is_not_on_the_list_or_not_in_its_shape_travels_unmarked() {
+        // Scenario: Una herramienta que el adaptador no conoce no se declara
+        // Scenario: Un nombre parecido no basta
+        // Scenario: Una herramienta de la lista con otros argumentos no se declara
+        for (tool, input) in [
+            ("TodoWrite", json!({ "todos": "two" })),
+            ("Agent", json!({ "description": "x", "prompt": "y" })),
+            ("Skill", json!({ "skill": "deploy" })),
+            (
+                "ExitPlanMode",
+                json!({ "plan": "…", "planFilePath": "plan.md" }),
+            ),
+            ("mcp__probe__ToolSearch", json!({ "query": "select:Read" })),
+            ("toolsearch", json!({ "query": "select:Read" })),
+            ("ToolSearch", json!({ "query": "shell:startup" })),
+            (
+                "ToolSearch",
+                json!({ "query": "select:Read", "path": "src" }),
+            ),
+            ("ToolSearch", json!({})),
+            ("EnterPlanMode", json!({ "plan": "delete everything" })),
+            ("Bash", json!({ "command": "ls" })),
+        ] {
+            let request = request_for(
+                &SessionId::new("s-1"),
+                &asked(tool, Some("toolu_1"), &input),
+            );
+            let wire = serde_json::to_value(&request.tool_call).expect("serialise");
+            assert!(wire.get("_meta").is_none(), "{tool} {input}: {wire}");
+            // And as it always travelled: its arguments shown, and as they came.
+            assert_eq!(wire["rawInput"], input, "{tool}");
+            assert!(wire["content"].is_array(), "{tool}: {wire}");
+        }
     }
 
     #[test]

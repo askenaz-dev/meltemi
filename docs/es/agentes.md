@@ -145,6 +145,16 @@ agente pida permiso a Meltemi. Lee las restricciones de la entrada y revisa la s
   vez por una llamada que ya permitiste. El adaptador contesta esa segunda pregunta con tu
   decisión cuando la llamada, la herramienta y sus argumentos son los mismos; si algo
   difiere, se te pregunta.
+- Herramientas internas: `ToolSearch` y `EnterPlanMode`, medidas con Claude Code 2.1.336. Solo
+  organizan el trabajo de la propia CLI, así que fuera de `manual` pasan sin preguntar y la
+  conversación lo dice. El adaptador declara interna una herramienta solo por su nombre exacto y
+  solo con los argumentos con que se midió: `ToolSearch` con un `query` de nombres de herramientas
+  o palabras sueltas y, como mucho, `max_results`; `EnterPlanMode` sin ninguno. Todo lo demás
+  pregunta como antes: una herramienta de un servidor MCP, se llame como se llame; `ExitPlanMode`,
+  que presenta un plan para aprobar; `Agent`, `Skill` y `AskUserQuestion`; y cualquier herramienta
+  que añada una versión posterior de la CLI. El adaptador sigue relevando cada llamada al proxy de
+  permisos y no contesta ninguna por su cuenta. Consulta
+  [cuánto decide una sesión por su cuenta](sesion-libre.md).
 - Controles por sesión mediante argumento de inicio: `model` y `effort`. Puedes elegir uno o ambos al abrir Claude Code.
 
 ### codex-cli — Codex CLI
@@ -219,9 +229,10 @@ componen las dos cosas aún no se ha medido con una sesión real.
 
 ## Trabajar con varios agentes en el escritorio
 
-Abre una conversación y pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta
-con instrucciones, historial y permisos propios. Coordina las ediciones sobre los mismos
-archivos. El selector permite volver a cada conversación, incluidas las terminadas.
+Abre una conversación, abre **Sesión** en [su panel](sesion-libre.md#el-panel-de-la-sesión) y
+pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta con instrucciones, historial y
+permisos propios. Coordina las ediciones sobre los mismos archivos. La pestaña **Tareas** lista
+los agentes del trabajo, incluidos los terminados, y abre cada conversación.
 El escritorio guarda juntos solo sus identificadores en el estado de la interfaz.
 **Finalizar agente** detiene el proceso elegido.
 
@@ -336,8 +347,11 @@ Si un agente que instalaste aparece como no detectado:
 En el compositor del IDE, abre un proyecto Git y selecciona **Lead Agent**.
 Elige un perfil de Claude Code para coordinar y nombra los perfiles de Claude
 Code o Codex que deban trabajar. El compositor lista los coordinadores activos.
-La sesión muestra las preguntas, los permisos pendientes y las sesiones de
-los trabajadores. En la TUI, usa las flechas izquierda y derecha para elegir
+La pestaña **Tareas** del panel de la sesión muestra las preguntas, los permisos
+pendientes y cada trabajador con su estado, su agente, su rama y su resultado.
+Abre la sesión de cada uno y permite detener a un trabajador, o al coordinador
+con su equipo. La cabecera de la sesión cuenta lo que sigue en marcha y lleva a
+la pestaña. En la TUI, usa las flechas izquierda y derecha para elegir
 un trabajador y Enter para abrirlo.
 
 En la configuración de usuario, `[lead]` admite

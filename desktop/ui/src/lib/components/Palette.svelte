@@ -12,6 +12,7 @@
   import { METHOD_FORMS } from "../generated/method-forms";
   import type { MessageKey } from "../messages";
   import { openTray, unseenCount } from "../notices";
+  import { chordWords, offeredEntries, type PanelTab } from "../side-panel";
   import Icon from "./Icon.svelte";
   import MethodForm from "./MethodForm.svelte";
 
@@ -20,19 +21,25 @@
     onNavigate,
     onOpenSession,
     onOpenChange,
+    onPanel,
   }: {
     onClose: (restoreFocus?: boolean) => void;
     onNavigate: (view: ViewId) => void;
     onOpenSession: (id: string) => void;
     onOpenChange: (name: string, artifact?: string) => void;
+    /** Opens a tab of the side panel of the session in front, or shows and
+        hides it. Absent when no conversation is in front. */
+    onPanel?: (what: PanelTab | "toggle") => void;
   } = $props();
 
   /** What each place to go is, in a word. */
-  const JUMP_WORD: Record<"session" | "change" | "notices", MessageKey> = {
+  const JUMP_WORD: Record<"session" | "change" | "notices" | "panel", MessageKey> = {
     session: "palette.session",
     change: "palette.change",
     notices: "palette.notices",
+    panel: "palette.panel",
   };
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 
   const GROUP_ORDER: MethodGroup[] = [
     "session",
@@ -94,7 +101,7 @@
     label: string;
     context: string;
     root: string;
-    kind: "session" | "change" | "notices";
+    kind: "session" | "change" | "notices" | "panel";
     artifact?: string;
   };
   const jumps = $derived.by(() => {
@@ -120,6 +127,21 @@
       id: "notices", label: $t("notices.tray"), context: $t("notices.unseen", { n: $unseenCount }),
       root: "", kind: "notices",
     });
+    // And so is what the side panel of the conversation in front can show:
+    // the same entries as its "+", with their chords (paneles-a-un-gesto D2).
+    if (onPanel) {
+      targets.push({
+        id: "toggle", label: $t("panel.toggle"),
+        context: chordWords($t("panel.chord.toggle"), mac), root: "", kind: "panel",
+      });
+      for (const entry of offeredEntries()) {
+        targets.push({
+          id: entry.id, label: $t("panel.open") + ": " + $t(entry.label),
+          context: entry.chordLabel ? chordWords($t(entry.chordLabel), mac) : "",
+          root: "", kind: "panel",
+        });
+      }
+    }
     return fuzzyRank(query, targets, (target) => `${target.label} ${target.context} ${target.id}`)
       .slice(0, 8).map((row) => row.item);
   });
@@ -133,6 +155,7 @@
     onClose(false);
     if (target.kind === "session") onOpenSession(target.id);
     else if (target.kind === "notices") openTray();
+    else if (target.kind === "panel") onPanel?.(target.id as PanelTab | "toggle");
     else onOpenChange(target.id, target.artifact);
   }
 

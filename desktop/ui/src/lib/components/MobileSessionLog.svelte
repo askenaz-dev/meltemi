@@ -2,17 +2,26 @@
 <script lang="ts">
   import { get } from "svelte/store";
   import { conn, request } from "../daemon";
-  import { fold, type FoldEvent, type SystemLine } from "../conversation";
+  import { fold, type AgentTool, type FoldEvent, type SystemLine } from "../conversation";
+  import { decidedWithoutAsking } from "../event-words";
   import { changeOf, changeWords, enters, leaves, type AutonomyChange } from "../full-mode";
   import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
   import { sessionFailure } from "../session-failure";
   import { tailLog, type LogPage, type LogTail } from "../log-tail";
   import { isLive, onSessionEvent, type ReadStatus, type SessionInfo } from "../stores";
+  import Icon from "./Icon.svelte";
   import Markdown from "./Markdown.svelte";
 
   const RECENT_LINES = 160;
-  let { session }: { session: SessionInfo } = $props();
+  let {
+    session,
+    who,
+  }: {
+    session: SessionInfo;
+    /** The agent, as the person knows it. */
+    who: string;
+  } = $props();
   let status: ReadStatus = $state("loading");
   let events: FoldEvent[] = $state([]);
   let restart = $state(0);
@@ -29,6 +38,15 @@
     // the account of what it granted (modo-sin-preguntas D9).
     (item.kind === "system" && item.type === "autonomy_changed" && aboutFull(changeOf(item.payload))),
   ));
+
+  /**
+   * Whether a tool passed for being one of the agent's own. It never reached
+   * this phone as a request, so the activity is where it is said
+   * (herramientas-internas-del-agente, Pantallas).
+   */
+  function passedAsInternal(tool: AgentTool): boolean {
+    return decidedWithoutAsking(tool.permission?.decided?.rule ?? null)?.by === "internal";
+  }
 
   /** Whether a change of autonomy is about the mode that stops asking. */
   function aboutFull(change: AutonomyChange): boolean {
@@ -124,7 +142,19 @@
           {#if part.kind === "text"}
             <Markdown text={part.text} />
           {:else if part.kind === "tool"}
-            <p><code>{part.title}</code>{part.reason ? ` · ${part.reason}` : ""}</p>
+            <!-- The title and the reason are the agent's words, and the reason is
+                 said as one: what failed, after the surface's own word for it. -->
+            <p>
+              <code>{part.title}</code>{#if part.reason}<span class="reason"
+                  >{` · ${$t("conv.tool.failed")}: ${part.reason}`}</span>{/if}
+            </p>
+            {#if passedAsInternal(part)}
+              <!-- The daemon's line is its own, with a mark no text can draw:
+                   nothing the agent wrote above can read as it. -->
+              <p class="by" data-provenance="internal">
+                <Icon name="check" size={14} />{$t("conv.by.internal", { who })}
+              </p>
+            {/if}
           {/if}
         {/each}
       {:else if item.kind === "empty"}
@@ -153,6 +183,16 @@
     overflow-wrap: anywhere;
   }
   article p { white-space: pre-wrap; }
+  .reason { color: var(--text-muted); }
+  .by {
+    display: flex;
+    align-items: center;
+    gap: var(--sp-1);
+    margin: 0;
+    white-space: normal;
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+  }
   .np { color: var(--danger); }
   button { min-height: var(--touch-min); }
 </style>

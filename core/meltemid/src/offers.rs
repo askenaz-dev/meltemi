@@ -450,6 +450,7 @@ mod tests {
             path: paths.first().cloned(),
             more_paths: paths.iter().skip(1).cloned().collect(),
             mentions: vec![],
+            internal: None,
         }
     }
 

@@ -92,6 +92,47 @@ stopped — each with glyph, word and count, and an empty one is not drawn
 in a section of its own: the same set, the same order and the same close as the
 strip, which remains the way to every tab when the bar is folded to its rail.
 
+### The session's side panel
+
+The session screen is the conversation, with its composer under it, and on
+demand a **side panel** to its right (`paneles-a-un-gesto`, 2026-12-24). The
+panel is born closed and opens only by a gesture: the `+` at the end of the
+session's header, a chord, the View menu or the palette. Nothing opens it by
+itself.
+
+- **Tabs.** Changes, Files, Log, Tasks and Session, each with an icon and a
+  name, in one strip that never scrolls: a tab gives up its name before its
+  icon. A tab stays mounted while it is open. The `+` moves to the end of the
+  strip while the panel is open. An entry whose capability the installation
+  lacks is not drawn; the terminal and the side chat have their place in the
+  list and arrive with changes of their own.
+- **Measures.** Default width 420 px, minimum 320 px, at most 60 % of the
+  session's area and never past what leaves the conversation 420 px. One width
+  for the whole application, kept when the edge is released. The panel's left
+  edge is a separator with a name and a declared value: it moves with the
+  pointer, with the arrows by 16 px, and with Home and End to its two ends.
+- **Over the conversation.** Where the area is under 740 px the panel takes
+  the conversation's room and nothing else: the header and the composer stay,
+  so a question that waits is never under it. It offers "Back to the
+  conversation" and Esc closes it. The sidebar is never folded on its behalf.
+- **Memory.** Each conversation keeps its tabs, the one in front and whether
+  the panel shows, for the fifty most recent conversations.
+- **The header is one row**: who the session is and how it stands, and to the
+  right the search, the count of what runs besides the turn and the `+`.
+  Everything else is in the Session tab. Nothing sits between the header and
+  the conversation.
+- **Notices** keep their corner over the panel as over the conversation.
+
+A list in the panel says each state with a sign and a word: `A` added, `M`
+modified, `D` deleted, `R` renamed and `?` touched for a changed file, and the
+session's own glyphs for a worker. A figure nobody counted is never shown as
+zero.
+
+The Android companion has no room for two columns. A session open on the phone
+has a `+` in its header that offers Changes, Log and Tasks, each as a sheet
+that takes the screen, with its way back to the session as it was. Files and
+the terminal are not on the phone.
+
 ## Elevation and density
 
 Settings groups eight destinations under Preferences, Workspace and Application.
@@ -174,6 +215,19 @@ One component asks, in the composer, in the tray and on the phone
   writing, digits count only with the focus on it, and nothing counts in its first
   half second.
 - `--warn` marks a file that governs the agent, always with its sentence.
+- **An internal tool says what it is.** A tool of the agent's that only
+  organises its own work reaches a person only in `manual`, or where the
+  configuration asks. Then the title reads "Claude Code wants to use an internal
+  tool", and a sentence under it says what that means: it does not touch files,
+  run commands or reach the network. The words come from the daemon's mark on
+  the waiting entry, never from the request's own title, and such a request
+  offers no rule to remember.
+- **What passed without asking says why, in the daemon's own place.** A call
+  granted for being internal reads "not asked: an internal tool of Claude Code"
+  where a contained read reads "not asked: reading the project". On the phone
+  that line is an element of its own under the call, with the check icon, and a
+  reason the agent gives for a failure is said after "failed:". Nothing the
+  agent writes, a title or a reason, can be read as that line.
 
 The autonomy of a session is always visible in its composer, says in words what
 each mode lets through, and is changed there. Raising it on the phone asks for a
@@ -212,6 +266,11 @@ nobody forgets that it is on.
 
 In the terminal the same mode is the glyph `△`, with the ASCII twin `/!\`, and
 its word.
+
+An internal tool that waits is, in the terminal's tray, the glyph `◇` with the
+ASCII twin `<>` and the words "internal tool". The mark goes before the kind and
+the title, which are the agent's to write, and both are drawn with the mark's
+glyph escaped: a title cannot draw the mark for itself.
 
 ## Entity identity
 
@@ -309,6 +368,16 @@ looks (`avisos-que-se-van`, 2026-12-24).
   label, and with a turn in flight no control is named "Send"
   (`pulido-de-la-sesion`, 2026-12-18; it replaces the rule of
   `sesiones-en-la-barra`, where a bare `Enter` was a line break).
+- The session's side panel has chords that work from anywhere in the session,
+  the composer included: `Ctrl+Shift+D` Changes, `Ctrl+Shift+F` Files,
+  `Ctrl+Shift+L` Log, and `Ctrl+Alt+B` shows and hides the panel (`Cmd` in
+  place of `Ctrl` on macOS). A chord opens its tab and gives it the focus;
+  pressed again with the focus in that tab it gives the focus back to the
+  composer and closes nothing. A tab is closed with its `x` or with `Delete`
+  on it. The `+` menu is walked with the arrows, `Enter` takes an entry and
+  `Esc` closes it and returns the focus to the control. Inside the panel the
+  shell's single-key shortcuts do not act, as they do not inside a field
+  (`paneles-a-un-gesto`, 2026-12-24).
 
 ## Motion
 
@@ -324,7 +393,9 @@ looks (`avisos-que-se-van`, 2026-12-24).
   that animates withdraws its own animation in its own reduced-motion branch;
   the global kill-switch in `app.css` is a backstop, not the design.
 - Never animate the permission tray, a permission card, the notices, the
-  signal banners or the sidebar: they arrive still.
+  signal banners or the sidebar: they arrive still. Opening, closing and
+  resizing the session's side panel, and its `+` menu, change the layout at
+  once.
 
 ### Motion vocabulary
 
