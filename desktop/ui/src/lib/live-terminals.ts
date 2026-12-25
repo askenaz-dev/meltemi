@@ -316,6 +316,22 @@ export async function endTerminal(key: string): Promise<void> {
   if (terminal.id !== null) await invoke(command("close"), { id: terminal.id }).catch(() => {});
 }
 
+/**
+ * Whether something runs in a terminal besides its shell, as the host says:
+ * `true`, `false`, or `null` when it cannot tell, and closing it is then
+ * confirmed every time (D5). A terminal whose shell never started or ended
+ * runs nothing.
+ */
+export async function terminalRunning(key: string): Promise<boolean | null> {
+  const terminal = held.get(key);
+  if (!terminal || terminal.id === null || terminal.ended) return false;
+  try {
+    return await invoke<boolean | null>(command("running"), { id: terminal.id });
+  } catch {
+    return null;
+  }
+}
+
 /** The keys of the terminals a conversation holds. */
 export function terminalsOf(session: string): string[] {
   return [...held.keys()].filter((key) => key.startsWith(session + "/"));

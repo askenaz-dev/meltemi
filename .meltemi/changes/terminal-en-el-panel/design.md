@@ -296,6 +296,23 @@ cercano a su intención. La medida completa está en
   `node scripts/terminal-shots.mjs`: la pestaña en oscuro y en claro y la
   confirmación de un pegado.
 
+**Cerrar (tarea 2.6)**
+
+- **Saber si hay algo corriendo.** En Windows, el *job object* del shell cuenta
+  todo lo que lanzó, a cualquier profundidad; más procesos que el shell es algo
+  corriendo. Para eso `meltemi-process` gana una consulta,
+  `Scope::processes`, que solo cuenta: el daemon no la usa ni gana nada con
+  ella. En macOS y Linux se mira el grupo en primer plano de la terminal: un
+  programa en primer plano se lo quita al shell; uno en segundo plano no, y no se
+  ve. Leído, no medido. Donde no se puede saber, se pregunta siempre.
+- **La X de una terminal con algo corriendo pregunta**: «Hay un proceso en
+  marcha en esta terminal. Cerrarla lo termina.» · «Cerrar» · «Cancelar». Sin
+  nada corriendo, cierra sin preguntar.
+- **Cerrar la ventana con terminales abiertas pregunta siempre**, corra algo o
+  no, y dice cuántas hay. Va antes de la guarda de archivos sin guardar.
+- Un comando más del escritorio, `running`, con su permiso en la capacidad de
+  la terminal.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

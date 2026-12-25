@@ -5,6 +5,7 @@
 // records what it was asked and prints what a shell would: the emulator, the
 // tab, the keys and the paste are the real ones.
 import { mount, unmount } from "svelte";
+import { emit } from "@tauri-apps/api/event";
 import App from "../src/App.svelte";
 import { setLocale } from "../src/lib/i18n";
 import { keyOf, liveOf } from "../src/lib/live-terminals";
@@ -179,10 +180,28 @@ try {
   one('[data-side-panel] button[aria-label="Cerrar Terminal 2"]').click();
   await until(() => world.terminals.closed.includes(second), "Closing the tab did not end its shell");
   await until(() => !tabs().includes("Terminal 2"), "The closed terminal's tab is still there");
-  for (const name of ["Terminal 3", "Terminal 4"]) {
-    one(`[data-side-panel] button[aria-label="Cerrar ${name}"]`).click();
-    await until(() => !tabs().includes(name), `${name} did not close`);
-  }
+  // With something running, the X asks first; Cancel keeps it.
+  const third = hostOf(1);
+  world.terminals.running[third.id] = true;
+  const confirmation = () => document.querySelector('[role="alertdialog"]');
+  one('[data-side-panel] button[aria-label="Cerrar Terminal 3"]').click();
+  await until(() => confirmation(), "Closing a terminal with something running did not ask first");
+  assert(words(confirmation()).includes("Hay un proceso en marcha en esta terminal. Cerrarla lo termina."),
+    "The question does not say that closing ends what runs");
+  [...confirmation().querySelectorAll("button")].find((b) => words(b) === "Cancelar").click();
+  await until(() => !confirmation(), "Cancel did not close the question");
+  assert(tabs().includes("Terminal 3") && !world.terminals.closed.includes(third.id), "Cancelling closed the terminal");
+  one('[data-side-panel] button[aria-label="Cerrar Terminal 3"]').click();
+  await until(() => confirmation(), "The question did not come back");
+  [...confirmation().querySelectorAll("button")].find((b) => words(b) === "Cerrar").click();
+  await until(() => world.terminals.closed.includes(third.id) && !tabs().includes("Terminal 3"), "Confirming did not end the terminal");
+  // Where the host cannot tell, it asks every time.
+  const fourth = hostOf(1);
+  world.terminals.running[fourth.id] = null;
+  one('[data-side-panel] button[aria-label="Cerrar Terminal 4"]').click();
+  await until(() => confirmation() && words(confirmation()).includes("No se puede saber"), "A terminal the host cannot read did not ask before closing");
+  [...confirmation().querySelectorAll("button")].find((b) => words(b) === "Cerrar").click();
+  await until(() => !tabs().includes("Terminal 4"), "Terminal 4 did not close");
   assert(words(talk()).length > 0, "The conversation is gone");
 
   printed(first.id, "\r\nlisto\r\n");
@@ -190,6 +209,19 @@ try {
   // back to the front when it pleases, and what is asked here is whether the
   // bytes reached this terminal and no other.
   await until(() => buffer(FRONT, "terminal").includes("listo"), "What the shell printed after the others closed did not reach its terminal");
+
+  // --- closing the window with a terminal open asks first ------------------------------
+  await emit("app:close-requested");
+  await until(() => confirmation(), "Closing the window with a terminal open did not ask first");
+  assert(words(confirmation()).includes("Hay una terminal abierta. Cerrar Meltemi termina su shell"),
+    "The question does not say that closing ends the terminal");
+  [...confirmation().querySelectorAll("button")].find((b) => words(b) === "Cancelar").click();
+  await until(() => !confirmation(), "Cancel did not close the question");
+  assert(!world.quit, "Cancelling closed the window");
+  await emit("app:close-requested");
+  await until(() => confirmation(), "The question did not come back");
+  [...confirmation().querySelectorAll("button")].find((b) => words(b) === "Cerrar Meltemi").click();
+  await until(() => world.quit, "Confirming did not close the window");
 
   await unmount(app);
   document.getElementById("result").textContent = "TERMINAL-BROWSER-PASS";

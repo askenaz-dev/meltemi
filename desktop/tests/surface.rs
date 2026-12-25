@@ -93,7 +93,7 @@ fn the_terminal_is_granted_to_the_main_window_and_to_nothing_else() {
         serde_json::json!(["main"]),
         "it names the main window and no other"
     );
-    let commands = ["open", "write", "resize", "close", "open_link"];
+    let commands = ["open", "write", "resize", "close", "open_link", "running"];
     let granted: Vec<String> = commands
         .iter()
         .map(|command| format!("terminal:allow-{}", command.replace('_', "-")))
@@ -130,7 +130,7 @@ fn the_terminal_is_granted_to_the_main_window_and_to_nothing_else() {
         );
     }
     assert!(
-        read("desktop/src/terminal.rs").contains("open, write, resize, close, open_link"),
+        read("desktop/src/terminal.rs").contains("open, write, resize, close, open_link, running"),
         "the plugin registers exactly the commands the capability grants"
     );
 }

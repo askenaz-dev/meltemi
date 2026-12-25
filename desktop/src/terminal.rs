@@ -471,6 +471,38 @@ impl Terminal {
             .map_err(|error| TerminalError::new("io", format!("resizing the terminal: {error}")))
     }
 
+    /// Whether something runs in the terminal besides its shell, which closing
+    /// would end (design D5); `None` when it cannot be told, and the surface
+    /// then asks every time.
+    ///
+    /// On Windows the shell's job object counts everything it launched, at
+    /// any depth: more than the shell is something running. On macOS and Linux
+    /// a program in the foreground takes the terminal's process group from the
+    /// shell; one sent to the background does not, and is not seen.
+    #[must_use]
+    pub fn running(&self) -> Option<bool> {
+        if self.ended.load(Ordering::SeqCst) {
+            return Some(false);
+        }
+        if cfg!(windows) {
+            return self.scope.processes().ok().flatten().map(|count| count > 1);
+        }
+        self.foreground_is_not_the_shell()
+    }
+
+    #[cfg(unix)]
+    fn foreground_is_not_the_shell(&self) -> Option<bool> {
+        let master = lock(&self.master);
+        let leader = master.as_ref()?.process_group_leader()?;
+        Some(u32::try_from(leader).ok()? != self.pid)
+    }
+
+    #[cfg(not(unix))]
+    #[allow(clippy::unused_self)]
+    fn foreground_is_not_the_shell(&self) -> Option<bool> {
+        None
+    }
+
     /// Ends the shell and everything it launched. Idempotent, and what
     /// dropping a terminal does.
     pub fn end(&self) {
@@ -626,6 +658,15 @@ impl Terminals {
         self.get(window, id)?.resize(size)
     }
 
+    /// Whether something runs in terminal `id`; see [`Terminal::running`].
+    ///
+    /// # Errors
+    ///
+    /// The window has no such terminal.
+    pub fn running(&self, window: &str, id: u32) -> Result<Option<bool>, TerminalError> {
+        Ok(self.get(window, id)?.running())
+    }
+
     /// Closes terminal `id`: its shell and everything it launched end.
     ///
     /// # Errors
@@ -765,6 +806,17 @@ fn resize(
         .resize(window.label(), id, Size { cols, rows })
 }
 
+/// Whether something runs in terminal `id` besides its shell: `true`,
+/// `false`, or `null` when this platform cannot tell (design D5).
+#[tauri::command]
+fn running(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    id: u32,
+) -> Result<Option<bool>, TerminalError> {
+    app.state::<Terminals>().running(window.label(), id)
+}
+
 /// The longest address a terminal's link may open.
 const MAX_LINK: usize = 2048;
 
@@ -822,7 +874,7 @@ async fn close(app: tauri::AppHandle, window: tauri::Window, id: u32) -> Result<
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new(PLUGIN)
         .invoke_handler(tauri::generate_handler![
-            open, write, resize, close, open_link
+            open, write, resize, close, open_link, running
         ])
         .setup(|app, _api| {
             app.manage(Terminals::default());
@@ -1357,6 +1409,38 @@ mod tests {
             within(Duration::from_secs(20), || text(&seen).contains(expected)),
             "the new size did not reach the shell; it printed:\n{}",
             text(&seen)
+        );
+    }
+
+    // Scenario: Cerrar termina lo que corría
+    #[test]
+    fn the_terminal_says_when_something_runs_besides_its_shell() {
+        // Windows counts the shell's job; macOS and Linux read the terminal's
+        // foreground (not run there when this was written; their CI runs it).
+        let dir = tempfile::tempdir().expect("a folder");
+        let (terminal, seen) = opened(dir.path());
+        assert!(
+            within(Duration::from_secs(10), || terminal.running()
+                == Some(false)),
+            "an idle shell is said to be running something: {:?}",
+            terminal.running()
+        );
+        let busy = if cfg!(windows) {
+            "ping -n 60 127.0.0.1"
+        } else {
+            "sleep 60"
+        };
+        terminal.write(&sh_line(busy)).expect("typing");
+        assert!(
+            within(Duration::from_secs(15), || terminal.running() == Some(true)),
+            "a shell running a program is said to be idle; it printed:\n{}",
+            text(&seen)
+        );
+        terminal.end();
+        assert_eq!(
+            terminal.running(),
+            Some(false),
+            "an ended terminal runs nothing"
         );
     }
 

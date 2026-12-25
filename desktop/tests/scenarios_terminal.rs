@@ -157,6 +157,34 @@ fn a_paste_is_confirmed_and_the_clipboard_is_closed_to_programs() {
     );
 }
 
+// Scenario: Cerrar termina lo que corría
+#[test]
+fn closing_a_busy_terminal_or_the_window_asks_first() {
+    // The host says whether something runs (tested in desktop/src/terminal.rs
+    // and core/meltemi-process); the surface asks before ending it.
+    witnessed(
+        "desktop/ui/tests/terminal-browser.mjs",
+        &[
+            "Closing a terminal with something running did not ask first",
+            "The question does not say that closing ends what runs",
+            "Cancelling closed the terminal",
+            "Confirming did not end the terminal",
+            "A terminal the host cannot read did not ask before closing",
+            "Closing the window with a terminal open did not ask first",
+            "Cancelling closed the window",
+            "Confirming did not close the window",
+        ],
+    );
+    witnessed(
+        "desktop/src/terminal.rs",
+        &["fn the_terminal_says_when_something_runs_besides_its_shell()"],
+    );
+    witnessed(
+        "core/meltemi-process/src/windows.rs",
+        &["fn a_scope_counts_what_is_inside_it_at_any_depth()"],
+    );
+}
+
 #[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.

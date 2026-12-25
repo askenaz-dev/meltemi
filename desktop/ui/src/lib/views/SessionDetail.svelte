@@ -55,7 +55,7 @@
     type PanelTab,
   } from "../side-panel";
   import { get } from "svelte/store";
-  import { endTerminal, keyOf as terminalKey, moveTerminals, terminalCount } from "../live-terminals";
+  import { endTerminal, keyOf as terminalKey, moveTerminals, terminalCount, terminalRunning } from "../live-terminals";
   import { TERMINAL_LIMIT, inTerminal } from "../terminal";
   import Home from "./Home.svelte";
   import type { SessionInfo } from "../stores";
@@ -797,7 +797,19 @@
     if (inside) focusWriting();
   }
 
-  async function closeTabOf(tab: PanelTab) {
+  /** A terminal whose X waits for the person: something runs in it (D5). */
+  let closingTerminal: { tab: PanelTab; known: boolean } | null = $state(null);
+
+  async function closeTabOf(tab: PanelTab, confirmed = false) {
+    // A terminal with something running asks first; one whose host cannot
+    // tell asks every time (terminal-en-el-panel D5).
+    if (isTerminalTab(tab) && !confirmed) {
+      const running = await terminalRunning(terminalKey(sessionId, tab));
+      if (running !== false) {
+        closingTerminal = { tab, known: running === true };
+        return;
+      }
+    }
     const inside = focusInPanel();
     // A terminal's X ends its shell and what it launched (D5).
     if (isTerminalTab(tab)) await endTerminal(terminalKey(sessionId, tab));
@@ -1987,6 +1999,26 @@
       installation: variant ? installation : undefined,
     }} onOpenSession={followParticipant} />
   </dialog>
+{/if}
+
+{#if closingTerminal}
+  {@const closing = closingTerminal}
+  <ConfirmDialog
+    title={$t("terminal.close.title")}
+    message={$t(closing.known ? "terminal.close.running" : "terminal.close.unknown")}
+    confirmLabel={$t("terminal.close.confirm")}
+    onConfirm={() => {
+      // Read before it is let go: `closing` follows `closingTerminal`.
+      const tab = closing.tab;
+      closingTerminal = null;
+      void closeTabOf(tab, true);
+    }}
+    onCancel={() => {
+      const tab = closing.tab;
+      closingTerminal = null;
+      panelBody(tab)?.querySelector<HTMLElement>("[data-panel-focus]")?.focus();
+    }}
+  />
 {/if}
 
 {#if confirmCancel}

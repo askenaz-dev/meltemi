@@ -148,7 +148,9 @@ export const world = {
   copied: [],
   /** The person's terminals, as the desktop host holds them (terminal-en-el-panel):
       what each was opened with, what was typed into it, and which were closed. */
-  terminals: { next: 0, open: {}, closed: [], links: [] },
+  terminals: { next: 0, open: {}, closed: [], links: [], running: {} },
+  /** Whether the surface told the host to close the window. */
+  quit: false,
 };
 const encoder = new TextEncoder();
 /** Prints into a terminal of the fake host, as its shell would. */
@@ -203,6 +205,7 @@ mockIPC((command, args) => {
   }
   if (command === "open_with") { world.opened.push([args.file, args.line ?? null]); return "code"; }
   if (command === "daemon_notify") { world.notified.push([args.method, args.params]); return null; }
+  if (command === "close_confirmed") { world.quit = true; return null; }
   // The person's terminal: the desktop host's plugin, which a browser cannot
   // run. It answers as the host does and prints a prompt.
   if (command.startsWith("plugin:terminal|")) {
@@ -221,6 +224,8 @@ mockIPC((command, args) => {
     if (verb === "write") { held?.typed.push(args.data); return null; }
     if (verb === "resize") { if (held) { held.cols = args.cols; held.rows = args.rows; } return null; }
     if (verb === "close") { delete terminals.open[args.id]; terminals.closed.push(args.id); return null; }
+    if (verb === "running") return args.id in terminals.running ? terminals.running[args.id] : false;
+    if (verb === "open_link") { terminals.links.push(args.url); return null; }
     return null;
   }
   if (command !== "daemon_request") return null;
