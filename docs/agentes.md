@@ -148,6 +148,15 @@ uses asks Meltemi for permission. Read the entry's restrictions and inspect the 
   second time about a call you already allowed. The adapter answers that second
   question with your decision when the call, the tool and its arguments are the
   same; if anything differs, you are asked.
+- Internal tools: `ToolSearch` and `EnterPlanMode`, measured with Claude Code 2.1.336. They only
+  organise the CLI's own work, so outside `manual` they go through without asking and the
+  conversation says so. The adapter declares one internal only by its exact name and only with the
+  arguments it was measured with: `ToolSearch` with a `query` of tool names or plain words and, at
+  most, `max_results`; `EnterPlanMode` with none. Everything else asks as before: a tool of an MCP
+  server, whatever it is called; `ExitPlanMode`, which presents a plan to approve; `Agent`, `Skill`
+  and `AskUserQuestion`; and any tool a later version of the CLI adds. The adapter still relays
+  every call to the permission proxy and answers none on its own. See
+  [how much a session decides on its own](sesion-libre.md#how-much-a-session-decides-on-its-own).
 - Per-session levers by launch flag: `model`, `effort`. Choose either or both when starting Claude Code.
 
 ### codex-cli — Codex CLI

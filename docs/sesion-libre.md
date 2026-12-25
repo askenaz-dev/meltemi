@@ -142,6 +142,7 @@ the desktop composer, in the Android session view, with `m` in the interactive s
 | What the agent asks | Asks everything (`manual`) | Your rules (no mode) | Edits on its own (`semi`) | Autonomous (`autonomous`) | No questions (`full`) |
 |---|---|---|---|---|---|
 | Read or search in the project | asks | goes through | goes through | goes through | goes through |
+| A tool of the agent that only organises its own work | asks | goes through | goes through | goes through | goes through |
 | Edit in the project | asks | asks | goes through | goes through | goes through |
 | Delete or move in the project, with a restore point | asks | asks | asks | goes through | goes through |
 | A command, the network or an MCP tool **with** a rule of yours | asks | goes through | goes through | goes through | goes through |
@@ -165,6 +166,18 @@ the desktop composer, in the Android session view, with `m` in the interactive s
   when the agent names them, also with a pattern. A search over the tree can still pass through them. To be asked about
   every read, put `project-reads = "ask"` under `[permissions]` in your configuration or the
   project's; either one is enough.
+- **A tool that only organises the agent's own work** is one of the agent's internal tools: looking
+  up which tools it has, or entering the mode in which it plans and does not edit. It runs no
+  command and names no file, so it goes through, and the conversation says "not asked: an internal
+  tool of Claude Code". Which tools these are is a short closed list in Meltemi's own adapter,
+  [one per agent](agentes.md#claude-code--claude-code). A tool that is not on it asks like any
+  other, and so does one that is on it with arguments nobody measured, or with a word that names
+  something in your project's folder. It holds only when the adapter that travels with Meltemi
+  pilots the agent: no other agent's word about its own tools is taken. `manual` still asks, and
+  the question says that it is an internal tool. To be asked about these in every mode, put
+  `internal-tools = "ask"` under `[permissions]` in your configuration or the project's; either one
+  is enough, and only `"allow"` leaves them unasked. `meltemi rules <session>` says, as its last
+  line, what a session does with them and why.
 - A command can write anywhere, and Meltemi does not interpret the shell. That is why a command
   asks, needs a rule of its own, or runs under `full`.
 

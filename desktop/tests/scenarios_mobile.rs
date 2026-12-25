@@ -625,6 +625,82 @@ fn the_companion_keeps_still_and_says_what_waits() {
     );
 }
 
+// Scenario: La petición del teléfono explica la herramienta interna
+// Scenario: Una razón del agente no se lee como la procedencia
+#[test]
+fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
+    // The request is the desktop's own component, so its title and what the
+    // tool does not touch are the same text, read from the same catalogue.
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    assert!(mobile.contains("<PermissionAsk"));
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(
+        ask.contains("const internal = $derived(isInternal(item));")
+            && ask.contains("$t(\"ask.internal.what\")"),
+        "what it is and what it does not touch, where the daemon says it is one"
+    );
+    // The words are executed by `npm test`.
+    assert!(
+        read("desktop/ui/tests/internal-tools.test.ts")
+            .contains("the question says that it is an internal tool and what it does not touch")
+    );
+
+    // In the session's activity, a tool that passed for being internal says
+    // so: no request for it ever reached the phone, which
+    // `e2e_herramientas_internas` asserts on the daemon.
+    let log = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
+    assert!(
+        log.contains(
+            "decidedWithoutAsking(tool.permission?.decided?.rule ?? null)?.by === \"internal\""
+        ) && log.contains("$t(\"conv.by.internal\", { who })"),
+        "the phone's activity names the provenance in words"
+    );
+    // The line is an element of the daemon's own, with a mark no text can
+    // draw, and the agent's reason is said as a reason: neither the title nor
+    // the reason, which are the agent's to write, can read as it.
+    let line = log
+        .split("<p class=\"by\" data-provenance=\"internal\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</p>").next())
+        .expect("the daemon's line");
+    assert!(
+        line.contains("<Icon name=")
+            && !line.contains("part.reason")
+            && !line.contains("part.title"),
+        "{line}"
+    );
+    assert!(
+        log.contains("${$t(\"conv.tool.failed\")}: ${part.reason}"),
+        "a reason is said after the surface's own word for what failed"
+    );
+    assert!(
+        mobile.contains(
+            "<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)} />"
+        ),
+        "with the name of the agent that pilots the session"
+    );
+
+    // And driven on the real companion, at a phone's width, over a fake
+    // daemon (`npm run test:decisions-ui`).
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "The phone did not say why an internal tool passed: ",
+        "The phone's line could be written by an agent: ",
+        "A reason the agent wrote read as the daemon's line: ",
+        "The phone did not show the internal tool that waits",
+        "The phone did not explain the internal tool: ",
+        "The phone offered more than once or no: ",
+        "A target under 48 px on the internal tool: ",
+        "The internal tool widened the phone to ",
+        "The phone did not allow the internal tool once",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
 // Scenario: El vencimiento se ve en el teléfono
 // Scenario: El aviso se va solo en el teléfono
 // Scenario: El aviso no tapa dónde se escribe

@@ -818,7 +818,7 @@
             <MobileAutonomy session={openedSession} who={agentNameOf(openedSession)} onError={failed} />
           {/if}
           {#key openedSession.sessionId}
-            <MobileSessionLog session={openedSession} />
+            <MobileSessionLog session={openedSession} who={agentNameOf(openedSession)} />
           {/key}
           {#if isLive(openedSession.state)}
             {@const id = openedSession.sessionId}

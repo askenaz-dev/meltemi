@@ -8577,3 +8577,141 @@ fn the_rules_that_are_pure_are_executed_where_they_live() {
         );
     }
 }
+
+// Scenario: Una herramienta interna concedida dice por qué no se preguntó
+// Scenario: Pregunta todo explica la herramienta interna
+// Scenario: El menú de autonomía nombra las herramientas internas
+#[test]
+fn what_is_an_internal_tool_is_said_in_the_row_the_menu_and_the_question() {
+    // `npm test` executes the words in both languages on every platform; here
+    // it is checked that each case is still there and still reads what the
+    // surface imports.
+    let words = read("desktop/ui/tests/internal-tools.test.ts");
+    for needed in [
+        "../src/lib/event-words.ts",
+        "../src/lib/messages.ts",
+        "../src/lib/permission-ask.ts",
+        "the row of an internal tool says that nobody was asked, and whose tool it is",
+        "the autonomy menu says in which modes the internal tools pass",
+        "the question says that it is an internal tool and what it does not touch",
+    ] {
+        assert!(words.contains(needed), "internal-tools.test.ts: {needed}");
+    }
+    let asks = read("desktop/ui/tests/permission-ask.test.ts");
+    for case in [
+        "an internal tool is announced as one only on the daemon's word",
+        "a request that brings more than words is never told that it touches nothing",
+    ] {
+        assert!(asks.contains(case), "{case}");
+    }
+
+    // The provenance is read by its exact name and said with the agent's, in
+    // the catalogue's words: the identifier is never what is drawn.
+    assert!(
+        read("desktop/ui/src/lib/event-words.ts")
+            .contains("if (rule?.tool === \"internal\") return { by: \"internal\" };"),
+        "the log's name for it is matched whole"
+    );
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    let said = detail
+        .split("{:else if unasked?.by === \"internal\"}")
+        .nth(1)
+        .and_then(|rest| rest.split("{:else").next())
+        .expect("the row's branch for an internal tool");
+    assert!(
+        said.contains("$t(\"conv.by.internal\", { who: session ? agentNameOf(session)"),
+        "with the name of the agent that pilots the session: {said}"
+    );
+    assert!(
+        !said.contains("unasked.by}") && !said.contains("decided.rule.tool"),
+        "and never the identifier: {said}"
+    );
+
+    // The question: a title of its own and what the tool does not touch, only
+    // where the daemon says that the request is one. No rule is offered because
+    // the daemon offers none, which `e2e_herramientas_internas` asserts.
+    let logic = read("desktop/ui/src/lib/permission-ask.ts");
+    assert!(
+        logic.contains("if (isInternal(item)) return \"ask.internal\";")
+            && logic.contains("item.internal === true"),
+        "the title follows the daemon's word and nothing the request calls itself"
+    );
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    let explained = ask
+        .split("{#if internal}")
+        .nth(1)
+        .and_then(|rest| rest.split("{/if}").next())
+        .expect("the explanation");
+    assert!(
+        explained.contains("$t(\"ask.internal.what\")"),
+        "{explained}"
+    );
+    // The composer, the tray and the phone draw that one component.
+    for view in [
+        "desktop/ui/src/lib/views/SessionDetail.svelte",
+        "desktop/ui/src/lib/views/Permissions.svelte",
+        "desktop/ui/src/Mobile.svelte",
+    ] {
+        assert!(read(view).contains("<PermissionAsk"), "{view}");
+    }
+
+    // Both languages hold every word, so neither falls back to the other.
+    let catalogue = read("desktop/ui/src/lib/messages.ts");
+    for key in [
+        "\"ask.internal\":",
+        "\"ask.internal.what\":",
+        "\"conv.by.internal\":",
+    ] {
+        assert_eq!(
+            catalogue.matches(key).count(),
+            2,
+            "{key} in Spanish and English"
+        );
+    }
+    for words in [
+        "Leer el proyecto y las herramientas internas del agente pasan.",
+        "También lo que tus reglas permiten y las herramientas internas del agente.",
+        "Reading the project and the agent's internal tools pass.",
+        "Also what your rules allow and the agent's internal tools.",
+    ] {
+        assert!(catalogue.contains(words), "{words}");
+    }
+}
+
+// Scenario: Una herramienta interna concedida dice por qué no se preguntó
+// Scenario: Pregunta todo explica la herramienta interna
+// Scenario: El menú de autonomía nombra las herramientas internas
+#[test]
+fn an_internal_tool_is_driven_on_the_real_shell() {
+    // `npm run test:decisions-ui` drives the real desktop over a fake daemon:
+    // one internal tool the daemon granted, and one that waits where the
+    // session asks about everything. Here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "An internal tool that passed did not say why: ",
+        "The row showed the identifier of the provenance: ",
+        "The menu did not say in which modes the internal tools pass: ",
+        "The question did not say that the tool is internal: ",
+        "The question did not name the tool",
+        "The question did not say what an internal tool does not touch: ",
+        "An internal tool was offered a rule: ",
+        "An internal tool was offered something to remember",
+        "A tool was called internal without the daemon saying so: ",
+        "A tool nobody vouched for was said to touch nothing",
+        "A command was announced as an internal tool",
+        "The digit did not decide the internal tool",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The fake daemon says it the way the real one does: a provenance in the
+    // rule's place for the grant, and a field of the entry for the question.
+    assert!(
+        browser.contains("rule: rule(\"project\", { tool: \"internal\" })")
+            && browser.contains("noRule: \"manual\", internal: true"),
+        "the scenario speaks the contract"
+    );
+}

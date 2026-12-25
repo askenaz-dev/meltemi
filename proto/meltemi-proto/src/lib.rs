@@ -2592,6 +2592,47 @@ pub enum NoRuleReason {
     Manual,
 }
 
+/// What a session does with a tool its agent's adapter declares internal, and
+/// why it asks when it does (herramientas-internas-del-agente D4). A stable
+/// identifier the surfaces put in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InternalTools {
+    /// They pass without asking.
+    Pass,
+    /// They ask: the session asks about everything.
+    AskManual,
+    /// They ask: the user's configuration or the project's says so
+    /// (`[permissions] internal-tools = "ask"`).
+    AskConfig,
+    /// They ask: no adapter of Meltemi's own pilots the agent, and nobody
+    /// else's word about a tool is taken.
+    AskAgent,
+    /// They are refused: what governs the session refuses every tool nobody
+    /// classified — a rule somebody wrote, or a flow that refuses everything.
+    Deny,
+    /// Something this client does not know yet. A later daemon may give a
+    /// reason of its own; it is read as this and shown as nothing, instead of
+    /// making the whole answer unreadable. A daemon never writes it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl InternalTools {
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::AskManual => "ask_manual",
+            Self::AskConfig => "ask_config",
+            Self::AskAgent => "ask_agent",
+            Self::Deny => "deny",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// One pending permission request as seen in a queue snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2648,6 +2689,18 @@ pub struct PendingPermission {
     /// granted in this session, offered and never applied on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offered_mode: Option<AutonomyMode>,
+    /// Whether it is a tool of the agent's own, which only organises its work:
+    /// it touches no file of the user's, runs no command and does not go out to
+    /// the network (herramientas-internas-del-agente D4). It waits because the
+    /// session asks about everything, or because the user or the project wants
+    /// to be asked about these.
+    ///
+    /// The daemon says it only on the word of an adapter of Meltemi's own that
+    /// pilots the session, and only of a request that names no command and no
+    /// path: never of an agent that says it of itself. A daemon from before
+    /// the field does not say it, and that reads as no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
 }
 
 /// Result of `permission/pending`: the current queue snapshot.
@@ -2742,6 +2795,11 @@ pub struct PermissionRulesResult {
     pub returns_to: Option<AutonomyMode>,
     /// The rules: the session's first, then the project's, then the user's.
     pub rules: Vec<ReachingRule>,
+    /// What the session does with the agent's internal tools. Absent from a
+    /// daemon that does not know of them: there they ask, and absent never
+    /// means that they pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub internal_tools: Option<InternalTools>,
 }
 
 /// Params of `permission/forget`.

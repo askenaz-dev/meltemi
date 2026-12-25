@@ -1194,6 +1194,8 @@
         <!-- Said on every call it granted, in the tone of the mode and with
              its word: the stretch is read off the conversation. -->
         <span class="byFull">{$t("conv.by.full")}</span>
+      {:else if unasked?.by === "internal"}
+        {$t("conv.by.internal", { who: session ? agentNameOf(session) : $t("conv.agent") })}
       {:else if unasked}
         {unasked.by === "read"
           ? $t("conv.by.read")

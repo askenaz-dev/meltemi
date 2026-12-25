@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!-- Referencia visual del diseño completo del 19 de diciembre de 2026. Siete
+     pantallas sobre el mismo armazón: la ventana nueva, el panel lateral con su
+     menú «+», el modo sin preguntas, los avisos que se van, la conversación en
+     pausa, la flota en árbol y el teléfono. Dirección, no spec: la spec manda.
+     Tokens de docs/ux/design-system.md, en oscuro y en claro. Nada se carga de la
+     red y nada se anima. -->
+<html lang="es" data-theme="dark" data-screen="sesion" data-panel="cambios" data-full="aviso" data-corner="br">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Meltemi: diseño completo</title>
+<style>
+  :root {
+    --bg:#10141C; --panel:#141923; --surface:#171D28; --surface-2:#222B3A; --border:#354155; --hair:#222B3A;
+    --text:#E2E8F0; --muted:#ACB8CC; --faint:#8695AC; --accent:#60A5FA; --focus:#22D3EE; --ok:#4ADE80;
+    --warn:#FBBF24; --danger:#F87171; --info:#67E8F9; --tint-ok:#0F2E22; --tint-warn:#3A2A12;
+    --tint-danger:#3B1618; --tint-info:#0C3A45; --aegean:#2563EB; --page:#090C12; --me:#12303A; --me-b:#1d4a57;
+    --ui:Inter,"Segoe UI","SF Pro Text",Roboto,system-ui,sans-serif;
+    --mono:"Cascadia Mono","SF Mono","JetBrains Mono",Consolas,monospace;
+  }
+  [data-theme="light"] {
+    --bg:#F8FAFC; --panel:#F1F5F9; --surface:#FFFFFF; --surface-2:#EEF2F7; --border:#CBD5E1; --hair:#E2E8F0;
+    --text:#0F172A; --muted:#475569; --faint:#64748B; --accent:#2563EB; --focus:#1D4ED8; --ok:#15803D;
+    --warn:#B45309; --danger:#B91C1C; --info:#0E7490; --tint-ok:#DCFCE7; --tint-warn:#FEF3C7;
+    --tint-danger:#FEE2E2; --tint-info:#CFFAFE; --page:#E2E8F0; --me:#E0F2FE; --me-b:#BAE6FD;
+  }
+  * { box-sizing:border-box; margin:0; }
+  html { background:var(--page); }
+  body { color:var(--text); font:13px/1.45 var(--ui); padding:18px 18px 40px; }
+  button,input,select { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  :focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+  svg.i { width:15px; height:15px; flex:none; fill:none; stroke:currentColor; stroke-width:1.5; stroke-linecap:round; stroke-linejoin:round; }
+  svg.s { width:12px; height:12px; }
+  .mono { font-family:var(--mono); font-size:11.5px; }
+  .muted { color:var(--muted); } .faint { color:var(--faint); }
+  .g { font-family:var(--mono); width:12px; text-align:center; flex:none; }
+  svg.pz { color:var(--muted); }
+  .g.ask { color:var(--warn); } .g.run { color:var(--ok); } .g.err { color:var(--danger); } .g.idle,.g.pause { color:var(--muted); }
+  kbd { border:1px solid var(--border); border-radius:4px; padding:0 5px; font:11px var(--ui); color:var(--muted); background:var(--surface); white-space:nowrap; }
+
+  .switch { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:0 auto 8px; max-width:1320px; }
+  .switch h1 { font-size:14px; font-weight:600; margin-right:8px; }
+  .switch button { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:6px 11px; color:var(--muted); }
+  .switch button[aria-pressed="true"] { background:var(--surface-2); color:var(--text); border-color:var(--accent); }
+  .switch .sp { flex:1; }
+  .hint { max-width:1320px; margin:0 auto 12px; color:var(--muted); display:flex; flex-wrap:wrap; gap:8px; align-items:center; min-height:30px; }
+  .hint > span { display:none; }
+  [data-screen="sesion"] .h-sesion,[data-screen="panel"] .h-panel,[data-screen="sinpreg"] .h-sinpreg,[data-screen="avisos"] .h-avisos,
+  [data-screen="pausa"] .h-pausa,[data-screen="flota"] .h-flota,[data-screen="telefono"] .h-telefono { display:inline; }
+  .hint button { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:3px 9px; color:var(--text); }
+  .hint .only { display:none; gap:6px; }
+  [data-screen="sinpreg"] .only.o-sinpreg,[data-screen="sesion"] .only.o-toast,[data-screen="panel"] .only.o-toast { display:inline-flex; }
+
+  /* ventana */
+  .window { max-width:1320px; margin:0 auto; background:var(--bg); border:1px solid var(--border); border-radius:10px; overflow:hidden; position:relative; }
+  [data-screen="avisos"] .window,[data-screen="telefono"] .window { display:none; }
+  .strip { display:flex; align-items:center; gap:2px; height:36px; padding:0 8px; background:var(--panel); border-bottom:1px solid var(--hair); }
+  .strip .mark { width:16px; height:16px; border-radius:4px; background:linear-gradient(135deg,var(--aegean),#22D3EE); margin:0 6px 0 2px; flex:none; }
+  .ib { background:none; border:0; padding:5px; border-radius:5px; color:var(--muted); display:inline-flex; align-items:center; gap:6px; }
+  .ib:hover { background:var(--surface-2); color:var(--text); }
+  .strip .menu { background:none; border:0; padding:4px 8px; border-radius:5px; color:var(--muted); }
+  .search { margin:0 auto; display:flex; align-items:center; gap:8px; width:min(400px,36%); background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:4px 9px; color:var(--faint); }
+  .search kbd { margin-left:auto; }
+  .permpill { display:inline-flex; align-items:center; gap:6px; background:var(--tint-warn); color:var(--warn); border:0; border-radius:9px; padding:2px 10px; font-size:12px; }
+  .winctl { display:flex; gap:14px; color:var(--faint); padding:0 6px 0 12px; }
+  .body { display:flex; height:660px; }
+
+  /* barra lateral */
+  .side { width:256px; flex:none; background:var(--panel); border-right:1px solid var(--hair); display:flex; flex-direction:column; position:relative; }
+  .grip { position:absolute; top:0; right:-3px; width:6px; height:100%; cursor:col-resize; }
+  .new { margin:10px 10px 6px; display:flex; align-items:center; gap:8px; justify-content:center; background:var(--aegean); border:0; border-radius:6px; padding:7px 10px; color:#fff; font-weight:500; }
+  .new kbd { background:transparent; border-color:rgb(255 255 255 / .35); color:#fff; margin-left:4px; }
+  .side h2 { font-size:10.5px; letter-spacing:.5px; text-transform:uppercase; color:var(--faint); font-weight:500; padding:8px 12px 4px; display:flex; align-items:center; }
+  .side h2 .ib { margin-left:auto; padding:2px; }
+  .tree { flex:1; overflow:auto; padding-bottom:6px; }
+  .proj { display:flex; align-items:center; gap:6px; padding:5px 10px 5px 8px; font-weight:500; width:100%; background:none; border:0; text-align:left; }
+  .proj .br { color:var(--faint); font-weight:400; font-size:11.5px; }
+  .proj .n { margin-left:auto; background:var(--tint-warn); color:var(--warn); border-radius:8px; font-size:10.5px; padding:0 6px; font-weight:500; }
+  .conv { display:grid; grid-template-columns:12px 1fr auto; column-gap:8px; row-gap:1px; align-items:center; padding:5px 10px 6px 26px; border-left:2px solid transparent; width:100%; background:none; border-top:0; border-right:0; border-bottom:0; text-align:left; }
+  .conv .t { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .conv .m { grid-column:2 / 4; display:flex; align-items:center; gap:6px; font-size:11px; color:var(--faint); white-space:nowrap; overflow:hidden; }
+  .conv .m .w.ask { color:var(--warn); } .conv .m .w.run { color:var(--ok); }
+  .conv.sel { background:var(--surface); border-left-color:var(--focus); }
+  .conv .marks { display:flex; gap:5px; color:var(--faint); font-size:10.5px; align-items:center; }
+  .conv .marks .np { color:var(--danger); display:none; }
+  [data-np="on"] .conv.sel .marks .np { display:inline-flex; }
+  .grp { display:flex; align-items:center; gap:6px; padding:6px 10px 3px 26px; font-size:11px; color:var(--faint); width:100%; background:none; border:0; text-align:left; }
+  .more { padding:2px 10px 6px 46px; font-size:11.5px; }
+  .more a,.lnk { color:var(--accent); text-decoration:none; background:none; border:0; padding:0; }
+  .gone { margin:4px 10px 6px 26px; border:1px solid var(--border); border-radius:6px; padding:6px 8px; font-size:11.5px; color:var(--muted); display:flex; flex-direction:column; gap:4px; }
+  .rail { border-top:1px solid var(--hair); padding:5px 6px; display:grid; grid-template-columns:repeat(5,1fr); gap:2px; }
+  .rail button { background:none; border:0; border-radius:6px; padding:5px 2px 4px; color:var(--muted); display:flex; flex-direction:column; align-items:center; gap:2px; font-size:10.5px; position:relative; }
+  .rail button.cur { background:var(--surface-2); color:var(--text); box-shadow:inset 0 -2px 0 var(--focus); }
+  .rail .badge { position:absolute; top:1px; right:8px; background:var(--tint-warn); color:var(--warn); border-radius:8px; font-size:10px; padding:0 5px; }
+  .who { border-top:1px solid var(--hair); padding:7px 10px; display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12px; }
+  .who .ib { margin-left:auto; }
+  .av { width:20px; height:20px; flex:none; border-radius:5px; display:grid; place-items:center; font-size:9.5px; font-weight:600; }
+  .av.cc { background:#3c3489; color:#cecbf6; } .av.cx { background:#0c447c; color:#b5d4f4; } .av.sm { width:15px; height:15px; font-size:7.5px; border-radius:4px; }
+  .av.big { width:26px; height:26px; font-size:11px; } .av.me { background:var(--surface-2); color:var(--muted); }
+
+  /* centro */
+  .main { flex:1; min-width:0; display:flex; flex-direction:column; }
+  .tabs { display:flex; background:var(--panel); border-bottom:1px solid var(--hair); height:34px; }
+  .tab { display:flex; flex:none; align-items:center; gap:7px; padding:0 12px; color:var(--muted); border-right:1px solid var(--hair); max-width:230px; }
+  .tab.cur { background:var(--bg); color:var(--text); box-shadow:inset 0 2px 0 var(--focus); }
+  .tab .t { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .view { flex:1; min-height:0; display:none; }
+  [data-screen="sesion"] .v-sesion,[data-screen="panel"] .v-sesion,[data-screen="sinpreg"] .v-sesion,[data-screen="pausa"] .v-sesion { display:flex; }
+  [data-screen="flota"] .v-flota { display:flex; }
+  .col { flex:1; min-width:0; display:flex; flex-direction:column; position:relative; }
+  .head { display:flex; align-items:center; gap:10px; height:44px; padding:0 12px 0 16px; border-bottom:1px solid var(--hair); position:relative; }
+  .head h3 { font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:60px; flex:0 1 auto; }
+  .head .meta { color:var(--faint); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; flex:0 100 auto; min-width:0; }
+  .head .r { margin-left:auto; display:flex; align-items:center; gap:4px; flex:none; }
+  .pill { display:inline-flex; align-items:center; gap:5px; font-size:11px; border-radius:9px; padding:1px 8px; background:var(--surface-2); color:var(--muted); white-space:nowrap; }
+  .pill.ok { background:var(--tint-ok); color:var(--ok); } .pill.warn { background:var(--tint-warn); color:var(--warn); }
+  .pill.danger { background:var(--tint-danger); color:var(--danger); } .pill.info { background:var(--tint-info); color:var(--info); }
+  .talk { flex:1; overflow:auto; padding:14px 16px; display:none; flex-direction:column; gap:11px; }
+  [data-screen="sesion"] .t-main,[data-screen="panel"] .t-main,[data-screen="sinpreg"] .t-main,[data-screen="pausa"] .t-pausa { display:flex; }
+  .me { align-self:flex-end; max-width:72%; background:var(--me); border:1px solid var(--me-b); border-radius:12px; padding:8px 12px; }
+  .ag { max-width:86%; }
+  .row { display:flex; align-items:center; gap:8px; color:var(--muted); font-size:12.5px; padding:2px 0; }
+  .row code { font-family:var(--mono); font-size:11.5px; color:var(--text); }
+  .row .by { color:var(--faint); font-size:11.5px; }
+  .row .by.np { color:var(--danger); }
+  .sep { display:flex; align-items:center; gap:10px; color:var(--faint); font-size:11.5px; }
+  .sep::before,.sep::after { content:""; flex:1; height:1px; background:var(--hair); }
+  .sys { border:1px solid var(--border); border-left:3px solid var(--border); background:var(--surface); border-radius:6px; padding:8px 12px; color:var(--muted); display:flex; flex-direction:column; gap:6px; }
+  .sys.danger { border-left-color:var(--danger); } .sys.info { border-left-color:var(--info); }
+  .sys b { color:var(--text); font-weight:500; }
+  .acts { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .btn { background:var(--surface-2); border:1px solid var(--border); border-radius:6px; padding:5px 11px; color:var(--text); display:inline-flex; align-items:center; gap:6px; }
+  .btn.solid { background:var(--aegean); border-color:var(--aegean); color:#fff; font-weight:500; }
+  .btn.dng { background:var(--tint-danger); border-color:var(--danger); color:var(--danger); font-weight:500; }
+  .btn.ghost { background:none; border-color:transparent; color:var(--accent); padding:5px 4px; }
+  .composer { margin:0 16px 12px; border:1px solid var(--border); border-radius:14px; background:var(--surface); padding:9px 10px 8px; }
+  [data-np="on"] .composer { border-color:var(--danger); }
+  .composer .ta { color:var(--faint); min-height:36px; padding:2px 4px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .chip { display:inline-flex; align-items:center; gap:5px; background:var(--surface-2); border:1px solid var(--border); border-radius:6px; padding:3px 8px; color:var(--muted); font-size:12px; }
+  .chip b { color:var(--text); font-weight:500; }
+  .chip.np { background:var(--tint-danger); border-color:var(--danger); color:var(--danger); display:none; }
+  .chip.np b { color:var(--danger); }
+  [data-np="on"] .chip.np { display:inline-flex; } [data-np="on"] .chip.au { display:none; }
+  .send { margin-left:auto; }
+  .np-row,.np-end { display:none; }
+  [data-np="on"] .np-row { display:flex; } [data-np="end"] .np-end { display:flex; } [data-np="end"] .np-row { display:flex; }
+
+  /* menú + */
+  .menu-pop { position:absolute; z-index:30; top:40px; right:10px; width:290px; background:var(--surface); border:1px solid var(--border); border-radius:10px; box-shadow:0 4px 16px rgb(0 0 0 / .18); padding:6px; display:none; }
+  .menu-pop.open { display:block; }
+  .menu-pop button { width:100%; display:grid; grid-template-columns:20px 1fr auto; gap:9px; align-items:center; background:none; border:0; border-radius:6px; padding:7px 9px; text-align:left; }
+  .menu-pop button:hover,.menu-pop button:focus-visible { background:var(--surface-2); }
+  .menu-pop hr { border:0; border-top:1px solid var(--hair); margin:5px 4px; }
+  .panel .menu-pop { top:36px; right:6px; }
+
+  /* panel lateral */
+  .panel { width:500px; flex:none; border-left:1px solid var(--hair); background:var(--bg); display:none; flex-direction:column; position:relative; }
+  [data-screen="panel"] .panel { display:flex; }
+  [data-screen="panel"] .head .plus-head { display:none; }
+  [data-screen="panel"] .head .meta { display:none; }
+  .ptabs { display:flex; align-items:center; height:44px; border-bottom:1px solid var(--hair); background:var(--panel); padding:0 4px; gap:2px; overflow:hidden; }
+  .ptabs button.pt { background:none; border:0; border-radius:6px; padding:5px 7px; color:var(--muted); display:inline-flex; gap:5px; align-items:center; white-space:nowrap; flex:0 1 auto; min-width:0; overflow:hidden; }
+  .ptabs .ib { flex:none; }
+  .ptabs button.pt[aria-selected="true"] { background:var(--bg); color:var(--text); box-shadow:inset 0 -2px 0 var(--focus); }
+  .ptabs .sp { flex:1; }
+  .pbody { flex:1; min-height:0; overflow:auto; display:none; flex-direction:column; }
+  [data-panel="cambios"] .p-cambios,[data-panel="archivos"] .p-archivos,[data-panel="terminal"] .p-terminal,
+  [data-panel="lateral"] .p-lateral,[data-panel="tareas"] .p-tareas,[data-panel="sesion"] .p-sesion,[data-panel="registro"] .p-registro { display:flex; }
+  .pt.extra { display:none; } .pt.extra.on { display:inline-flex; }
+  .logl { padding:3px 12px; font:11.5px/1.5 var(--mono); color:var(--muted); display:grid; grid-template-columns:64px 150px 1fr; gap:8px; }
+  .logl b { color:var(--text); font-weight:400; }
+  .phead { display:flex; align-items:center; gap:8px; padding:9px 12px; border-bottom:1px solid var(--hair); color:var(--muted); font-size:12px; }
+  .phead b { color:var(--text); font-weight:500; }
+  .phead .r { margin-left:auto; display:flex; gap:4px; }
+  .note { padding:6px 12px; color:var(--faint); font-size:11.5px; border-bottom:1px solid var(--hair); }
+  .file { display:grid; grid-template-columns:14px 1fr auto; gap:8px; align-items:center; padding:5px 12px; font-size:12px; width:100%; background:none; border:0; text-align:left; }
+  .file.sel { background:var(--surface); }
+  .file .k { font-family:var(--mono); } .k.m { color:var(--warn); } .k.a { color:var(--ok); } .k.d { color:var(--danger); }
+  .file .c { font-family:var(--mono); font-size:11px; } .c .p { color:var(--ok); } .c .n { color:var(--danger); }
+  .diff { margin:8px 12px 12px; border:1px solid var(--border); border-radius:8px; overflow:hidden; font-family:var(--mono); font-size:11.5px; }
+  .diff .dh { display:flex; gap:8px; align-items:center; padding:6px 10px; background:var(--surface); border-bottom:1px solid var(--hair); font-family:var(--ui); font-size:12px; }
+  .diff .dh .r { margin-left:auto; display:flex; gap:8px; }
+  .diff pre { margin:0; padding:1px 10px; white-space:pre-wrap; font:inherit; }
+  .diff pre.h { color:var(--faint); background:var(--surface-2); } .diff pre.p { background:var(--tint-ok); } .diff pre.n { background:var(--tint-danger); }
+  .ftree { padding:6px 0; font-size:12px; } .ftree div { padding:3px 12px; display:flex; gap:7px; align-items:center; color:var(--muted); }
+  .ftree .in1 { padding-left:28px; } .ftree .in2 { padding-left:44px; } .ftree .cur { background:var(--surface); color:var(--text); }
+  .field { margin:8px 12px; display:flex; align-items:center; gap:8px; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:5px 9px; color:var(--faint); }
+  .reader { margin:0 12px 12px; border:1px solid var(--border); border-radius:8px; overflow:hidden; }
+  .reader pre { margin:0; padding:8px 10px; font:11.5px/1.5 var(--mono); white-space:pre-wrap; color:var(--muted); }
+  .term { flex:1; margin:8px 12px 12px; background:#0B0E14; color:#D7DEE9; border:1px solid var(--border); border-radius:8px; padding:9px 11px; font:11.5px/1.5 var(--mono); white-space:pre-wrap; overflow:auto; }
+  .term .ok { color:#4ADE80; } .term .dim { color:#8695AC; } .term .selx { background:#1d4a57; }
+  .first { margin:8px 12px 0; border:1px solid var(--border); border-left:3px solid var(--info); border-radius:6px; background:var(--surface); padding:7px 10px; display:flex; gap:10px; align-items:center; color:var(--muted); font-size:12px; }
+  .first .btn { margin-left:auto; flex:none; }
+  .lat { flex:1; padding:10px 12px; display:flex; flex-direction:column; gap:10px; overflow:auto; }
+  .fold { display:inline-flex; gap:8px; align-items:center; border:1px solid var(--border); border-radius:6px; padding:4px 9px; color:var(--muted); font-size:12px; background:var(--surface); align-self:flex-start; }
+  .lcomp { margin:0 12px 10px; border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:7px 9px; }
+  .task { display:grid; grid-template-columns:12px 1fr auto; gap:8px; align-items:center; padding:8px 12px; border-bottom:1px solid var(--hair); }
+  .task small { grid-column:2; color:var(--faint); font-size:11px; }
+  .kv { display:grid; grid-template-columns:118px 1fr; gap:6px 10px; padding:10px 12px; font-size:12px; border-bottom:1px solid var(--hair); align-items:center; }
+  .kv dt { color:var(--faint); } .kv dd { margin:0; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+  .sw { display:flex; align-items:center; gap:8px; padding:6px 12px; font-size:12px; }
+  .sw .tg { width:28px; height:16px; border-radius:8px; background:var(--surface-2); border:1px solid var(--border); position:relative; flex:none; }
+  .sw .tg::after { content:""; position:absolute; top:2px; left:2px; width:10px; height:10px; border-radius:50%; background:var(--muted); }
+  .sw .tg.on { background:var(--tint-ok); border-color:var(--ok); } .sw .tg.on::after { left:14px; background:var(--ok); }
+  .sw small { color:var(--faint); margin-left:auto; font-size:11px; }
+  .h4 { font-size:10.5px; letter-spacing:.5px; text-transform:uppercase; color:var(--faint); font-weight:500; padding:10px 12px 3px; }
+
+  /* barra de estado, avisos, bandeja */
+  .status { display:flex; align-items:center; gap:14px; height:26px; padding:0 10px; background:var(--panel); border-top:1px solid var(--hair); color:var(--muted); font-size:11.5px; position:relative; }
+  .status .r { margin-left:auto; display:flex; gap:12px; align-items:center; }
+  .status .np { color:var(--danger); display:none; } [data-np="on"] .status .np { display:inline-flex; gap:5px; align-items:center; }
+  .bell { background:none; border:0; color:var(--muted); display:inline-flex; gap:5px; align-items:center; padding:2px 4px; border-radius:5px; }
+  .bell .cnt { background:var(--tint-warn); color:var(--warn); border-radius:8px; font-size:10px; padding:0 5px; }
+  .bell .cnt:empty { display:none; }
+  .toasts { position:absolute; right:14px; width:340px; display:flex; flex-direction:column; gap:8px; z-index:20; }
+  [data-corner="br"] .toasts { bottom:132px; } [data-corner="tr"] .toasts { top:46px; }
+  .toast { background:var(--surface); border:1px solid var(--border); border-left:3px solid var(--border); border-radius:10px; box-shadow:0 4px 16px rgb(0 0 0 / .18); padding:9px 10px 9px 11px; display:grid; grid-template-columns:16px 1fr auto; gap:3px 9px; align-items:start; }
+  .toast.ask { border-left-color:var(--warn); } .toast.done { border-left-color:var(--ok); } .toast.err { border-left-color:var(--danger); } .toast.info { border-left-color:var(--info); }
+  .toast .tt { font-weight:500; } .toast .ts { grid-column:2; color:var(--faint); font-size:11.5px; }
+  .toast .ta2 { grid-column:2; display:flex; gap:10px; margin-top:3px; }
+  .toast .x { background:none; border:0; color:var(--faint); padding:1px; border-radius:4px; }
+  .toast .life { grid-column:2; color:var(--faint); font-size:10.5px; }
+  .morebtn { align-self:flex-end; background:var(--surface); border:1px solid var(--border); border-radius:9px; padding:1px 9px; color:var(--muted); font-size:11.5px; }
+  .tray { position:absolute; right:8px; bottom:32px; width:340px; max-height:330px; overflow:auto; background:var(--surface); border:1px solid var(--border); border-radius:10px; box-shadow:0 4px 16px rgb(0 0 0 / .18); z-index:25; display:none; }
+  .tray.open { display:block; }
+  .tray header { display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--hair); }
+  .tray header b { font-weight:600; } .tray header .r { margin-left:auto; }
+  .tray .it { display:grid; grid-template-columns:16px 1fr auto; gap:2px 8px; padding:7px 10px; border-bottom:1px solid var(--hair); font-size:12px; }
+  .tray .it small { grid-column:2; color:var(--faint); font-size:11px; }
+  .tray .it.un .tt::after { content:" · sin ver"; color:var(--warn); font-weight:400; font-size:11px; }
+  .tray .empty { padding:14px 10px; color:var(--faint); }
+
+  /* diálogo */
+  .scrim { position:absolute; inset:0; background:rgb(0 0 0 / .45); display:none; z-index:40; place-items:center; }
+  [data-screen="sinpreg"] [data-np="ask"] .scrim.d-np { display:grid; }
+  .dialog { width:min(520px,92%); background:var(--surface); border:1px solid var(--border); border-radius:10px; box-shadow:0 4px 16px rgb(0 0 0 / .18); padding:16px 18px; display:flex; flex-direction:column; gap:10px; }
+  .dialog h4 { font-size:15px; font-weight:600; display:flex; gap:8px; align-items:center; }
+  .dialog ul { margin:0; padding-left:18px; color:var(--muted); display:flex; flex-direction:column; gap:3px; }
+  .dialog fieldset { border:1px solid var(--hair); border-radius:8px; padding:7px 10px; display:flex; flex-direction:column; gap:4px; }
+  .dialog legend { color:var(--faint); font-size:11.5px; padding:0 4px; }
+  .dialog label { display:flex; gap:8px; align-items:center; }
+  .dialog .acts { justify-content:flex-end; margin-top:2px; }
+
+  /* flota */
+  .fleet { flex:1; display:flex; min-width:0; }
+  .ftl { width:400px; flex:none; border-right:1px solid var(--hair); overflow:auto; }
+  .ftl h3,.fdet h3 { font-size:14px; font-weight:600; padding:12px 14px 6px; }
+  .agent { display:flex; align-items:center; gap:8px; padding:8px 14px; width:100%; background:none; border:0; text-align:left; font-weight:500; }
+  .agent small { color:var(--faint); font-weight:400; }
+  .cfg { display:grid; grid-template-columns:1fr auto; gap:1px 8px; padding:7px 14px 7px 42px; width:100%; background:none; border:0; border-left:2px solid transparent; text-align:left; }
+  .cfg.sel { background:var(--surface); border-left-color:var(--focus); }
+  .cfg small { grid-column:1 / 3; color:var(--faint); font-size:11.5px; }
+  .addcfg { margin:4px 14px 10px 42px; }
+  .fdet { flex:1; min-width:0; overflow:auto; }
+  .card { margin:8px 14px; border:1px solid var(--border); border-radius:10px; background:var(--surface); padding:10px 12px; display:flex; flex-direction:column; gap:7px; }
+  .card h5 { font-size:12px; font-weight:600; }
+  .inp { display:flex; flex-direction:column; gap:3px; }
+  .inp label { color:var(--muted); font-size:12px; }
+  .inp .box { background:var(--bg); border:1px solid var(--border); border-radius:6px; padding:5px 8px; }
+  .inp .box.bad { border-color:var(--danger); }
+  .inp .err { color:var(--danger); font-size:11.5px; display:flex; gap:5px; align-items:center; }
+  .inp .help { color:var(--faint); font-size:11.5px; }
+
+  /* pantallas fuera de la ventana */
+  .full { max-width:1320px; margin:0 auto; display:none; gap:16px; align-items:flex-start; }
+  [data-screen="avisos"] .f-avisos { display:flex; flex-wrap:wrap; }
+  [data-screen="telefono"] .f-telefono { display:flex; flex-wrap:wrap; justify-content:center; }
+  .settings { width:380px; flex:none; background:var(--bg); border:1px solid var(--border); border-radius:10px; padding:6px 0 10px; }
+  .settings h3 { font-size:14px; font-weight:600; padding:10px 14px 2px; }
+  .opt { padding:4px 14px; display:flex; flex-wrap:wrap; gap:6px; }
+  .opt button { background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:4px 10px; color:var(--muted); }
+  .opt button[aria-pressed="true"] { border-color:var(--accent); color:var(--text); background:var(--surface-2); }
+  .desk { flex:1; min-width:520px; height:520px; border:1px solid var(--border); border-radius:10px; position:relative; overflow:hidden; background:linear-gradient(160deg,#1b2a4a,#0e3a4a); }
+  [data-theme="light"] .desk { background:linear-gradient(160deg,#c7d7f5,#bfe6ee); }
+  .other { position:absolute; left:8%; top:10%; width:62%; height:64%; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:10px 12px; color:var(--muted); }
+  .other b { color:var(--text); }
+  .taskbar { position:absolute; left:0; right:0; bottom:0; height:34px; background:rgb(0 0 0 / .45); display:flex; align-items:center; gap:10px; padding:0 12px; color:#cbd5e1; font-size:11.5px; }
+  .taskbar .mk { width:16px; height:16px; border-radius:4px; background:linear-gradient(135deg,var(--aegean),#22D3EE); box-shadow:0 0 0 2px var(--warn); }
+  .syspop { position:absolute; right:12px; width:330px; display:none; }
+  [data-corner="br"] .syspop { bottom:44px; } [data-corner="tr"] .syspop { top:12px; }
+  .syspop.on { display:block; }
+  .sysnote { position:absolute; left:12px; bottom:44px; max-width:46%; background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:7px 10px; color:var(--muted); font-size:12px; display:none; }
+  [data-out="system"] .sysnote.n-system,[data-out="none"] .sysnote.n-none { display:block; }
+  .phone { width:300px; height:600px; border:1px solid var(--border); border-radius:26px; background:var(--bg); overflow:hidden; display:flex; flex-direction:column; position:relative; }
+  .phone .ph { padding:12px 14px 8px; display:flex; align-items:center; gap:8px; border-bottom:1px solid var(--hair); min-height:48px; }
+  .phone .ph b { font-size:15px; font-weight:600; } .phone .ph .r { margin-left:auto; display:flex; gap:4px; }
+  .phone .pb { flex:1; overflow:auto; }
+  .phone .nav { display:grid; grid-template-columns:repeat(4,1fr); border-top:1px solid var(--hair); background:var(--panel); }
+  .phone .nav span { display:flex; flex-direction:column; align-items:center; gap:2px; padding:8px 2px; font-size:10.5px; color:var(--muted); min-height:48px; }
+  .phone .nav span.cur { color:var(--text); }
+  .prow { display:grid; grid-template-columns:12px 1fr; gap:2px 9px; padding:11px 14px; border-bottom:1px solid var(--hair); min-height:48px; align-items:center; }
+  .prow small { grid-column:2; color:var(--faint); font-size:11.5px; }
+  .ptoast { position:absolute; left:10px; right:10px; top:54px; }
+  .sheet { position:absolute; left:0; right:0; bottom:0; background:var(--surface); border-top:1px solid var(--border); border-radius:16px 16px 0 0; padding:8px 8px 12px; }
+  .sheet button { width:100%; min-height:44px; display:flex; align-items:center; gap:10px; background:none; border:0; border-radius:8px; padding:0 10px; text-align:left; }
+  .sheet .btn { justify-content:center; margin-top:6px; }
+  .sheet .btn.dng { background:var(--tint-danger); border:1px solid var(--danger); }
+  .cap { text-align:center; color:var(--muted); font-size:12px; margin-top:8px; }
+</style>
+</head>
+<body>
+<svg style="display:none" aria-hidden="true">
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></symbol>
+  <symbol id="side" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M9.5 5v14"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="back" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+  <symbol id="diff" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M12 8v5M9.5 10.5h5M9.5 16.5h5"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 012-2h4l2 2.5h7a2 2 0 012 2v7a2 2 0 01-2 2h-13a2 2 0 01-2-2z"/></symbol>
+  <symbol id="term" viewBox="0 0 24 24"><path d="M5 8l4.5 4L5 16M12.5 16.5H19"/></symbol>
+  <symbol id="log" viewBox="0 0 24 24"><path d="M5 6.5h14M5 12h14M5 17.5h9"/></symbol>
+  <symbol id="chat" viewBox="0 0 24 24"><path d="M5 6.5a2 2 0 012-2h10a2 2 0 012 2v7a2 2 0 01-2 2h-5l-4.5 3.5v-3.5H7a2 2 0 01-2-2z"/></symbol>
+  <symbol id="tasks" viewBox="0 0 24 24"><path d="M12 4l8 4.5-8 4.5-8-4.5zM4 13l8 4.5 8-4.5"/></symbol>
+  <symbol id="sliders" viewBox="0 0 24 24"><path d="M5 7h9M18 7h1M5 17h3M12 17h7"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+  <symbol id="bell" viewBox="0 0 24 24"><path d="M6.5 16.5v-5a5.5 5.5 0 0111 0v5l1.5 2h-14zM10 20.5h4"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2L18 18M18 6l-1.8 1.8M7.8 16.2L6 18"/></symbol>
+  <symbol id="shield" viewBox="0 0 24 24"><path d="M12 3.5l7 2.5v5.5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/></symbol>
+  <symbol id="fleet" viewBox="0 0 24 24"><path d="M12 3.5v14M12 5l6.5 10.5H12M12 8L6.5 15.5H12M4.5 19.5h15"/></symbol>
+  <symbol id="usage" viewBox="0 0 24 24"><path d="M5 19.5V11M10 19.5V5M15 19.5v-6M20 19.5V8"/></symbol>
+  <symbol id="book" viewBox="0 0 24 24"><path d="M5 5.5a2 2 0 012-2h11v15H7a2 2 0 00-2 2zM5 20.5a2 2 0 012-2h11"/></symbol>
+  <symbol id="msgs" viewBox="0 0 24 24"><path d="M4.5 6.5a2 2 0 012-2h11a2 2 0 012 2v8a2 2 0 01-2 2H11l-4 3v-3h-.5a2 2 0 01-2-2z"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path d="M12 4.5l8.5 14.5h-17zM12 10v4.5M12 17v.3"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+  <symbol id="hand" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5M12 15.5v.3"/></symbol>
+  <symbol id="tabmark" viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="2"/><path d="M5 10.5h14"/></symbol>
+  <symbol id="key" viewBox="0 0 24 24"><circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M15.5 7.5l2.5 2.5"/></symbol>
+  <symbol id="user" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1-3.5 4-5 7-5s6 1.5 7 5"/></symbol>
+  <symbol id="refresh" viewBox="0 0 24 24"><path d="M19 12a7 7 0 11-2.2-5.1M19 5v4h-4"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></symbol>
+</svg>
+
+<div class="switch" role="toolbar" aria-label="Pantallas de la maqueta">
+  <h1>Meltemi · diseño completo</h1>
+  <button data-go="sesion" aria-pressed="true">1 · Ventana y sesión</button>
+  <button data-go="panel" aria-pressed="false">2 · Panel lateral</button>
+  <button data-go="sinpreg" aria-pressed="false">3 · Sin preguntas</button>
+  <button data-go="avisos" aria-pressed="false">4 · Avisos</button>
+  <button data-go="pausa" aria-pressed="false">5 · Conversación en pausa</button>
+  <button data-go="flota" aria-pressed="false">6 · Flota</button>
+  <button data-go="telefono" aria-pressed="false">7 · Teléfono</button>
+  <span class="sp"></span>
+  <button id="theme" aria-label="Cambiar entre tema oscuro y claro"><svg class="i"><use href="#sun"/></svg></button>
+</div>
+<p class="hint">
+  <span class="h-sesion">Una sola franja arriba, la barra lateral con proyectos y conversaciones, y la conversación desde el borde. Pulsa «+» en la cabecera para ver el menú.</span>
+  <span class="h-panel">El panel se abre a la derecha de la conversación. Cambia de pestaña o pulsa su «+».</span>
+  <span class="h-sinpreg">El cuarto modo, con su advertencia, su señal y su cuenta al terminar.</span>
+  <span class="h-avisos">Cambia la esquina, la vida y por dónde avisa, y pulsa «Probar aviso».</span>
+  <span class="h-pausa">La conversación dura: se pausa y se retoma al escribir. El compositor nunca se bloquea.</span>
+  <span class="h-flota">Agente → configuraciones. De cada configuración cuelga lo suyo.</span>
+  <span class="h-telefono">El compañero Android: la misma fila, los avisos arriba, las hojas de la sesión y los dos pasos de «Sin preguntas».</span>
+  <span class="only o-toast"><button data-toast="ask">Probar: algo te espera</button><button data-toast="done">Probar: turno terminado</button><button data-toast="err">Probar: error</button></span>
+  <span class="only o-sinpreg"><button data-np="ask">Advertencia</button><button data-np="on">Activo</button><button data-np="end">Al terminar el turno</button></span>
+</p>
+
+<div class="window" id="win" data-np="off">
+  <div class="strip">
+    <button class="ib" aria-label="Plegar la barra lateral"><svg class="i"><use href="#side"/></svg></button>
+    <span class="mark" aria-hidden="true"></span>
+    <button class="menu">Archivo</button><button class="menu">Editar</button><button class="menu">Ver</button><button class="menu">Sesión</button><button class="menu">Ayuda</button>
+    <div class="search"><svg class="i"><use href="#search"/></svg>Buscar o ejecutar…<kbd>Ctrl K</kbd></div>
+    <button class="permpill" aria-label="1 permiso espera tu decisión"><span class="g ask">●</span>1 permiso</button>
+    <span class="winctl" aria-hidden="true">–&nbsp;&nbsp;☐&nbsp;&nbsp;✕</span>
+  </div>
+
+  <div class="body">
+    <aside class="side" aria-label="Proyectos y conversaciones">
+      <button class="new"><svg class="i"><use href="#plus"/></svg>Nueva conversación<kbd>Ctrl N</kbd></button>
+      <h2>Proyectos<button class="ib" aria-label="Abrir carpeta"><svg class="i"><use href="#plus"/></svg></button></h2>
+      <div class="tree" role="tree">
+        <button class="proj" aria-expanded="true"><svg class="i s"><use href="#down"/></svg>meltemi-ide <span class="br">main</span><span class="n" aria-label="1 conversación te espera">1</span></button>
+        <button class="conv"><span class="g ask">●</span><span class="t">Crear tres agentes</span><span class="marks"></span>
+          <span class="m"><span class="av cc sm">CC</span><span class="w ask">espera tu decisión</span> · Predeterminada</span></button>
+        <button class="conv"><span class="g idle">❯</span><span class="t">Compositor con memoria</span><span class="marks"></span>
+          <span class="m"><span class="av cx sm">CX</span>lista · Trabajo</span></button>
+        <button class="conv sel" aria-current="true"><span class="g run">▸</span><span class="t">Migrar la cola de avisos</span>
+          <span class="marks"><span class="np" title="Sin preguntas" aria-label="Corre sin preguntas"><svg class="i s"><use href="#warn"/></svg></span><span title="1 chat lateral" aria-label="1 chat lateral"><svg class="i s"><use href="#chat"/></svg></span><span title="Abierta en una pestaña" aria-label="Abierta en una pestaña"><svg class="i s"><use href="#tabmark"/></svg></span></span>
+          <span class="m"><span class="av cc sm">CC</span><span class="w run">trabajando</span> · Predeterminada</span></button>
+        <button class="conv"><span class="g err">▲</span><span class="t">Revisar el instalador de Windows</span><span class="marks"></span>
+          <span class="m"><span class="av cc sm">CC</span><span class="w" style="color:var(--danger)">falló · no arrancó</span> · Predeterminada</span></button>
+        <button class="grp" aria-expanded="true"><svg class="i s"><use href="#down"/></svg>En pausa · 11</button>
+        <button class="conv"><svg class="i s pz" role="img" aria-label="en pausa"><use href="#pause"/></svg><span class="t">Enlazar el perfil de Forge</span><span class="marks"></span>
+          <span class="m"><span class="av cx sm">CX</span>en pausa · ayer · Trabajo</span></button>
+        <div class="more"><button class="lnk">Ver todas</button></div>
+        <button class="proj" aria-expanded="true"><svg class="i s"><use href="#down"/></svg>Scheduled</button>
+        <button class="conv"><svg class="i s pz" role="img" aria-label="en pausa"><use href="#pause"/></svg><span class="t">Crea 3 agentes</span><span class="marks"></span>
+          <span class="m"><span class="av cc sm">CC</span>en pausa · 18 dic · Predeterminada</span></button>
+        <button class="grp" aria-expanded="true"><svg class="i s"><use href="#down"/></svg>Sin carpeta · 3</button>
+        <div class="gone"><span class="mono">C:\Users\…\Temp\prueba-agosto</span><span>La carpeta ya no existe.</span>
+          <span class="acts"><button class="lnk">Reubicar…</button><button class="lnk">Olvidar</button></span></div>
+      </div>
+      <nav class="rail" aria-label="Destinos">
+        <button class="cur" id="railConv" data-go="sesion"><svg class="i"><use href="#msgs"/></svg>Convers.</button>
+        <button><svg class="i"><use href="#book"/></svg>Método</button>
+        <button><svg class="i"><use href="#shield"/></svg>Permisos<span class="badge">1</span></button>
+        <button data-go="flota" id="railFleet"><svg class="i"><use href="#fleet"/></svg>Flota</button>
+        <button><svg class="i"><use href="#usage"/></svg>Uso</button>
+      </nav>
+      <div class="who"><span class="av me">G</span>Este equipo<button class="ib" aria-label="Ajustes"><svg class="i"><use href="#gear"/></svg></button></div>
+      <span class="grip" role="separator" aria-orientation="vertical" aria-label="Ancho de la barra lateral" tabindex="0"></span>
+    </aside>
+
+    <div class="main">
+      <div class="tabs" role="tablist" aria-label="Conversaciones abiertas">
+        <div class="tab cur" role="tab" aria-selected="true"><span class="g run">▸</span><span class="t" id="tabTitle">Migrar la cola de avisos</span><svg class="i s"><use href="#x"/></svg></div>
+        <div class="tab" role="tab" aria-selected="false"><span class="g ask">●</span><span class="t">Crear tres agentes</span></div>
+        <button class="ib" aria-label="Nueva conversación"><svg class="i"><use href="#plus"/></svg></button>
+      </div>
+
+      <!-- vista de sesión -->
+      <div class="view v-sesion">
+        <div class="col">
+          <div class="head">
+            <span class="av cc big">CC</span>
+            <h3>Migrar la cola de avisos</h3>
+            <span class="pill ok st-run"><span class="g run">▸</span>trabajando</span>
+            <span class="meta">Claude Code · Predeterminada · 19 dic, 10:42</span>
+            <span class="r">
+              <button class="ib" aria-label="Buscar en la conversación"><svg class="i"><use href="#search"/></svg></button>
+              <button class="ib" data-panel-open="tareas"><svg class="i"><use href="#tasks"/></svg>2 tareas</button>
+              <button class="ib plus-head" id="plus1" aria-haspopup="menu" aria-expanded="false" aria-label="Abrir en el panel"><svg class="i"><use href="#plus"/></svg></button>
+            </span>
+            <div class="menu-pop" id="menu1" role="menu" aria-label="Abrir en el panel"></div>
+          </div>
+
+          <div class="talk t-main">
+            <div class="me">Migra la cola de avisos a una región flotante y deja el historial en una bandeja.</div>
+            <div class="ag">Voy a leer cómo se montan hoy los avisos y después muevo el componente fuera del flujo.</div>
+            <div class="row"><svg class="i s"><use href="#check"/></svg><code>Leer</code> desktop/ui/src/lib/notices.ts <span class="by">· pasa: lectura del proyecto</span></div>
+            <div class="row"><svg class="i s"><use href="#check"/></svg><code>Editar</code> lib/components/Notices.svelte <span class="mono">+42 −18</span> <span class="by">· concedido · Edita solo</span></div>
+            <div class="row np-row"><svg class="i s"><use href="#check"/></svg><code>Comando</code> <span class="mono">npm run test:polish-ui</span> <span class="by np">· concedido · sin preguntas</span></div>
+            <div class="row np-row"><svg class="i s"><use href="#check"/></svg><code>Editar</code> .claude/settings.json <span class="by np">· concedido · sin preguntas</span></div>
+            <div class="ag">El componente ya flota. Queda la bandeja en la barra de estado.</div>
+            <div class="sys info np-end"><span><b>Sin preguntas terminó con el turno.</b> Concedió 14 llamadas: 9 comandos, 2 fuera del proyecto y 3 archivos que cambian lo que el agente puede hacer.</span>
+              <span class="mono">.claude/settings.json · .claude/agents/review.md · .git/hooks/pre-commit</span>
+              <span class="acts"><button class="btn ghost">Ver en el registro</button></span></div>
+          </div>
+
+          <div class="talk t-pausa">
+            <div class="sep">18 dic, 16:20 · Claude Code · Predeterminada</div>
+            <div class="me">Revisa el instalador de Windows y dime qué falta para firmarlo.</div>
+            <div class="ag">Faltan dos cosas: el certificado en el entorno de la release y el paso que firma el desinstalador.</div>
+            <div class="sep">En pausa desde las 16:41 · el proceso se cerró por inactividad</div>
+            <div class="sep">19 dic, 09:05 · se retomó con su contexto</div>
+            <div class="me">Añade el paso del desinstalador.</div>
+            <div class="sys danger"><span><b>Claude Code no arrancó.</b> El CLI no anunció la sesión en 60 segundos. Tu mensaje no se envió y sigue aquí.</span>
+              <span class="acts"><button class="btn">Reintentar</button><button class="btn ghost">Ver lo que dijo el agente</button><button class="btn ghost">Continuar con otro agente…</button></span></div>
+            <div class="sep">En pausa desde las 09:06</div>
+          </div>
+
+          <div class="composer">
+            <div class="ta"><span class="c-live">Escribe a Claude Code…</span></div>
+            <div class="chips">
+              <span class="chip"><span class="av cc sm">CC</span><b>Claude Code</b> · Predeterminada</span>
+              <span class="chip">Opus 5.5 · <b>alto</b></span>
+              <button class="chip au" aria-haspopup="menu">Autonomía: <b>Edita solo</b><svg class="i s"><use href="#down"/></svg></button>
+              <button class="chip np" aria-haspopup="menu"><svg class="i s"><use href="#warn"/></svg><b>Sin preguntas</b> · este turno<svg class="i s"><use href="#down"/></svg></button>
+              <button class="btn solid send"><svg class="i s"><use href="#up"/></svg>Enviar <kbd style="background:transparent;border-color:rgb(255 255 255 / .35);color:#fff">Enter</kbd></button>
+            </div>
+          </div>
+        </div>
+
+        <!-- panel lateral -->
+        <aside class="panel" aria-label="Panel de la sesión">
+          <span class="grip" style="left:-3px;right:auto" role="separator" aria-orientation="vertical" aria-label="Ancho del panel" tabindex="0"></span>
+          <div class="ptabs" role="tablist" aria-label="Pestañas del panel">
+            <button class="pt" role="tab" data-pt="cambios"><svg class="i"><use href="#diff"/></svg>Cambios</button>
+            <button class="pt" role="tab" data-pt="archivos"><svg class="i"><use href="#folder"/></svg>Archivos</button>
+            <button class="pt" role="tab" data-pt="terminal"><svg class="i"><use href="#term"/></svg>Terminal</button>
+            <button class="pt" role="tab" data-pt="lateral"><svg class="i"><use href="#chat"/></svg>Chat lateral</button>
+            <button class="pt extra" role="tab" id="ptExtra"></button>
+            <span class="sp"></span>
+            <button class="ib" id="plus2" aria-haspopup="menu" aria-expanded="false" aria-label="Abrir en el panel"><svg class="i"><use href="#plus"/></svg></button>
+            <button class="ib" data-go="sesion" aria-label="Cerrar el panel"><svg class="i"><use href="#x"/></svg></button>
+          </div>
+          <div class="menu-pop" id="menu2" role="menu" aria-label="Abrir en el panel"></div>
+
+          <div class="pbody p-cambios">
+            <div class="phead"><b>7 archivos</b> · <span class="mono"><span style="color:var(--ok)">+182</span> <span style="color:var(--danger)">−40</span></span> · desde las 10:42
+              <span class="r"><button class="ib" aria-label="Actualizar"><svg class="i"><use href="#refresh"/></svg></button></span></div>
+            <div class="note">Incluye lo que tú cambiaste en la carpeta desde entonces.</div>
+            <button class="file sel"><span class="k m">M</span><span class="mono">desktop/ui/src/lib/components/Notices.svelte</span><span class="c"><span class="p">+42</span> <span class="n">−18</span></span></button>
+            <button class="file"><span class="k m">M</span><span class="mono">desktop/ui/src/lib/notices.ts</span><span class="c"><span class="p">+61</span> <span class="n">−12</span></span></button>
+            <button class="file"><span class="k a">A</span><span class="mono">desktop/ui/src/lib/components/NoticeTray.svelte</span><span class="c"><span class="p">+74</span></span></button>
+            <button class="file"><span class="k d">B</span><span class="mono">desktop/ui/src/lib/components/UpdateNotice.css</span><span class="c"><span class="n">−10</span></span></button>
+            <div class="diff">
+              <div class="dh"><span class="mono">Notices.svelte</span><span class="r"><button class="lnk">Abrir en el editor</button><button class="lnk">Mencionar</button></span></div>
+              <pre class="h">@@ -52,9 +52,14 @@</pre>
+              <pre class="n">-  /* these are bars, not an overlay */</pre>
+              <pre class="n">-  .notices { display: flex; flex-direction: column; }</pre>
+              <pre class="p">+  /* a floating region: it never moves the view */</pre>
+              <pre class="p">+  .notices { position: fixed; right: 14px; width: 340px; }</pre>
+              <pre class="p">+  .notices[data-corner="br"] { bottom: var(--above-composer); }</pre>
+              <pre>   .notice { border-left: 3px solid var(--border); }</pre>
+            </div>
+          </div>
+
+          <div class="pbody p-archivos">
+            <div class="field"><svg class="i"><use href="#search"/></svg>Buscar en el proyecto</div>
+            <div class="ftree">
+              <div><svg class="i s"><use href="#down"/></svg>desktop/ui/src/lib</div>
+              <div class="in1"><svg class="i s"><use href="#down"/></svg>components</div>
+              <div class="in2 cur">Notices.svelte</div><div class="in2">StatusBar.svelte</div>
+              <div class="in1">notices.ts</div><div class="in1">attention.ts</div>
+            </div>
+            <div class="reader"><div class="phead" style="border:0;border-bottom:1px solid var(--hair)"><span class="mono">lib/components/Notices.svelte</span><span class="r"><button class="lnk">Abrir en el Editor</button></span></div>
+              <pre>&lt;script lang="ts"&gt;
+  import { notices, dismissNotice } from "../notices";
+  const VISIBLE = 3;
+&lt;/script&gt;
+
+&lt;section class="notices" aria-live="polite"&gt;
+  {#each $notices.slice(0, VISIBLE) as n (n.id)}
+    &lt;Notice {n} on:close={() =&gt; dismissNotice(n.id)} /&gt;
+  {/each}
+&lt;/section&gt;</pre></div>
+          </div>
+
+          <div class="pbody p-terminal">
+            <div class="phead"><svg class="i"><use href="#folder"/></svg><b>meltemi-ide</b> · main<span class="r"><button class="lnk">Enviar al compositor</button></span></div>
+            <div class="first"><span>Esta terminal es tuya. Lo que escribas no pasa por los permisos de Meltemi ni queda en el registro de la sesión.</span><button class="btn">Entendido</button></div>
+            <div class="term"><span class="dim">PS C:\meltemi\repositories\ide\desktop\ui&gt;</span> npm run test:polish-ui
+
+&gt; meltemi-ui@0.2.60 test:polish-ui
+&gt; node tests/polish.mjs
+
+<span class="ok">✓</span> el aviso no desplaza la vista
+<span class="ok">✓</span> el error se retira a los 10 s y queda en la bandeja
+<span class="selx"><span class="ok">✓</span> doce permisos fuera de la vista son un aviso</span>
+
+3 pasan · 0 fallan · 4,1 s
+<span class="dim">PS C:\meltemi\repositories\ide\desktop\ui&gt;</span> ▌</div>
+          </div>
+
+          <div class="pbody p-lateral">
+            <div class="phead"><span class="av cc sm">CC</span><b>¿Qué hace renewNotice?</b><span class="r"><button class="lnk">Convertir en conversación</button></span></div>
+            <div class="note">Con un resumen de esta conversación · Claude Code · Predeterminada</div>
+            <div class="lat">
+              <span class="fold"><svg class="i s"><use href="#chev"/></svg>Contexto enviado: 1 instrucción, 4 archivos cambiados · Ver</span>
+              <div class="me">¿Qué hace renewNotice y por qué no añade otra línea?</div>
+              <div class="ag">Busca un aviso con el mismo texto y el mismo tono. Si lo encuentra, le pone la hora nueva y lo sube al principio en vez de crear otro. Es lo que evita que el mismo error se apile.</div>
+              <div class="row"><svg class="i s"><use href="#check"/></svg><code>Leer</code> lib/notices.ts <span class="by">· pasa: lectura del proyecto</span></div>
+              <span class="acts"><button class="lnk">Llevar la respuesta al compositor</button></span>
+            </div>
+            <div class="lcomp"><div class="ta faint" style="min-height:22px">Pregunta sin interrumpir a Claude Code…</div>
+              <div class="chips"><span class="chip"><svg class="i s"><use href="#hand"/></svg>Pregunta antes de tocar</span><button class="btn solid send" aria-label="Enviar"><svg class="i s"><use href="#up"/></svg></button></div></div>
+          </div>
+
+          <div class="pbody p-registro">
+            <div class="phead"><b>Registro de la sesión</b> · 214 eventos<span class="r"><button class="lnk">Copiar todo</button></span></div>
+            <div class="logl"><span>10:42:07</span><b>session_started</b><span>agent=claude-code profile=default</span></div>
+            <div class="logl"><span>10:42:07</span><b>checkpoint_created</b><span>refs/meltemi/checkpoints/free/…</span></div>
+            <div class="logl"><span>10:42:31</span><b>permission_decided</b><span>read notices.ts · read:project</span></div>
+            <div class="logl"><span>10:43:02</span><b>permission_decided</b><span>edit Notices.svelte · mode:semi</span></div>
+            <div class="logl"><span>10:43:02</span><b>tool_call_update</b><span>edit · completed · +42 −18</span></div>
+            <div class="logl"><span>10:44:18</span><b>autonomy_changed</b><span>semi → full · until=turn · client=desktop</span></div>
+            <div class="logl"><span>10:44:20</span><b>permission_decided</b><span>execute npm run test:polish-ui · mode:full</span></div>
+          </div>
+
+          <div class="pbody p-tareas">
+            <div class="phead"><b>2 trabajadores</b> · 1 mensaje en cola</div>
+            <div class="task"><span class="g run">▸</span><span>Pruebas de la bandeja</span><span class="acts"><button class="lnk">Abrir</button><button class="lnk">Detener</button></span><small>Codex · Trabajo · rama lead/bandeja · trabajando</small></div>
+            <div class="task"><span class="g ask">●</span><span>Catálogo de mensajes en inglés</span><span class="acts"><button class="lnk">Abrir</button><button class="lnk">Detener</button></span><small>Claude Code · Predeterminada · rama lead/i18n · espera tu decisión</small></div>
+            <div class="h4">En cola</div>
+            <div class="task"><span class="g idle">❯</span><span>«Después, actualiza la guía del escritorio.»</span><span class="acts"><button class="lnk">Quitar</button></span><small>Se envía cuando termine el turno</small></div>
+          </div>
+
+          <div class="pbody p-sesion">
+            <div class="note">Lo que cambies aquí vale para esta conversación.</div>
+            <div class="first" style="margin:8px 12px 0;border-left-color:var(--warn)"><span>2 cambios rigen al retomar.</span><button class="btn">Pausar para aplicar</button><button class="lnk">Deshacer</button></div>
+            <div class="h4">Con qué corre</div>
+            <dl class="kv" style="border:0;padding-top:4px"><dt>Agente</dt><dd><span class="av cc sm">CC</span>Claude Code 2.1.336</dd><dt>Configuración</dt><dd>Predeterminada · Cuenta</dd>
+              <dt>Modelo</dt><dd>opus <span class="faint">· rige al retomar</span></dd><dt>Esfuerzo</dt><dd>alto</dd><dt>Autonomía</dt><dd>Edita solo <span class="faint">· rige desde la siguiente petición</span></dd></dl>
+            <div class="h4">Servidores MCP · 2 de 3</div>
+            <div class="sw"><span class="tg on"></span>github<small>tuyo · conectado</small></div>
+            <div class="sw"><span class="tg on"></span>meltemi-diagrams<small>tuyo · conectado</small></div>
+            <div class="sw"><span class="tg"></span>postgres-local<small>de este proyecto · sin aceptar · <button class="lnk">Revisar…</button></small></div>
+            <div class="h4">Skills · 4</div>
+            <div class="sw"><span class="tg on" style="opacity:.5"></span>revisar-pr<small>del proyecto · cargada</small></div>
+            <div class="sw"><span class="tg on" style="opacity:.5"></span>dataviz<small>de esta configuración · cargada</small></div>
+            <div class="sw"><span class="tg on"></span>ui-ux-pro-max<small>añadida a esta sesión · rige al retomar</small></div>
+            <div class="h4">Perfil de Forge</div>
+            <div class="note" style="border:0">Esta sesión corre sin perfil.</div>
+            <div class="h4">Harness · 5 reglas</div>
+            <div class="note" style="border:0">2 de usuario, 1 del agente, 2 del proyecto. El agente lee las reglas al arrancar: un cambio rige al retomar. <button class="lnk">Ver</button></div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- flota -->
+      <div class="view v-flota">
+        <div class="fleet">
+          <div class="ftl" role="tree" aria-label="Flota">
+            <h3>Flota <span class="faint" style="font-weight:400;font-size:12px">· 2 agentes instalados · 4 configuraciones</span></h3>
+            <button class="agent" aria-expanded="true"><svg class="i s"><use href="#down"/></svg><span class="av cc">CC</span>Claude Code <small>· ● listo · agente de este proyecto</small></button>
+            <button class="cfg"><span>Predeterminada</span><span class="pill ok">sesión iniciada</span><small>Cuenta · la carpeta propia del CLI · 3 reglas</small></button>
+            <button class="cfg sel" aria-current="true"><span>Trabajo</span><span class="pill warn">sin iniciar</span><small>Cuenta · 5 reglas · opus · esfuerzo alto</small></button>
+            <button class="cfg"><span>Consola</span><span class="pill">cobra por uso</span><small>Clave de API · variable <span class="mono">CLAVE_EQUIPO_A</span> · definida</small></button>
+            <button class="btn ghost addcfg"><svg class="i s"><use href="#plus"/></svg>Añadir configuración</button>
+            <button class="agent" aria-expanded="false"><svg class="i s"><use href="#chev"/></svg><span class="av cx">CX</span>Codex CLI <small>· ● listo · 1 configuración</small></button>
+            <button class="agent" aria-expanded="false"><svg class="i s"><use href="#chev"/></svg><span class="av me">8</span>Sin instalar <small>· 8 agentes</small></button>
+          </div>
+          <div class="fdet">
+            <h3>Trabajo <span class="faint" style="font-weight:400">· configuración de Claude Code</span></h3>
+            <div class="card"><h5>Acceso</h5>
+              <span class="muted"><b style="color:var(--text);font-weight:500">Cuenta.</b> Las sesiones usan la cuenta con la que inicies sesión en el CLI. Meltemi lanza el inicio de sesión del CLI oficial en la carpeta de esta configuración y no ve tu credencial.</span>
+              <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" checked> Abrir en una ventana privada del navegador</label>
+              <span class="acts"><button class="btn solid">Iniciar sesión…</button><span class="pill warn">sin iniciar</span><button class="lnk">Cambiar acceso…</button></span></div>
+            <div class="card"><h5>Cambiar nombre</h5>
+              <div class="inp"><label for="n1">Nombre</label><div class="box bad" id="n1">Predeterminada</div>
+                <span class="err"><svg class="i s"><use href="#warn"/></svg>Claude Code ya tiene una configuración llamada «Predeterminada».</span>
+                <span class="help">Como quieras llamarla. El identificador <span class="mono">trabajo</span> no cambia al renombrar.</span></div></div>
+            <div class="card"><h5>Harness</h5>
+              <span class="muted">Reglas que rigen · 5: 2 de usuario, 1 del agente, 2 de esta configuración.</span>
+              <span class="muted">Tus reglas no llegan a esta configuración: falta tu permiso para escribir en <span class="mono">…/trabajo/CLAUDE.md</span>.</span>
+              <span class="acts"><button class="btn">Permitir y escribir</button><button class="lnk">Abrir carpeta</button></span></div>
+            <div class="card"><h5>Valores por defecto</h5>
+              <dl class="kv" style="padding:0;border:0"><dt>Modelo</dt><dd>opus</dd><dt>Esfuerzo</dt><dd>alto</dd><dt>Autonomía</dt><dd>Según tus reglas</dd>
+                <dt>Servidores MCP</dt><dd>github, jira</dd><dt>Perfil de Forge</dt><dd>El del proyecto</dd></dl>
+              <span class="faint" style="font-size:11.5px">Una sesión nueva empieza con estos valores y puede cambiarlos. «Sin preguntas» no puede ser un valor por defecto.</span></div>
+            <div class="card"><button class="lnk" style="text-align:left"><svg class="i s"><use href="#chev"/></svg> Detalle técnico: identificador, variable y origen</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <footer class="status">
+    <span>● Conectado</span><span>meltemi-ide</span><span>1 trabajando · 1 espera tu decisión</span>
+    <span class="np"><svg class="i s"><use href="#warn"/></svg>1 sesión sin preguntas</span>
+    <span class="r"><span>v0.2.60</span>
+      <button class="bell" id="bellBtn" aria-haspopup="dialog" aria-expanded="false" aria-label="Avisos"><svg class="i s"><use href="#bell"/></svg>Avisos<span class="cnt" id="cnt"></span></button></span>
+    <div class="tray" id="tray" role="dialog" aria-label="Bandeja de avisos">
+      <header><b>Avisos</b><span class="faint" id="unseen"></span><span class="r"><button class="lnk" id="clear">Vaciar los vistos</button></span></header>
+      <div id="trayList"></div>
+    </div>
+  </footer>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+
+  <div class="scrim d-np">
+    <div class="dialog" role="alertdialog" aria-labelledby="npt" aria-describedby="npd">
+      <h4 id="npt"><svg class="i" style="color:var(--danger)"><use href="#warn"/></svg>Trabajar sin preguntas</h4>
+      <p id="npd">El agente ejecutará comandos, usará la red y cambiará archivos dentro y fuera de este proyecto sin pedirte permiso.</p>
+      <div class="muted">Lo que sigue igual:</div>
+      <ul>
+        <li>Lo que denegaste por escrito sigue denegado (2 reglas).</li>
+        <li>Cada llamada queda en el registro de la sesión.</li>
+        <li>Punto de restauración de las 10:42: deshace lo que cambie dentro del proyecto, no lo que salga de él.</li>
+        <li>Si el agente te pregunta algo, te seguirá esperando.</li>
+        <li>Sigue concediendo aunque cierres la ventana.</li>
+      </ul>
+      <fieldset><legend>Hasta cuándo</legend>
+        <label><input type="radio" name="until" checked> Hasta que termine este turno</label>
+        <label><input type="radio" name="until"> Toda la sesión</label></fieldset>
+      <div class="acts"><button class="btn" data-np="off" id="npCancel">Cancelar</button><button class="btn dng" data-np="on">Activar sin preguntas</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- 4 · avisos -->
+<div class="full f-avisos" id="avisos" data-out="popup">
+  <div class="settings" aria-label="Ajustes de avisos">
+    <h3>Ajustes › Avisos</h3>
+    <div class="h4">Dónde aparecen</div>
+    <div class="opt" data-set="corner"><button data-v="br" aria-pressed="true">Abajo a la derecha</button><button data-v="tr" aria-pressed="false">Arriba a la derecha</button></div>
+    <div class="h4">Cuánto duran</div>
+    <div class="opt" data-set="life"><button data-v="10" aria-pressed="true">10 s</button><button data-v="15" aria-pressed="false">15 s</button><button data-v="20" aria-pressed="false">20 s</button><button data-v="0" aria-pressed="false">Hasta que los cierre</button></div>
+    <div class="h4">Con Meltemi en segundo plano</div>
+    <div class="opt" data-set="out"><button data-v="popup" aria-pressed="true">Ventana de Meltemi</button><button data-v="system" aria-pressed="false">Notificación del sistema</button><button data-v="none" aria-pressed="false">Nada</button></div>
+    <div class="h4">Qué avisa</div>
+    <div class="sw"><span class="tg on"></span>Algo espera tu decisión</div>
+    <div class="sw"><span class="tg on"></span>Un turno termina</div>
+    <div class="sw"><span class="tg on"></span>Una sesión falla</div>
+    <div class="sw"><span class="tg on"></span>Hay una versión nueva</div>
+    <div class="opt" style="padding-top:10px"><button class="btn solid" data-sys="ask" style="background:var(--aegean);color:#fff;border-color:var(--aegean)">Probar aviso</button></div>
+    <div class="note" style="border:0">El aviso lleva a responder. No se permite ni se rechaza desde él.</div>
+  </div>
+  <div class="desk" aria-label="Escritorio con Meltemi en segundo plano">
+    <div class="other"><b>Otra aplicación</b><br>Estás escribiendo aquí. La ventana de Meltemi está detrás, y el aviso no te quita el foco.</div>
+    <div class="syspop" id="syspop"></div>
+    <div class="sysnote n-system">Con la notificación del sistema, la esquina y la duración las decide tu sistema.</div>
+    <div class="sysnote n-none">Sin aviso fuera de la ventana. El icono de la barra de tareas sigue pidiendo atención.</div>
+    <div class="taskbar"><span class="mk" title="Meltemi pide atención"></span>Meltemi (1 permiso)</div>
+  </div>
+</div>
+
+<!-- 7 · teléfono -->
+<div class="full f-telefono">
+  <div><div class="phone">
+    <div class="ph"><b>Conversaciones</b><span class="r"><span class="permpill"><span class="g ask">●</span>1</span></span></div>
+    <div class="pb">
+      <div class="prow"><span class="g ask">●</span><span>Crear tres agentes</span><small>Claude Code · Predeterminada · espera tu decisión</small></div>
+      <div class="prow"><span class="g idle">❯</span><span>Compositor con memoria</span><small>Codex · Trabajo · lista</small></div>
+      <div class="prow"><span class="g run">▸</span><span>Migrar la cola de avisos</span><small>Claude Code · Predeterminada · trabajando</small></div>
+      <div class="prow"><svg class="i s pz" role="img" aria-label="en pausa"><use href="#pause"/></svg><span>Revisar el instalador de Windows</span><small>Claude Code · en pausa · hace 2 h</small></div>
+    </div>
+    <div class="ptoast"><div class="toast done"><svg class="i" style="color:var(--ok)"><use href="#check"/></svg><span class="tt">Compositor con memoria terminó su turno</span><button class="x" aria-label="Cerrar"><svg class="i s"><use href="#x"/></svg></button><span class="ts">Codex · meltemi-ide</span></div></div>
+    <div class="nav"><span class="cur"><svg class="i"><use href="#msgs"/></svg>Convers.</span><span><svg class="i"><use href="#shield"/></svg>Permisos</span><span><svg class="i"><use href="#diff"/></svg>Revisión</span><span><svg class="i"><use href="#gear"/></svg>Ajustes</span></div>
+  </div><p class="cap">La lista y el aviso, arriba</p></div>
+
+  <div><div class="phone">
+    <div class="ph"><svg class="i" role="img" aria-label="Volver"><use href="#back"/></svg><b>Migrar la cola…</b><span class="r"><button class="ib" aria-label="Abrir de la sesión"><svg class="i"><use href="#plus"/></svg></button></span></div>
+    <div class="pb" style="padding:12px 14px;display:flex;flex-direction:column;gap:10px">
+      <div class="me" style="max-width:88%">Migra la cola de avisos a una región flotante.</div>
+      <div class="ag">El componente ya flota. Queda la bandeja.</div>
+    </div>
+    <div class="sheet"><button><svg class="i"><use href="#diff"/></svg>Cambios · 7 archivos</button><button><svg class="i"><use href="#log"/></svg>Registro</button><button><svg class="i"><use href="#tasks"/></svg>Tareas · 2</button><button><svg class="i"><use href="#chat"/></svg>Chat lateral · 1</button></div>
+  </div><p class="cap">El «+» de la sesión abre hojas</p></div>
+
+  <div><div class="phone">
+    <div class="ph"><svg class="i" role="img" aria-label="Volver"><use href="#back"/></svg><b>Autonomía</b></div>
+    <div class="pb" style="padding:12px 14px;display:flex;flex-direction:column;gap:8px">
+      <b style="display:flex;gap:8px;align-items:center"><svg class="i" style="color:var(--danger)"><use href="#warn"/></svg>Trabajar sin preguntas</b>
+      <span class="muted">El agente ejecutará comandos, usará la red y cambiará archivos dentro y fuera de este proyecto sin pedirte permiso.</span>
+      <span class="muted">Lo que denegaste por escrito sigue denegado (2 reglas). Cada llamada queda en el registro.</span>
+      <span class="chip" style="align-self:flex-start">Hasta que termine este turno</span>
+    </div>
+    <div class="sheet"><span class="muted" style="display:block;padding:4px 10px">Paso 2 de 2</span><button class="btn dng">Confirmar: sin preguntas</button><button class="btn">Cancelar</button></div>
+  </div><p class="cap">Subir la autonomía pide dos pasos</p></div>
+</div>
+
+<script>
+(() => {
+  const root = document.documentElement, win = document.getElementById('win');
+  const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+  // pantallas
+  function go(screen) {
+    root.dataset.screen = screen;
+    $$('.switch [data-go]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.go === screen)));
+    closeMenus(); tray.classList.remove('open');
+    win.dataset.np = screen === 'sinpreg' ? 'ask' : 'off';
+    if (screen === 'sinpreg') $('#npCancel').focus();
+    const paused = screen === 'pausa';
+    $('.st-run').innerHTML = paused ? '<svg class="i s pz" role="img" aria-label="en pausa"><use href="#pause"/></svg>en pausa' : '<span class="g run">▸</span>trabajando';
+    $('.st-run').className = 'pill st-run ' + (paused ? '' : 'ok');
+    $('.c-live').textContent = paused ? 'Escribe para retomar la conversación. Claude Code vuelve con su contexto.' : 'Escribe a Claude Code…';
+    $('.head h3').textContent = $('#tabTitle').textContent = paused ? 'Revisar el instalador de Windows' : 'Migrar la cola de avisos';
+    $('#railFleet').classList.toggle('cur', screen === 'flota'); $('#railConv').classList.toggle('cur', screen !== 'flota');
+  }
+  document.addEventListener('click', e => {
+    const g = e.target.closest('[data-go]'); if (g) go(g.dataset.go);
+    const n = e.target.closest('[data-np]'); if (n && n !== win) win.dataset.np = n.dataset.np;
+    const t = e.target.closest('[data-toast]'); if (t) push(t.dataset.toast);
+    const p = e.target.closest('[data-panel-open]'); if (p) openPanel(p.dataset.panelOpen);
+  });
+  $('#theme').addEventListener('click', () => { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; });
+
+  // menú «+» y panel
+  const ITEMS = [['cambios','diff','Cambios','Ctrl+Mayús+D'],['archivos','folder','Archivos','Ctrl+Mayús+F'],['terminal','term','Terminal','Ctrl+`'],
+    ['registro','log','Registro','Ctrl+Mayús+L'],null,['lateral','chat','Chat lateral','Ctrl+;'],['tareas','tasks','Tareas',''],['sesion','sliders','Sesión','']];
+  const menuHtml = ITEMS.map(it => it ? `<button role="menuitem" data-panel-open="${it[0]}"><svg class="i"><use href="#${it[1]}"/></svg><span>${it[2]}</span>${it[3] ? `<kbd>${it[3]}</kbd>` : '<span></span>'}</button>` : '<hr>').join('');
+  const menus = [[$('#plus1'), $('#menu1')], [$('#plus2'), $('#menu2')]];
+  menus.forEach(([btn, menu]) => {
+    menu.innerHTML = menuHtml;
+    btn.addEventListener('click', e => { e.stopPropagation(); const open = !menu.classList.contains('open'); closeMenus(); if (open) { menu.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); $('button', menu).focus(); } });
+    menu.addEventListener('keydown', e => {
+      const items = $$('button', menu), i = items.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+      if (e.key === 'Escape') { closeMenus(); btn.focus(); }
+    });
+  });
+  function closeMenus() { menus.forEach(([b, m]) => { m.classList.remove('open'); b.setAttribute('aria-expanded', 'false'); }); }
+  document.addEventListener('click', e => { if (!e.target.closest('.menu-pop')) closeMenus(); });
+  function openPanel(which) {
+    closeMenus();
+    root.dataset.panel = which; if (root.dataset.screen !== 'panel') go('panel');
+    const fixed = ['cambios', 'archivos', 'terminal', 'lateral'], extra = $('#ptExtra'), it = ITEMS.find(i => i && i[0] === which);
+    if (!fixed.includes(which) && it) { extra.dataset.pt = which; extra.innerHTML = `<svg class="i"><use href="#${it[1]}"/></svg>${it[2]}`; extra.classList.add('on'); }
+    $$('.pt').forEach(b => b.setAttribute('aria-selected', String(b.dataset.pt === which)));
+  }
+  $$('.pt').forEach(b => b.addEventListener('click', () => openPanel(b.dataset.pt)));
+  $$('.pt').forEach(b => b.setAttribute('aria-selected', String(b.dataset.pt === root.dataset.panel)));
+
+  // avisos: vida, pausa, tope de tres y bandeja
+  const SAMPLES = {
+    ask:  { cls: 'ask',  icon: 'hand',  color: 'var(--warn)',   title: 'Crear tres agentes espera tu decisión', sub: 'Claude Code · meltemi-ide', act: 'Ir a responder', key: 'ask:s1' },
+    done: { cls: 'done', icon: 'check', color: 'var(--ok)',     title: 'Compositor con memoria terminó su turno', sub: 'Codex · meltemi-ide', act: 'Abrir', key: 'done:s2' },
+    err:  { cls: 'err',  icon: 'warn',  color: 'var(--danger)', title: 'No se pudo guardar la regla', sub: 'El archivo de reglas no admite escritura', act: 'Ver', key: 'err:rule' },
+  };
+  const toasts = $('#toasts'), tray = $('#tray'), bell = $("#bellBtn");
+  let live = [], kept = [], seq = 0, held = false, life = 10;
+  function push(kind) {
+    const s = SAMPLES[kind], old = live.find(t => t.key === s.key);
+    if (old) { old.count++; old.left = life; live = [old, ...live.filter(t => t !== old)]; }
+    else live.unshift({ ...s, id: ++seq, count: 1, left: life, at: new Date() });
+    draw();
+  }
+  function retire(t, seen) { live = live.filter(x => x !== t); kept.unshift({ ...t, seen: seen || t.cls === 'done' }); kept = kept.slice(0, 50); draw(); }
+  function draw() {
+    const shown = live.slice(0, 3), rest = live.length - shown.length;
+    toasts.innerHTML = shown.map(t => `<div class="toast ${t.cls}" data-id="${t.id}"><svg class="i" style="color:${t.color}"><use href="#${t.icon}"/></svg>
+      <span class="tt">${t.title}${t.count > 1 ? ` · ${t.count}` : ''}</span><button class="x" aria-label="Cerrar aviso"><svg class="i s"><use href="#x"/></svg></button>
+      <span class="ts">${t.sub}</span><span class="ta2"><button class="lnk">${t.act}</button></span>
+      <span class="life">${life ? `Se cierra solo en ${Math.max(1, Math.ceil(t.left))} s${held ? ' · en pausa' : ''}` : 'Se queda hasta que lo cierres'}</span></div>`).join('')
+      + (rest > 0 ? `<button class="morebtn">+${rest} más</button>` : '');
+    const un = kept.filter(k => !k.seen).length;
+    $('#cnt').textContent = un ? un : ''; $('#unseen').textContent = un ? `· ${un} sin ver` : '';
+    $('#trayList').innerHTML = kept.length ? kept.map(k => `<div class="it ${k.seen ? '' : 'un'}"><svg class="i" style="color:${k.color}"><use href="#${k.icon}"/></svg>
+      <span class="tt">${k.title}</span><button class="lnk">Ir</button><small>${k.sub} · ${k.at.toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' })}</small></div>`).join('')
+      : '<div class="empty">No hay avisos.</div>';
+  }
+  toasts.addEventListener('click', e => {
+    const el = e.target.closest('.toast'); if (e.target.closest('.morebtn')) return openTray();
+    if (!el) return; const t = live.find(x => x.id === +el.dataset.id);
+    if (t) retire(t, !!e.target.closest('.lnk'));
+  });
+  toasts.addEventListener('pointerenter', () => { held = true; draw(); });
+  toasts.addEventListener('pointerleave', () => { held = false; live.forEach(t => t.left = life); draw(); });
+  setInterval(() => { if (held || !life || !live.length) return; live.forEach(t => t.left -= 0.5); live.filter(t => t.left <= 0).forEach(t => retire(t, false)); draw(); }, 500);
+  function openTray() { tray.classList.toggle('open'); bell.setAttribute('aria-expanded', String(tray.classList.contains('open'))); if (tray.classList.contains('open')) { draw(); kept.forEach(k => k.seen = true); $('#cnt').textContent = ''; } }
+  bell.addEventListener('click', e => { e.stopPropagation(); openTray(); });
+  $('#clear').addEventListener('click', () => { kept = kept.filter(k => !k.seen); draw(); });
+  draw();
+
+  // ajustes de avisos y la ventana emergente de fuera
+  const syspop = $('#syspop'); let sysTimer;
+  $$('.opt[data-set]').forEach(group => group.addEventListener('click', e => {
+    const b = e.target.closest('button[data-v]'); if (!b) return;
+    $$('button', group).forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    if (group.dataset.set === 'corner') root.dataset.corner = b.dataset.v;
+    if (group.dataset.set === 'life') { life = +b.dataset.v; live.forEach(t => t.left = life); draw(); }
+    if (group.dataset.set === 'out') { $('#avisos').dataset.out = b.dataset.v; syspop.classList.remove('on'); }
+  }));
+  $('[data-sys]').addEventListener('click', () => {
+    if ($('#avisos').dataset.out !== 'popup') return;
+    syspop.innerHTML = `<div class="toast ask"><svg class="i" style="color:var(--warn)"><use href="#hand"/></svg><span class="tt">Meltemi · Claude Code espera tu decisión</span>
+      <button class="x" aria-label="Cerrar aviso"><svg class="i s"><use href="#x"/></svg></button><span class="ts">Scheduled · 2 permisos</span>
+      <span class="ta2"><button class="lnk">Ir a responder</button></span><span class="life">${life ? `Se cierra solo en ${life} s` : 'Se queda hasta que lo cierres'}</span></div>`;
+    syspop.classList.add('on'); clearTimeout(sysTimer);
+    if (life) sysTimer = setTimeout(() => syspop.classList.remove('on'), life * 1000);
+  });
+  syspop.addEventListener('click', () => syspop.classList.remove('on'));
+
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') { closeMenus(); tray.classList.remove('open'); if (win.dataset.np === 'ask') win.dataset.np = 'off'; } });
+  const first = new URLSearchParams(location.search).get('p'); if (first) go(first);
+})();
+</script>
+</body>
+</html>
