@@ -225,6 +225,14 @@ impl Daemon {
         }
     }
 
+    /// The person accepted on this machine the rules the fixture's project
+    /// brings: until then a rule a repository brings grants nothing
+    /// (reglas-de-un-repositorio-ajeno).
+    pub fn accept_rules(&self, root: &Path) {
+        meltemid::accepted_rules::accept_all_listed(&self.config_dir, root)
+            .expect("the project's rules accepted");
+    }
+
     /// Where a daemon spawned under `state_tag` will keep its data, for the
     /// tests that write what an earlier daemon left before starting one.
     pub fn data_dir_of(state_tag: &str) -> PathBuf {

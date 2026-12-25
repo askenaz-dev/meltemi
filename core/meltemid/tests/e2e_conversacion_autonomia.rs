@@ -7,7 +7,8 @@
 //! that is alive keeps the mode it has.
 //!
 //! The scripted agent, an ephemeral daemon, temporary fixtures. The project
-//! allows everything by rule, so only `manual` asks a person.
+//! allows everything by a rule the person accepted, so only `manual` asks a
+//! person.
 
 mod conversacion_support;
 
@@ -49,6 +50,7 @@ async fn continued_in(client: &Client, root: &Path, id: &str, mode: Value) -> Ve
 async fn lowering_the_autonomy_as_it_is_resumed_governs_from_the_first_request() {
     let root = fixture("mode-lower", &["--load-session"]);
     let daemon = Daemon::spawn("mode-lower").await;
+    daemon.accept_rules(&root);
     let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
 
     // Paused in autonomous: the agent's edit was granted and nobody was asked.
@@ -88,6 +90,7 @@ async fn lowering_the_autonomy_as_it_is_resumed_governs_from_the_first_request()
 async fn the_change_of_mode_made_as_it_is_continued_is_on_the_record() {
     let root = fixture("mode-record", &["--load-session"]);
     let daemon = Daemon::spawn("mode-record").await;
+    daemon.accept_rules(&root);
     let client = Client::connect(&daemon.endpoint, "e2e-conv-desk").await;
     let first = opened_in(&client, &root, Some("semi")).await;
 
@@ -156,6 +159,7 @@ async fn the_change_of_mode_made_as_it_is_continued_is_on_the_record() {
 async fn naming_another_mode_on_a_conversation_that_is_alive_queues_nothing() {
     let root = fixture("mode-live", &["--load-session"]);
     let daemon = Daemon::spawn("mode-live").await;
+    daemon.accept_rules(&root);
     let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
     let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
     let first = opened_in(&one, &root, Some("autonomous")).await;
@@ -284,6 +288,7 @@ async fn of_two_that_continue_it_at_once_in_different_modes_one_opens_it_and_the
     // instructions for a while before anything governs it.
     with_history(&root);
     let daemon = Daemon::spawn("mode-race").await;
+    daemon.accept_rules(&root);
     let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
     let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
     let first = opened_in(&one, &root, Some("semi")).await;
@@ -351,6 +356,7 @@ async fn of_two_that_continue_it_at_once_the_one_that_names_its_mode_or_none_is_
     let root = fixture("mode-race-same", &["--load-session"]);
     with_history(&root);
     let daemon = Daemon::spawn("mode-race-same").await;
+    daemon.accept_rules(&root);
     let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
     let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
     let first = opened_in(&one, &root, Some("manual")).await;
@@ -412,6 +418,7 @@ async fn a_session_that_has_just_been_started_refuses_another_mode_before_its_ag
     let root = fixture("mode-start", &["--turn-delay-ms", "600"]);
     with_history(&root);
     let daemon = Daemon::spawn("mode-start").await;
+    daemon.accept_rules(&root);
     let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
     let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
 
@@ -481,6 +488,7 @@ async fn a_session_that_has_just_been_started_refuses_another_mode_before_its_ag
 async fn no_conversation_is_continued_in_full_and_a_flows_session_takes_no_mode() {
     let root = fixture("mode-refused", &["--load-session"]);
     let daemon = Daemon::spawn("mode-refused").await;
+    daemon.accept_rules(&root);
     let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
     let first = opened_in(&client, &root, Some("semi")).await;
 
