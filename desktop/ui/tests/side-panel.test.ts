@@ -166,8 +166,8 @@ test("each conversation remembers its tabs and the one in front, the fifty most 
   // A file written by a later version: a tab this one cannot show is left
   // out, a front that is not among the tabs falls back, and no tabs is closed.
   const later = [
-    { id: "s-1", tabs: ["terminal", "files"], front: "terminal", open: true },
-    { id: "s-2", tabs: ["terminal"], front: "terminal", open: true },
+    { id: "s-1", tabs: ["chat", "files"], front: "chat", open: true },
+    { id: "s-2", tabs: ["chat"], front: "chat", open: true },
   ];
   assert.deepEqual(panelOf(later, "s-1"), { tabs: ["files"], front: "files", open: true });
   assert.deepEqual(panelOf(later, "s-2"), { tabs: [], front: null, open: false });
@@ -206,9 +206,10 @@ test("the menu draws only what this installation can show, in the design's order
   const whole = offeredEntries(PANEL_ENTRIES.map((entry) => entry.id));
   assert.equal(whole[2].id, "terminal");
   assert.deepEqual(whole.filter((entry) => entry.ruled).map((entry) => entry.id), ["chat"]);
-  // What this build offers is what it can show: no terminal and no side chat.
+  // What this build offers is what it can show: the person's terminal
+  // (terminal-en-el-panel) and no side chat yet.
   assert.ok(offeredEntries().every((entry) => (PANEL_TABS as readonly string[]).includes(entry.id)));
-  assert.ok(!(PANEL_TABS as readonly string[]).includes("terminal"));
+  assert.ok((PANEL_TABS as readonly string[]).includes("terminal"));
   assert.ok(!(PANEL_TABS as readonly string[]).includes("chat"));
   // And a rule never opens the menu.
   assert.equal(offeredEntries(["tasks", "session"])[0].ruled, false);

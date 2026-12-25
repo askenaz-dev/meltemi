@@ -81,6 +81,7 @@ the tabs it had.
 |---|---|---|
 | **Changes** | The files that changed in the session's folder since its restore point | `Ctrl+Shift+D` |
 | **Files** | The project's tree, a search and a reader that only reads | `Ctrl+Shift+F` |
+| **Terminal** | Your own shell, in the session's folder | `` Ctrl+` `` |
 | **Log** | Every event of the session as it was recorded, counted | `Ctrl+Shift+L` |
 | **Tasks** | What runs besides the turn: a coordinator's workers, the other agents of the work and the messages that wait | |
 | **Session** | **Add agent**, **Change profile**, the Forge profile and the session's details | |
@@ -107,6 +108,30 @@ project. To edit, select **Open in the Editor** or **Open with…**.
 
 The header of the session counts what **Tasks** lists and leads to it. A message you send while a
 turn runs waits there until the turn ends. It cannot be taken back from the queue yet.
+
+### Your terminal
+
+**Terminal** opens your own shell in the session's folder: `pwsh` if it is installed and otherwise
+Windows PowerShell, or the shell `SHELL` names on macOS and Linux. To use another one, write its
+full path in **Settings › Tools › Terminal shell**. A project can never choose it for you.
+`` Ctrl+` `` opens the terminal and, pressed again, takes you back to the composer. The **Terminal** entry
+of the **+** opens another one, up to four per window.
+
+The terminal is yours, not the agent's. What you type does not go through Meltemi's permissions
+and is not kept in the session's log, and neither the agent nor the daemon can read it or write to
+it. Nothing it shows is saved to disk. To bring something into the conversation, select it and
+choose **Send to the composer**: it lands there as a quote, and nothing is sent until you send it.
+
+Inside the terminal every key is the shell's, Esc and the digits included, except `` Ctrl+` `` and
+`Ctrl+Alt+B`. Copy with `Ctrl+Shift+C` and paste with `Ctrl+Shift+V`, or `Cmd+C` and `Cmd+V` on
+macOS. A paste with a line break is shown before it is written, because the shell would run it at
+once. A program in the terminal cannot write to your clipboard. A link opens in your browser with
+`Ctrl`+click, or `Cmd`+click on macOS.
+
+Hiding the panel leaves the shell running. The tab's **x** ends the shell and whatever it started,
+and asks first when something is running. Closing Meltemi with terminals open asks too. On Windows
+the terminal reads for a screen reader when one is running; on macOS and Linux turn that on in
+**Settings › Tools**. The phone has no terminal.
 
 Drag the panel's left edge to change its width, or focus it and use the arrow keys, Home and End.
 The conversation always keeps its minimum width. In a narrow window the panel opens over the

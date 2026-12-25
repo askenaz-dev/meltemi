@@ -44,14 +44,20 @@
     clampPanelWidth,
     closePanelTab,
     fitsBeside,
+    isTerminalTab,
+    nextTerminalTab,
     offeredEntries,
     openPanelTab,
     panelOf,
     projectFile,
+    terminalToShow,
     togglePanel,
     type PanelMemory,
     type PanelTab,
   } from "../side-panel";
+  import { get } from "svelte/store";
+  import { endTerminal, keyOf as terminalKey, moveTerminals, terminalCount, terminalRunning } from "../live-terminals";
+  import { TERMINAL_LIMIT, inTerminal, quoted } from "../terminal";
   import Home from "./Home.svelte";
   import type { SessionInfo } from "../stores";
   import {
@@ -76,6 +82,8 @@
   import PanelFiles from "../components/PanelFiles.svelte";
   import PanelMenu from "../components/PanelMenu.svelte";
   import PanelTasks from "../components/PanelTasks.svelte";
+  import PanelTerminal from "../components/PanelTerminal.svelte";
+  import TerminalClose from "../components/TerminalClose.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
   import SidePanel from "../components/SidePanel.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
@@ -262,6 +270,7 @@
     linkParticipant(scope, conversationId, id);
     // The conversation goes on in another session, and its panel with it.
     inheritPanel(conversationId, id);
+    moveTerminals(conversationId, id);
     participantDialog?.close();
     if (active) onOpenSession(id);
   }
@@ -723,6 +732,44 @@
     (shown?.querySelector<HTMLElement>("[data-panel-focus]") ?? shown)?.focus({ preventScroll: true });
   }
 
+  /**
+   * The terminal's chord (terminal-en-el-panel D5): to the terminal in front,
+   * or the last one opened, with the focus; pressed again with the focus in
+   * it, back to the composer. A conversation with none opens one.
+   */
+  async function showTerminal() {
+    const existing = terminalToShow(panel);
+    if (!existing) {
+      await newTerminal();
+      return;
+    }
+    const inside = panel.tabs.filter(isTerminalTab).some((tab) => panelBody(tab)?.contains(document.activeElement));
+    if (panel.open && inside) {
+      focusWriting();
+      return;
+    }
+    await showTab(existing);
+  }
+
+  /**
+   * A new terminal, from the menu: the next number this conversation has
+   * free, within the window's cap, which is said when it is reached.
+   */
+  async function newTerminal() {
+    const tab = nextTerminalTab(panel.tabs);
+    if (!tab || get(terminalCount) >= TERMINAL_LIMIT) {
+      pushNotice($t("terminal.refused.limit", { n: TERMINAL_LIMIT }), "warn");
+      return;
+    }
+    await showTab(tab);
+  }
+
+  /** What the "+" menu opens: a terminal is always a new one. */
+  function openFromMenu(tab: PanelTab) {
+    if (isTerminalTab(tab)) void newTerminal();
+    else void showTab(tab);
+  }
+
   /** A file somebody activated in the conversation, for the Files tab to open. */
   let fileAsked: { file: string; line?: number; nonce: number } | null = $state(null);
 
@@ -771,6 +818,18 @@
     }),
   );
 
+  /**
+   * Takes what the person selected in a terminal to the composer, as a quote
+   * that waits there: nothing is sent to the agent (terminal-en-el-panel D1).
+   */
+  async function quote(text: string) {
+    draft = quoted(draft, text);
+    await tick();
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(draft.length, draft.length);
+  }
+
   /** Takes a file's path to the composer, where it waits to be sent or not. */
   async function mention(path: string) {
     draft = mentioned(draft, path);
@@ -786,8 +845,22 @@
     if (inside) focusWriting();
   }
 
-  async function closeTabOf(tab: PanelTab) {
+  /** A terminal whose X waits for the person: something runs in it (D5). */
+  let closingTerminal: { tab: PanelTab; known: boolean } | null = $state(null);
+
+  async function closeTabOf(tab: PanelTab, confirmed = false) {
+    // A terminal with something running asks first; one whose host cannot
+    // tell asks every time (terminal-en-el-panel D5).
+    if (isTerminalTab(tab) && !confirmed) {
+      const running = await terminalRunning(terminalKey(conversationId, tab));
+      if (running !== false) {
+        closingTerminal = { tab, known: running === true };
+        return;
+      }
+    }
     const inside = focusInPanel();
+    // A terminal's X ends its shell and what it launched (D5).
+    if (isTerminalTab(tab)) await endTerminal(terminalKey(conversationId, tab));
     const next = closePanelTab(panel, tab);
     setPanel(next);
     if (!inside) return;
@@ -811,6 +884,8 @@
         const inside = focusInPanel();
         setPanel(togglePanel(panel, panelEntries[0].id as PanelTab));
         if (inside) focusWriting();
+      } else if (isTerminalTab(what)) {
+        void showTerminal();
       } else if (panelEntries.some((entry) => entry.id === what)) {
         void showTab(what);
       }
@@ -825,6 +900,8 @@
     if (!active || !panel.open || !over) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // In the person's terminal, Escape is the program's (terminal-en-el-panel D5).
+      if (inTerminal(event.target)) return;
       if (document.querySelector('[role="menu"], dialog[open], [aria-modal="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
@@ -836,7 +913,7 @@
 
   /** Beside the conversation, Escape inside the panel goes back to writing. */
   function onPanelKeys(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.defaultPrevented || over) return;
+    if (event.key !== "Escape" || event.defaultPrevented || over || inTerminal(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     focusWriting();
@@ -1515,7 +1592,7 @@
       {#if !panel.open}
         <!-- The way into the panel while it is closed; open, its strip carries
              the same control. -->
-        <PanelMenu entries={panelEntries} {mac} onOpen={(tab) => void showTab(tab)} />
+        <PanelMenu entries={panelEntries} {mac} onOpen={openFromMenu} />
       {/if}
     </div>
   </div>
@@ -2007,7 +2084,7 @@
       entries={panelEntries}
       {mac}
       onFront={(tab) => setPanel({ ...panel, front: tab })}
-      onOpen={(tab) => void showTab(tab)}
+      onOpen={openFromMenu}
       onCloseTab={(tab) => void closeTabOf(tab)}
       onHide={hidePanel}
       onWidth={onPanelWidth}
@@ -2036,6 +2113,14 @@
             {queued}
             {onOpenSession}
           />
+        {:else if isTerminalTab(id) && projectRoot}
+          <PanelTerminal
+            host={conversationId}
+            tab={id}
+            folder={projectRoot}
+            shown={active && panel.open && panel.front === id}
+            onQuote={(text) => void quote(text)}
+          />
         {:else if id === "files" && projectRoot}
           <PanelFiles
             root={projectRoot}
@@ -2063,6 +2148,24 @@
       installation: variant ? installation : undefined,
     }} onOpenSession={followParticipant} />
   </dialog>
+{/if}
+
+{#if closingTerminal}
+  {@const closing = closingTerminal}
+  <TerminalClose
+    known={closing.known}
+    onConfirm={() => {
+      // Read before it is let go: `closing` follows `closingTerminal`.
+      const tab = closing.tab;
+      closingTerminal = null;
+      void closeTabOf(tab, true);
+    }}
+    onCancel={() => {
+      const tab = closing.tab;
+      closingTerminal = null;
+      panelBody(tab)?.querySelector<HTMLElement>("[data-panel-focus]")?.focus();
+    }}
+  />
 {/if}
 
 {#if confirmCancel}

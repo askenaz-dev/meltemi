@@ -10,15 +10,24 @@
 import type { IconName } from "./icons";
 import type { MessageKey } from "./messages";
 
+/**
+ * The person's terminals (terminal-en-el-panel D5): one tab each, up to the
+ * host's cap of four per window. The first is "Terminal", the next "Terminal 2".
+ */
+export type TerminalTab = "terminal" | "terminal-2" | "terminal-3" | "terminal-4";
+
+/** Every terminal tab a conversation can hold, in the order they are numbered. */
+export const TERMINAL_TABS: readonly TerminalTab[] = ["terminal", "terminal-2", "terminal-3", "terminal-4"];
+
 /** What the panel can show. Each one is a tab. */
-export type PanelTab = "changes" | "files" | "log" | "tasks" | "session";
+export type PanelTab = "changes" | "files" | "log" | "tasks" | "session" | TerminalTab;
 
 /**
- * What the menu may offer: the tabs of this change and the two that arrive
- * with changes of their own. An entry is drawn only where its capability
- * exists, so those two have their place and nothing else yet.
+ * What the menu may offer: the tabs of this change, the terminal, and the side
+ * chat that arrives with a change of its own. An entry is drawn only where its
+ * capability exists, so that one has its place and nothing else yet.
  */
-export type PanelEntryId = PanelTab | "terminal" | "chat";
+export type PanelEntryId = PanelTab | "chat";
 
 /** The conversation never gets narrower than this. */
 export const CONVERSATION_MIN_PX = 420;
@@ -98,13 +107,48 @@ export const PANEL_ENTRIES: readonly PanelEntry[] = [
 export const TOGGLE_CHORD: Chord = { key: "b", alt: true };
 
 /** Every tab this version knows how to name. */
-const KNOWN_TABS: readonly PanelTab[] = ["changes", "files", "log", "tasks", "session"];
+const KNOWN_TABS: readonly PanelTab[] = ["changes", "files", "log", "tasks", "session", ...TERMINAL_TABS];
 
-/** What this installation can show in the panel. */
-export const PANEL_TABS: readonly PanelTab[] = ["changes", "files", "log", "tasks", "session"];
+/**
+ * What this installation can show in the panel. The desktop has the person's
+ * terminal (terminal-en-el-panel); the phone has no panel at all (D2).
+ */
+export const PANEL_TABS: readonly PanelTab[] = ["changes", "files", "log", "tasks", "session", ...TERMINAL_TABS];
 
 export function isPanelTab(value: unknown): value is PanelTab {
   return typeof value === "string" && (KNOWN_TABS as readonly string[]).includes(value);
+}
+
+/** Whether a tab is one of the person's terminals. */
+export function isTerminalTab(value: unknown): value is TerminalTab {
+  return typeof value === "string" && (TERMINAL_TABS as readonly string[]).includes(value);
+}
+
+/**
+ * The tab a new terminal takes: the lowest number this conversation has free,
+ * so closing "Terminal 2" and opening another gives "Terminal 2" again. Null
+ * when all four are open.
+ */
+export function nextTerminalTab(tabs: readonly PanelTab[]): TerminalTab | null {
+  return TERMINAL_TABS.find((tab) => !tabs.includes(tab)) ?? null;
+}
+
+/**
+ * The terminal a chord goes to: the one in front if it is a terminal, else the
+ * last one opened. Null when the conversation has none.
+ */
+export function terminalToShow(memory: PanelMemory): TerminalTab | null {
+  if (isTerminalTab(memory.front)) return memory.front;
+  const open = memory.tabs.filter(isTerminalTab);
+  return open[open.length - 1] ?? null;
+}
+
+/** A tab's name: its entry's, and for a terminal after the first, its number. */
+export function tabLabel(tab: PanelTab): { key: MessageKey; n?: number } {
+  if (isTerminalTab(tab) && tab !== "terminal") {
+    return { key: "panel.tab.terminalN", n: TERMINAL_TABS.indexOf(tab) + 1 };
+  }
+  return { key: entryOf(tab).label };
 }
 
 /**
@@ -123,9 +167,10 @@ export function offeredEntries(capabilities: readonly string[] = PANEL_TABS): Pa
   return offered;
 }
 
-/** The entry of a tab. */
+/** The entry of a tab. Every terminal is the terminal's entry. */
 export function entryOf(tab: PanelTab): PanelEntry {
-  return PANEL_ENTRIES.find((entry) => entry.id === tab) as PanelEntry;
+  const id: PanelEntryId = isTerminalTab(tab) ? "terminal" : tab;
+  return PANEL_ENTRIES.find((entry) => entry.id === id) as PanelEntry;
 }
 
 /** What of a key press a chord is read from. */

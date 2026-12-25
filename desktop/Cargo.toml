@@ -31,6 +31,11 @@ ignore.workspace = true
 meltemi-client.workspace = true
 meltemi-remote.workspace = true
 meltemi-proto.workspace = true
+# The person's own terminal in the side panel (terminal-en-el-panel design D3):
+# a pseudoterminal on the three platforms, ConPTY on Windows. WezTerm's PTY
+# crate, MIT; declared here and not in the workspace because only this crate
+# may launch the shell, and the daemon must never link it (design D2).
+portable-pty = "=0.9.0"
 serde.workspace = true
 serde_json.workspace = true
 tauri.workspace = true
@@ -48,6 +53,17 @@ tokio = { workspace = true, features = [
 ] }
 
 uuid.workspace = true
+# Ending the person's shell ends what it launched, the same job object the
+# daemon puts around each agent (terminal-en-el-panel design D2).
+meltemi-process.workspace = true
+
+# Already a pinned workspace dependency. The terminal uses two calls of it:
+# `SetDllDirectoryW`, behind the `Win32_System_LibraryLoader` feature
+# (terminal-en-el-panel 2.1), and `SystemParametersInfoW` to ask whether a
+# screen reader runs, behind `Win32_UI_WindowsAndMessaging` (3.3). Both are
+# features of the workspace entry, not names entering it.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
 
 [dev-dependencies]
 # The bridge tests spawn an in-process daemon over the real transport, the

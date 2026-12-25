@@ -86,6 +86,7 @@ recuerda las pestañas que tenía.
 |---|---|---|
 | **Cambios** | Los archivos que cambiaron en la carpeta de la sesión desde su punto de restauración | `Ctrl+Mayús+D` |
 | **Archivos** | El árbol del proyecto, una búsqueda y un lector que solo lee | `Ctrl+Mayús+F` |
+| **Terminal** | Tu propio shell, en la carpeta de la sesión | `` Ctrl+` `` |
 | **Registro** | Cada evento de la sesión como se registró, con su cuenta | `Ctrl+Mayús+L` |
 | **Tareas** | Lo que corre además del turno: los trabajadores de un coordinador, los otros agentes del trabajo y los mensajes en espera | |
 | **Sesión** | **Añadir agente**, **Cambiar perfil**, el perfil de Forge y los detalles de la sesión | |
@@ -113,6 +114,30 @@ archivo está dentro del proyecto. Para editar, pulsa **Abrir en el Editor** o *
 
 La cabecera de la sesión cuenta lo que **Tareas** lista y lleva a ella. Un mensaje que envías con
 un turno en curso espera ahí hasta que el turno termina. Todavía no se puede retirar de la cola.
+
+### Tu terminal
+
+**Terminal** abre tu propio shell en la carpeta de la sesión: `pwsh` si está instalado y, si no,
+Windows PowerShell, o el shell que nombra `SHELL` en macOS y Linux. Para usar otro, escribe su ruta
+completa en **Ajustes › Herramientas › Shell de la terminal**. Un proyecto nunca puede elegirlo por
+ti. `` Ctrl+` `` abre la terminal y, pulsado otra vez, te devuelve al compositor. La entrada **Terminal** del
+**+** abre otra, hasta cuatro por ventana.
+
+La terminal es tuya, no del agente. Lo que escribes no pasa por los permisos de Meltemi ni queda en
+el registro de la sesión, y ni el agente ni el daemon pueden leerla ni escribir en ella. Nada de lo
+que muestra se guarda en disco. Para llevar algo a la conversación, selecciónalo y pulsa **Enviar
+al compositor**: llega ahí como una cita, y no se envía nada hasta que lo envías tú.
+
+Dentro de la terminal todas las teclas son del shell, Esc y los dígitos incluidos, salvo `` Ctrl+` `` y
+`Ctrl+Alt+B`. Copia con `Ctrl+Mayús+C` y pega con `Ctrl+Mayús+V`, o `Cmd+C` y `Cmd+V` en macOS.
+Pegar algo con un salto de línea lo muestra antes de escribirlo, porque el shell lo ejecutaría en el
+acto. Un programa de la terminal no puede escribir en tu portapapeles. Un enlace se abre en tu
+navegador con `Ctrl`+clic, o `Cmd`+clic en macOS.
+
+Ocultar el panel deja el shell corriendo. La **x** de la pestaña termina el shell y lo que lanzó, y
+pregunta antes si hay algo en marcha. Cerrar Meltemi con terminales abiertas también pregunta. En
+Windows la terminal se lee con un lector de pantalla cuando hay uno en marcha; en macOS y Linux
+actívalo en **Ajustes › Herramientas**. El teléfono no tiene terminal.
 
 Arrastra el borde izquierdo del panel para cambiar su ancho, o dale el foco y usa las flechas,
 Inicio y Fin. La conversación conserva siempre su ancho mínimo. En una ventana estrecha el panel

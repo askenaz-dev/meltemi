@@ -36,6 +36,8 @@
   import { closeTray, openTray, outside, trayOpen, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
   import { chordOf, type PanelTab } from "./lib/side-panel";
+  import { inTerminal, terminalKeeps } from "./lib/terminal";
+  import { terminalCount } from "./lib/live-terminals";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -319,11 +321,13 @@
       if (!get(checking) && get(flow).step === "idle") void checkUpdates(false);
     }, CHECK_EVERY_MS);
 
-    // Closing the window asks the surface first when work is unsaved.
+    // Closing the window asks the surface first when work is unsaved, and
+    // when the person's terminals are open: closing ends their shells
+    // (terminal-en-el-panel D2, D5).
     cleanups.push(
       listen("app:close-requested", () => {
-        if (get(dirtyFiles).length > 0) guard = { kind: "close" };
-        else void closeDesktop();
+        if (get(terminalCount) > 0) quittingTerminals = get(terminalCount);
+        else closeAfterTerminals();
       }),
     );
 
@@ -548,6 +552,15 @@
     setLastView("editor");
   }
 
+  /** How many terminals the window holds while closing it waits to be confirmed. */
+  let quittingTerminals = $state(0);
+
+  /** What closing the window does once the terminals are not in the way. */
+  function closeAfterTerminals() {
+    if (get(dirtyFiles).length > 0) guard = { kind: "close" };
+    else void closeDesktop();
+  }
+
   let preparing = $state(false);
   let triedUpdate = false;
   function exitAllowed() {
@@ -678,6 +691,8 @@
 
   function onKeydown(event: KeyboardEvent) {
     if (preparing || event.defaultPrevented || overlayOpen || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    // In the person's terminal every key is the shell's (terminal-en-el-panel D5).
+    if (inTerminal(event.target)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
       event.preventDefault();
       void desktopCommand("open", null);
@@ -759,12 +774,17 @@
   // The chords of the side panel, wherever the focus is: in the composer too,
   // which is where one usually is when one wants to look at something else.
   const panel = panelSession ? chordOf(event) : null;
-  if (panel) {
+  // In the person's terminal every key is the shell's but its own chord,
+  // which goes back to the composer, and the one that hides the panel
+  // (terminal-en-el-panel D5): Ctrl+Shift+F or Ctrl+K mean something there.
+  const terminal = inTerminal(event.target);
+  if (panel && (!terminal || !terminalKeeps(panel))) {
     event.preventDefault();
     event.stopPropagation();
     askPanel(panel);
     return;
   }
+  if (terminal) return;
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
       event.shiftKey || event.altKey || event.isComposing) return;
   event.preventDefault();
@@ -1022,6 +1042,19 @@
 
 {#if onboardingOpen}
   <Onboarding onClose={() => (onboardingOpen = false)} />
+{/if}
+
+{#if quittingTerminals > 0}
+  <ConfirmDialog
+    title={$t("terminal.quit.title")}
+    message={quittingTerminals === 1 ? $t("terminal.quit.one") : $t("terminal.quit.many", { n: quittingTerminals })}
+    confirmLabel={$t("terminal.quit.confirm")}
+    onConfirm={() => {
+      quittingTerminals = 0;
+      closeAfterTerminals();
+    }}
+    onCancel={() => (quittingTerminals = 0)}
+  />
 {/if}
 
 {#if guard}

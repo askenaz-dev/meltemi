@@ -7,8 +7,9 @@ use std::io;
 use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
-    SetInformationJobObject, TerminateJobObject,
+    JOBOBJECT_BASIC_ACCOUNTING_INFORMATION, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+    JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation,
+    QueryInformationJobObject, SetInformationJobObject, TerminateJobObject,
 };
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
@@ -104,6 +105,29 @@ impl Scope {
             return Err(io::Error::last_os_error());
         }
         Ok(())
+    }
+}
+
+impl Scope {
+    pub fn processes(&self) -> io::Result<Option<u32>> {
+        let mut accounting = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
+        // SAFETY: the handle is open and owned by `self`; the pointer and
+        // length describe the struct of the information class asked for, and
+        // the returned length is not needed.
+        let read = unsafe {
+            QueryInformationJobObject(
+                self.0,
+                JobObjectBasicAccountingInformation,
+                std::ptr::from_mut(&mut accounting).cast(),
+                u32::try_from(size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>())
+                    .expect("the accounting struct is far smaller than u32::MAX"),
+                std::ptr::null_mut(),
+            )
+        };
+        if read == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(Some(accounting.ActiveProcesses))
     }
 }
 
@@ -280,6 +304,46 @@ mod tests {
              without cleaning up would leave this running"
         );
         let _ = child.wait();
+    }
+
+    #[test]
+    fn a_scope_counts_what_is_inside_it_at_any_depth() {
+        let scope = Scope::new().expect("a scope can be opened");
+        assert_eq!(
+            scope.processes().expect("counted"),
+            Some(0),
+            "an empty scope holds nothing"
+        );
+        let dir = std::env::temp_dir().join(format!("meltemi-count-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temp directory");
+        let shim = dir.join("count.cmd");
+        std::fs::write(&shim, "@echo off\r\nping -n 60 127.0.0.1 >nul\r\n")
+            .expect("writing the shim");
+        let mut child = Command::new(&shim)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("the shim launches");
+        scope
+            .adopt_pid(child.id())
+            .expect("a live child can be adopted");
+        // The shim, and the process it starts: two, once it has started it.
+        assert!(
+            within(Duration::from_secs(10), || scope.processes().ok().flatten()
+                == Some(2)),
+            "the scope did not count the shim and what it launched: {:?}",
+            scope.processes()
+        );
+        scope.end().expect("ending");
+        assert!(
+            within(Duration::from_secs(10), || scope.processes().ok().flatten()
+                == Some(0)),
+            "an ended scope still counts processes"
+        );
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

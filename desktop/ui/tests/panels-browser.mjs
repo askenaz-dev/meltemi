@@ -53,7 +53,10 @@ try {
   plus("header").click();
   await until(() => menu(), "The menu did not open");
   assert(document.activeElement === items()[0], "Opening the menu did not put the focus on its first entry");
-  assert(!items().some((item) => /Terminal|Chat lateral/.test(words(item))), "The menu offers what this installation does not have");
+  assert(!items().some((item) => /Chat lateral/.test(words(item))), "The menu offers what this installation does not have");
+  // The desktop has the person's terminal (terminal-en-el-panel): its entry is
+  // where the design puts it, third, with its chord. Its own scenario opens it.
+  assert(words(items()[2]).includes("Terminal") && words(items()[2]).includes("Ctrl+`"), "The menu does not offer the terminal, third, with its chord");
   for (const item of items()) {
     assert(item.querySelector("svg") && words(item).length > 0, "An entry of the menu has no name");
   }
@@ -74,12 +77,14 @@ try {
   press(document.activeElement, "ArrowUp");
   assert(document.activeElement === items()[count - 1], "The up arrow does not wrap to the last entry");
   press(document.activeElement, "Home");
-  const third = items()[2 % count];
-  const wanted = words(third.querySelector(".name"));
+  // The entry after the terminal: this scenario is about the panel's own tabs.
+  const fourth = items()[3 % count];
+  const wanted = words(fourth.querySelector(".name"));
+  press(document.activeElement, "ArrowDown");
   press(document.activeElement, "ArrowDown");
   press(document.activeElement, "ArrowDown");
   document.activeElement.click();
-  await until(() => panel() && front() === wanted, "Enter on the third entry did not open it in the panel");
+  await until(() => panel() && front() === wanted, "Enter on the fourth entry did not open it in the panel");
   assert(!plus("header") && plus("[data-side-panel]"), "With the panel open its strip carries the control, not the header");
   assert(panel().contains(document.activeElement), "Opening an entry did not give the focus to its tab");
 
