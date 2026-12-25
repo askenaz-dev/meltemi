@@ -403,7 +403,7 @@ fn the_menu_is_walked_with_the_arrows_and_an_entry_is_taken_with_enter() {
         "Opening the menu did not put the focus on its first entry",
         "Two presses of the down arrow are not on the third entry",
         "The up arrow does not wrap to the last entry",
-        "Enter on the third entry did not open it in the panel",
+        "Enter on the fourth entry did not open it in the panel",
         "With the panel open its strip carries the control, not the header",
     ]);
 }
@@ -542,8 +542,9 @@ fn an_entry_whose_capability_is_absent_is_not_drawn() {
         "the menu draws only what this installation can show, in the design's order",
     );
     let module = module();
-    // The terminal and the side chat have their place in the design's list and
-    // nothing else: they arrive with changes of their own.
+    // The terminal and the side chat have their place in the design's list.
+    // The terminal arrived with its change (terminal-en-el-panel); the side
+    // chat arrives with its own.
     assert!(
         module.contains("{ id: \"terminal\", icon: \"editor\", label: \"panel.tab.terminal\"")
             && module.contains("{ id: \"chat\", icon: \"sessions\", label: \"panel.tab.chat\""),
@@ -557,8 +558,8 @@ fn an_entry_whose_capability_is_absent_is_not_drawn() {
         .next()
         .expect("the list closes");
     assert!(
-        !offered.contains("terminal") && !offered.contains("chat"),
-        "this installation has neither, so neither is offered: {offered}"
+        offered.contains("...TERMINAL_TABS") && !offered.contains("chat"),
+        "this installation has the terminal and not the side chat: {offered}"
     );
     assert!(
         module.contains("if (!capabilities.includes(entry.id)) continue;"),
