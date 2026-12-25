@@ -36,8 +36,8 @@ meltemi watch <session>
 meltemi log <session>
 ```
 
-Una instrucción puede quedar en cola detrás de un turno activo o reanudar una sesión terminada
-si el agente admite reanudación. Si no puede hacerlo, Meltemi explica por qué. `watch` sigue el
+Una instrucción puede quedar en cola detrás de un turno activo, o continuar una conversación en
+pausa como se explica en [una conversación que continúa](#una-conversación-que-continúa). `watch` sigue el
 registro; Ctrl+C deja de seguirlo sin cancelar la sesión. Usa `meltemi cancel <session>` para
 cancelarla.
 
@@ -86,6 +86,7 @@ recuerda las pestañas que tenía.
 |---|---|---|
 | **Cambios** | Los archivos que cambiaron en la carpeta de la sesión desde su punto de restauración | `Ctrl+Mayús+D` |
 | **Archivos** | El árbol del proyecto, una búsqueda y un lector que solo lee | `Ctrl+Mayús+F` |
+| **Terminal** | Tu propio shell, en la carpeta de la sesión | `` Ctrl+` `` |
 | **Registro** | Cada evento de la sesión como se registró, con su cuenta | `Ctrl+Mayús+L` |
 | **Tareas** | Lo que corre además del turno: los trabajadores de un coordinador, los otros agentes del trabajo y los mensajes en espera | |
 | **Sesión** | **Añadir agente**, **Cambiar perfil**, el perfil de Forge y los detalles de la sesión | |
@@ -113,6 +114,30 @@ archivo está dentro del proyecto. Para editar, pulsa **Abrir en el Editor** o *
 
 La cabecera de la sesión cuenta lo que **Tareas** lista y lleva a ella. Un mensaje que envías con
 un turno en curso espera ahí hasta que el turno termina. Todavía no se puede retirar de la cola.
+
+### Tu terminal
+
+**Terminal** abre tu propio shell en la carpeta de la sesión: `pwsh` si está instalado y, si no,
+Windows PowerShell, o el shell que nombra `SHELL` en macOS y Linux. Para usar otro, escribe su ruta
+completa en **Ajustes › Herramientas › Shell de la terminal**. Un proyecto nunca puede elegirlo por
+ti. `` Ctrl+` `` abre la terminal y, pulsado otra vez, te devuelve al compositor. La entrada **Terminal** del
+**+** abre otra, hasta cuatro por ventana.
+
+La terminal es tuya, no del agente. Lo que escribes no pasa por los permisos de Meltemi ni queda en
+el registro de la sesión, y ni el agente ni el daemon pueden leerla ni escribir en ella. Nada de lo
+que muestra se guarda en disco. Para llevar algo a la conversación, selecciónalo y pulsa **Enviar
+al compositor**: llega ahí como una cita, y no se envía nada hasta que lo envías tú.
+
+Dentro de la terminal todas las teclas son del shell, Esc y los dígitos incluidos, salvo `` Ctrl+` `` y
+`Ctrl+Alt+B`. Copia con `Ctrl+Mayús+C` y pega con `Ctrl+Mayús+V`, o `Cmd+C` y `Cmd+V` en macOS.
+Pegar algo con un salto de línea lo muestra antes de escribirlo, porque el shell lo ejecutaría en el
+acto. Un programa de la terminal no puede escribir en tu portapapeles. Un enlace se abre en tu
+navegador con `Ctrl`+clic, o `Cmd`+clic en macOS.
+
+Ocultar el panel deja el shell corriendo. La **x** de la pestaña termina el shell y lo que lanzó, y
+pregunta antes si hay algo en marcha. Cerrar Meltemi con terminales abiertas también pregunta. En
+Windows la terminal se lee con un lector de pantalla cuando hay uno en marcha; en macOS y Linux
+actívalo en **Ajustes › Herramientas**. El teléfono no tiene terminal.
 
 Arrastra el borde izquierdo del panel para cambiar su ancho, o dale el foco y usa las flechas,
 Inicio y Fin. La conversación conserva siempre su ancho mínimo. En una ventana estrecha el panel
@@ -170,8 +195,8 @@ de terminal o con `meltemi autonomy <sesión> manual|semi|autonomous|full|rules`
   hacer: `.git`, `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
   `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` y similares, y la constitución y el harness de
   Meltemi. Ninguna regla ni ningún modo concede cambiar `permissions.toml` y `config.toml` de
-  Meltemi, la carpeta de tu configuración de usuario ni la carpeta donde el daemon guarda los
-  registros de tus sesiones.
+  Meltemi, la carpeta de tu configuración de usuario, que guarda lo que aceptaste de las reglas de
+  cada proyecto, ni la carpeta donde el daemon guarda los registros de tus sesiones.
 - Leer pregunta por los archivos que suelen guardar secretos, como `.env`, `.npmrc`, `*.pem` o las
   claves SSH, cuando el agente los nombra, también con un patrón. Una búsqueda por el árbol puede pasar por ellos. Para que
   toda lectura pregunte, escribe `project-reads = "ask"` bajo `[permissions]` en tu configuración o
@@ -279,8 +304,102 @@ llegan a los permisos de Meltemi.
 
 Las teclas escritas antes de poder leer la pregunta, o pegadas juntas, no la responden. Una
 petición vencida o resuelta desde otra superficie se retira. En un script o tubería se deniegan
-las peticiones sin resolver en vez de esperar entrada. Configura reglas explícitas en
-`.meltemi/permissions.toml` del proyecto o en tu configuración de usuario para trabajo desatendido.
+las peticiones sin resolver en vez de esperar entrada. Para trabajo desatendido, configura reglas
+explícitas en tu configuración de usuario, o en `.meltemi/permissions.toml` del proyecto y
+acéptalas en este equipo.
+
+## Reglas que trae un repositorio
+
+Un proyecto guarda sus reglas en `.meltemi/permissions.toml`, dentro del repositorio, así que las
+escribe quien escribe el repositorio. En tu equipo, una regla `allow` de ese archivo rige solo
+cuando la aceptas aquí. Un `deny` rige siempre: restringir no necesita el sí de nadie. Tus propias
+reglas, en tu configuración, y las reglas de una sesión no necesitan aceptación.
+
+- **Mientras no aceptas una regla, trabajas igual.** La sesión se abre y el agente trabaja; solo
+  se pregunta más. Una petición que una regla del proyecto habría concedido lo dice: «Una regla de
+  este proyecto lo permitiría. No rige porque no la has aceptado en este equipo.»
+- **Una regla se acepta por lo que dice**: su efecto, su herramienta, su prefijo de comando,
+  `exact` y su prefijo de ruta, exactamente. Una regla que cambia en cualquiera de ellos es otra
+  regla y vuelve a esperar; una que solo se mueve en el archivo, o gana un comentario, no pide
+  nada. Una que sale del archivo se olvida la próxima vez que aceptas o dejas.
+- **Aceptas lo que viste.** La lista lleva una huella de lo que mostró. Si el archivo cambia entre
+  mirar y aceptar, por ejemplo tras un `git pull`, no se acepta nada y se te pide mirar otra vez.
+- **La aceptación vive en tu configuración**, en `accepted-rules/`, un archivo por carpeta de
+  proyecto. Nunca viaja con el repositorio ni a otro equipo. Mover el proyecto, o abrir otra copia
+  suya, vuelve a pedirla; un worktree de tarea usa la aceptación de su proyecto. Ninguna regla ni
+  ningún modo concede escribir esa carpeta: un agente que pudiera se aceptaría sus propias reglas.
+- **Lo que creas es tuyo.** Una regla que creas desde una petición con **Siempre…** queda aceptada
+  en este equipo en el mismo paso. Si la aceptación no se puede guardar, la regla rige en las
+  sesiones abiertas y la respuesta dice que la próxima sesión la pedirá.
+- **Una regla aceptada del proyecto pesa más que tus reglas para todos los proyectos**, como
+  antes: aceptar una que permite lo que tu archivo global deniega levanta ese `deny` en este
+  proyecto.
+
+Dónde revisarlas:
+
+- **Escritorio**: Permisos muestra una sección por cada proyecto cuyo archivo trae reglas que
+  esperan, y por el proyecto en el que trabajas: las reglas en palabras con su archivo, las que
+  esperan con **Aceptar las N**, **Revisar una a una** y **Dejar sin aceptar**, las aceptadas aquí
+  con **Retirar**, las restricciones y lo que el archivo ya no tiene. Una regla que no nombra
+  comando ni ruta lleva `!`, y aceptarla junto con las demás pide una confirmación que la nombra.
+  El menú de autonomía del compositor cuenta las reglas que esperan, y un aviso nombra el proyecto
+  que trae reglas que nadie vio todavía. Dejarlas sin aceptar calla ese aviso hasta que haya una
+  regla nueva.
+- **Terminal**: `reglas del proyecto` (`project rules`) en la paleta las lista con su estado en
+  símbolo y palabra (`○ espera`, `✓ aceptada`, `✕ deniega`). `a` acepta las que esperan, tras una
+  confirmación; Intro acepta la elegida, `d` la deja y `r` retira una aceptada. En la bandeja, `g`
+  lleva a las reglas del proyecto de la petición elegida.
+- **CLI**: `meltemi projects rules [raíz]` las numera y termina con la huella.
+  `meltemi projects accept <raíz> <huella> [<n>…]` acepta las numeradas, o todas las que esperan;
+  con una huella que ya no corresponde no acepta nada y termina con `12`.
+  `meltemi projects withdraw <raíz> <n>…` retira una aceptación. `meltemi rules <sesión>` dice
+  cuántas esperan.
+- **Android**: la petición dice que una regla del proyecto la permitiría y que las reglas se
+  aceptan en el equipo. El teléfono decide la petición y no acepta ninguna regla del repositorio.
+
+### Qué ves al actualizar
+
+Las reglas que ya están en los archivos de tus proyectos aparecen sin aceptar, una vez por
+proyecto: nada distingue una regla que escribiste de una que llegó con un `git pull`. Mientras no
+las aceptas, lo que concedían pregunta. Abre Permisos, o ejecuta `meltemi projects rules` en cada
+proyecto, y acepta las que reconoces; una regla que ya no quieres puede quedarse sin aceptar.
+
+## Una conversación que continúa
+
+Lo que dura es la conversación. Cuando el proceso de su agente se detiene —venció la espera, no
+había ninguna ventana conectada, la pausaste, Meltemi se cerró o el agente falló—, la conversación
+queda **en pausa** y nunca terminada: `‖ en pausa` en el escritorio y en el teléfono, `= en pausa`
+en una terminal ASCII, y `▲ falló` cuando la pausa es un fallo. Su historial sigue siendo un solo
+hilo, con una línea en cada pausa que dice desde cuándo, por qué y cómo continuó. El compositor
+sigue en su sitio.
+
+Escribir en una conversación en pausa la continúa en la misma pestaña, y Meltemi dice qué pasará
+antes de enviar:
+
+- **Retomar.** El agente carga su propia sesión y recuerda.
+- **Reintentar.** El agente no llegó a arrancar, así que empezar de nuevo no pierde nada.
+- **Continuar con un informe.** El agente no puede cargar su sesión, así que una sesión nueva del
+  mismo agente empieza con un informe de lo hecho, que Meltemi compone con su propio registro. El
+  agente no recuerda: se le cuenta. En el escritorio puedes leer y editar el informe antes de
+  enviar, o enviar sin él; en el teléfono y en la terminal se lee y no se edita.
+
+Un mensaje aceptado que nunca se envió dice **no enviada** y por qué, y se puede reenviar o editar
+mientras no se haya enviado nada después. Un fallo se dice con palabras según su causa, con el texto
+del agente a un gesto. La autonomía del siguiente tramo se elige en la pausa, y subirla pide
+confirmación. **Pausar** cierra el proceso de una conversación que te espera; escribir la retoma.
+
+```bash
+meltemi conversations
+meltemi continue <conversation>
+meltemi continue <conversation> "keep going" --mode manual
+meltemi continue --last --report
+meltemi log <session> --thread
+```
+
+`continue` sin instrucción dice qué haría una y no abre nada. El id de cualquier tramo nombra su
+conversación. En la interfaz de terminal, el pie sobre una conversación en pausa dice qué hará
+Enter; `i` lee el informe, `d` muestra lo que dijo el agente de un fallo y `r` reenvía lo que no
+salió.
 
 ## Avisos
 

@@ -10,6 +10,7 @@
     onCancel,
     extraLabel,
     onExtra,
+    children,
   }: {
     title: string;
     message: string;
@@ -19,6 +20,8 @@
     /** A third, non-destructive path (e.g. "save") for the dirty guard. */
     extraLabel?: string;
     onExtra?: () => void;
+    /** What is about to happen, shown under the message: the lines of a paste. */
+    children?: import("svelte").Snippet;
   } = $props();
 
   let cancelButton: HTMLButtonElement | undefined = $state();
@@ -67,6 +70,7 @@
   >
     <h2 id="confirm-title">{title}</h2>
     <p id="confirm-message">{message}</p>
+    {#if children}{@render children()}{/if}
     <div class="actions">
       <button bind:this={cancelButton} onclick={onCancel}>
         {$t("common.cancel")}

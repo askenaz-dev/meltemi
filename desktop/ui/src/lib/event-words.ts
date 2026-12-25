@@ -96,6 +96,8 @@ export function ruleReach(rule: DecidingRule, root: string | null): string {
 const DETAIL: Record<string, (payload: Record<string, unknown>) => string> = {
   permission_rule_added: (p) => ruleText(p.rule),
   permission_rule_removed: (p) => ruleText(p.rule),
+  permission_rules_accepted: (p) => (Array.isArray(p.rules) ? p.rules.map(ruleText).join(", ") : ""),
+  permission_rules_withdrawn: (p) => (Array.isArray(p.rules) ? p.rules.map(ruleText).join(", ") : ""),
   refs_expanded: (p) =>
     (Array.isArray(p.expansions) ? p.expansions : []).map((one) => record(one).path).join(", "),
   mcp_injected: (p) => (Array.isArray(p.servers) ? p.servers.join(", ") : ""),

@@ -20,6 +20,8 @@
 //   permission/decide
 //   permission/rules
 //   permission/forget
+//   permission/project-rules
+//   permission/accept-rules
 
 export interface MethodField {
   name: string;
@@ -161,6 +163,97 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       {
         "name": "limit",
         "kind": "number",
+        "required": false
+      }
+    ]
+  },
+  "conversation/list": {
+    "schema": "conversation.schema.json",
+    "def": "listParams",
+    "fields": [
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "state",
+        "kind": "string",
+        "required": false,
+        "options": [
+          "starting",
+          "active",
+          "waiting_permission",
+          "waiting_instruction",
+          "paused"
+        ]
+      },
+      {
+        "name": "limit",
+        "kind": "number",
+        "required": false
+      }
+    ]
+  },
+  "conversation/log": {
+    "schema": "conversation.schema.json",
+    "def": "logParams",
+    "fields": [
+      {
+        "name": "conversationId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "offset",
+        "kind": "number",
+        "required": false
+      },
+      {
+        "name": "limit",
+        "kind": "number",
+        "required": false
+      }
+    ]
+  },
+  "conversation/watch": {
+    "schema": "conversation.schema.json",
+    "def": "watchParams",
+    "fields": [
+      {
+        "name": "conversationId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "watch",
+        "kind": "boolean",
+        "required": true
+      }
+    ]
+  },
+  "conversation/handoff-report": {
+    "schema": "conversation.schema.json",
+    "def": "handoffReportParams",
+    "fields": [
+      {
+        "name": "conversationId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "projectRoot",
+        "kind": "string",
         "required": false
       }
     ]
@@ -370,6 +463,16 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       {
         "name": "detach",
         "kind": "boolean",
+        "required": false
+      },
+      {
+        "name": "mode",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "handoff",
+        "kind": "string",
         "required": false
       }
     ]

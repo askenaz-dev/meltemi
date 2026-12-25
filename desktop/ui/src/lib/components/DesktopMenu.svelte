@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
+  import { inTerminal } from "../terminal";
   import { tick } from "svelte";
   import { t } from "../i18n";
   import type { MessageKey } from "../messages";
@@ -87,6 +88,9 @@
   }
   function keys(event: KeyboardEvent) {
     if (blocked || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    // In the person's terminal Ctrl+P, Ctrl+N, Ctrl+K and F10 are the shell's
+    // and its programs' (terminal-en-el-panel D5).
+    if (opened < 0 && inTerminal(event.target)) return;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey) {
       const shortcut = ({p:"open", k:"palette", n:"new"} as Record<string,string>)[event.key.toLowerCase()];
       if (shortcut && !event.repeat) {

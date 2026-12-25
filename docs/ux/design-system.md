@@ -69,6 +69,36 @@ used de facto by the mockup):
 | `--tint-info` | `#CFFAFE` | `#0C3A45` | streaming activity and informational notices |
 | `--touch-min` | `44px` | `44px` | the mobile companion's minimum touch target |
 
+The person's terminal in the side panel (`terminal-en-el-panel`, 2026-12-24)
+draws on `--bg` with `--text`, and its cursor is `--text` over `--bg`. The
+sixteen colours a program may ask for are tokens of their own, in both themes
+and in both overrides of Settings. Red, green, yellow, blue and cyan are the
+interface's meaning colours (`--danger`, `--ok`, `--warn`, `--accent`,
+`--info`); the rest complete the family. The emulator keeps every colour at a
+contrast of at least 4.5:1 against `--bg`, darkening or lightening the one a
+program asks for until it reads, so the bright colours of a light theme stay
+legible.
+
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| `--term-selection` | `rgb(37 99 235 / 0.22)` | `rgb(96 165 250 / 0.3)` | selected text |
+| `--term-black` | `#0F172A` | `#222B3A` | ANSI black |
+| `--term-red` | `#B91C1C` | `#F87171` | ANSI red, as `--danger` |
+| `--term-green` | `#15803D` | `#4ADE80` | ANSI green, as `--ok` |
+| `--term-yellow` | `#B45309` | `#FBBF24` | ANSI yellow, as `--warn` |
+| `--term-blue` | `#2563EB` | `#60A5FA` | ANSI blue, as `--accent` |
+| `--term-magenta` | `#A21CAF` | `#E879F9` | ANSI magenta |
+| `--term-cyan` | `#0E7490` | `#67E8F9` | ANSI cyan, as `--info` |
+| `--term-white` | `#CBD5E1` | `#E2E8F0` | ANSI white |
+| `--term-bright-black` | `#64748B` | `#8695AC` | ANSI bright black, as `--text-faint` |
+| `--term-bright-red` | `#DC2626` | `#FCA5A5` | ANSI bright red |
+| `--term-bright-green` | `#16A34A` | `#86EFAC` | ANSI bright green |
+| `--term-bright-yellow` | `#A16207` | `#FDE68A` | ANSI bright yellow |
+| `--term-bright-blue` | `#1D4ED8` | `#93C5FD` | ANSI bright blue |
+| `--term-bright-magenta` | `#C026D3` | `#F0ABFC` | ANSI bright magenta |
+| `--term-bright-cyan` | `#0891B2` | `#A5F3FC` | ANSI bright cyan |
+| `--term-bright-white` | `#E2E8F0` | `#FFFFFF` | ANSI bright white |
+
 ## Shell architecture
 
 Three persistent zones (gui-clase-mundial; reference mockup
@@ -105,8 +135,17 @@ itself.
   name, in one strip that never scrolls: a tab gives up its name before its
   icon. A tab stays mounted while it is open. The `+` moves to the end of the
   strip while the panel is open. An entry whose capability the installation
-  lacks is not drawn; the terminal and the side chat have their place in the
-  list and arrive with changes of their own.
+  lacks is not drawn; the side chat has its place in the list and arrives
+  with a change of its own.
+- **The terminal** (`terminal-en-el-panel`). Each terminal is a tab: "Terminal",
+  then "Terminal 2", up to four per window. Its head names the session's
+  folder in `--font-mono`, says when the shell ended, and while text is
+  selected offers "Send to the composer" and "Copy". The first terminal says
+  once, on a `--tint-info` line, that it is the person's and not governed. Its
+  text is `--font-mono` at `--fs-dense`, so it follows the text scale. A paste
+  with a line break is shown in the standard confirmation, its lines in
+  `--font-mono` on `--bg`, before it is written. The terminal outlives its
+  view: hiding the panel leaves the shell running.
 - **Measures.** Default width 420 px, minimum 320 px, at most 60 % of the
   session's area and never past what leaves the conversation 420 px. One width
   for the whole application, kept when the edge is released. The panel's left
@@ -230,9 +269,50 @@ One component asks, in the composer, in the tray and on the phone
   reason the agent gives for a failure is said after "failed:". Nothing the
   agent writes, a title or a reason, can be read as that line.
 
+- **A rule of the project that waits says so.** When a rule of the project's
+  file, which nobody accepted on this computer, would have granted the request,
+  the question says it under the change, in the muted caption tone: "A rule of
+  this project would allow it. It does not govern because you have not accepted
+  it on this computer", with a link that leads to the rules. On the phone the
+  sentence ends in "It is accepted on the computer." and there is no link.
+
 The autonomy of a session is always visible in its composer, says in words what
 each mode lets through, and is changed there. Raising it on the phone asks for a
 second tap; lowering it never does.
+
+### The rules a project brings
+
+A project's `allow` rules govern only once a person accepts them on this
+computer (`reglas-de-un-repositorio-ajeno`, 2026-12-24). They are reviewed in a
+section of Permissions per project (`ProjectRules.svelte`):
+
+- **Each rule in words**, with the same words as the button that makes one:
+  "Allows running `npm test` and nothing else", "Allows editing everything in
+  `src/`". No identifier of the contract is drawn. The file is named once, in
+  the section's heading.
+- **Four groups in a fixed order**: those that wait, those accepted here, the
+  restrictions, which always govern, and the accepted ones the file no longer
+  has. A rule nobody saw yet carries the `new` pill.
+- **A rule that names no command and no path** carries `!`, a 3 px `--warn`
+  leading edge on `--tint-warn` and its sentence, never the colour alone.
+  "Accept all" asks a confirmation that names it, with the focus on Cancel.
+- **Three ways out** for what waits, one solid: accept all, review one by one
+  (which puts Accept and Leave on each rule) and leave unaccepted. An accepted
+  rule offers Withdraw.
+- **What was seen is what is accepted.** When the file changed, the section says
+  so on a `--tint-warn` line with a `--warn` edge, as an alert, and is read
+  again; nothing figures as accepted by that gesture.
+- **The closing sentence** says that working without accepting only asks more,
+  and that an accepted rule of the project weighs more than the user's rules for
+  every project.
+- The autonomy menu says how many wait, with a way to them, and a notice of the
+  waiting class names a project that brings rules nobody saw. Its action reads
+  "Review". The phone has no section and no notice of these.
+
+In the terminal the states are a symbol with its ASCII twin and a word: `○`
+(`o`) waiting, `✓` (`v`) accepted, `✕` (`x`) denies, and `!` on the broad rule
+with its sentence. In the tray, a request a waiting rule would have granted says
+it on a line of its own, with `g` to reach the rules.
 
 ### The mode that stops asking
 
@@ -347,9 +427,16 @@ Shared with the TUI so both surfaces speak one language. Each status renders
 glyph + label (localized); the glyph has an ASCII twin (TUI rule) and the
 desktop uses the same shapes in its iconography. Two rows were added by
 `sesiones-en-la-barra` (2026-09-15), when the bar started heading a bucket for
-each of them, two by `identidad-propia` (2026-10-01) and the last three by
-`flota-en-arbol` (2026-12-24), when the fleet became a tree whose every agent
-says its state.
+each of them, two by `identidad-propia` (2026-10-01), three by `flota-en-arbol`
+(2026-12-24), when the fleet became a tree whose every agent says its state, and
+the pause by `conversacion-que-continua` (2026-12-24).
+
+A **conversation** with no process is paused, never ended: a stretch ends, the
+conversation pauses, and writing into it continues it. It is said with its own
+row; a pause that is a failure (a start, a turn or a process that failed) uses
+the error row with the word "failed". Between two stretches of a thread, a
+separator (`role="separator"`) says since when it was paused, why, and how it
+went on.
 
 Presence is about a **machine of the user's mesh**, not about a session, and it
 is read-only: a machine being online says nothing about being able to do anything
@@ -366,6 +453,7 @@ table so neither meaning drifts when the other changes.
 | ended / done | `■` | `x` | `--text-muted` |
 | interrupted (stopped) | `■` | `x` | `--text-muted` |
 | error / unreachable | `▲` | `!` | `--danger` |
+| paused (a conversation with no process) | `‖` | `=` | `--text-muted` |
 | mesh machine online | `●` + word | `*` | `--ok` |
 | mesh machine offline | `○` + word | `o` | `--text-faint` |
 | fleet agent ready | `●` + word | `*` | `--ok` |
@@ -437,6 +525,17 @@ looks (`avisos-que-se-van`, 2026-12-24).
   `Esc` closes it and returns the focus to the control. Inside the panel the
   shell's single-key shortcuts do not act, as they do not inside a field
   (`paneles-a-un-gesto`, 2026-12-24).
+- In the person's terminal every key is the shell's, Esc, the digits, Tab,
+  `Ctrl+K`, `Ctrl+P`, F10 and the panel's other chords included. Only two
+  reach the shell of the application: `` Ctrl+` ``, which opens the terminal and,
+  pressed with the focus in it, gives the focus back to the composer, and
+  `Ctrl+Alt+B`, which hides the panel. `` Ctrl+` `` is the way out, so the focus is
+  never trapped. Copy is `Ctrl+Shift+C` and paste `Ctrl+Shift+V`, `Cmd+C` and
+  `Cmd+V` on macOS; `Ctrl+C` is the shell's interrupt. A link opens only with
+  `Ctrl`+click, `Cmd`+click on macOS (`terminal-en-el-panel`, 2026-12-24).
+- The terminal's focus ring is drawn around the whole terminal, 2 px of
+  `--focus` inset by 2 px, while the focus is anywhere inside it, and never on
+  the emulator's hidden keyboard surface.
 
 ## Motion
 
@@ -455,6 +554,10 @@ looks (`avisos-que-se-van`, 2026-12-24).
   signal banners or the sidebar: they arrive still. Opening, closing and
   resizing the session's side panel, and its `+` menu, change the layout at
   once.
+- The terminal's cursor blinks as the emulator draws it, the one blink in the
+  interface: a terminal whose cursor stands still reads as a program that
+  stopped. Under `prefers-reduced-motion: reduce` it does not blink, and it
+  stops the moment the preference changes. Nothing else in the terminal moves.
 
 ### Motion vocabulary
 

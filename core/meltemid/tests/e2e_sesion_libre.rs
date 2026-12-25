@@ -73,6 +73,7 @@ fn fixture(tag: &str, mock_args: &[&str]) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("libre-{tag}"), &root);
     // Spelled the way the registry will spell it: every root it records is
     // canonicalized, and a temporary directory is where that diverges from what
     // we typed — an 8.3 short name on a Windows runner, `/var` reached through a
@@ -1130,4 +1131,12 @@ async fn an_expired_wait_ends_with_its_own_reason_and_stays_resumable() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

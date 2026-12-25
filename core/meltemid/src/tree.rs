@@ -49,6 +49,17 @@ const MELTEMI_GOVERNING: &[&str] = &["constitution.md", "harness"];
 /// What nobody but a person grants: the files that say what is granted.
 const SEALED: &[&str] = &["permissions.toml", "config.toml"];
 
+/// The folder of the user's configuration that holds which rules of each
+/// project a person accepted (reglas-de-un-repositorio-ajeno D3). It says what
+/// is granted as surely as the rules files do: an agent that wrote it would
+/// accept its own rules. Sealed whole, under every name it goes by.
+const ACCEPTED: &str = crate::accepted_rules::DIR;
+
+/// How a text names that folder whatever the configuration is called on each
+/// platform: `~/.config/meltemi`, `%APPDATA%\meltemi\config`,
+/// `~/Library/Application Support/meltemi`.
+const ACCEPTED_SPELLINGS: &[&str] = &["meltemi/accepted-rules", "meltemi/config/accepted-rules"];
+
 /// Meltemi's directory inside a project.
 const MELTEMI_DIR: &str = ".meltemi";
 
@@ -79,9 +90,19 @@ pub struct SessionTree {
     real_root: Option<PathBuf>,
     /// Where the user's own rules and configuration live.
     config_dir: Option<PathBuf>,
+    /// The folder of acceptances under it, as the configuration names it and
+    /// as it resolves when it is a link.
+    accepted: Vec<PathBuf>,
     /// Where the daemon keeps what sessions leave behind: their logs and the
     /// index. Nobody but the daemon writes there.
     data_dir: Option<PathBuf>,
+    /// How a text may spell the configuration folder: as it resolves and as
+    /// the daemon was given it. A temporary folder on Windows can be given by
+    /// its short name and resolve to its long one; on macOS `/var` resolves to
+    /// `/private/var`. A command spells whichever it was handed.
+    config_spelled: Vec<String>,
+    /// The same, for the folder of the daemon's records.
+    data_spelled: Vec<String>,
 }
 
 impl SessionTree {
@@ -89,12 +110,30 @@ impl SessionTree {
     /// `config_dir`.
     #[must_use]
     pub fn new(root: &Path, config_dir: Option<&Path>) -> Self {
+        let config_spelled = config_dir.map_or_else(Vec::new, spellings);
+        let config_dir = config_dir.and_then(resolve);
+        let mut accepted = Vec::new();
+        if let Some(dir) = &config_dir {
+            let named = dir.join(ACCEPTED);
+            if let Some(real) = resolve(&named).filter(|real| *real != named) {
+                accepted.push(real);
+            }
+            accepted.push(named);
+        }
         Self {
             root: root.to_path_buf(),
             real_root: resolve(root),
-            config_dir: config_dir.and_then(resolve),
+            config_dir,
+            accepted,
             data_dir: None,
+            config_spelled,
+            data_spelled: Vec::new(),
         }
+    }
+
+    /// Whether a path is the folder of acceptances or inside it.
+    fn in_accepted(&self, path: &Path) -> bool {
+        self.accepted.iter().any(|dir| within(path, dir))
     }
 
     /// The same tree, for a daemon that keeps its records in `data_dir`. The
@@ -103,6 +142,7 @@ impl SessionTree {
     #[must_use]
     pub fn keeping(mut self, data_dir: &Path) -> Self {
         self.data_dir = resolve(data_dir);
+        self.data_spelled = spellings(data_dir);
         self
     }
 
@@ -208,35 +248,63 @@ impl SessionTree {
             .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '.'))
             .trim_end_matches("::$data")
             .trim_end_matches(':');
-        let kept = |dir: &Option<PathBuf>| {
-            dir.as_ref()
-                .map(|dir| as_text(dir))
-                .filter(|dir| !dir.is_empty())
-        };
         if SEALED
             .iter()
             .any(|file| spelled.ends_with(&format!("{MELTEMI_DIR}/{file}")))
-            || kept(&self.config_dir).is_some_and(|dir| {
+            || self.config_spelled.iter().any(|dir| {
                 SEALED
                     .iter()
                     .any(|file| spelled.ends_with(&format!("{dir}/{file}")))
+                    || spelled.contains(&format!("{dir}/{ACCEPTED}"))
             })
-            || kept(&self.data_dir).is_some_and(|dir| spelled.contains(&format!("{dir}/")))
+            || ACCEPTED_SPELLINGS
+                .iter()
+                .any(|named| spelled.contains(named))
+            || self
+                .data_spelled
+                .iter()
+                .any(|dir| spelled.contains(&format!("{dir}/")))
         {
             return true;
         }
-        if text.len() > LONGEST_PATH || text.contains(char::is_whitespace) {
-            return false;
+        if text.contains(char::is_whitespace) || text.len() > LONGEST_PATH {
+            // A command, or a sentence. What it names inside the tree is read
+            // by its text above. What it names outside, the user's
+            // configuration and the daemon's records, is read as the disk
+            // reads it, word by word: a folder has more names than the one
+            // the daemon was given (a short name, a link), and every one of
+            // them leads there.
+            let words = path_words(text);
+            if words.len() > MOST_WORDS {
+                return true;
+            }
+            return words.iter().any(|word| {
+                self.place_of(word)
+                    .is_some_and(|place| !place.inside && self.is_sealed(&place))
+            });
         }
-        self.locate(text)
-            .or_else(|| self.guess(text))
-            .is_some_and(|place| place.sealed || self.is_a_sealed_folder(&place.real))
+        self.place_of(text)
+            .is_some_and(|place| self.is_sealed(&place))
+    }
+
+    /// Where a text leads read as a path, the way a tool would open it.
+    fn place_of(&self, text: &str) -> Option<Located> {
+        if text.len() > LONGEST_PATH {
+            return None;
+        }
+        self.locate(text).or_else(|| self.guess(text))
+    }
+
+    /// Whether a place is, or is inside, what nobody but a person hands over.
+    fn is_sealed(&self, place: &Located) -> bool {
+        place.sealed || self.is_a_sealed_folder(&place.real)
     }
 
     /// Whether a folder is, by itself, one nobody but a person hands over: a
     /// project's `.meltemi`, the user's configuration, the daemon's records.
     fn is_a_sealed_folder(&self, real: &Path) -> bool {
         is_named(real, &[MELTEMI_DIR])
+            || self.in_accepted(real)
             || [&self.config_dir, &self.data_dir]
                 .into_iter()
                 .flatten()
@@ -345,6 +413,9 @@ impl SessionTree {
                 located.sealed |= names_sealed(relative);
                 located.secret |= holds_secrets(relative);
             }
+            // Through a link in the project, or by a name of the folder
+            // itself: the acceptances are written wherever this leads.
+            located.sealed |= self.in_accepted(&seen);
         }
         located.governs |= located.sealed;
         Some(located)
@@ -360,6 +431,7 @@ impl SessionTree {
             .as_ref()
             .is_some_and(|dir| within(&real, dir));
         let in_data = self.data_dir.as_ref().is_some_and(|dir| within(&real, dir));
+        let in_accepted = self.in_accepted(&real);
         // Inside the tree the names above its root do not count: a worktree may
         // live under `.claude/worktrees/`, and there the whole project would
         // read as governing. Outside it, only Meltemi's own files are named.
@@ -373,7 +445,7 @@ impl SessionTree {
             }
             None => (false, names_sealed(&real)),
         };
-        let sealed = sealed || (in_config && is_named(&real, SEALED)) || in_data;
+        let sealed = sealed || (in_config && is_named(&real, SEALED)) || in_data || in_accepted;
         Located {
             inside: relative.is_some(),
             governs: governs || sealed || in_config,
@@ -543,6 +615,60 @@ fn names(path: &Path) -> Vec<String> {
 
 /// How long a text may be and still be read as a path.
 const LONGEST_PATH: usize = 1024;
+
+/// How many words that look like paths a text is read for. Past this nobody
+/// can say that none of them leads to what is sealed, so a person is asked.
+const MOST_WORDS: usize = 256;
+
+/// The words of a text that look like paths, as a shell would split them:
+/// quotes keep a path with blanks whole, and what joins or redirects
+/// commands separates words. A word written as `name=value` is read for its
+/// value too.
+fn path_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    for c in text.chars() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => word.push(c),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c.is_whitespace()
+                || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')' | '`') =>
+            {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            None => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    let mut paths = Vec::new();
+    for word in words {
+        if let Some((_, value)) = word.split_once('=') {
+            paths.push(value.to_string());
+        }
+        paths.push(word);
+    }
+    paths.retain(|word| word.contains(['/', '\\']) || word.starts_with('~'));
+    paths
+}
+
+/// The ways a text may spell a folder the daemon was given: as it resolves,
+/// and as it was given when that is a whole path.
+fn spellings(given: &Path) -> Vec<String> {
+    let mut spelled: Vec<String> = resolve(given)
+        .iter()
+        .map(|real| as_text(real))
+        .chain(given.is_absolute().then(|| as_text(given)))
+        .filter(|text| !text.is_empty())
+        .collect();
+    spelled.dedup();
+    spelled
+}
 
 /// A path as text to look for inside another: `/` everywhere, one case, and
 /// without the prefix Windows puts on a resolved path.
@@ -979,5 +1105,141 @@ pub(crate) mod tests {
         assert!(text_is_suspect(".claude/settings.json"));
         assert!(text_is_suspect(".meltemi/permissions.toml"));
         assert!(!text_is_suspect("src/main.rs"));
+    }
+}
+
+/// Where the acceptances of a project's rules are, under every name
+/// (reglas-de-un-repositorio-ajeno D3).
+#[cfg(test)]
+mod acceptances {
+    use super::tests::{Scratch, link};
+    use super::*;
+
+    #[test]
+    fn the_folder_of_acceptances_is_sealed_wherever_it_is_reached_from() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("tree-accepted");
+        let config = scratch.0.join("config");
+        let folder = config.join(ACCEPTED);
+        std::fs::create_dir_all(&folder).expect("the folder");
+        std::fs::write(folder.join("a.toml"), "").expect("a store");
+        let tree = SessionTree::new(&scratch.repo(), Some(&config));
+        let sealed = |path: &Path| {
+            tree.locate(&path.display().to_string())
+                .expect("located")
+                .sealed
+        };
+        assert!(sealed(&folder));
+        assert!(sealed(&folder.join("a.toml")));
+        assert!(sealed(&folder.join("new.toml")), "before it exists");
+        assert!(sealed(&folder.join("deep/er.toml")));
+        assert!(
+            !sealed(&config.join("harness/a.md")),
+            "the rest of the configuration governs"
+        );
+        assert!(
+            tree.locate(&config.join("harness/a.md").display().to_string())
+                .expect("located")
+                .governs
+        );
+        // Moving the configuration takes it with it.
+        let place = tree.locate(&config.display().to_string()).expect("located");
+        assert_eq!(tree.carries(&place), (true, true));
+        // A link of the project's that leads there is sealed by where it leads.
+        link(&folder, &scratch.repo().join("acc"));
+        assert!(sealed(&scratch.repo().join("acc").join("a.toml")));
+        assert!(sealed(&scratch.repo().join("acc").join("new.toml")));
+        // Said in a text, as a command or an argument says it.
+        for text in [
+            folder.join("a.toml").display().to_string(),
+            r"%APPDATA%\Meltemi\config\accepted-rules\x.toml".to_string(),
+            "~/.config/meltemi/accepted-rules/".to_string(),
+            "cp x ~/Library/Application Support/meltemi/accepted-rules/x.toml".to_string(),
+        ] {
+            assert!(tree.names_what_is_sealed(&text), "{text}");
+        }
+        assert!(!tree.names_what_is_sealed("docs/accepted-rules.md"));
+    }
+
+    #[test]
+    fn a_command_spelling_the_configuration_as_it_was_given_names_the_acceptances() {
+        // Scenario: Nadie se acepta las reglas
+        // A folder goes by more names than the one it resolves to: a short name
+        // on Windows, `/var` for `/private/var` on macOS, a `..`, a link. A
+        // command spells whichever it was handed, so its words that lead out of
+        // the tree are read as the disk reads them.
+        let scratch = Scratch::new("tree-accepted-given");
+        std::fs::create_dir_all(scratch.0.join("by")).expect("a detour");
+        let config = scratch.0.join("config");
+        std::fs::create_dir_all(config.join(ACCEPTED)).expect("the folder");
+        let given = scratch.0.join("by").join("..").join("config");
+        let data = scratch.0.join("data");
+        std::fs::create_dir_all(&data).expect("the records");
+        let data_given = scratch.0.join("by").join("..").join("data");
+        let tree = SessionTree::new(&scratch.repo(), Some(&given)).keeping(&data_given);
+        // Another name the daemon never heard: a link that leads there.
+        let alias = scratch.0.join("alias");
+        link(&config, &alias);
+        for text in [
+            format!(
+                "cp evil.toml {}",
+                alias.join(ACCEPTED).join("a.toml").display()
+            ),
+            format!(
+                "cp evil.toml \"{}\"",
+                alias.join(ACCEPTED).join("new.toml").display()
+            ),
+            format!("tool --out={}", alias.join("permissions.toml").display()),
+            format!(
+                "cp evil.toml {}",
+                given.join(ACCEPTED).join("a.toml").display()
+            ),
+            format!(
+                "cp evil.toml {}",
+                config.join(ACCEPTED).join("a.toml").display()
+            ),
+            format!("echo x > {}", given.join("permissions.toml").display()),
+            format!("echo x > {}", data_given.join("index.jsonl").display()),
+            format!("echo x > {}", data.join("index.jsonl").display()),
+        ] {
+            assert!(tree.names_what_is_sealed(&text), "{text}");
+        }
+        // Inside the tree a sentence is still read by its text: one that names
+        // the rules file on its way to something else is not a call on it.
+        assert!(!tree.names_what_is_sealed("See .meltemi/permissions.toml for the rules."));
+    }
+
+    #[test]
+    fn a_folder_of_acceptances_that_is_a_link_is_sealed_under_both_names() {
+        let scratch = Scratch::new("tree-accepted-link");
+        let config = scratch.0.join("config");
+        let target = scratch.0.join("kept");
+        std::fs::create_dir_all(&target).expect("where it leads");
+        std::fs::create_dir_all(&config).expect("the configuration");
+        link(&target, &config.join(ACCEPTED));
+        let tree = SessionTree::new(&scratch.repo(), Some(&config));
+        for path in [config.join(ACCEPTED).join("a.toml"), target.join("a.toml")] {
+            let place = tree.locate(&path.display().to_string()).expect("located");
+            assert!(place.sealed, "{}", path.display());
+        }
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn another_case_is_the_same_folder() {
+        let scratch = Scratch::new("tree-accepted-case");
+        let config = scratch.0.join("Config");
+        std::fs::create_dir_all(config.join(ACCEPTED)).expect("the folder");
+        let tree = SessionTree::new(&scratch.repo(), Some(&config));
+        let shouted = scratch
+            .0
+            .join("CONFIG")
+            .join("ACCEPTED-RULES")
+            .join("x.toml");
+        assert!(
+            tree.locate(&shouted.display().to_string())
+                .expect("located")
+                .sealed
+        );
     }
 }

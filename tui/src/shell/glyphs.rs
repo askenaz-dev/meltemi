@@ -111,6 +111,17 @@ pub const ENDED: Glyph = Glyph {
     unicode: "✓",
     ascii: "x",
 };
+/// A conversation with no process: paused, never ended
+/// (conversacion-que-continua D3, P6).
+pub const PAUSED: Glyph = Glyph {
+    unicode: "‖",
+    ascii: "=",
+};
+/// A pause that is a failure wears the failure's row.
+pub const FAILED: Glyph = Glyph {
+    unicode: "▲",
+    ascii: "!",
+};
 
 /// Group header of a list grouped by project (multiproyecto-suscripciones D7).
 pub const GROUP: Glyph = Glyph {
@@ -154,11 +165,41 @@ pub const INTERNAL: Glyph = Glyph {
     ascii: "<>",
 };
 
+/// A rule of a project's file that waits for acceptance on this machine and
+/// governs nothing (reglas-de-un-repositorio-ajeno, design "TUI"). Always with
+/// its word.
+pub const RULE_WAITING: Glyph = Glyph {
+    unicode: "○",
+    ascii: "o",
+};
+
+/// A rule of a project's file a person accepted on this machine.
+pub const RULE_ACCEPTED: Glyph = Glyph {
+    unicode: "✓",
+    ascii: "v",
+};
+
+/// A `deny` of a project's file: it governs always.
+pub const RULE_DENIES: Glyph = Glyph {
+    unicode: "✕",
+    ascii: "x",
+};
+
+/// A rule that names no command and no path. Always with its sentence.
+pub const RULE_BROAD: Glyph = Glyph {
+    unicode: "!",
+    ascii: "!",
+};
+
 /// Every glyph in the table, for the twin-invariant test and audits.
 pub const ALL: &[Glyph] = &[
     FOCUS, SELECT, PERMISSION, OK, ABSENT, ERROR, PENDING, STARTING, ACTIVE, WAITING, IDLE, ENDED,
-    GROUP, FULL, ATTENTION, BRANCH, BRANCH_END, INTERNAL,
+    GROUP, FULL, ATTENTION, BRANCH, BRANCH_END, INTERNAL, PAUSED, FAILED,
 ];
+
+/// The glyphs of the rules a project brings, held to the same invariant as
+/// [`ALL`] (reglas-de-un-repositorio-ajeno).
+pub const RULE_GLYPHS: &[Glyph] = &[RULE_WAITING, RULE_ACCEPTED, RULE_DENIES, RULE_BROAD];
 
 /// A text of the agent's, drawn without a symbol that is the surface's to
 /// draw: each occurrence is shown escaped, the way the approver shows what
@@ -191,7 +232,7 @@ mod tests {
     #[test]
     fn every_glyph_has_an_ascii_twin() {
         // Invariante verificable: ningún glifo Unicode sin gemelo ASCII.
-        for g in ALL {
+        for g in ALL.iter().chain(RULE_GLYPHS) {
             assert!(
                 !g.ascii.is_empty(),
                 "glyph {:?} has an empty ASCII twin",

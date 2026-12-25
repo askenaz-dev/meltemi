@@ -1102,7 +1102,7 @@ fn a_finished_session_stays_in_the_list_marked_as_finished() {
         .next()
         .expect("body");
     assert!(
-        rows.contains("if (stateFilter && session.state !== stateFilter) return false;"),
+        rows.contains("if (stateFilter && shownState(session) !== stateFilter) return false;"),
         "the only state comparison is the explicit filter"
     );
     assert!(
@@ -1110,7 +1110,7 @@ fn a_finished_session_stays_in_the_list_marked_as_finished() {
         "nothing drops a session for having finished: {rows}"
     );
     assert!(
-        view.contains("<StatusBadge state={session.state} />"),
+        view.contains("<StatusBadge state={shownState(session)} />"),
         "the row carries its own state mark"
     );
     let badge = read("desktop/ui/src/lib/components/StatusBadge.svelte");
@@ -1863,8 +1863,10 @@ fn a_background_tab_keeps_its_reading_its_draft_and_its_own_stream() {
     // Each panel owns its own subscription. Lifting it to the shell would make
     // two owners of a per-connection, idempotent watch set: one unwatch would
     // deafen the other, and the symptom is a transcript that simply stops.
+    // The subscription is the conversation's, so its next stretch is followed
+    // too (conversacion-que-continua D2).
     assert!(
-        detail.contains("session/watch"),
+        detail.contains("watchThread(watched, stretch, true)"),
         "the subscription stays with the session that needs it"
     );
     assert!(
@@ -2198,11 +2200,11 @@ fn the_listing_is_the_view_and_every_tab_states_its_condition_in_words() {
     // `the_tab_spends_its_width_on_the_label`), which is the icon rule the
     // design system states as label visible OR accessible.
     assert!(
-        tabs.contains("<StatusBadge state={info.state} compact />"),
+        tabs.contains("<StatusBadge state={shownState(info)} compact />"),
         "a tab states its session's condition with the shared badge"
     );
     assert!(
-        tabs.contains("state,") && tabs.contains("$t((\"state.\" + info.state)"),
+        tabs.contains("state,") && tabs.contains("$t((\"state.\" + shownState(info))"),
         "and the word it compressed is handed to the strip, not dropped"
     );
     assert!(
@@ -2213,7 +2215,7 @@ fn the_listing_is_the_view_and_every_tab_states_its_condition_in_words() {
     // Resolved against the FULL listing: a tab holding a session from another
     // project must not go blank after a project switch.
     assert!(
-        tabs.contains("$allSessions.find("),
+        tabs.contains("rowOf($allSessions,"),
         "a tab resolves its session against every session, not the scoped list"
     );
 }
@@ -2971,9 +2973,13 @@ fn a_waiting_session_keeps_its_composer_and_leaves_the_ring_dark() {
 
     // Alive means SEND, and `resumes` is the negation — so a waiting session is
     // never offered "Resume", which would relaunch a subprocess already running.
+    // A paused conversation is continued like one that resumes
+    // (conversacion-que-continua D5).
     assert!(
         detail.contains("const resumes = $derived(")
-            && detail.contains("!LIVE.includes(session.state) && session.resumable"),
+            && detail.contains(
+                "!LIVE.includes(session.state) && (session.pause !== undefined || session.resumable)"
+            ),
         "resuming is offered only where the session is NOT alive"
     );
 
@@ -4179,7 +4185,7 @@ fn a_tab_is_named_after_the_work_and_falls_back_when_it_cannot_be() {
     let tabs = read("desktop/ui/src/lib/components/SessionTabs.svelte");
     assert!(
         tabs.contains("info?.title ||")
-            && tabs.contains("clockTime(info.startedAt)")
+            && tabs.contains("dayTime(info.startedAt, $locale)")
             && !tabs.contains("tab.sessionId.slice("),
         "the tab uses a title or an agent and time, never a shortened ID"
     );
@@ -6507,7 +6513,7 @@ fn a_session_row_says_what_it_is_about_and_whether_it_is_open() {
     // Untitled rows carry the agent and the local start time.
     assert!(
         sidebar.contains("if (session.title) return session.title;")
-            && sidebar.contains("clockTime(session.startedAt)")
+            && sidebar.contains("dayTime(session.startedAt, $locale)")
             && !sidebar.contains("session.sessionId.slice("),
         "the row leads with the title, and says agent and time without one"
     );
@@ -6523,7 +6529,7 @@ fn a_session_row_says_what_it_is_about_and_whether_it_is_open() {
     );
     // Open in a tab is shape AND word, never colour alone.
     assert!(
-        sidebar.contains("openIds.has(session.sessionId)")
+        sidebar.contains("openIds.has(conversationIdOf(session))")
             && sidebar.contains("class=\"openMark\"")
             && sidebar.contains("nav.bucket.open"),
         "a session that holds a tab is marked with a shape and a word"
@@ -6835,9 +6841,11 @@ fn sending_walks_in_and_every_entry_point_arrives_at_the_composer() {
 
     let app = app();
     // One door, and every entry point goes through it.
+    // The thirteenth: a conversation whose configuration is gone continues in
+    // a new one (conversacion-que-continua D5).
     assert_eq!(
         app.matches("openComposer(").count(),
-        12,
+        13,
         "all launch paths share the composer, including File, folder and Fleet"
     );
     for entry in [
@@ -6873,8 +6881,9 @@ fn the_conversation_composer_states_what_the_daemon_answered() {
     );
     // A terminated but resumable session offers Resume in place of Send.
     assert!(
-        detail.contains("!LIVE.includes(session.state) && session.resumable")
-            && detail.contains("? $t(\"sessions.resume\")"),
+        detail.contains(
+            "!LIVE.includes(session.state) && (session.pause !== undefined || session.resumable)"
+        ) && detail.contains("? $t(\"sessions.resume\")"),
         "the button says resume when resuming is what would happen"
     );
     assert!(
@@ -7238,8 +7247,12 @@ fn the_transcript_is_read_once_and_only_grows() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     // One reader, and it is the only thing that asks for the log. What it does
     // with pages, bells and cuts runs in tests/log-tail.test.ts.
+    // The thread of the conversation, every stretch of it
+    // (conversacion-que-continua D2).
     assert_eq!(
-        detail.matches("\"session/log\"").count(),
+        detail.matches("readThread(").count()
+            + detail.matches("\"conversation/log\"").count()
+            + detail.matches("\"session/log\"").count(),
         1,
         "the log has one reader"
     );
@@ -7266,7 +7279,7 @@ fn the_transcript_is_read_once_and_only_grows() {
         .next()
         .expect("body");
     assert!(
-        watching.contains("session/watch") && watching.contains(".then(() => tail.pull())"),
+        watching.contains("watchThread(") && watching.contains(".then(() => tail.pull())"),
         "interest comes before the read, so nothing falls between them: {watching}"
     );
     assert!(
@@ -7276,7 +7289,9 @@ fn the_transcript_is_read_once_and_only_grows() {
     );
     let stores = read("desktop/ui/src/lib/stores.ts");
     assert!(
-        stores.contains("keepUnchanged(get(allSessions), result.sessions)"),
+        stores.contains(
+            "keepUnchanged(get(allSessions), onePerConversation(result.sessions, threads))"
+        ),
         "and the list keeps the object of a session that did not change"
     );
 }
@@ -7339,7 +7354,7 @@ fn the_session_screen_keeps_its_measures() {
     assert!(
         header.contains(".row .clock { width: 10ch;")
             && !header.contains(".badge")
-            && detail.contains("<StatusBadge state={session.state}")
+            && detail.contains("<StatusBadge state={shownState(session)}")
             && detail.contains("class=\"participants\""),
         "the clock may collapse, while identity and status remain separate from participants"
     );
@@ -8440,6 +8455,247 @@ fn the_rules_that_are_pure_are_executed_where_they_live() {
     }
 }
 
+// ---- conversacion-que-continua ----------------------------------------------
+
+// Scenario: Dos pausas, un hilo
+// Scenario: El separador de un informe dice que el agente empezó de nuevo
+// Scenario: El mensaje que no salió no queda encolado
+// Scenario: Lo antiguo no ofrece reenviar
+// Scenario: La frase sale de la clase registrada
+// Scenario: Un registro anterior sigue leyéndose
+// Scenario: Una conversación de otro día lleva su fecha
+// Scenario: Una conversación de hoy lleva solo la hora
+// Scenario: Una pestaña sin título de otro día lleva la fecha
+// Scenario: Una conversación sin proceso no se lee como terminada
+// Scenario: Un fallo se distingue de una pausa
+// Scenario: Una pestaña guardada con un tramo antiguo abre la conversación
+#[test]
+fn a_conversation_is_one_thread_and_its_rules_are_executed_where_they_live() {
+    // `npm test` runs these on every platform; here it is checked that each one
+    // is still there and still exercises the module the surface imports.
+    for (test, module, witness) in [
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "a conversation of three stretches reads as one thread with two separators",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "the separator of a hand-off says the agent started anew, in words of its own",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "an instruction the stretch never sent is said as not sent, with its reason",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "only an instruction nothing was sent after may be sent again",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/failure-words.ts",
+            "the sentence comes from the recorded class, never from the detail",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/failure-words.ts",
+            "a record from before the cause keeps its detail, and the expression picks only the sentence",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "a prompt that carries expanded references resolves its instruction, not a stale queued bubble",
+        ),
+        (
+            "day-time.test.ts",
+            "../src/lib/time.ts",
+            "an instant of another day says the day, the month and the time",
+        ),
+        (
+            "day-time.test.ts",
+            "../src/lib/time.ts",
+            "an instant of today says the time without repeating the day",
+        ),
+        (
+            "conversations.test.ts",
+            "../src/lib/conversations.ts",
+            "a row with no process says paused, never ended",
+        ),
+        (
+            "conversations.test.ts",
+            "../src/lib/conversations.ts",
+            "a failed pause says failed, with the failure's row",
+        ),
+        (
+            "conversations.test.ts",
+            "../src/lib/conversations.ts",
+            "a tab that names an old stretch opens the conversation",
+        ),
+    ] {
+        let source = read(&format!("desktop/ui/tests/{test}"));
+        assert!(
+            source.contains(module) && source.contains(witness),
+            "{test} no longer holds «{witness}»"
+        );
+    }
+
+    // The surface reads the thread by conversation and draws what the rules
+    // say: the separator, the failure in words, the badge of a pause.
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    for witness in [
+        "readThread(conversationId, sessionId, projectRoot, offset, limit)",
+        "watchThread(watched, stretch, true)",
+        "<PauseLine {item} />",
+        "<FailureNote",
+        "$t(\"unsent.label\"",
+        "canResend(conversation, item)",
+        "dayTime(begun, $locale)",
+        "<StatusBadge state={shownState(session)} />",
+    ] {
+        assert!(detail.contains(witness), "the conversation lost {witness}");
+    }
+    // The verbs themselves are the store's, with the reading by session of a
+    // daemon from before conversations.
+    let store = read("desktop/ui/src/lib/conversation-store.ts");
+    assert!(
+        store.contains("\"conversation/log\"")
+            && store.contains("\"conversation/watch\"")
+            && store.contains("unknownMethod(error)"),
+        "the thread is read and followed by conversation"
+    );
+    let badge = read("desktop/ui/src/lib/components/StatusBadge.svelte");
+    assert!(
+        badge.contains("paused: \"‖\"") && badge.contains("paused: \"muted\""),
+        "a pause is `‖` in the muted tone, with its word"
+    );
+    assert!(
+        badge.contains("failed: \"▲\"") && badge.contains("failed: \"danger\""),
+        "a failed pause wears the failure's row"
+    );
+    let line = read("desktop/ui/src/lib/components/PauseLine.svelte");
+    assert!(
+        line.contains("role=\"separator\""),
+        "the separator is one, to a screen reader as well"
+    );
+    let tabs = read("desktop/ui/src/lib/components/SessionTabs.svelte");
+    assert!(
+        tabs.contains("rowOf($allSessions, sessionId, $stretches)"),
+        "a tab finds its conversation by any of its stretches"
+    );
+    let app = app();
+    assert!(
+        app.contains("const sessionId = conversationOf($stretches, named);"),
+        "a tab holds the conversation, whichever stretch named it"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    assert!(
+        !messages.contains("\"conv.closed\""),
+        "the sentence that said an agent had ended is gone"
+    );
+}
+
+// Scenario: Pausar dice lo que queda
+// Scenario: El texto del agente se despliega en su sitio
+#[test]
+fn pausing_says_what_stays_and_the_agents_text_is_one_gesture_away() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    assert!(
+        detail.contains("$t(\"pause.action\")")
+            && detail.contains("$t(\"pause.confirm\", { agent: agentNameOf(session) })"),
+        "the gesture is called pausing and its confirmation says what stays"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    assert!(
+        messages.contains("La conversación queda aquí y se retoma al escribir.")
+            && messages.contains("The conversation stays here and resumes when you write."),
+        "in both languages"
+    );
+    let note = read("desktop/ui/src/lib/components/FailureNote.svelte");
+    assert!(
+        note.contains("aria-expanded={open}")
+            && note.contains("translate=\"no\"")
+            && note.contains("$t(\"fail.agentText\")")
+            && note.contains("$t(\"fail.openLog\")"),
+        "the agent's text unfolds in place, untranslated, with the log a gesture away"
+    );
+}
+
+// Scenario: Una conversación en pausa se retoma escribiendo
+// Scenario: Tras un arranque fallido se ofrece reintentar
+// Scenario: Un agente que no retoma continúa con un informe
+// Scenario: El informe se edita antes de enviar
+// Scenario: La autonomía se baja antes de retomar
+// Scenario: Retomar no abre otra pestaña
+// Scenario: Reenviar reintenta con el mismo texto
+#[test]
+fn a_paused_conversation_is_continued_on_the_real_shell() {
+    // `npm run test:conversation-ui` drives the real desktop and the real
+    // companion over a fake daemon; here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/conversation-browser.mjs");
+    for witness in [
+        "The composer of a paused conversation was withdrawn",
+        "The send control did not name the action",
+        "The composer did not say the cause and that the message was not sent",
+        "Trying again was not offered",
+        "The composer did not say the agent starts anew with a report",
+        "Reading the report was not offered",
+        "The edited report did not travel",
+        "Lowering the autonomy was not said before sending",
+        "Lowering the autonomy asked for a confirmation",
+        "The continuation was not asked as declared",
+        "Resuming opened another tab",
+        "The reply did not arrive in the same tab",
+        "Sending again did not send the same text",
+        "Sending again took what was written in the field",
+        "The failure was deduced from the detail",
+        "The confirmation did not say what stays",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    let smoke = read("desktop/ui/scripts/forge-browser-smoke.mjs");
+    assert!(
+        smoke.contains("conversation:"),
+        "the scenario is one the smoke runner knows"
+    );
+
+    // The composer says what the daemon declared and decides nothing itself;
+    // raising the autonomy asks, lowering does not; a refused load offers both
+    // ways out, and a configuration that is gone leads to a new conversation.
+    let pause = read("desktop/ui/src/lib/components/PauseComposer.svelte");
+    for witness in [
+        "pause?.continuation ?? \"resume\"",
+        "continuation === \"resume\" && pause?.reason === \"start_failed\"",
+        "$t(\"compose.refused\", { cause })",
+        "$t(\"compose.handoff.button\")",
+        "$t(\"compose.config\", { name: configMissing })",
+        "$t(\"compose.config.button\")",
+        "if (RANK[value] <= from) {",
+        "<ConfirmDialog",
+        "<HandoffDialog",
+    ] {
+        assert!(pause.contains(witness), "the pause composer lost {witness}");
+    }
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    assert!(
+        detail.contains("...(paused && pauseMode !== undefined ? { mode: pauseMode } : {}),")
+            && detail.contains("...(paused && handoff !== undefined ? { handoff } : {}),")
+            && detail.contains("detach: true,"),
+        "a continuation travels by `session/direct`, detached, with the mode and the report"
+    );
+    let dialog = read("desktop/ui/src/lib/components/HandoffDialog.svelte");
+    assert!(
+        dialog.contains("$t(\"report.reset\")") && dialog.contains("$t(\"report.without\")"),
+        "the report can be reset and left out"
+    );
+}
+
 // ---- one word for what hangs from an agent (flota-en-arbol D2) ----------------
 
 /// The entries of one language of the message catalog, key and value. An entry
@@ -8543,6 +8799,7 @@ const OTHER_THINGS: &[(&str, &str)] = &[
     ("work.forgeError", "the Forge profile"),
     ("palette.m.forge.profiles", "the Forge profile"),
     ("palette.m.forge.session", "the Forge profile"),
+    ("fail.class.forge", "the Forge profile"),
     // Pairing a phone with this machine.
     ("mobile.nochannel.how", "pairing the phone"),
     ("lan.qr.title", "pairing the phone"),
@@ -8576,6 +8833,7 @@ const OTHER_THINGS: &[(&str, &str)] = &[
     ),
     // Spanish homographs: «por su cuenta» is "on its own", «la cuenta» a count.
     ("conv.emptyTurn.remedy", "an idiom: on its own"),
+    ("compose.mode.raise", "an idiom: on its own"),
     ("settings.notices.hint", "a count"),
 ];
 
@@ -8835,4 +9093,163 @@ fn an_internal_tool_is_driven_on_the_real_shell() {
             && browser.contains("noRule: \"manual\", internal: true"),
         "the scenario speaks the contract"
     );
+}
+
+// Scenario: Un proyecto con reglas que esperan las muestra en palabras
+// Scenario: Aceptar todas con una regla amplia pide confirmación
+// Scenario: Las reglas cambiaron mientras se miraban
+#[test]
+fn the_rules_a_project_brings_are_shown_in_words_and_accepted_as_they_were_seen() {
+    // The words, the confirmation and the refusal are executed by
+    // `project-rules.test.ts`; this pins the cases and the wiring of the view
+    // that uses them (reglas-de-un-repositorio-ajeno, design "Pantallas").
+    let tests = read("desktop/ui/tests/project-rules.test.ts");
+    for case in [
+        "a rule is said in words, never as an identifier of the contract",
+        "accepting all has to name the broad rule that waits",
+        "the refusal for a changed file is told apart from any other",
+    ] {
+        assert!(tests.contains(case), "the executed case is missing: {case}");
+    }
+    let section = read("desktop/ui/src/lib/components/ProjectRules.svelte");
+    for wiring in [
+        // Every change travels with the fingerprint of what is on screen.
+        "acceptRules(projectRoot, listing.fingerprint, action, rules)",
+        // The three ways out, and taking an acceptance back.
+        "rules.review",
+        "rules.leaveAll",
+        "act(\"withdraw\", [row.rule])",
+        // "Accept all" names the broad rule before anything happens.
+        "if (broad.length > 0) confirming = true;",
+        "rules.confirm.broad",
+        // The refusal is said where the person looks, and the list read again.
+        "if (rulesChanged(raw)) {",
+        "rules.changed",
+        "await read();",
+        // The broad rule: a symbol and its sentence, not the colour alone.
+        "<span class=\"mark\" aria-hidden=\"true\">!</span>",
+        "rules.broad",
+        // That one can work without accepting, and what an accepted rule weighs.
+        "rules.note",
+    ] {
+        assert!(section.contains(wiring), "the section lost: {wiring}");
+    }
+    assert!(
+        !section.contains("commandPrefix") || section.contains("ruleWords"),
+        "the rules are said through the words, not their fields"
+    );
+    let view = read("desktop/ui/src/lib/views/Permissions.svelte");
+    assert!(view.contains("<ProjectRules projectRoot={reviewing} focus />"));
+    assert!(view.contains("(project.rulesWaiting ?? 0) > 0"));
+    // Both languages, every key of the block.
+    let catalog = read("desktop/ui/src/lib/messages.ts");
+    for key in [
+        "\"rules.title\"",
+        "\"rules.changed\"",
+        "\"rules.confirm.broad\"",
+        "\"rules.note\"",
+        "\"rules.ask.waiting\"",
+        "\"rules.ask.phone\"",
+        "\"rules.menu.waiting\"",
+        "\"rules.notice.title\"",
+    ] {
+        assert_eq!(
+            catalog.matches(key).count(),
+            2,
+            "{key} in Spanish and English"
+        );
+    }
+}
+
+// Scenario: Dejar sin aceptar no bloquea el compositor
+// Scenario: La petición explica por qué pregunta
+#[test]
+fn a_request_says_a_rule_waits_the_menu_counts_them_and_a_notice_names_the_project() {
+    let tests = read("desktop/ui/tests/project-rules.test.ts");
+    for case in [
+        "a request says a rule would have granted it only on the daemon's word",
+        "a project is announced when it has rules nobody saw, and not again until one is new",
+    ] {
+        assert!(tests.contains(case), "the executed case is missing: {case}");
+    }
+    // The phrase, on the daemon's word, with a way to the rules on the desktop.
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(ask.contains("const waits = $derived(waitsOnARule(item));"));
+    assert!(ask.contains("{$t(\"rules.ask.waiting\")}"));
+    assert!(ask.contains("{#if onReviewRules && !touch}"));
+    for surface in [
+        "desktop/ui/src/lib/views/SessionDetail.svelte",
+        "desktop/ui/src/lib/views/Permissions.svelte",
+    ] {
+        assert!(
+            read(surface).contains("onReviewRules="),
+            "{surface} leads to the rules"
+        );
+    }
+    // The autonomy menu counts what waits, from the daemon's answer.
+    let menu = read("desktop/ui/src/lib/components/AutonomyMenu.svelte");
+    assert!(menu.contains("governing?.waiting?.length"));
+    assert!(menu.contains("rules.menu.waiting"));
+    // The notice: named after the project, leading to its rules, decided from
+    // what nobody saw; the desktop turns it on and nothing else.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(stores.contains("newlyWaiting(rulesAnnounced, listed)"));
+    assert!(stores.contains("target: { type: \"rules\", projectRoot: project.root }"));
+    let app = app();
+    assert!(app.contains("announceProjectRules(true);"));
+    assert!(app.contains("} else if (target.type === \"rules\") {"));
+    // Leaving the rules unaccepted touches nothing the composer needs.
+    let composer = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    assert!(
+        !composer.contains("rulesWaiting") && !composer.contains("projectRules("),
+        "the composer does not depend on what waits"
+    );
+}
+
+// Scenario: Un proyecto con reglas que esperan las muestra en palabras
+// Scenario: Aceptar todas con una regla amplia pide confirmación
+// Scenario: Dejar sin aceptar no bloquea el compositor
+// Scenario: La petición explica por qué pregunta
+// Scenario: Las reglas cambiaron mientras se miraban
+#[test]
+fn the_rules_a_project_brings_are_driven_on_the_real_shell() {
+    // `npm run test:rules-ui` drives the real desktop over a fake daemon that
+    // answers like the real one: accept all, one by one, leave, withdraw, and
+    // the fingerprint that changed. Here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/rules-browser.mjs");
+    for witness in [
+        "The project's rules were not announced: ",
+        "The notice did not lead to the project's rules",
+        "The section did not say «",
+        "The section showed an identifier of the contract: ",
+        "The broad rule was not marked with its symbol and tone",
+        "The confirmation did not name the broad rule: ",
+        "Something was accepted before the person confirmed",
+        "A file that changed was not said: ",
+        "The rules were not read again",
+        "The change did not travel with the fingerprint that was shown: ",
+        "A rule figured as accepted by a refused gesture",
+        "Reviewing one by one did not put Accept and Leave on each rule",
+        "Leaving all did not leave them",
+        "Withdrawing did not withdraw",
+        "The request did not say why it asks: ",
+        "Leaving the rules unaccepted blocked the composer",
+        "The autonomy menu did not count the rules that wait: ",
+        "The request did not lead to the rules with the keyboard on them",
+        "The project was announced again without a new rule",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The fake daemon refuses as the real one does: the code and the kind.
+    assert!(
+        browser.contains("code: 7000, kind: \"project_rules_changed\""),
+        "the scenario speaks the contract"
+    );
+    let runner = read("desktop/ui/scripts/forge-browser-smoke.mjs");
+    assert!(runner.contains("  rules: \"Passed the rules a repository brings"));
+    assert!(read("desktop/ui/package.json").contains("\"test:rules-ui\""));
 }

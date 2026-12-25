@@ -46,10 +46,11 @@ repara la instalación de Meltemi. Consulta la [guía de agentes](agentes.md).
 
 Un comando que se ejecuta sin terminal, desde un script, una tubería o CI, no tiene a quién
 preguntar: cada solicitud se deniega con el rechazo del propio agente y se indica en stderr. En
-una terminal se te pregunta. Para conceder permisos sin intervención humana, escribe una regla
-en `.meltemi/permissions.toml` del proyecto o en tu archivo global `permissions.toml`; pulsar `r`
-ante una solicitud escribe por ti la regla del proyecto. Consulta
-[sesiones libres](sesion-libre.md).
+una terminal se te pregunta. Para conceder permisos sin intervención humana, escribe una regla en
+tu archivo global `permissions.toml`, o en `.meltemi/permissions.toml` del proyecto y acéptala en
+este equipo con `meltemi projects accept`: un `allow` que trae un repositorio no concede nada
+hasta entonces. Pulsar `r` ante una solicitud escribe por ti la regla del proyecto, ya aceptada.
+Consulta [sesiones libres](sesion-libre.md#reglas-que-trae-un-repositorio).
 
 ## Se me pregunta repetidamente por el mismo comando
 
@@ -75,6 +76,14 @@ Meltemi sólo decide sobre lo que un agente solicita mediante su canal de permis
 herramientas que el agente ejecuta sin enviar una solicitud no pasan por esa decisión. La
 [guía de agentes](agentes.md) explica los límites de cada integración. Revisa el registro de la
 sesión y la configuración del propio agente antes de continuar.
+
+## ¿La terminal está gobernada?
+
+No, y es a propósito. La **Terminal** del panel de la sesión es tu propio shell, que corre en la
+aplicación de escritorio como tú. Lo que escribes ahí no pasa por los permisos de Meltemi ni queda
+en el registro de la sesión, y ni el agente ni el daemon pueden leerla ni escribir en ella. Lo que
+ejecuta el agente sigue pasando por el proxy de permisos. El detalle está en
+[Sesiones libres](sesion-libre.md#tu-terminal).
 
 ## La sesión terminó sin decir nada
 

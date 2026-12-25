@@ -72,6 +72,7 @@ fn fixture(tag: &str, mock_args: &[&str], permissions: Option<&str>) -> PathBuf 
     .unwrap();
     if let Some(rules) = permissions {
         std::fs::write(root.join(".meltemi").join("permissions.toml"), rules).unwrap();
+        accept_rules(&format!("stream-{tag}"), &root);
     }
     root
 }
@@ -348,4 +349,12 @@ async fn the_permission_still_arrives_decidable_and_the_event_is_only_its_trace(
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

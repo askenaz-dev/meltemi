@@ -6,6 +6,8 @@
 // invented that the log does not carry.
 
 import type { DecidingRule } from "./event-words.ts";
+import { failureOf, phaseOf, type Failure, type FailurePhase } from "./failure-words.ts";
+import { continuityOf, pauseOfEnding, type Continuity, type PauseReason } from "./pause-words.ts";
 
 /** One event of the transcript, as the surface holds it. */
 export interface FoldEvent {
@@ -59,6 +61,53 @@ export interface HumanTurn extends Accounted {
   text: string;
   /** Queued and not yet dispatched: shown as pending, never as attended. */
   pending: boolean;
+  /** The id the log gave the instruction when it was accepted. */
+  instructionId?: string;
+  /**
+   * Accepted and never sent: its stretch ended first, and the reason is the
+   * pause that ending left (conversacion-que-continua D6). Nothing sends it on
+   * its own.
+   */
+  unsent?: { reason: PauseReason };
+  /** The hand-off report that travelled at the head of its prompt (D9). */
+  handoff?: string;
+}
+
+/**
+ * A stretch failed: said by the class and the phase the daemon recorded, with
+ * the agent's own text kept apart (conversacion-que-continua D7).
+ */
+export interface FailureItem extends Accounted {
+  kind: "failure";
+  id: number;
+  ts: string;
+  failure: Failure;
+}
+
+/**
+ * Where a stretch ended and the conversation paused, and how the next one
+ * continued it, when one did. Drawn from the `session_ended` of one stretch and
+ * the `session_started` of the next; the log has no line of its own for it
+ * (conversacion-que-continua D2).
+ */
+export interface PauseItem extends Accounted {
+  kind: "pause";
+  id: number;
+  ts: string;
+  /** When it paused. */
+  since: string;
+  reason: PauseReason;
+  /** A crash that took a turn in flight with it. */
+  lostTurn: boolean;
+  /** For a wait that ran out: how long it waited, as the log says. */
+  idleMinutes: number | null;
+  /** The stretch that continued it, when one did. */
+  continued: {
+    ts: string;
+    continuity: Continuity | null;
+    model: string | null;
+    effort: string | null;
+  } | null;
 }
 
 export interface AgentTurn extends Accounted {
@@ -157,7 +206,22 @@ export type ConversationItem =
   | EmptyTurn
   | LeverRefused
   | SessionFacts
+  | FailureItem
+  | PauseItem
   | SystemLine;
+
+/**
+ * Whether an instruction that was not sent may still be sent again: nothing
+ * was sent after it (conversacion-que-continua D6). An older one is history.
+ */
+export function canResend(items: ConversationItem[], item: HumanTurn): boolean {
+  if (!item.unsent) return false;
+  const at = items.indexOf(item);
+  if (at < 0) return false;
+  return !items
+    .slice(at + 1)
+    .some((later) => later.kind === "human" && !later.pending && !later.unsent);
+}
 
 /** The events that close an agent turn. `turn_completed` carries its reason. */
 const CLOSERS = new Set(["turn_completed", "session_cancelled", "session_ended", "error"]);
@@ -322,6 +386,37 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
   let settled: { permission: Permission; owner: Accounted } | null = null;
   /** The agent's turns since the last instruction: what a close closes. */
   let since: AgentTurn[] = [];
+  // What the thread knows of the stretch it is reading, to place its ending the
+  // way the daemon does (conversacion-que-continua D3).
+  let started = false;
+  let prompts = 0;
+  let promptOpen = false;
+  let lastPhase: FailurePhase | null = null;
+  let lastTs: string | null = null;
+  let lastActivity: string | null = null;
+  /** The pause the last ending left, until a stretch continues it. */
+  let pause: PauseItem | null = null;
+
+  /** A new stretch begins: what was open in the last one is over. */
+  const stretch = () => {
+    for (const turn of since) turn.closed = true;
+    since = [];
+    open = null;
+    facts = null;
+    prompts = 0;
+    promptOpen = false;
+    lastPhase = null;
+    pause = null;
+  };
+
+  /** The instruction an event names, else one from before ids by its text. */
+  const instruction = (id: string | null, text: string | null): HumanTurn | undefined =>
+    (id
+      ? items.find((item) => item.kind === "human" && item.instructionId === id)
+      : items.find(
+          (item) =>
+            item.kind === "human" && item.pending && !item.instructionId && item.text === text,
+        )) as HumanTurn | undefined;
 
   const line = (event: FoldEvent): SystemLine => ({
     kind: "system",
@@ -355,6 +450,40 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
 
   for (const event of events) {
     const payload = record(event.payload);
+    const previousTs = lastTs;
+    lastTs = event.ts || lastTs;
+    if (event.type !== "session_ended" && event.type !== "instruction_unsent") {
+      lastActivity = event.ts || lastActivity;
+    }
+
+    if (event.type === "session_started" && started) {
+      // A later stretch of the same conversation. Its separator says how it
+      // continued; a stretch that never recorded its end left with the daemon.
+      if (!pause) {
+        pause = {
+          kind: "pause",
+          id: event.id,
+          ts: event.ts,
+          since: previousTs ?? event.ts,
+          reason: "daemon_crashed",
+          lostTurn: promptOpen,
+          idleMinutes: null,
+          continued: null,
+          eventIds: [],
+        };
+        items.push(pause);
+      }
+      pause.continued = {
+        ts: event.ts,
+        continuity: continuityOf(payload),
+        model: str(payload.model),
+        effort: str(payload.effort),
+      };
+      pause.eventIds.push(event.id);
+      stretch();
+      continue;
+    }
+    if (event.type === "session_started") started = true;
 
     const said = str(record(payload.update).sessionUpdate);
     if (FACTS.has(event.type) || (event.type === "agent_update" && said && FACT_UPDATES.has(said))) {
@@ -374,12 +503,41 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
 
     if (event.type === "instruction_queued") {
       open = null;
-      items.push({
+      const human: HumanTurn = {
         kind: "human",
         id: event.id,
         ts: event.ts,
         text: str(payload.instruction) ?? "",
         pending: true,
+        eventIds: [event.id],
+      };
+      const id = str(payload.id);
+      if (id) human.instructionId = id;
+      const handoff = str(payload.handoff);
+      if (handoff) human.handoff = handoff;
+      items.push(human);
+      continue;
+    }
+
+    if (event.type === "instruction_unsent") {
+      // Accepted, and the stretch ended before it went out: it stays where it
+      // was written, said as not sent, never as queued (D6).
+      const unsent = { reason: pauseOfEnding(str(payload.reason), lastPhase, prompts) };
+      const known = instruction(str(payload.id), str(payload.instruction));
+      if (known) {
+        known.pending = false;
+        known.unsent = unsent;
+        known.eventIds.push(event.id);
+        continue;
+      }
+      open = null;
+      items.push({
+        kind: "human",
+        id: event.id,
+        ts: event.ts,
+        text: str(payload.instruction) ?? "",
+        pending: false,
+        unsent,
         eventIds: [event.id],
       });
       continue;
@@ -388,14 +546,15 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
     if (event.type === "prompt_sent") {
       open = null;
       since = [];
+      prompts += 1;
+      promptOpen = true;
       const text = str(payload.text) ?? "";
-      // A queued instruction that now became the prompt resolves in place: the
-      // text is the only handle the log gives, and two bubbles for one
-      // instruction would read as two instructions.
-      const queued = items.find(
-        (item) => item.kind === "human" && item.pending && item.text === text,
-      ) as HumanTurn | undefined;
-      if (queued) {
+      // A queued instruction that now became the prompt resolves in place. The
+      // prompt names its instruction: what went out carries expanded
+      // references and notes, so it is not what was written (D6). Only a log
+      // from before the names is paired by its text.
+      const queued = instruction(str(payload.instructionId), text);
+      if (queued && queued.pending) {
         queued.pending = false;
         queued.eventIds.push(event.id);
         continue;
@@ -580,6 +739,41 @@ export function fold(events: FoldEvent[]): ConversationItem[] {
       if (event.type === "turn_completed" && before?.kind === "empty") {
         // The empty turn already says how it ended.
         before.eventIds.push(event.id);
+        promptOpen = false;
+        continue;
+      }
+      if (event.type === "turn_completed") promptOpen = false;
+      if (event.type === "error") {
+        // Said by its class and its phase, never deduced from its text (D7).
+        lastPhase = phaseOf(payload.phase) ?? lastPhase;
+        items.push({
+          kind: "failure",
+          id: event.id,
+          ts: event.ts,
+          failure: failureOf(event.payload, prompts),
+          eventIds: [event.id],
+        });
+        continue;
+      }
+      if (event.type === "session_ended") {
+        // Nothing ends: the stretch does, and the conversation pauses (D3).
+        const reason = pauseOfEnding(str(payload.reason), lastPhase, prompts);
+        const waited =
+          reason === "idle_timeout" && lastActivity
+            ? Math.round((Date.parse(event.ts) - Date.parse(lastActivity)) / 60000)
+            : null;
+        pause = {
+          kind: "pause",
+          id: event.id,
+          ts: event.ts,
+          since: event.ts,
+          reason,
+          lostTurn: false,
+          idleMinutes: waited !== null && Number.isFinite(waited) ? waited : null,
+          continued: null,
+          eventIds: [event.id],
+        };
+        items.push(pause);
         continue;
       }
       system(event);

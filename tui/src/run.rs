@@ -38,6 +38,7 @@ use meltemi_proto::{
     StatusResult, WorktreeAssignParams, WorktreeAssignResult, WorktreeDiffParams,
     WorktreeDiffResult, WorktreeListParams, WorktreeListResult, WorktreeTask, methods,
 };
+use meltemi_proto::{ConversationInfo, ConversationListParams, ConversationListResult};
 use meltemi_proto::{
     EditLogDestination, TreeEditState, WorktreeApplyEditParams, WorktreeApplyEditResult,
     WorktreeDispatchParams, WorktreeDispatchResult,
@@ -203,6 +204,16 @@ pub async fn execute(
         Command::Projects => projects(endpoint).await,
         Command::ProjectRegister { path } => project_register(path, endpoint).await,
         Command::ProjectForget { path } => project_forget(path, endpoint).await,
+        Command::ProjectRules { project_root } => project_rules(project_root, endpoint).await,
+        Command::ProjectAccept {
+            project_root,
+            fingerprint,
+            numbers,
+        } => project_accept(project_root, fingerprint, numbers, endpoint).await,
+        Command::ProjectWithdraw {
+            project_root,
+            numbers,
+        } => project_withdraw(project_root, numbers, endpoint).await,
         Command::Usage {
             project_root,
             granularity,
@@ -228,6 +239,13 @@ pub async fn execute(
             instruction,
             project_root,
         } => direct(session, instruction, project_root, endpoint).await,
+        Command::Conversations { project_root } => conversations(project_root, endpoint).await,
+        Command::Continue {
+            conversation,
+            instruction,
+            mode,
+            report,
+        } => continue_conversation(conversation, instruction, mode, report, endpoint).await,
         Command::Autonomy {
             session,
             mode,
@@ -1355,8 +1373,351 @@ fn render_projects(result: &meltemi_proto::ProjectListResult) -> String {
             project.resumable_sessions,
             project.root
         );
+        // What its rules file brings that waits on this machine.
+        if project.rules_waiting > 0 {
+            let _ = write!(
+                out,
+                "  · {} rule{} waiting ({} new): meltemi projects rules",
+                project.rules_waiting,
+                if project.rules_waiting == 1 { "" } else { "s" },
+                project.rules_new
+            );
+        }
     }
     out
+}
+
+/// A project root as the daemon takes it: absolute, from the current folder
+/// when it was written relative (`.`).
+fn absolute_root(project_root: Option<String>) -> Result<String, CliError> {
+    let written = std::path::PathBuf::from(cwd_or(project_root)?);
+    let absolute = if written.is_absolute() {
+        written
+    } else {
+        std::env::current_dir()
+            .map_err(CliError::internal)?
+            .join(written)
+    };
+    Ok(absolute.display().to_string())
+}
+
+/// Reads what a project's rules file brings (`permission/project-rules`).
+async fn read_project_rules(
+    peer: &Peer,
+    project_root: &str,
+) -> Result<
+    (
+        serde_json::Value,
+        meltemi_proto::PermissionProjectRulesResult,
+    ),
+    CliError,
+> {
+    let value = peer
+        .request(
+            methods::PERMISSION_PROJECT_RULES,
+            &meltemi_proto::PermissionProjectRulesParams {
+                project_root: project_root.to_string(),
+            },
+        )
+        .await
+        .map_err(CliError::contract)?;
+    let read = serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    Ok((value, read))
+}
+
+/// `projects rules`: the rules a project brings, numbered, in words, with
+/// where each stands and the fingerprint of what was listed
+/// (reglas-de-un-repositorio-ajeno, design "CLI").
+async fn project_rules(project_root: Option<String>, endpoint: &str) -> Result<Outcome, CliError> {
+    let root = absolute_root(project_root)?;
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let read = read_project_rules(&peer, &root).await;
+    background.finish(&peer).await;
+    let (value, read) = read?;
+    Ok(Outcome {
+        human: render_project_rules(&read, &root),
+        json: value,
+    })
+}
+
+/// A listing of a project's rules, as the terminal says it.
+fn render_project_rules(read: &meltemi_proto::PermissionProjectRulesResult, root: &str) -> String {
+    use meltemi_proto::ProjectRuleState;
+    let file = ".meltemi/permissions.toml";
+    if read.rules.is_empty() && read.gone.is_empty() {
+        let why = if read.exists {
+            "it brings no rule"
+        } else {
+            "there is no such file"
+        };
+        let mut out = format!("{file} · {why}");
+        for diagnostic in &read.diagnostics {
+            out.push_str(&format!("\n  unreadable: {}", clean(diagnostic)));
+        }
+        return out;
+    }
+    let count =
+        |state: ProjectRuleState| read.rules.iter().filter(|row| row.state == state).count();
+    let restrictions = count(ProjectRuleState::Restriction);
+    let mut lines = vec![format!(
+        "{file} · {} waiting · {} accepted · {restrictions} restriction{}",
+        read.waiting,
+        count(ProjectRuleState::Accepted),
+        if restrictions == 1 { "" } else { "s" }
+    )];
+    for row in &read.rules {
+        let state = match row.state {
+            ProjectRuleState::Waiting => "waiting",
+            ProjectRuleState::Accepted => "accepted",
+            ProjectRuleState::Restriction => "always",
+        };
+        let mark = if row.broad { "!" } else { " " };
+        let new = if row.new { " (new)" } else { "" };
+        lines.push(format!(
+            "  {:>2}  {state:<9}{mark}  {}{new}",
+            row.number,
+            project_rule_words(&row.rule)
+        ));
+    }
+    for gone in &read.gone {
+        lines.push(format!(
+            "      gone        {} — accepted, no longer in the file; forgotten at the next accept",
+            project_rule_words(&gone.rule)
+        ));
+    }
+    for diagnostic in &read.diagnostics {
+        lines.push(format!("  unreadable: {}", clean(diagnostic)));
+    }
+    if read.waiting > 0 {
+        lines.push(format!(
+            "accept what you have read: meltemi projects accept {} {} [<n>...]",
+            shell_word(root),
+            read.fingerprint
+        ));
+    }
+    lines.push(
+        "an accepted rule of the project weighs more than your rules for every project; \
+         without accepting them you work the same, and are only asked more"
+            .into(),
+    );
+    lines.join("\n")
+}
+
+/// A rule of a project's file in words, without its scope: the file is said
+/// once, above the list.
+fn project_rule_words(rule: &meltemi_proto::PermissionRule) -> String {
+    let said = crate::approver::describe_rule(rule);
+    let said = said
+        .strip_suffix(" in this project (.meltemi/permissions.toml)")
+        .unwrap_or(&said)
+        .to_string();
+    if crate::approver::names_nothing(rule) {
+        let every = match rule.tool.as_deref() {
+            Some("execute") => "every command",
+            Some(_) => "every request of that tool",
+            None => "every request",
+        };
+        format!("{said} — names no command and no path: {every}")
+    } else {
+        said
+    }
+}
+
+/// A path as one word of a command line.
+fn shell_word(text: &str) -> String {
+    if text.contains(char::is_whitespace) {
+        format!("\"{}\"", clean(text))
+    } else {
+        clean(text)
+    }
+}
+
+/// The rules of a listing the numbers name, each in the state the action
+/// takes. A number of another state is refused before anything changes.
+fn numbered(
+    read: &meltemi_proto::PermissionProjectRulesResult,
+    numbers: &[usize],
+    wanted: meltemi_proto::ProjectRuleState,
+    verb: &str,
+) -> Result<Vec<meltemi_proto::PermissionRule>, CliError> {
+    numbers
+        .iter()
+        .map(|number| {
+            let row = read
+                .rules
+                .iter()
+                .find(|row| usize::try_from(row.number).ok() == Some(*number))
+                .ok_or_else(|| {
+                    CliError::usage(format!(
+                        "there is no rule {number}; `meltemi projects rules` numbers them — \
+                         nothing was {verb}"
+                    ))
+                })?;
+            if row.state == wanted {
+                Ok(row.rule.clone())
+            } else {
+                Err(CliError::usage(format!(
+                    "rule {number} is not {}; nothing was {verb}",
+                    match wanted {
+                        meltemi_proto::ProjectRuleState::Waiting => "waiting",
+                        meltemi_proto::ProjectRuleState::Accepted => "accepted",
+                        meltemi_proto::ProjectRuleState::Restriction => "a restriction",
+                    }
+                )))
+            }
+        })
+        .collect()
+}
+
+/// The refusal of a fingerprint that no longer says what the file says.
+fn rules_changed() -> CliError {
+    CliError::denied(
+        "project_rules_changed",
+        "the project's rules changed since they were listed: nothing was accepted — list them \
+         again with `meltemi projects rules` and accept what you read",
+    )
+}
+
+/// Sends a change of the project's rules; a fingerprint the daemon does not
+/// recognize is the policy refusal (exit 12).
+async fn change_project_rules(
+    peer: &Peer,
+    params: &meltemi_proto::PermissionAcceptRulesParams,
+) -> Result<
+    (
+        serde_json::Value,
+        meltemi_proto::PermissionAcceptRulesResult,
+    ),
+    CliError,
+> {
+    let value = peer
+        .request(methods::PERMISSION_ACCEPT_RULES, params)
+        .await
+        .map_err(|error| {
+            if error.code == meltemi_proto::error_codes::PROJECT_RULES_CHANGED {
+                rules_changed()
+            } else {
+                CliError::contract(error)
+            }
+        })?;
+    let done = serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    Ok((value, done))
+}
+
+/// What a change reached, in words.
+fn reached(done: &meltemi_proto::PermissionAcceptRulesResult) -> String {
+    let mut said = format!(
+        "{} live session{} of the project",
+        done.sessions,
+        if done.sessions == 1 { "" } else { "s" }
+    );
+    if done.resolved > 0 {
+        said.push_str(&format!(" · {} waiting resolved by it", done.resolved));
+    }
+    said
+}
+
+/// `projects accept`: accept what was read, with the fingerprint of the listing.
+async fn project_accept(
+    project_root: String,
+    fingerprint: String,
+    numbers: Vec<usize>,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    let root = absolute_root(Some(project_root))?;
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let outcome = async {
+        let (_, read) = read_project_rules(&peer, &root).await?;
+        // The numbers mean what they meant when the person read them only if
+        // the listing is the same: otherwise nothing is accepted.
+        if read.fingerprint != fingerprint {
+            return Err(rules_changed());
+        }
+        let rules = numbered(
+            &read,
+            &numbers,
+            meltemi_proto::ProjectRuleState::Waiting,
+            "accepted",
+        )?;
+        if read.waiting == 0 {
+            return Err(CliError::usage(
+                "no rule of the project waits: nothing was accepted",
+            ));
+        }
+        let (value, done) = change_project_rules(
+            &peer,
+            &meltemi_proto::PermissionAcceptRulesParams {
+                project_root: root.clone(),
+                fingerprint,
+                action: meltemi_proto::ProjectRulesAction::Accept,
+                rules,
+            },
+        )
+        .await?;
+        let mut human = format!(
+            "accepted {} rule{} on this machine — they govern now in {}",
+            done.accepted.len(),
+            if done.accepted.len() == 1 { "" } else { "s" },
+            reached(&done)
+        );
+        for rule in &done.accepted {
+            human.push_str(&format!("\n  {}", project_rule_words(rule)));
+        }
+        if done.listing.waiting > 0 {
+            human.push_str(&format!("\n{} still wait", done.listing.waiting));
+        }
+        Ok(Outcome { human, json: value })
+    }
+    .await;
+    background.finish(&peer).await;
+    outcome
+}
+
+/// `projects withdraw`: take back the acceptance of the numbered rules.
+async fn project_withdraw(
+    project_root: String,
+    numbers: Vec<usize>,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    let root = absolute_root(Some(project_root))?;
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let outcome = async {
+        let (_, read) = read_project_rules(&peer, &root).await?;
+        let rules = numbered(
+            &read,
+            &numbers,
+            meltemi_proto::ProjectRuleState::Accepted,
+            "withdrawn",
+        )?;
+        let (value, done) = change_project_rules(
+            &peer,
+            &meltemi_proto::PermissionAcceptRulesParams {
+                project_root: root.clone(),
+                fingerprint: read.fingerprint.clone(),
+                action: meltemi_proto::ProjectRulesAction::Withdraw,
+                rules,
+            },
+        )
+        .await?;
+        let mut human = format!(
+            "withdrawn {} rule{} — the next request like {} asks, in {}",
+            done.withdrawn.len(),
+            if done.withdrawn.len() == 1 { "" } else { "s" },
+            if done.withdrawn.len() == 1 {
+                "it"
+            } else {
+                "them"
+            },
+            reached(&done)
+        );
+        for rule in &done.withdrawn {
+            human.push_str(&format!("\n  {}", project_rule_words(rule)));
+        }
+        Ok(Outcome { human, json: value })
+    }
+    .await;
+    background.finish(&peer).await;
+    outcome
 }
 
 /// `usage`: local accounting folded from the session records. Tokens are only
@@ -1808,6 +2169,223 @@ async fn direct(
     })
 }
 
+/// `conversations`: one entry per conversation (conversacion-que-continua D2),
+/// across projects or for one.
+async fn conversations(project_root: Option<String>, endpoint: &str) -> Result<Outcome, CliError> {
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let response = peer
+        .request(
+            methods::CONVERSATION_LIST,
+            &ConversationListParams {
+                project_root,
+                ..ConversationListParams::default()
+            },
+        )
+        .await;
+    background.finish(&peer).await;
+    let value = response.map_err(CliError::contract)?;
+    let listed: ConversationListResult =
+        serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    Ok(Outcome {
+        human: render_conversations(&listed),
+        json: value,
+    })
+}
+
+/// One line per conversation: how it stands, in a glyph and a word, what it is
+/// about, its agent, its stretches and its id; a paused one says why and what
+/// an instruction would do.
+fn render_conversations(listed: &ConversationListResult) -> String {
+    use crate::shell::messages::Lang;
+    use crate::shell::thread::{continuation_words, pause_mark, reason_words};
+    if listed.conversations.is_empty() {
+        return "no conversations".to_string();
+    }
+    listed
+        .conversations
+        .iter()
+        .map(|info| {
+            let (glyph, word) = match &info.pause {
+                Some(pause) => pause_mark(pause.failed, false, Lang::En),
+                None => (">", info.state.as_str()),
+            };
+            let about = info
+                .title
+                .as_deref()
+                .map(clean)
+                .unwrap_or_else(|| "(untitled)".to_string());
+            let agent = info.agent_id.as_deref().unwrap_or("agent");
+            let mut line = format!(
+                "{glyph} {word:<9} {about} · {agent} · {} stretch{} · {}",
+                info.stretches,
+                if info.stretches == 1 { "" } else { "es" },
+                info.conversation_id
+            );
+            if let Some(pause) = &info.pause {
+                line.push_str(&format!(
+                    "\n    {} — {}",
+                    reason_words(pause.reason, false, None, Lang::En),
+                    continuation_words(pause.continuation, Lang::En)
+                        .replace("Enter ", "an instruction "),
+                ));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The conversation an id names, as `conversation/list` reports it: any
+/// stretch's id leads to it through the session listing, which spans every
+/// project.
+async fn conversation_named(peer: &Peer, id: &str) -> Result<ConversationInfo, CliError> {
+    let Some(stretch) = crate::follow::find(peer, id).await? else {
+        return Err(crate::follow::unknown_session(id));
+    };
+    let conversation = stretch
+        .conversation_id
+        .clone()
+        .unwrap_or(stretch.session_id.clone());
+    let listed = peer
+        .request(
+            methods::CONVERSATION_LIST,
+            &ConversationListParams {
+                project_root: Some(stretch.project_root.clone()),
+                ..ConversationListParams::default()
+            },
+        )
+        .await
+        .map_err(CliError::contract)?;
+    let listed: ConversationListResult =
+        serde_json::from_value(listed).map_err(CliError::internal)?;
+    listed
+        .conversations
+        .into_iter()
+        .find(|info| info.conversation_id == conversation)
+        .ok_or_else(|| crate::follow::unknown_session(id))
+}
+
+/// `continue`: what an instruction would do to a paused conversation, or the
+/// conversation continued with one (conversacion-que-continua D4, D5, D9).
+async fn continue_conversation(
+    conversation: Option<String>,
+    instruction: Option<String>,
+    mode: Option<AutonomyMode>,
+    report: crate::cli::ReportChoice,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    use crate::cli::ReportChoice;
+    // What travels as the report is read before anything is asked: a file that
+    // cannot be read changes nothing.
+    let handoff = match &report {
+        ReportChoice::File(path) => Some(std::fs::read_to_string(path).map_err(|error| {
+            CliError::usage(format!(
+                "the report file `{}` cannot be read: {error}",
+                clean(path)
+            ))
+        })?),
+        ReportChoice::Without => Some(String::new()),
+        ReportChoice::Daemon | ReportChoice::Print => None,
+    };
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let outcome = continue_on(&peer, conversation, instruction, mode, &report, handoff).await;
+    background.finish(&peer).await;
+    outcome
+}
+
+async fn continue_on(
+    peer: &Peer,
+    conversation: Option<String>,
+    instruction: Option<String>,
+    mode: Option<AutonomyMode>,
+    report: &crate::cli::ReportChoice,
+    handoff: Option<String>,
+) -> Result<Outcome, CliError> {
+    use crate::shell::messages::Lang;
+    use crate::shell::thread::{continuation_words, reason_words};
+    let info = match conversation {
+        Some(id) => conversation_named(peer, &id).await?,
+        None => {
+            // `--last`: the most recent conversation of the project here.
+            let root = cwd_or(None)?;
+            let listed = peer
+                .request(
+                    methods::CONVERSATION_LIST,
+                    &ConversationListParams {
+                        project_root: Some(root.clone()),
+                        limit: Some(1),
+                        ..ConversationListParams::default()
+                    },
+                )
+                .await
+                .map_err(CliError::contract)?;
+            let listed: ConversationListResult =
+                serde_json::from_value(listed).map_err(CliError::internal)?;
+            listed.conversations.into_iter().next().ok_or_else(|| {
+                CliError::not_found(
+                    "session_not_found",
+                    format!("no conversation is known in {}", clean(&root)),
+                )
+            })?
+        }
+    };
+    if *report == crate::cli::ReportChoice::Print {
+        let answer = peer
+            .request(
+                methods::CONVERSATION_HANDOFF_REPORT,
+                &meltemi_proto::ConversationHandoffReportParams {
+                    conversation_id: info.conversation_id.clone(),
+                    project_root: Some(info.project_root.clone()),
+                },
+            )
+            .await
+            .map_err(CliError::contract)?;
+        let human = answer["report"].as_str().unwrap_or("").to_string();
+        return Ok(Outcome {
+            human,
+            json: answer,
+        });
+    }
+    let Some(instruction) = instruction else {
+        // Nothing is sent: what an instruction would do, and why it is paused.
+        let human = match &info.pause {
+            Some(pause) => format!(
+                "paused: {}\n{}",
+                reason_words(pause.reason, false, None, Lang::En),
+                continuation_words(pause.continuation, Lang::En)
+                    .replace("Enter ", "an instruction "),
+            ),
+            None => format!("{} — an instruction is its next turn", info.state.as_str()),
+        };
+        let json = json!({
+            "conversationId": info.conversation_id,
+            "state": info.state,
+            "continuation": info.pause.as_ref().map(|pause| pause.continuation),
+            "pause": info.pause,
+        });
+        return Ok(Outcome { human, json });
+    };
+    let mut params = json!({
+        "sessionId": info.conversation_id,
+        "instruction": instruction,
+        "projectRoot": info.project_root,
+    });
+    if let Some(mode) = mode {
+        params["mode"] = json!(mode);
+    }
+    if let Some(handoff) = handoff {
+        params["handoff"] = json!(handoff);
+    }
+    let value = peer
+        .request(methods::SESSION_DIRECT, &params)
+        .await
+        .map_err(CliError::contract)?;
+    Ok(Outcome {
+        human: render_direct(&value),
+        json: value,
+    })
+}
+
 /// `cancel`: the interactive `x`, from any shell (verbos-del-agent-boss D9).
 async fn cancel(session: String, endpoint: &str) -> Result<Outcome, CliError> {
     let (peer, background) = connect_and_init(endpoint).await?;
@@ -1965,6 +2543,7 @@ async fn decide_on(
                 json["rule"] = json!(rule);
                 json["ruleSaved"] = json!(answer.rule_saved);
                 json["ruleFile"] = json!(answer.rule_file);
+                json["ruleAccepted"] = json!(answer.rule_accepted);
             }
             Ok(Outcome { human, json })
         }
@@ -2564,10 +3143,17 @@ fn render_direct(value: &serde_json::Value) -> String {
             value["queuePosition"].as_u64().unwrap_or(0),
             value["sessionId"].as_str().unwrap_or("?"),
         ),
-        "resumed" => {
+        // The first line says which of the three happened: the agent
+        // remembers only when it resumed (conversacion-que-continua D5).
+        disposition @ ("resumed" | "retried" | "handed_off") => {
             let denied = value["deniedPermissions"].as_u64().unwrap_or(0);
+            let said = match disposition {
+                "resumed" => "resumed — the agent picked the conversation up where it was left",
+                "retried" => "started again — no stretch had opened a session of the agent",
+                _ => "continued with a report — the agent started anew, it does not remember",
+            };
             let mut out = format!(
-                "resumed — session {} continues {} [{}]",
+                "{said}\nsession {} continues {} [{}]",
                 value["sessionId"].as_str().unwrap_or("?"),
                 value["resumedFrom"].as_str().unwrap_or("?"),
                 value["status"].as_str().unwrap_or("?"),

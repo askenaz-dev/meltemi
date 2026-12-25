@@ -43,7 +43,7 @@ use crate::session_log::SessionLog;
 /// `checkpoint/list`, which filters by change and therefore keeps it apart; the
 /// competitor model is untouched, because there is no branch, no worktree and
 /// nobody to compete with (design D2, Risks).
-const FREE_CHANGE: &str = "free";
+pub(crate) const FREE_CHANGE: &str = "free";
 
 /// Handles `session/start` end to end: the recipe of `propose` without the
 /// scaffolding, closing through the shared finalizer so a completed free
@@ -171,6 +171,16 @@ pub async fn handle_session_start(
             project_root.display().to_string(),
         )
         .await;
+    // The mode it will be in when its agent is launched, said with its slot:
+    // until then it answers an instruction that names another
+    // (conversacion-que-continua D8).
+    state
+        .sessions
+        .opens_in(
+            &session_id,
+            full_until.map_or(mode, |_| Some(meltemi_proto::AutonomyMode::Full)),
+        )
+        .await;
     let project_key = paths::project_key(&project_root);
     // Starting work on a root IS pointing Meltemi at it: the registry is fed by
     // real use, and a free session is as real as it gets (multiproyecto D3).
@@ -195,6 +205,18 @@ pub async fn handle_session_start(
         agent_command: agent_command.clone(),
         project_root: project_root.display().to_string(),
         title: title.clone(),
+        // The first stretch of a conversation of its own, opened by a
+        // person's instruction (conversacion-que-continua D2, D5).
+        stretch: meltemi_proto::Stretch::by_person(&session_id).starting_with(
+            resolved
+                .model
+                .clone()
+                .or_else(|| announced_levers.model.clone()),
+            resolved
+                .effort
+                .clone()
+                .or_else(|| announced_levers.effort.clone()),
+        ),
     });
     // Which binary ran, and why that one: a reconstruction from the log alone
     // must recover the agent and its subscription, so the free session records
@@ -224,6 +246,12 @@ pub async fn handle_session_start(
     let instruction_queue = state
         .sessions
         .enable_direction(&session_id, log.clone())
+        .await;
+    // Accepted is on the record before the agent is launched
+    // (conversacion-que-continua D6).
+    state
+        .sessions
+        .opened_with(&session_id, &params.instruction)
         .await;
     state
         .sessions
@@ -255,6 +283,7 @@ pub async fn handle_session_start(
             effort: resolved.effort.clone(),
             source: Some(resolved.source),
             title: title.clone(),
+            stretch: crate::session_index::StretchFacts::by_person(&session_id),
         },
     );
 
@@ -554,7 +583,9 @@ async fn append(log: &Arc<Mutex<SessionLog>>, kind: SessionEventKind) {
 /// for the parent with `rev-parse HEAD`, so a repository with no commit fails
 /// exactly as a non-repository does — from the outside the two are one error
 /// string, and the remedies are opposites.
-fn missing_restore_point(root: &std::path::Path) -> Option<(CheckpointUnavailable, String)> {
+pub(crate) fn missing_restore_point(
+    root: &std::path::Path,
+) -> Option<(CheckpointUnavailable, String)> {
     if !crate::git::is_repo(root) {
         return Some((
             CheckpointUnavailable::NotAGitRepo,

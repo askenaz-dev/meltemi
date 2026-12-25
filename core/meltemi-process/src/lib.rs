@@ -115,6 +115,21 @@ impl Scope {
     pub fn end(&self) -> io::Result<()> {
         self.0.end()
     }
+
+    /// How many processes are inside the scope right now, at any depth; `None`
+    /// where a scope does not hold its processes and cannot count them.
+    ///
+    /// Added for the person's terminal of the desktop (terminal-en-el-panel
+    /// 2.6): a shell alone in its scope is idle, and one with company is
+    /// running something that closing would end. A count, and nothing more:
+    /// which processes they are is not this crate's to say.
+    ///
+    /// # Errors
+    ///
+    /// Returns the platform's error when the scope cannot be asked.
+    pub fn processes(&self) -> io::Result<Option<u32>> {
+        self.0.processes()
+    }
 }
 
 #[cfg(test)]

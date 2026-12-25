@@ -163,6 +163,30 @@ pub struct UiState {
     /// conversation opens with its panel closed.
     #[serde(default)]
     pub side_panels: Vec<SidePanel>,
+
+    /// Whether the person read the terminal's first line, which says the
+    /// terminal is theirs and not governed (terminal-en-el-panel D1). Absent
+    /// means not yet: it is said the first time one opens.
+    #[serde(default)]
+    pub terminal_notice_seen: bool,
+
+    /// The program the person chose for the panel's terminal, by its full
+    /// path (terminal-en-el-panel D4). Absent means the platform's default.
+    /// Kept here, in the person's own data, and never read from a project.
+    #[serde(default)]
+    pub terminal_shell: Option<String>,
+
+    /// Whether the person turned on the terminal's reading mode for screen
+    /// readers themselves, where the system does not say it runs one
+    /// (terminal-en-el-panel D6).
+    #[serde(default)]
+    pub terminal_screen_reader: bool,
+}
+
+/// Whether a side panel's tab is one of the person's terminals: `terminal`,
+/// `terminal-2` and so on (terminal-en-el-panel D5).
+fn is_terminal_tab(tab: &str) -> bool {
+    tab == "terminal" || tab.starts_with("terminal-")
 }
 
 /// The command the user configured for a language, if any.
@@ -199,6 +223,16 @@ impl UiState {
     /// says, whatever the surface sent.
     #[must_use]
     pub fn bounded(mut self) -> Self {
+        // A terminal dies with its window (terminal-en-el-panel D2): a tab of
+        // one is never written down, so none comes back after a restart
+        // pointing at a shell that is gone.
+        for panel in &mut self.side_panels {
+            panel.tabs.retain(|tab| !is_terminal_tab(tab));
+            if panel.front.as_deref().is_some_and(is_terminal_tab) {
+                panel.front = panel.tabs.first().cloned();
+            }
+        }
+        self.side_panels.retain(|panel| !panel.tabs.is_empty());
         self.side_panels.truncate(REMEMBERED_PANELS);
         self
     }
@@ -272,6 +306,25 @@ mod tests {
                 "the surface persists `{name}`, and the host drops it on save"
             );
         }
+    }
+
+    // Scenario: Nada queda en disco
+    #[test]
+    fn a_terminal_tab_is_never_written_down() {
+        // What the surface sends while two conversations have terminals open.
+        let raw = r#"{"sidePanels": [
+            {"id": "a", "tabs": ["changes", "terminal", "terminal-2"], "front": "terminal-2", "open": true},
+            {"id": "b", "tabs": ["terminal"], "front": "terminal", "open": true}
+        ]}"#;
+        let state: super::UiState = serde_json::from_str(raw).expect("parses");
+        let kept = state.bounded();
+        assert_eq!(
+            kept.side_panels.len(),
+            1,
+            "a panel of terminals only is not kept"
+        );
+        assert_eq!(kept.side_panels[0].tabs, vec!["changes".to_owned()]);
+        assert_eq!(kept.side_panels[0].front.as_deref(), Some("changes"));
     }
 
     #[test]

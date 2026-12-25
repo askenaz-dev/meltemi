@@ -141,6 +141,10 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
     // sessions need no entry — the hub seals every event with the connection
     // that originated it (eventos-para-tardios D1).
     let mut watched: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // And the conversations it asked to watch (`conversation/watch`): every
+    // stretch of them, those opened after it asked included.
+    let mut watched_conversations: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     let mut session_events = state.events.subscribe();
     // Lifecycle state, subscribed BEFORE the snapshot this connection gets on
     // `initialize`. The order is the whole trick: subscribing first means a
@@ -212,7 +216,12 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                 match event {
                     Ok(envelope) => {
                         if initialized
-                            && crate::events::delivers(&envelope, peer.connection_id(), &watched)
+                            && crate::events::delivers(
+                                &envelope,
+                                peer.connection_id(),
+                                &watched,
+                                &watched_conversations,
+                            )
                         {
                             peer.notify(methods::SESSION_EVENT, envelope.params.as_ref());
                         }
@@ -292,6 +301,13 @@ async fn handle_connection(stream: crate::transport::Stream, state: Arc<DaemonSt
                 // rather than in the shared dispatcher (eventos-para-tardios).
                 if method == methods::SESSION_WATCH {
                     peer.respond(id, watch_session(params, &mut watched));
+                    continue;
+                }
+                if method == methods::CONVERSATION_WATCH {
+                    let answer =
+                        crate::conversation::watch(params, &state, &mut watched_conversations)
+                            .await;
+                    peer.respond(id, answer);
                     continue;
                 }
                 let state = Arc::clone(&state);
@@ -382,6 +398,11 @@ async fn dispatch_request(
         methods::HARNESS_EFFECTIVE => crate::harness::handle_harness_effective(params, state),
         methods::SESSION_LIST => handle_session_list(params, state).await,
         methods::SESSION_LOG => handle_session_log(params, state).await,
+        methods::CONVERSATION_LIST => crate::conversation::handle_list(params, state).await,
+        methods::CONVERSATION_LOG => crate::conversation::handle_log(params, state),
+        methods::CONVERSATION_HANDOFF_REPORT => {
+            crate::conversation::handle_handoff_report(params, state)
+        }
         methods::SESSION_CHANGES => crate::session_changes::handle_changes(params, state).await,
         methods::SESSION_DIFF => crate::session_changes::handle_diff(params, state).await,
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
@@ -389,6 +410,8 @@ async fn dispatch_request(
         methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,
         methods::PERMISSION_RULES => handle_permission_rules(params, state).await,
         methods::PERMISSION_FORGET => handle_permission_forget(params, state).await,
+        methods::PERMISSION_PROJECT_RULES => handle_project_rules(params, state),
+        methods::PERMISSION_ACCEPT_RULES => handle_accept_rules(params, state).await,
         methods::FORGE_PROFILES => {
             let root = params
                 .get("projectRoot")
@@ -1085,6 +1108,8 @@ pub(crate) async fn dispatch_worktree(
         agent_command: agent_command.clone(),
         project_root: worktree.display().to_string(),
         title: None,
+        // The first stretch of a conversation of its own (conversacion-que-continua D2).
+        stretch: meltemi_proto::Stretch::first(&session_id),
     });
     let _ = log.append(SessionEventKind::AgentResolved {
         // Only what travelled by flag (modelo-por-opcion-anunciada D6).
@@ -1131,6 +1156,7 @@ pub(crate) async fn dispatch_worktree(
             effort,
             source: Some(resolved.source),
             title: None,
+            stretch: crate::session_index::StretchFacts::first(&session_id),
         }
     };
     let _ = crate::session_index::append(
@@ -2161,6 +2187,8 @@ async fn handle_sdd_implement(
         // `sdd/implement` deploys over a change's tasks; no sentence opened it,
         // and the change and task are what name its work (design D2).
         title: None,
+        // The first stretch of a conversation of its own (conversacion-que-continua D2).
+        stretch: meltemi_proto::Stretch::first(&session_id),
     });
     // Record which binary/source ran — never the env values (§2) — and only
     // the levers that travelled by flag (modelo-por-opcion-anunciada D6).
@@ -2434,7 +2462,11 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
 
     let mut infos: Vec<SessionInfo> = Vec::new();
     for key in keys {
-        for record in crate::session_index::records_for_project(&state.data_dir, &key) {
+        let records = crate::session_index::records_for_project(&state.data_dir, &key);
+        // Still one entry per session; each says which conversation it is a
+        // stretch of (conversacion-que-continua D2).
+        let conversations = crate::conversation::ids(&records);
+        for record in records {
             let session_state = match live.get(&record.session_id) {
                 Some(&live_state) => live_state,
                 None if record.ended_at.is_some() => SessionState::Ended,
@@ -2464,6 +2496,11 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
                 mode,
                 model: record.model.clone(),
                 effort: record.effort.clone(),
+                conversation_id: conversations.get(&record.session_id).cloned(),
+                continuity: record.stretch.continuity.or(record
+                    .resumed_from
+                    .as_ref()
+                    .map(|_| meltemi_proto::Continuity::Resumed)),
             });
         }
     }
@@ -2680,12 +2717,23 @@ async fn handle_session_direct(
             "session/direct: the instruction is empty",
         ));
     }
+    // Any stretch of a conversation names the conversation: the instruction
+    // goes to the one that is alive, when one is (conversacion-que-continua
+    // D2, D4).
+    let mut params = params;
+    if let Some(live) = crate::conversation::live_stretch(state, &params).await {
+        params.session_id = live;
+    }
 
     // Active branch: enqueue as the next turn of the live session. The enqueue
     // records the instruction before it becomes visible to the draining loop
     // (log-before-enqueue), so the audit trail is always queued-then-sent.
     match state.sessions.direct_target(&params.session_id).await {
         Some((queue, log)) => {
+            // Naming a mode is for a conversation that is paused. One that is
+            // alive keeps the mode it has: another one refuses, before
+            // anything is queued (conversacion-que-continua D8).
+            crate::conversation::refuse_another_mode(state, &params).await?;
             // Asking to interrupt enqueues the relay and signals in one lock,
             // in that order: the boundary must never see the queue empty
             // between the halves (redirigir-turno design D1). Then the cancel
@@ -2730,6 +2778,7 @@ async fn handle_session_direct(
                     status: None,
                     denied_permissions: 0,
                     empty_turn: false,
+                    conversation_id: state.sessions.conversation_of(&params.session_id).await,
                 };
                 return Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"));
             }
@@ -2758,29 +2807,10 @@ async fn handle_session_direct(
             }
         }
     }
-    // Ended (or a directable session that just stopped accepting turns): resume
-    // if the record says it can, otherwise refuse honestly.
-
-    let Some(record) = find_session_record(
-        &state.data_dir,
-        params.project_root.as_deref(),
-        &params.session_id,
-    ) else {
-        return Err(not_directable(
-            &params.session_id,
-            format!("no session `{}` is active or resumable", params.session_id),
-        ));
-    };
-    if !record.resumable() {
-        return Err(not_directable(
-            &params.session_id,
-            format!(
-                "session `{}` has ended and its agent does not support resuming",
-                params.session_id
-            ),
-        ));
-    }
-    resume_with_instruction(state, peer, &record, &params.instruction, params.detach).await
+    // Paused (or a stretch that just stopped accepting turns): the
+    // conversation opens its next stretch, by the continuation the daemon
+    // declares for it, or refuses honestly (conversacion-que-continua D4, D5).
+    crate::conversation::continue_with(state, peer, &params).await
 }
 
 /// Finds a session's metadata record by id, within one project when a root is
@@ -2806,7 +2836,7 @@ fn find_session_record(
 }
 
 /// A `SESSION_NOT_FOUND` refusal with the standing remedy (list the sessions).
-fn not_directable(_session_id: &str, detail: String) -> RpcError {
+pub(crate) fn not_directable(_session_id: &str, detail: String) -> RpcError {
     RpcError::application(
         error_codes::SESSION_NOT_FOUND,
         "session not directable",
@@ -2816,18 +2846,76 @@ fn not_directable(_session_id: &str, detail: String) -> RpcError {
     )
 }
 
-/// Resumes a terminated-but-resumable session with `instruction` as its prompt,
-/// as a new session linked to the original (`resumed_from`). Mirrors `propose`'s
-/// session setup and shares the finalizer, so the resumed session is itself
-/// resumable and directable.
-async fn resume_with_instruction(
+/// What the next stretch of a paused conversation is opened with
+/// (conversacion-que-continua design D4, D5). The conversation decided all of
+/// it; this is what opens the stretch.
+pub(crate) struct NextStretch<'a> {
+    /// The conversation it is a stretch of.
+    pub conversation_id: &'a str,
+    /// Who opened the conversation: a stretch does not change it.
+    pub opened_by: Option<meltemi_proto::OpenedBy>,
+    /// Whether a stretch of the conversation ran under a posture of its own.
+    /// No stretch is opened of one that did.
+    pub own_posture: bool,
+    /// The stretch it continues: the last of the conversation.
+    pub previous: &'a crate::session_index::SessionRecord,
+    /// How it continues it.
+    pub continuity: meltemi_proto::Continuity,
+    /// The session of the agent to load. `None` opens a new one.
+    pub load_session_id: Option<String>,
+    /// The instruction that opens it, as the person wrote it.
+    pub instruction: &'a str,
+    /// The model and the effort it starts with: the last the agent confirmed
+    /// in the conversation, or what the start that failed had asked for.
+    pub levers: crate::conversation::Levers,
+    /// The handoff report that travels at the head of its first prompt, when
+    /// it continues the conversation with the record and one travels.
+    pub report: Option<String>,
+    /// The autonomy a person named for it; `None` keeps the conversation's.
+    pub mode: Option<Option<meltemi_proto::AutonomyMode>>,
+    /// Whether the caller is staying: answer when the stretch exists.
+    pub detach: bool,
+    /// Held until the stretch exists and takes instructions, so that a
+    /// conversation is opened one stretch at a time.
+    pub opening: tokio::sync::OwnedMutexGuard<()>,
+}
+
+/// Opens the next stretch of a paused conversation with `instruction` as its
+/// prompt: a new session linked to the one it continues (`resumed_from`), in
+/// the same conversation. Mirrors `propose`'s session setup and shares the
+/// finalizer, so the new stretch is itself directable and continuable.
+pub(crate) async fn open_stretch(
     state: &Arc<DaemonState>,
     peer: &Peer,
-    record: &crate::session_index::SessionRecord,
-    instruction: &str,
-    detach: bool,
+    next: NextStretch<'_>,
 ) -> Result<Value, RpcError> {
     use meltemi_proto::{DirectDisposition, SessionDirectResult, SessionState};
+    let NextStretch {
+        conversation_id,
+        opened_by,
+        own_posture,
+        previous: record,
+        continuity,
+        load_session_id,
+        instruction,
+        levers,
+        report,
+        mode: named,
+        detach,
+        opening,
+    } = next;
+
+    // The stretch opened here is governed by the project's rules and a
+    // person's mode. A session that ran under rules of its own (a flow that
+    // deliberates and writes nothing, or writes only the method's artifacts)
+    // would lose them by being continued this way, and whatever the project
+    // allows would be allowed to it. Only its flow gives a session that
+    // posture, so it is refused here, before anything exists, however it was
+    // reached: resumed, retried or handed off, and whoever a record says
+    // opened it (conversacion-que-continua D5).
+    if own_posture || record.stretch.own_posture {
+        return Err(crate::conversation::own_posture(&record.session_id));
+    }
 
     let project_root = std::path::PathBuf::from(&record.project_root);
     let agent_command = record.agent_command.clone();
@@ -2867,6 +2955,13 @@ async fn resume_with_instruction(
     let mut env = Vec::new();
     let mut launch_model = None;
     let mut launch_effort = None;
+    // What the agent is asked to confirm on its own announcement once its
+    // session is open, before the first prompt. A literal command declares no
+    // place for a lever, so both go that way, as when a session is started.
+    let mut announced_levers = crate::lever_options::AnnouncedLevers {
+        model: levers.model.clone(),
+        effort: levers.effort.clone(),
+    };
     // Whose adapter pilots it is read from the catalog again, and only for the
     // command that is about to run: a record says what a session was started
     // with, and it is a file.
@@ -2884,9 +2979,14 @@ async fn resume_with_instruction(
             || resolved.agent_id != record.agent_id
             || !matches!(&resolved.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
         {
-            return Err(RpcError::invalid_params(
-                "the original launch account or agent command is unavailable",
-            ));
+            // Refused before any environment reaches an agent, naming what
+            // is missing: it is not continued under another configuration.
+            return Err(RpcError::invalid_params(format!(
+                "the original launch account or agent command is unavailable: the \
+                 configuration `{name}` this conversation ran under is no longer in the fleet, \
+                 or no longer launches the same agent command, and it is not continued under \
+                 another one"
+            )));
         }
         // And it is asked the way the session first came to its agent. One
         // that ran what the project configures carries that id in its record
@@ -2908,16 +3008,59 @@ async fn resume_with_instruction(
                     && matches!(&configured.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
             }),
         };
-        // Do not inherit a newly edited profile default on an existing thread.
-        // Native ACP agents restore their own options through session/load.
-        resolved.model = record.model.clone();
-        resolved.effort = record.effort.clone();
+        // Do not inherit a newly edited profile default on an existing thread:
+        // the stretch starts with the model and the effort the conversation
+        // had. They are passed to the agent again, by its launch flag or on
+        // its announcement, and never left to what `session/load` restores: a
+        // session whose process died in the middle of a turn loads with the
+        // agent's own default (conversacion-que-continua D8).
+        resolved.model = levers.model.clone();
+        resolved.effort = levers.effort.clone();
         let mut launch = resolved.with_session_levers(None, None);
-        crate::levels::route_levers(&mut launch, &agent_command)?;
+        announced_levers = crate::levels::route_levers(&mut launch, &agent_command)?;
         launch_model = launch.model;
         launch_effort = launch.effort;
         env = launch.env;
+    } else {
+        // It ran under no name: the command its project's configuration
+        // pinned. That configuration, read now, is what says what runs. The
+        // record only says what ran, and a record is a file: when the two
+        // differ, or nothing is configured any more, nothing is launched
+        // (conversacion-que-continua D5). A lane is configured by its project.
+        let configured = crate::config::Config::load(
+            &state.config_dir,
+            Some(owner.as_deref().unwrap_or(&project_root)),
+        );
+        let launches_it = crate::levels::resolve_session_agent(
+            &configured,
+            None,
+            &std::env::var_os("PATH").unwrap_or_default(),
+            crate::fleet::bundled_dir().as_deref(),
+        )
+        .is_ok_and(|resolved| {
+            resolved.profile.is_none()
+                && resolved.agent_id.is_none()
+                && matches!(&resolved.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
+        });
+        if !launches_it {
+            return Err(RpcError::invalid_params(
+                "the original launch account or agent command is unavailable: the configuration \
+                 this conversation ran under (the project's `agent.command`) is no longer there, \
+                 or no longer launches the same agent command, and it is not continued with a \
+                 command that only its record names",
+            ));
+        }
     }
+    // The conversation continues under the posture it had: a session told to
+    // ask about everything does not stop asking by being continued
+    // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch
+    // a person declared it for, and a continuation starts in the mode that was
+    // in force before it (modo-sin-preguntas D5).
+    let had = meltemi_proto::AutonomyMode::kept(record.mode);
+    // Unless a person named another as they continued it: that one governs
+    // from the first request of the stretch (conversacion-que-continua D8).
+    // `full` is not named this way; one that got here is read as none.
+    let mode = named.map_or(had, meltemi_proto::AutonomyMode::kept);
     let session_id = uuid::Uuid::new_v4().to_string();
     let reg = state
         .sessions
@@ -2927,16 +3070,16 @@ async fn resume_with_instruction(
             project_root.display().to_string(),
         )
         .await;
+    // The mode it opens in is said with its slot. Its agent is launched after
+    // it takes instructions, and until then this is what answers an
+    // instruction that names a mode: one that lost the turn to open the
+    // stretch and names another is refused, never queued under this one.
+    state.sessions.opens_in(&session_id, mode).await;
     let mut log =
         crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
             .map_err(RpcError::internal)?
-            .streaming(state.events.clone(), peer.connection_id(), &session_id);
-    // The conversation continues under the posture it had: a session told to
-    // ask about everything does not stop asking by being continued
-    // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch
-    // a person declared it for, and a continuation starts in the mode that was
-    // in force before it (modo-sin-preguntas D5).
-    let mode = meltemi_proto::AutonomyMode::kept(record.mode);
+            .streaming(state.events.clone(), peer.connection_id(), &session_id)
+            .in_conversation(conversation_id);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
         resumed_from: Some(record.session_id.clone()),
         mode,
@@ -2945,16 +3088,30 @@ async fn resume_with_instruction(
         project_root: record.project_root.clone(),
         // The same conversation continues, so it keeps its name (design D5).
         title: record.title.clone(),
+        stretch: meltemi_proto::Stretch::continuing(conversation_id, continuity, opened_by)
+            .starting_with(levers.model.clone(), levers.effort.clone()),
     });
     if crate::session_index::ended_in_full(&state.data_dir, &project_key, &record.session_id) {
         // Said in the log, so that every surface can say it: this conversation
         // ran in `full`, and this session does not.
         let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
             from: Some(meltemi_proto::AutonomyMode::Full),
-            to: mode,
+            to: had,
             until: None,
             declared_by: None,
             cause: Some(meltemi_proto::AutonomyExit::Resumed),
+            granted: None,
+        });
+    }
+    if named.is_some() && mode != had {
+        // On the record: the mode the conversation had, the one it continues
+        // in, and the client that asked.
+        let _ = log.append(meltemi_proto::SessionEventKind::AutonomyChanged {
+            from: had,
+            to: mode,
+            until: None,
+            declared_by: Some(state.clients.name_of(peer.connection_id())),
+            cause: None,
             granted: None,
         });
     }
@@ -2963,6 +3120,23 @@ async fn resume_with_instruction(
         .sessions
         .enable_direction(&session_id, log.clone())
         .await;
+    // Accepted is on the record before the agent is launched
+    // (conversacion-que-continua D6), with the report that travels with it.
+    state
+        .sessions
+        .opened_with_report(&session_id, instruction, report.clone())
+        .await;
+    // It joins its conversation once it can take an instruction and says its
+    // mode, and not before: an instruction that names the conversation finds
+    // either nothing alive, and waits its turn to open it, or a stretch it
+    // can be queued in or refused by.
+    state
+        .sessions
+        .set_conversation(&session_id, conversation_id)
+        .await;
+    // The stretch exists and takes instructions: whoever was waiting to
+    // continue this conversation now finds it alive, and queues in it.
+    drop(opening);
     state
         .sessions
         .set_state(&session_id, SessionState::Active)
@@ -2995,8 +3169,24 @@ async fn resume_with_instruction(
             // And continues the same conversation, so it keeps its name rather
             // than deriving a second one from the continuation (design D5).
             title: record.title.clone(),
+            stretch: crate::session_index::StretchFacts {
+                conversation_id: Some(conversation_id.to_string()),
+                continuity: Some(continuity),
+                opened_by,
+                ..crate::session_index::StretchFacts::default()
+            },
         },
     );
+
+    // A restore point, taken as when the conversation was opened: without one
+    // a mode has nothing to undo a deletion with, and asks about it again. A
+    // session a flow opened is continued as it always was
+    // (conversacion-que-continua D8).
+    let restore_point = if opened_by == Some(meltemi_proto::OpenedBy::Person) {
+        crate::conversation::restore_point(&project_root, &session_id, record, &log).await
+    } else {
+        None
+    };
 
     let governance = crate::governance::Governance::new(
         crate::tree::SessionTree::new(&project_root, Some(&state.config_dir))
@@ -3009,8 +3199,8 @@ async fn resume_with_instruction(
         ),
         crate::governance::Posture {
             mode,
-            // No restore point is taken for the continuation.
-            restorable: false,
+            // What a mode may delete depends on the restore point just taken.
+            restorable: restore_point.is_some(),
             reads_ask: config.project_reads_ask,
             internals: crate::governance::Internals {
                 own_adapter,
@@ -3018,98 +3208,184 @@ async fn resume_with_instruction(
             },
         },
     );
+    // The rules a person made for this conversation still govern, while this
+    // daemon is the one that ran the stretch being continued. They come from
+    // its memory: no log and no file gives one back (conversacion-que-continua
+    // D8). And they are handed over only when this stretch runs as that one
+    // ran: where it is about to run and what it is about to launch are said
+    // here, from what is launched, and compared with what the daemon kept
+    // when it closed the other. The record that led here decides neither.
+    let runs_as = crate::session::RanAs::new(
+        governance.project(),
+        &project_root,
+        record.profile.clone(),
+        record.agent_id.clone(),
+        agent_command.clone(),
+    );
+    for rule in state
+        .sessions
+        .take_session_rules(conversation_id, &record.session_id, &runs_as)
+    {
+        governance.add(&rule);
+    }
 
     let edit_scope = state.edits.enter(&project_root, &session_id, log.clone());
-    let outcome = crate::acp::run_session(crate::acp::SessionParams {
-        agent_command: agent_command.clone(),
-        project_root: project_root.clone(),
-        prompt: instruction.to_string(),
-        meltemi_session_id: session_id.clone(),
-        peer: peer.clone(),
-        log: log.clone(),
-        cancel: reg.cancel,
-        cancelled: reg.cancelled,
-        in_flight: reg.in_flight,
-        // A resumed session IS the conversation continuing — but only for a
-        // caller who is staying. This branch runs the turn INSIDE the request,
-        // so parking it for a caller that is waiting would hang the very call
-        // that asked (sesion-que-espera design D2).
-        idle_timeout: if detach {
-            config.idle_timeout()
-        } else {
-            std::time::Duration::ZERO
-        },
-        max_idle_sessions: config.max_idle_sessions(),
-        wait: config.interactive_wait(),
-        no_client_grace: config.no_client_grace(),
-        clients: state.clients.clone(),
-        sessions: state.sessions.clone(),
-        governance,
-        pending: state.pending.clone(),
-        // The heart of resume: load the agent's prior session instead of a new
-        // one (only honored if the agent re-announces load support).
-        forge,
-        load_session_id: record.agent_session_id.clone(),
-        // A managed load adds its locked Diagrams destination in the ACP projection.
-        mcp_servers: Vec::new(),
-        env,
-        // The resumed session is itself directable.
-        instruction_queue,
-        edit_scope: Some(edit_scope.handle()),
-        // A resume carries no levers: it continues what already governed.
-        announced_levers: crate::lever_options::AnnouncedLevers::default(),
-        lever_wait: crate::lever_options::LEVER_WAIT,
-    })
-    .await;
-
-    let ctx = crate::session_finalize::SessionContext {
-        mode,
-        data_dir: &state.data_dir,
-        sessions: &state.sessions,
-        log: &log,
-        project_key: &project_key,
-        session_id: &session_id,
-        agent_command: &agent_command,
-        project_root: &record.project_root,
-        level: record.level,
-        started_at: &started_at,
-        resumed_from: Some(record.session_id.clone()),
-        agent_id: record.agent_id.clone(),
-        profile: record.profile.clone(),
-        source: record.source,
-        model: launch_model,
-        effort: launch_effort,
+    // How the answer names what happened: the agent remembers only when its
+    // own session was loaded.
+    let disposition = match continuity {
+        meltemi_proto::Continuity::Resumed => DirectDisposition::Resumed,
+        meltemi_proto::Continuity::Retried => DirectDisposition::Retried,
+        meltemi_proto::Continuity::HandedOff => DirectDisposition::HandedOff,
     };
-    match outcome {
-        Ok(crate::acp::SessionRun::Ran(session_outcome)) => {
-            let fin = crate::session_finalize::finalize_ok(&ctx, session_outcome).await;
-            let result = SessionDirectResult {
-                disposition: DirectDisposition::Resumed,
-                session_id: session_id.clone(),
+    let previous_id = record.session_id.clone();
+
+    // Everything the run needs, OWNED, so the same block can be awaited here or
+    // handed to a task: the stretch already exists — registered, logged, its
+    // `session_started` published — which is what makes answering early
+    // truthful (conversacion-que-continua D4).
+    let run = {
+        let state = Arc::clone(state);
+        let peer = peer.clone();
+        let record = record.clone();
+        let session_id = session_id.clone();
+        let conversation_id = conversation_id.to_string();
+        // The report travels at the head of the first prompt: what a new
+        // session of the agent is told before it is asked anything.
+        let prompt = match &report {
+            Some(report) => format!("{report}\n\n{instruction}"),
+            None => instruction.to_string(),
+        };
+        async move {
+            let outcome = crate::acp::run_session(crate::acp::SessionParams {
+                agent_command: agent_command.clone(),
+                project_root: project_root.clone(),
+                prompt,
+                meltemi_session_id: session_id.clone(),
+                peer: peer.clone(),
+                log: log.clone(),
+                cancel: reg.cancel,
+                cancelled: reg.cancelled,
+                in_flight: reg.in_flight,
+                // A continued conversation waits for its next instruction only
+                // for a caller who is staying. One that awaits the result asked
+                // for a turn, and parking on its behalf would hang the very
+                // call that asked (sesion-que-espera design D2).
+                idle_timeout: if detach {
+                    config.idle_timeout()
+                } else {
+                    std::time::Duration::ZERO
+                },
+                max_idle_sessions: config.max_idle_sessions(),
+                wait: config.interactive_wait(),
+                no_client_grace: config.no_client_grace(),
+                clients: state.clients.clone(),
+                sessions: state.sessions.clone(),
+                governance,
+                pending: state.pending.clone(),
+                // The heart of resume: load the agent's prior session instead of
+                // a new one (only honored if the agent re-announces load
+                // support). A retry has none to load, and opens a new one.
+                forge,
+                load_session_id,
+                // The servers the project declares, as when a session is
+                // opened; a managed load adds its locked Diagrams destination
+                // in the ACP projection.
+                mcp_servers: config.mcp_servers.clone(),
+                env,
+                // The new stretch is itself directable.
+                instruction_queue,
+                edit_scope: Some(edit_scope.handle()),
+                // What already governed, asked of the agent again and
+                // confirmed by its answer before the first prompt.
+                announced_levers,
+                lever_wait: config.lever_wait(),
+            })
+            .await;
+
+            let ctx = crate::session_finalize::SessionContext {
+                mode,
+                data_dir: &state.data_dir,
+                sessions: &state.sessions,
+                log: &log,
+                project_key: &project_key,
+                session_id: &session_id,
+                agent_command: &agent_command,
+                project_root: &record.project_root,
+                level: record.level,
+                started_at: &started_at,
                 resumed_from: Some(record.session_id.clone()),
-                queue_position: None,
-                status: Some(fin.status),
-                denied_permissions: fin.denied_permissions,
-                empty_turn: fin.empty_turn,
+                agent_id: record.agent_id.clone(),
+                profile: record.profile.clone(),
+                source: record.source,
+                model: launch_model,
+                effort: launch_effort,
             };
-            Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"))
+            match outcome {
+                Ok(crate::acp::SessionRun::Ran(session_outcome)) => {
+                    let fin = crate::session_finalize::finalize_ok(&ctx, session_outcome).await;
+                    let result = SessionDirectResult {
+                        disposition,
+                        session_id: session_id.clone(),
+                        resumed_from: Some(record.session_id.clone()),
+                        queue_position: None,
+                        status: Some(fin.status),
+                        denied_permissions: fin.denied_permissions,
+                        empty_turn: fin.empty_turn,
+                        conversation_id: Some(conversation_id),
+                    };
+                    Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"))
+                }
+                Ok(crate::acp::SessionRun::LeverRefused(refusal)) => {
+                    crate::session_finalize::finalize_refused(&ctx).await;
+                    Err(crate::lever_options::refused_error(refusal))
+                }
+                Err(e) => {
+                    crate::session_finalize::finalize_err(
+                        &ctx,
+                        "agent_session_failed",
+                        e.to_string(),
+                    )
+                    .await;
+                    Err(RpcError::application(
+                        error_codes::AGENT_SPAWN_FAILED,
+                        "resume failed",
+                        "agent_session_failed",
+                        e.to_string(),
+                        Some("Check that the agent still runs and supports session load.".into()),
+                    ))
+                }
+            }
         }
-        Ok(crate::acp::SessionRun::LeverRefused(refusal)) => {
-            crate::session_finalize::finalize_refused(&ctx).await;
-            Err(crate::lever_options::refused_error(refusal))
-        }
-        Err(e) => {
-            crate::session_finalize::finalize_err(&ctx, "agent_session_failed", e.to_string())
-                .await;
-            Err(RpcError::application(
-                error_codes::AGENT_SPAWN_FAILED,
-                "resume failed",
-                "agent_session_failed",
-                e.to_string(),
-                Some("Check that the agent still runs and supports session load.".into()),
-            ))
-        }
+    };
+
+    if !detach {
+        // Attached: the caller asked for the outcome of the turn, and waits.
+        return run.await;
     }
+
+    // Detached: the stretch runs on its own task and reports through the event
+    // stream. The answer carries no `status`, because the turn has not
+    // happened: what became of the stretch is in its log.
+    tokio::spawn(async move {
+        match run.await {
+            Ok(_) => {}
+            Err(error) if error.code == error_codes::CONFIG_OPTION_NOT_ANNOUNCED => {
+                tracing::info!(%error, "a continued conversation refused a lever when it opened");
+            }
+            Err(error) => tracing::warn!(?error, "a continued conversation ended with an error"),
+        }
+    });
+    let result = SessionDirectResult {
+        disposition,
+        session_id,
+        resumed_from: Some(previous_id),
+        queue_position: None,
+        status: None,
+        denied_permissions: 0,
+        empty_turn: false,
+        conversation_id: Some(conversation_id.to_string()),
+    };
+    Ok(serde_json::to_value(result).expect("SessionDirectResult serializes"))
 }
 
 /// The reasons a subscription is refused for, as the contract names them.
@@ -3700,12 +3976,14 @@ async fn handle_permission_decide(
         status,
         rule_saved: None,
         rule_file: None,
+        rule_accepted: None,
     };
     match making {
         Some(making) if status == meltemi_proto::PermissionDecideStatus::Applied => {
-            let (saved, file) = making.keep(state, &params.request_id).await;
-            result.rule_saved = Some(saved);
-            result.rule_file = file;
+            let kept = making.keep(state, &params.request_id).await;
+            result.rule_saved = Some(kept.saved);
+            result.rule_file = kept.file;
+            result.rule_accepted = kept.accepted;
         }
         // Somebody else decided first, and their decision made no rule.
         Some(making) => making.undo(),
@@ -3762,20 +4040,38 @@ impl Making {
     }
 
     /// Writes the rule where its scope says, records it, and resolves what was
-    /// waiting for it. Answers whether it was kept, and its file.
-    async fn keep(self, state: &Arc<DaemonState>, request_id: &str) -> (bool, Option<String>) {
-        let file = crate::permissions::file_of(
-            self.rule.scope,
-            &state.config_dir,
-            self.session.governance.project(),
-        );
-        let saved = file.as_ref().is_none_or(|file| {
-            crate::permissions::write_rule(file, &self.rule)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, file = %file.display(), "a permission rule was not written");
-                })
-                .is_ok()
-        });
+    /// waiting for it. Answers whether it was kept, its file, and of a rule of
+    /// the project whether it was accepted on this machine.
+    ///
+    /// A rule of the project is the person's from the moment they make it, so
+    /// it is accepted in the same step (reglas-de-un-repositorio-ajeno D4). One
+    /// the file already has, waiting or not, is not written a second time.
+    async fn keep(self, state: &Arc<DaemonState>, request_id: &str) -> Kept {
+        let project = self.session.governance.project().to_path_buf();
+        let file = crate::permissions::file_of(self.rule.scope, &state.config_dir, &project);
+        let there = self.rule.scope == meltemi_proto::PermissionRuleScope::Project
+            && crate::permissions::project_rules(&project)
+                .rules
+                .iter()
+                .any(|known| crate::accepted_rules::same(known, &self.rule));
+        let saved = there
+            || file.as_ref().is_none_or(|file| {
+                crate::permissions::write_rule(file, &self.rule)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, file = %file.display(), "a permission rule was not written");
+                    })
+                    .is_ok()
+            });
+        // Accepted only once it is in the file: an acceptance of a rule the
+        // file does not have would accept it the day somebody wrote it there.
+        let accepted = (self.rule.scope == meltemi_proto::PermissionRuleScope::Project && saved)
+            .then(|| {
+                crate::accepted_rules::accept_created(&state.config_dir, &project, &self.rule)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "a rule made from a decision was not accepted");
+                    })
+                    .is_ok()
+            });
         let file = file.map(|file| file.display().to_string());
         append(
             &self.session.log,
@@ -3790,8 +4086,21 @@ impl Making {
         for (session_id, session) in self.reached {
             state.pending.settle(&session_id, &session.governance).await;
         }
-        (saved, file)
+        Kept {
+            saved,
+            file,
+            accepted,
+        }
     }
+}
+
+/// What became of a rule made with a decision.
+struct Kept {
+    saved: bool,
+    file: Option<String>,
+    /// Of a rule of the project that was written: whether it was accepted on
+    /// this machine. `false` says the next session will ask for it.
+    accepted: Option<bool>,
 }
 
 /// What governs a live session, or the refusal that it is not one.
@@ -3851,8 +4160,217 @@ async fn handle_permission_rules(
         // Said of every session, a flow with rules of its own included: that
         // one lists no rule, and this is what it does with these tools.
         internal_tools: Some(governance.internal_tools()),
+        // Apart from what governs, and never among it
+        // (reglas-de-un-repositorio-ajeno D6).
+        waiting: governance
+            .waiting()
+            .into_iter()
+            .map(|rule| ReachingRule {
+                file: crate::permissions::file_of(
+                    rule.scope,
+                    &state.config_dir,
+                    governance.project(),
+                )
+                .map(|file| file.display().to_string()),
+                rule,
+            })
+            .collect(),
     };
     Ok(serde_json::to_value(result).expect("PermissionRulesResult serializes"))
+}
+
+/// The root of a project whose rules are asked about: absolute, and there.
+fn rules_root(method: &str, root: &str) -> Result<PathBuf, RpcError> {
+    let root = PathBuf::from(root);
+    if !root.is_absolute() || !root.is_dir() {
+        return Err(RpcError::application(
+            error_codes::PROJECT_ROOT_INVALID,
+            "invalid project root",
+            "project_root_invalid",
+            format!(
+                "{method}: `{}` is not an existing absolute directory",
+                root.display()
+            ),
+            Some("Pass the absolute path to the project's root.".into()),
+        ));
+    }
+    Ok(root)
+}
+
+/// A listing of a project's rules as the contract says it.
+fn listing_result(
+    listing: crate::accepted_rules::Listing,
+) -> meltemi_proto::PermissionProjectRulesResult {
+    use crate::accepted_rules::Standing;
+    use meltemi_proto::{GoneRule, ProjectRule, ProjectRuleState};
+    let (waiting, new) = (listing.waiting(), listing.unseen());
+    meltemi_proto::PermissionProjectRulesResult {
+        project_root: crate::projects::shown(&listing.root),
+        file: listing.file.display().to_string(),
+        exists: listing.exists,
+        rules: listing
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, row)| ProjectRule {
+                number: u32::try_from(at + 1).unwrap_or(u32::MAX),
+                broad: crate::accepted_rules::is_broad(&row.rule),
+                state: match row.standing {
+                    Standing::Waiting => ProjectRuleState::Waiting,
+                    Standing::Accepted => ProjectRuleState::Accepted,
+                    Standing::Restriction => ProjectRuleState::Restriction,
+                },
+                new: row.new,
+                accepted_at: row.accepted_at,
+                rule: row.rule,
+            })
+            .collect(),
+        gone: listing
+            .gone
+            .into_iter()
+            .map(|gone| GoneRule {
+                rule: gone.rule,
+                accepted_at: gone.accepted_at,
+            })
+            .collect(),
+        fingerprint: listing.fingerprint,
+        waiting,
+        new,
+        diagnostics: listing.diagnostics,
+    }
+}
+
+/// `permission/project-rules`: what a project's own rules file brings and
+/// where each rule stands on this machine (reglas-de-un-repositorio-ajeno D5).
+fn handle_project_rules(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    let method = methods::PERMISSION_PROJECT_RULES;
+    let params: meltemi_proto::PermissionProjectRulesParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("{method}: {e}")))?;
+    let root = rules_root(method, &params.project_root)?;
+    let listing = crate::accepted_rules::listing(&state.config_dir, &root);
+    Ok(serde_json::to_value(listing_result(listing)).expect("the listing serializes"))
+}
+
+/// `permission/accept-rules`: accept, leave or withdraw rules of a project on
+/// this machine, if the file still says what was shown.
+async fn handle_accept_rules(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    use crate::accepted_rules::{Action, Refusal};
+    use meltemi_proto::ProjectRulesAction;
+    let method = methods::PERMISSION_ACCEPT_RULES;
+    let params: meltemi_proto::PermissionAcceptRulesParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("{method}: {e}")))?;
+    let root = rules_root(method, &params.project_root)?;
+    let action = match params.action {
+        ProjectRulesAction::Accept => Action::Accept,
+        ProjectRulesAction::Leave => Action::Leave,
+        ProjectRulesAction::Withdraw => Action::Withdraw,
+    };
+    let applied = crate::accepted_rules::apply(
+        &state.config_dir,
+        &root,
+        &params.fingerprint,
+        action,
+        &params.rules,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Changed => RpcError::application(
+            error_codes::PROJECT_RULES_CHANGED,
+            "the project's rules changed",
+            "project_rules_changed",
+            format!(
+                "{method}: the rules file of `{}` says something else than the listing with \
+                 that fingerprint; nothing was accepted, left or withdrawn",
+                root.display()
+            ),
+            Some(
+                "Read the rules again with permission/project-rules and decide on what it shows."
+                    .into(),
+            ),
+        ),
+        Refusal::NotThere(why) => {
+            RpcError::invalid_params(format!("{method}: {why}; nothing was changed"))
+        }
+        Refusal::NoProject => RpcError::application(
+            error_codes::PROJECT_ROOT_INVALID,
+            "invalid project root",
+            "project_root_invalid",
+            format!("{method}: `{}` does not resolve", root.display()),
+            None,
+        ),
+        Refusal::Unwritable(why) => RpcError::internal(format!(
+            "{method}: the acceptance could not be kept: {why}; nothing was changed"
+        )),
+    })?;
+    let (sessions, resolved) = reach_live_sessions(state, &root, &applied).await;
+    Ok(
+        serde_json::to_value(meltemi_proto::PermissionAcceptRulesResult {
+            listing: listing_result(applied.listing),
+            accepted: applied.accepted,
+            left: applied.left,
+            withdrawn: applied.withdrawn,
+            sessions,
+            resolved,
+        })
+        .expect("the result serializes"),
+    )
+}
+
+/// Puts what a person accepted in force in the live sessions of the project,
+/// and takes out what they withdrew. Answers how many sessions it reached and
+/// how many waiting requests it resolved (reglas-de-un-repositorio-ajeno D5).
+///
+/// What enters is the rule accepted, not the file: an edit of the file in the
+/// middle of a session still grants nothing. A session of one of the
+/// project's task worktrees is the project's. A flow with rules of its own is
+/// not reached.
+async fn reach_live_sessions(
+    state: &Arc<DaemonState>,
+    root: &std::path::Path,
+    applied: &crate::accepted_rules::Applied,
+) -> (u32, u32) {
+    if applied.accepted.is_empty() && applied.withdrawn.is_empty() {
+        return (0, 0);
+    }
+    let project = crate::paths::project_key(root);
+    let file = applied.listing.file.display().to_string();
+    let mut reached = 0;
+    let mut resolved = 0;
+    for (session_id, session) in state.sessions.all_governed().await {
+        if crate::paths::project_key(session.governance.project()) != project {
+            continue;
+        }
+        reached += 1;
+        for rule in &applied.withdrawn {
+            session.governance.withdraw(rule);
+        }
+        for rule in &applied.accepted {
+            session.governance.add(rule);
+        }
+        if !applied.withdrawn.is_empty() {
+            append(
+                &session.log,
+                meltemi_proto::SessionEventKind::PermissionRulesWithdrawn {
+                    rules: applied.withdrawn.clone(),
+                    file: file.clone(),
+                },
+            )
+            .await;
+        }
+        if !applied.accepted.is_empty() {
+            append(
+                &session.log,
+                meltemi_proto::SessionEventKind::PermissionRulesAccepted {
+                    rules: applied.accepted.clone(),
+                    file: file.clone(),
+                },
+            )
+            .await;
+            // What was waiting and an accepted rule now grants goes through,
+            // with the rule as what decided it.
+            resolved += state.pending.settle(&session_id, &session.governance).await;
+        }
+    }
+    (u32::try_from(reached).unwrap_or(u32::MAX), resolved)
 }
 
 /// `permission/forget`: take back a rule of a live session.
@@ -3966,7 +4484,18 @@ async fn handle_shutdown(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
 async fn dispatch_notification(method: &str, params: Value, state: &Arc<DaemonState>) {
     match method {
         methods::SESSION_CANCEL => match serde_json::from_value::<SessionCancelParams>(params) {
-            Ok(cancel) => {
+            Ok(mut cancel) => {
+                // Any stretch of a conversation names the conversation: the
+                // stop reaches the one that is alive, as an instruction does.
+                // Otherwise a client that was shown the conversation while it
+                // was paused would press stop and stop nothing, and never be
+                // told (conversacion-que-continua D2).
+                if is_safe_session_id(&cancel.session_id)
+                    && let Some(live) =
+                        crate::conversation::stretch_to_stop(state, &cancel.session_id).await
+                {
+                    cancel.session_id = live;
+                }
                 // The session was told to stop: `full` stops granting before
                 // the agent hears of it, not when its process is finally gone.
                 if is_safe_session_id(&cancel.session_id)
@@ -4000,6 +4529,105 @@ mod tests {
         assert_eq!(page_bounds(10, 50, 5), (10, 10));
         // A zero-length log pages to nothing.
         assert_eq!(page_bounds(0, 0, 200), (0, 0));
+    }
+
+    // Scenario: Una sesión de un flujo del método no se reintenta
+    #[tokio::test]
+    async fn no_stretch_is_opened_of_a_session_that_ran_under_a_posture_of_its_own() {
+        use crate::session_index::{SessionRecord, StretchFacts};
+
+        let dir = std::env::temp_dir().join(format!("meltemi-own-posture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).expect("a project");
+        let (shutdown, _rx) = mpsc::channel(1);
+        let state = DaemonState::new(dir.join("data"), dir.join("config"), shutdown);
+
+        // A client that is connected and answers nothing.
+        #[cfg(windows)]
+        let endpoint = format!(r"\\.\pipe\meltemid-own-posture-{}", std::process::id());
+        #[cfg(unix)]
+        let endpoint = dir.join("daemon.sock").display().to_string();
+        let mut listener = Listener::bind(&endpoint).await.expect("bind");
+        tokio::spawn(async move {
+            let _held = listener.accept().await;
+            std::future::pending::<()>().await;
+        });
+        let (peer, mut incoming) =
+            Peer::start(crate::transport::connect(&endpoint).await.expect("connect"));
+        tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+
+        // A session whose agent loads, and that would resume in every other
+        // respect.
+        let session = |facts: StretchFacts| SessionRecord {
+            session_id: "deliberated".into(),
+            // A command that cannot be launched: nothing here gets that far.
+            agent_command: vec!["no-such-agent-of-meltemi".into()],
+            project_root: repo.display().to_string(),
+            level: 1,
+            started_at: "2026-12-24T10:00:00Z".into(),
+            ended_at: Some("2026-12-24T10:05:00Z".into()),
+            final_status: None,
+            agent_session_id: Some("agent-1".into()),
+            supports_load: true,
+            resumed_from: None,
+            agent_id: None,
+            profile: None,
+            mode: None,
+            model: None,
+            effort: None,
+            source: None,
+            title: None,
+            stretch: facts,
+        };
+        let marked = session(StretchFacts::first("deliberated").under_its_own_posture());
+        let unmarked = session(StretchFacts::first("deliberated"));
+
+        // Said by the stretch it would continue, or by any other stretch of
+        // its conversation; resumed, retried or handed off, attached or not.
+        let ways = [
+            (
+                meltemi_proto::Continuity::Resumed,
+                Some("agent-1".to_string()),
+            ),
+            (meltemi_proto::Continuity::Retried, None),
+            (meltemi_proto::Continuity::HandedOff, None),
+        ];
+        for (previous, own_posture) in [(&marked, false), (&unmarked, true), (&marked, true)] {
+            for (continuity, load_session_id) in &ways {
+                for detach in [false, true] {
+                    let refused = open_stretch(
+                        &state,
+                        &peer,
+                        NextStretch {
+                            conversation_id: "deliberated",
+                            opened_by: Some(meltemi_proto::OpenedBy::Person),
+                            own_posture,
+                            previous,
+                            continuity: *continuity,
+                            load_session_id: load_session_id.clone(),
+                            instruction: "now write it down",
+                            levers: crate::conversation::Levers::default(),
+                            report: None,
+                            mode: None,
+                            detach,
+                            opening: state.sessions.opening("deliberated").await,
+                        },
+                    )
+                    .await
+                    .expect_err("it is continued from its flow");
+                    assert_eq!(refused.code, error_codes::SESSION_NOT_FOUND, "{refused:?}");
+                    assert!(
+                        format!("{refused:?}").contains("continued from its flow"),
+                        "{refused:?}"
+                    );
+                }
+            }
+        }
+        // Refused before anything existed: no session, no log, no record.
+        assert!(state.sessions.is_empty().await);
+        assert!(!dir.join("data").exists(), "nothing was written");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -21,8 +21,11 @@ export function lifeSignal(items: ConversationItem[], working: boolean): LifeSig
   if (!working) return { kind: "none" };
   // A decision is the user's turn, wherever in the conversation it is asked.
   if (openPermissions(items).length > 0) return { kind: "none" };
-  // An instruction queued behind the turn is not what the agent is doing.
-  const settled = items.filter((item) => !(item.kind === "human" && item.pending));
+  // An instruction queued behind the turn is not what the agent is doing, and
+  // one that was never sent is not either.
+  const settled = items.filter(
+    (item) => !(item.kind === "human" && (item.pending || item.unsent)),
+  );
   const last = settled[settled.length - 1];
   if (last?.kind === "agent") {
     // An open turn is where the words arrive; a closed one means the turn
@@ -31,6 +34,12 @@ export function lifeSignal(items: ConversationItem[], working: boolean): LifeSig
   }
   // A turn that closed empty: nothing is running, whatever a lagging state says.
   if (last?.kind === "empty") return { kind: "none" };
+  // A stretch that is opening after a pause: timed from the instruction that
+  // opens it, which is not sent until its agent is up.
+  if (last?.kind === "pause" || last?.kind === "failure") {
+    const opening = items.slice(items.indexOf(last) + 1).find((item) => item.kind === "human");
+    return { kind: "waiting", since: opening?.ts ?? null };
+  }
   const asked = settled.map((item) => item.kind).lastIndexOf("human");
   const prompt = settled[asked];
   // Ended, though something came after its last word.

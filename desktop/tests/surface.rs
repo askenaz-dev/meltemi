@@ -81,6 +81,69 @@ fn the_notice_popup_is_granted_nothing_but_to_listen() {
     );
 }
 
+#[test]
+fn the_terminal_is_granted_to_the_main_window_and_to_nothing_else() {
+    // The person's terminal (terminal-en-el-panel 2.2). Its commands are a
+    // plugin's, so Tauri refuses them unless a capability names them; this one
+    // names the main window and its commands, and nothing more.
+    let raw = read("desktop/capabilities/terminal.json");
+    let capability: serde_json::Value = serde_json::from_str(&raw).expect("a JSON capability");
+    assert_eq!(
+        capability["windows"],
+        serde_json::json!(["main"]),
+        "it names the main window and no other"
+    );
+    let commands = [
+        "open",
+        "write",
+        "resize",
+        "close",
+        "open_link",
+        "running",
+        "info",
+    ];
+    let granted: Vec<String> = commands
+        .iter()
+        .map(|command| format!("terminal:allow-{}", command.replace('_', "-")))
+        .collect();
+    assert_eq!(
+        capability["permissions"],
+        serde_json::json!(granted),
+        "it grants the commands of the terminal, and nothing else"
+    );
+
+    // No other capability reaches the terminal: not the popup, not the
+    // default set.
+    let dir = repo_root().join("desktop/capabilities");
+    for entry in fs::read_dir(&dir).expect("the capabilities directory") {
+        let path = entry.expect("an entry").path();
+        if path.file_name().is_some_and(|name| name == "terminal.json") {
+            continue;
+        }
+        let other = fs::read_to_string(&path).expect("a capability");
+        assert!(
+            !other.contains("terminal:"),
+            "{} grants a terminal permission: {other}",
+            path.display()
+        );
+    }
+
+    // Each permission is for a command the host declares and registers: the
+    // build script gives the permissions, the plugin registers the commands.
+    let build = read("desktop/build.rs");
+    for command in commands {
+        assert!(
+            build.contains(&format!("\"{command}\"")),
+            "the build script declares `{command}`"
+        );
+    }
+    assert!(
+        read("desktop/src/terminal.rs")
+            .contains("open, write, resize, close, open_link, running, info"),
+        "the plugin registers exactly the commands the capability grants"
+    );
+}
+
 // Scenario: Movimiento reducido honrado
 #[test]
 fn reduced_motion_and_focus_visibility_are_declared_in_the_tokens() {

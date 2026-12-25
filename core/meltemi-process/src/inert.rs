@@ -37,6 +37,12 @@ impl Scope {
     pub fn end(&self) -> io::Result<()> {
         Ok(())
     }
+
+    /// Counts nothing: an inert scope holds no processes it could count.
+    #[allow(clippy::unused_self)]
+    pub fn processes(&self) -> io::Result<Option<u32>> {
+        Ok(None)
+    }
 }
 
 #[cfg(test)]
@@ -56,5 +62,6 @@ mod tests {
             .adopt_pid(0)
             .expect("even an identifier that names nothing");
         scope.end().expect("ending is accepted");
+        assert_eq!(scope.processes().expect("asking is accepted"), None);
     }
 }

@@ -28,6 +28,26 @@
   --tint-warn: #fef3c7;
   --tint-danger: #fee2e2;
   --tint-info: #cffafe;
+  /* The person's terminal (terminal-en-el-panel): the sixteen colours a
+     program may ask for. The six that have a meaning in the interface are its
+     own tokens; the rest complete the set in the same family. */
+  --term-selection: rgb(37 99 235 / 0.22);
+  --term-black: #0f172a;
+  --term-red: #b91c1c;
+  --term-green: #15803d;
+  --term-yellow: #b45309;
+  --term-blue: #2563eb;
+  --term-magenta: #a21caf;
+  --term-cyan: #0e7490;
+  --term-white: #cbd5e1;
+  --term-bright-black: #64748b;
+  --term-bright-red: #dc2626;
+  --term-bright-green: #16a34a;
+  --term-bright-yellow: #a16207;
+  --term-bright-blue: #1d4ed8;
+  --term-bright-magenta: #c026d3;
+  --term-bright-cyan: #0891b2;
+  --term-bright-white: #e2e8f0;
 
   /* Type. */
   --font-ui: "Inter", "Segoe UI", "SF Pro Text", Roboto, system-ui, sans-serif;
@@ -144,6 +164,23 @@
     --tint-warn: #3a2a12;
     --tint-danger: #3b1618;
     --tint-info: #0c3a45;
+  --term-selection: rgb(96 165 250 / 0.3);
+  --term-black: #222b3a;
+  --term-red: #f87171;
+  --term-green: #4ade80;
+  --term-yellow: #fbbf24;
+  --term-blue: #60a5fa;
+  --term-magenta: #e879f9;
+  --term-cyan: #67e8f9;
+  --term-white: #e2e8f0;
+  --term-bright-black: #8695ac;
+  --term-bright-red: #fca5a5;
+  --term-bright-green: #86efac;
+  --term-bright-yellow: #fde68a;
+  --term-bright-blue: #93c5fd;
+  --term-bright-magenta: #f0abfc;
+  --term-bright-cyan: #a5f3fc;
+  --term-bright-white: #ffffff;
   }
 }
 
@@ -168,6 +205,23 @@
   --tint-warn: #fef3c7;
   --tint-danger: #fee2e2;
   --tint-info: #cffafe;
+  --term-selection: rgb(37 99 235 / 0.22);
+  --term-black: #0f172a;
+  --term-red: #b91c1c;
+  --term-green: #15803d;
+  --term-yellow: #b45309;
+  --term-blue: #2563eb;
+  --term-magenta: #a21caf;
+  --term-cyan: #0e7490;
+  --term-white: #cbd5e1;
+  --term-bright-black: #64748b;
+  --term-bright-red: #dc2626;
+  --term-bright-green: #16a34a;
+  --term-bright-yellow: #a16207;
+  --term-bright-blue: #1d4ed8;
+  --term-bright-magenta: #c026d3;
+  --term-bright-cyan: #0891b2;
+  --term-bright-white: #e2e8f0;
   color-scheme: light;
 }
 
@@ -191,6 +245,23 @@
   --tint-warn: #3a2a12;
   --tint-danger: #3b1618;
   --tint-info: #0c3a45;
+  --term-selection: rgb(96 165 250 / 0.3);
+  --term-black: #222b3a;
+  --term-red: #f87171;
+  --term-green: #4ade80;
+  --term-yellow: #fbbf24;
+  --term-blue: #60a5fa;
+  --term-magenta: #e879f9;
+  --term-cyan: #67e8f9;
+  --term-white: #e2e8f0;
+  --term-bright-black: #8695ac;
+  --term-bright-red: #fca5a5;
+  --term-bright-green: #86efac;
+  --term-bright-yellow: #fde68a;
+  --term-bright-blue: #93c5fd;
+  --term-bright-magenta: #f0abfc;
+  --term-bright-cyan: #a5f3fc;
+  --term-bright-white: #ffffff;
   color-scheme: dark;
 }
 

@@ -123,6 +123,21 @@ export const REGISTRY: RegistryEntry[] = [
     template: { projectRoot: "", sessionId: "" },
     injectRoot: "projectRoot",
   }),
+  R("conversation/list", "palette.m.conversation.list", {
+    template: { projectRoot: "" },
+    injectRoot: "projectRoot",
+  }),
+  R("conversation/log", "palette.m.conversation.log", {
+    template: { projectRoot: "", conversationId: "" },
+    injectRoot: "projectRoot",
+  }),
+  R("conversation/watch", "palette.m.conversation.watch", {
+    template: { conversationId: "", watch: true },
+  }),
+  R("conversation/handoff-report", "palette.m.conversation.handoff-report", {
+    template: { projectRoot: "", conversationId: "" },
+    injectRoot: "projectRoot",
+  }),
   R("session/changes", "palette.m.session.changes", {
     template: { sessionId: "" },
   }),
@@ -217,6 +232,16 @@ export const REGISTRY: RegistryEntry[] = [
   }),
   R("permission/forget", "palette.m.permission.forget", {
     template: { sessionId: "", rule: {} },
+  }),
+  R("permission/project-rules", "palette.m.permission.project-rules", {
+    template: { projectRoot: "" },
+    injectRoot: "projectRoot",
+    view: "permissions",
+  }),
+  R("permission/accept-rules", "palette.m.permission.accept-rules", {
+    template: { projectRoot: "", fingerprint: "", action: "accept", rules: [] },
+    injectRoot: "projectRoot",
+    view: "permissions",
   }),
   R("worktree/assign", "palette.m.worktree.assign", {
     template: { projectRoot: "", change: "", tasks: [], agents: [] },

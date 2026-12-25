@@ -332,7 +332,7 @@ que su schema y el formulario de la GUI ofrecen.
 | 24º | `escritorio-que-recuerda` | rápida | C-C, C-D, D13, D-V1 | pestañas que vuelven, bandeja con historial, rama por sesión, exportar | 14º (avisos) |
 | 25º | `buscar-y-leer` | completa | D7, D5, C-A | `session/search`, paleta unificada, Markdown renderizado, imágenes | 18º (imágenes remotas) |
 | 26º | `anotar-el-diff` | completa | D6 | comentarios por línea devueltos al agente (meltemi.md §6.8) | 15º |
-| 27º | `abrir-con-lo-tuyo` | completa (enmienda de rumbo) | D11, D12 | «Abrir PR con…» y «Abrir terminal aquí»; terminal como no-objetivo escrito | ratificación del mantenedor |
+| 27º | `abrir-con-lo-tuyo` | completa (enmienda de rumbo) | D11, D12 | «Abrir PR con…» y «Abrir terminal aquí»; la terminal como no-objetivo se retiró el 2026-12-24 (`terminal-en-el-panel`) | ratificación del mantenedor |
 | 28º | `demo-animada-del-sitio` | rápida | P4 | el producto en movimiento: la captura y los medios en `docs/media/`; el vídeo en `/ide/`, su CSS y su lint son de meltemi-web (primero `site-figures-provenance`) | 10º |
 | 29º | `meltemi-doctor` | rápida | P-V1 | el diagnóstico que costó una tarde, en una pantalla | 1º (rangos de versión) |
 | 30º | `docs-en-el-sitio` | completa (enmienda §11) | P7 | la política de idioma decidida y el índice de las docs; servirlas en el sitio es antes una decisión de meltemi-web (la 0006), y el generador es suyo | ratificación del mantenedor |
@@ -2085,6 +2085,44 @@ real y el recorrido con un lector de pantalla.
 
 `flota-ampliada` queda viable tras ella: los agentes nuevos entran en el mismo árbol.
 
+### `conversacion-que-continua` — del diseño completo del 2026-12-19, aprobada e implementada el 2026-12-24, vía completa
+
+La conversación es lo que dura. Una sesión sin proceso queda en pausa, no termina, y
+escribir en ella abre un tramo nuevo que retoma la sesión del agente, la reintenta si
+nunca llegó a abrirse o, si el agente no sabe cargarla, sigue con un informe de
+traspaso que la persona ve antes de enviar. El compositor nunca se retira; lo que no
+salió queda «no enviado» con «Reenviar»; un fallo dice su causa. El tramo nuevo
+conserva la autonomía, las reglas de la sesión mientras viva el daemon, los servidores
+MCP, un punto de restauración propio y el modelo y el esfuerzo confirmados: medido con
+el CLI real, Claude Code vuelve con su modelo predeterminado tras un corte. En las
+cuatro superficies. Una revisión independiente encontró cinco huecos antes del merge,
+todos cerrados.
+
+### `reglas-de-un-repositorio-ajeno` — del diseño completo del 2026-12-19, aprobada e implementada el 2026-12-24, vía completa
+
+Un repositorio clonado puede traer `.meltemi/permissions.toml`. Desde ahora lo que
+concede no rige hasta que la persona lo acepta en este equipo, regla por regla o
+todas a la vez, viéndolas escritas en palabras; las restricciones rigen siempre. Lo
+aceptado se guarda fuera del repositorio con la huella del archivo: si el archivo
+cambia, una regla nueva vuelve a esperar y lo que se quitó deja de regir. Sin
+aceptarlas se trabaja igual, solo se pregunta más. En las cuatro superficies; el
+teléfono dice por qué pregunta y no acepta. Una revisión independiente no encontró
+cómo hacer regir una regla sin aceptarla y dejó dos límites escritos: el daemon no
+distingue desde qué dispositivo se acepta (propuesta futura
+`aceptar-desde-el-equipo`) y una regla aceptada del proyecto pesa más que una
+denegación global, la precedencia de siempre, dicha en la pantalla.
+
+### `terminal-en-el-panel` — del diseño completo del 2026-12-19, aprobada e implementada el 2026-12-24, vía completa
+
+Una terminal de la persona, en una pestaña del panel lateral. La lanza el lado Rust de
+la aplicación de escritorio con `portable-pty`; el daemon no sabe que existe, el
+agente no la usa y nada de lo que se escribe o se ve en ella entra al registro. El
+emulador es `xterm.js`, empaquetado. Al medir apareció un riesgo de carga de DLL
+(`conpty.dll` se cargaba por nombre desde la carpeta de trabajo) y se cerró antes de
+la primera terminal. El teléfono no la tiene. Queda la prueba a mano con `vim`, `git`
+y un servidor de desarrollo en las tres plataformas, y el recorrido con un lector de
+pantalla.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |
@@ -2113,6 +2151,6 @@ real y el recorrido con un lector de pantalla.
 3. **Decidir** el mecanismo de firma del CLA cuando llegue #21.
 4. ⬜ **Instalar ollama** en la máquina de desarrollo (`winget install Ollama.Ollama` + `ollama pull qwen2.5-coder:7b`) para la pierna local de `guia-modelos-locales` y `corrida-integrada`; sin eso la receta se publica como «verificada en forma».
 5. ⬜ **Decidir las versiones pineadas de Codex y OpenCode**: la prueba del 2026-09-24 las dejó en 0.156.1 y 1.18.32. Para Codex la decisión ya tiene consecuencia en código: `codex-al-dia` re-ancló el esquema a 0.156.1, que es el piso del adaptador, y la corrida real del 2026-09-25 le dio nivel 2 con esa versión; volver a 0.77.0 ya no abre sesión. Para OpenCode sigue abierta (`npm i -g opencode-ai@1.14.33` para volver).
-6. ⬜ **Ratificar las dos enmiendas** que traen `abrir-con-lo-tuyo` (rumbo: la terminal integrada como no-objetivo) y `docs-en-el-sitio` (§11: inglés como lengua fuente de la documentación de producto, método en español); ambas quedan aplicadas y marcadas pendientes hasta la firma.
+6. ⬜ **Ratificar la enmienda** que trae `docs-en-el-sitio` (§11: inglés como lengua fuente de la documentación de producto, método en español); queda aplicada y marcada pendiente hasta la firma. La de `abrir-con-lo-tuyo` (la terminal integrada como no-objetivo) se retiró el 2026-12-24 sin firmarse ni aplicarse: la sustituye la frontera de `terminal-en-el-panel` (P1, D1).
 7. ⬜ ~~Designar el segundo custodio de claves y publicar la clave minisign en el árbol~~ **Sustituido el 2026-10-23 por `release-con-el-push`**: la firma manual se retira y no hay clave que publicar ni custodiar. Lo que queda del mantenedor: ~~borrar el borrador v0.1.1~~ (borrado el 2026-10-23), ~~apagar GitHub Pages en este repositorio y borrar su entorno `github-pages`~~ (apagado y borrado el 2026-10-26; tarea 7.3 cerrada), ~~adoptar el repositorio del IDE en `github.tf` de meltemi-web~~ (aplicado el 2026-10-23, con `GH_ADMIN_TOKEN` como credencial del aviso por decisión del mantenedor) y designar quién sucede el control del repositorio y de la organización (`sucesion-y-custodia`, re-acotada).
 8. ⬜ **La release que prueba un desarrollador** (`release-para-un-desarrollador`, abierta el 2026-10-28; la tanda aterrizó el mismo día). En este orden: (a) correr `docs/prueba-de-uno.md` en la máquina de desarrollo con los agentes propios, sobre el build de integración del commit de `main` (artefacto `meltemi-unsigned-Windows-<sha>`), porque la release aún no existe; (b) escribir `docs/qa/<fecha>-prueba-de-uno.md` desde la plantilla del guion; (c) `cargo run -p meltemi-release -- changelog 0.3.0 --report docs/qa/<fecha>-prueba-de-uno.md`; (d) `cargo run -p meltemi-release -- set-version 0.3.0` y push a `main`, que publica; (e) la fila «Cliente de escritorio» de meltemi-web, como change de ese repositorio. La ratificación 1c sigue siendo lo que deja a `lanzador-conversacional` fuera del `CHANGELOG.md` mientras no llegue.

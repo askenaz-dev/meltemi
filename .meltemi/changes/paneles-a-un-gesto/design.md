@@ -220,11 +220,11 @@ No contradice D3: lo precisa.
   también lista lo que quedó en el carril sin confirmar y sin seguimiento, que el
   tablero no ve. De una base no se dice cuándo se tomó: es una revisión, no una
   instantánea.
-- **Una continuación no tiene punto propio.** El daemon no toma uno al continuar una
-  conversación. Se compara desde el punto del tramo que lo tomó, y la respuesta dice
-  cuál. Hoy una conversación tiene a lo sumo un punto: el selector de la tarea 3.2
-  tendrá una sola entrada hasta que una continuación tome el suyo, que sería una
-  propuesta aparte.
+- **Cada tramo se compara desde el punto que tomó.** Al escribirse esta change, una
+  continuación no tomaba punto propio y se comparaba desde el del tramo que lo tomó.
+  Con `conversacion-que-continua` D8, el tramo nuevo toma el suyo, como al abrir, y
+  la respuesta dice de qué tramo es el punto. El selector de la tarea 3.2 tiene una
+  entrada por tramo.
 - **«Renombrado» solo se dice de un archivo movido con su contenido intacto.** Movido
   y editado, es uno borrado y uno añadido. Reconocer parecidos pediría escribir en el
   repositorio o comparar a mano.

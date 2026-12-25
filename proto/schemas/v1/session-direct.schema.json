@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/session-direct.schema.json",
   "title": "session/direct",
-  "description": "Request `session/direct` (client -> daemon): steer an existing session. On an active session the instruction is queued and dispatched as the next turn of the same agent session when the current turn ends; on a terminated but resumable session it resumes with the instruction as the prompt, linked to the original; on a non-existent or non-resumable session it is a SESSION_NOT_FOUND error. Every instruction is recorded in the session log (queued, then sent). The third remote verb (monitor / approve / direct); consumable from all surfaces (core parity).",
+  "description": "Request `session/direct` (client -> daemon): steer what exists. The session is named by its id or by the id of any stretch of its conversation. On a stretch that runs a turn the instruction is queued and dispatched as the next turn of the same agent session when the current turn ends; on one that waits it is dispatched at once. On a paused conversation it opens a new stretch with the instruction as its prompt, by the continuation `conversation/list` declares for it: resuming the agent's session, retrying a start that never opened one, or continuing with the record — a new session of the same agent, with a report at the head of its first prompt. A conversation is opened one stretch at a time: an instruction that arrives while another is opening it queues in that stretch. A conversation nobody knows, one continued from its flow, and one whose configuration no longer launches the same agent are refused with a remedy. Every instruction is recorded in the session log when it is accepted and when it is sent. The third remote verb (monitor / approve / direct); consumable from all surfaces (core parity).",
   "$defs": {
     "params": {
       "type": "object",
@@ -13,7 +13,8 @@
       "properties": {
         "sessionId": {
           "type": "string",
-          "minLength": 1
+          "minLength": 1,
+          "description": "The session to direct, or any stretch of its conversation: the instruction reaches the stretch that is alive, or opens the next one after the last."
         },
         "instruction": {
           "type": "string",
@@ -30,7 +31,27 @@
         },
         "detach": {
           "type": "boolean",
-          "description": "Whether the caller is STAYING, for the branch that resumes an ended session: keep the resumed session alive between turns instead of ending it with the turn it was resumed for. The same flag `session/start` carries, for the same reason. No effect on the queueing branch, which answers immediately either way. Absent means the previous behaviour: the resumed session ends with its turn."
+          "description": "Whether the caller is STAYING, for the branch that opens a new stretch of a paused conversation: answer as soon as the stretch exists, with its id, and leave the outcome to the event stream; and keep the stretch alive between turns. The same flag `session/start` carries, for the same reason. No effect on the queueing branch, which answers immediately either way. Absent, the answer arrives when the turn ends, with its status, and the stretch ends with it."
+        },
+        "mode": {
+          "description": "The autonomy of the stretch a paused conversation is continued in. Absent keeps the autonomy the conversation had. A mode names that mode, and it governs from the first request of the stretch. `null` names the absence of a mode: the rules decide alone. The log of the new stretch records the mode that was in force, the new one and the client that asked. Never `full`, which a conversation is not continued in. On a conversation that turns out to be alive, a mode other than the one in force refuses the instruction, says the mode in force and queues nothing: there the autonomy is changed with `session/set-autonomy`. A session a flow of the method opened does not take one.",
+          "oneOf": [
+            {
+              "type": "string",
+              "enum": [
+                "manual",
+                "semi",
+                "autonomous"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "handoff": {
+          "type": "string",
+          "description": "The report a paused conversation is continued with, as the person left it. Present, the conversation continues with the record — a new session of its agent — and this text travels at the head of the first prompt; empty, no report travels. Absent, the daemon does what it declared for the conversation, and where that is `handoff`, its own report travels (`conversation/handoff-report`). The report that travelled is recorded on the instruction that opens the new stretch. A session a flow of the method opened does not take one."
         }
       }
     },
@@ -47,14 +68,16 @@
           "enum": [
             "queued",
             "resumed",
-            "relayed"
+            "relayed",
+            "retried",
+            "handed_off"
           ],
-          "description": "queued: the active session accepted the instruction as its next turn; resumed: a terminated resumable session was resumed with it."
+          "description": "queued: the live stretch accepted the instruction as its next turn. relayed: the turn in flight was interrupted and the instruction relays it. resumed: a new stretch loaded the agent's session; the agent remembers. retried: no stretch had opened a session of the agent, and a new stretch started it again as the first time. handed_off: a new stretch opened a new session of the same agent with a report of the record; the agent does not remember, and this is never a resumption."
         },
         "sessionId": {
           "type": "string",
           "minLength": 1,
-          "description": "The session the instruction landed on: the same id when queued, or the new resumed session's id."
+          "description": "The stretch the instruction landed on: the live one when queued, or the new one."
         },
         "resumedFrom": {
           "type": "string",
@@ -86,6 +109,11 @@
           "type": "boolean",
           "const": true,
           "description": "Present, and true, only when the turn whose status this reports ended having said and done nothing. The status stays what the agent reported."
+        },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The conversation the instruction landed in, whichever of its stretches named it."
         }
       }
     }

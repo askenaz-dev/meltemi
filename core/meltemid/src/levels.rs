@@ -593,6 +593,8 @@ pub fn map_headless_line(line: &str) -> SessionEventKind {
                 .and_then(Value::as_str)
                 .unwrap_or("headless agent reported an error")
                 .to_string(),
+            phase: None,
+            cause: None,
         },
         // Unmapped structured lines are kept verbatim (raw) in the log.
         _ => SessionEventKind::AgentUpdate { update: value },

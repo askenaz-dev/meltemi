@@ -183,6 +183,13 @@ pub fn made_line(rule: &PermissionRule, answer: &PermissionDecideResult) -> Stri
             "the rule governs the live sessions, but it could not be written to {}: {rule}",
             clean(file)
         ),
+        // Written, and not accepted on this machine: it governs now, and the
+        // next session asks for it (reglas-de-un-repositorio-ajeno D4).
+        (_, Some(file)) if answer.rule_accepted == Some(false) => format!(
+            "remembered: {rule} · written to {}, but not accepted on this machine: the next \
+             session will ask for it (meltemi projects accept)",
+            clean(file)
+        ),
         (_, Some(file)) => format!("remembered: {rule} · written to {}", clean(file)),
         _ => format!("remembered: {rule}"),
     }
@@ -216,12 +223,31 @@ pub fn internal_tools_line(does: InternalTools) -> Option<&'static str> {
 /// internal tools when the daemon says.
 #[must_use]
 pub fn render_rules(read: &PermissionRulesResult) -> String {
-    let governing = governing_lines(read);
+    let mut out = governing_lines(read);
     // A daemon that does not say is not made to say it: absent is not "pass".
-    match read.internal_tools.and_then(internal_tools_line) {
-        Some(line) => format!("{governing}\n{line}"),
-        None => governing,
+    if let Some(line) = read.internal_tools.and_then(internal_tools_line) {
+        out.push('\n');
+        out.push_str(line);
     }
+    if let Some(line) = waiting_line(read) {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    out
+}
+
+/// How many rules of the project wait for acceptance on this machine, apart
+/// from what governs (reglas-de-un-repositorio-ajeno D6).
+fn waiting_line(read: &PermissionRulesResult) -> Option<String> {
+    let count = read.waiting.len();
+    (count > 0).then(|| {
+        format!(
+            "{count} rule{} of the project wait{} for your acceptance and govern nothing here: \
+             meltemi projects rules",
+            if count == 1 { "" } else { "s" },
+            if count == 1 { "s" } else { "" }
+        )
+    })
 }
 
 /// The autonomy and the rules, as they were said before internal tools were.
@@ -717,6 +743,7 @@ mod tests {
             status: meltemi_proto::PermissionDecideStatus::Applied,
             rule_saved: Some(saved),
             rule_file: file.map(Into::into),
+            rule_accepted: None,
         };
         let project = rule(PermissionRuleScope::Project);
         assert!(made_line(&project, &answer(true, Some("p.toml"))).contains("written to p.toml"));
@@ -725,6 +752,12 @@ mod tests {
         );
         let session = made_line(&rule(PermissionRuleScope::Session), &answer(true, None));
         assert!(session.ends_with("until this session ends"), "{session}");
+        let unaccepted = PermissionDecideResult {
+            rule_accepted: Some(false),
+            ..answer(true, Some("p.toml"))
+        };
+        let said = made_line(&project, &unaccepted);
+        assert!(said.contains("not accepted on this machine"), "{said}");
     }
 
     #[test]
@@ -732,6 +765,7 @@ mod tests {
         // Scenario: full dice su alcance
         use meltemi_proto::{AutonomyMode, AutonomyUntil};
         let governing = |until, returns_to| PermissionRulesResult {
+            waiting: vec![],
             mode: Some(AutonomyMode::Full),
             until: Some(until),
             returns_to,
@@ -759,6 +793,7 @@ mod tests {
     fn the_rules_say_whether_the_agents_internal_tools_pass_or_ask_and_why() {
         use meltemi_proto::AutonomyMode;
         let governing = |mode, does| PermissionRulesResult {
+            waiting: vec![],
             mode,
             until: None,
             returns_to: None,
@@ -807,6 +842,7 @@ mod tests {
         );
         // With no rule at all the line is still there, under the first.
         let bare = PermissionRulesResult {
+            waiting: vec![],
             rules: vec![],
             ..passing.clone()
         };
@@ -880,6 +916,7 @@ mod tests {
     #[test]
     fn the_rules_are_numbered_and_say_where_they_are_written() {
         let read = PermissionRulesResult {
+            waiting: vec![],
             until: None,
             returns_to: None,
             mode: None,
@@ -902,6 +939,7 @@ mod tests {
         assert!(lines[2].starts_with("  2  allow") && lines[2].ends_with("permissions.toml"));
         assert!(lines[3].contains("meltemi forget"), "{said}");
         let none = PermissionRulesResult {
+            waiting: vec![],
             until: None,
             returns_to: None,
             mode: Some(meltemi_proto::AutonomyMode::Semi),

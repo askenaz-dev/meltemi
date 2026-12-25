@@ -48,9 +48,11 @@ daemon; if one of them is missing, repair the Meltemi installation. See the
 A command run without a terminal — from a script, a pipe or CI — has nobody to
 ask, so every request is denied with the agent's own rejection, and stderr
 says so. In a terminal you are asked. To grant without a human, write a rule
-in `.meltemi/permissions.toml` of the project or in your global
-`permissions.toml`; pressing `r` at a question writes the project's rule
-for you. See [free sessions](sesion-libre.md#answer-a-permission-request).
+in your global `permissions.toml`, or in `.meltemi/permissions.toml` of the
+project and accept it on this machine with `meltemi projects accept`: an
+`allow` a repository brings grants nothing until you do. Pressing `r` at a
+question writes the project's rule for you, already accepted. See
+[free sessions](sesion-libre.md#rules-a-repository-brings).
 
 ## I keep being asked for the same command
 
@@ -77,6 +79,14 @@ Meltemi decides only what an agent asks through its permission channel. Tools
 that the agent runs without submitting a request do not pass through that
 decision. The [agents guide](agentes.md) explains each integration's limits.
 Inspect the session log and the agent's own configuration before continuing.
+
+## Is the terminal governed?
+
+No, and on purpose. The **Terminal** of the session's panel is your own shell, running in the
+desktop app as you. What you type there does not go through Meltemi's permissions and is not kept
+in the session's log, and the agent and the daemon cannot read it or write to it. What the agent
+runs still goes through the permission proxy. [Free sessions](sesion-libre.md#your-terminal) has
+the detail.
 
 ## The session ended without saying anything
 

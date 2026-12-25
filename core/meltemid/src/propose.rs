@@ -150,6 +150,8 @@ pub async fn handle_propose(
         agent_command: agent_command.clone(),
         project_root: project_root.display().to_string(),
         title: title.clone(),
+        // The first stretch of a conversation of its own (conversacion-que-continua D2).
+        stretch: meltemi_proto::Stretch::first(&session_id),
     });
     // Which binary ran and why that one, in the log itself: a reconstruction
     // from the log alone must recover the agent and the subscription. Only
@@ -206,6 +208,7 @@ pub async fn handle_propose(
             effort: resolved.effort.clone(),
             source: Some(resolved.source),
             title: title.clone(),
+            stretch: crate::session_index::StretchFacts::first(&session_id),
         },
     );
 

@@ -7,6 +7,7 @@
 //! protocol server and the client-side bootstrap helpers. The binary in
 //! `main.rs` is a thin wrapper over [`run`].
 
+pub mod accepted_rules;
 pub mod acp;
 pub mod analytics;
 pub mod archive;
@@ -17,6 +18,7 @@ pub mod commit;
 pub mod config;
 pub mod conformance;
 pub mod context;
+pub mod conversation;
 mod delegation;
 pub mod edits;
 pub mod events;
@@ -26,6 +28,7 @@ pub mod free_session;
 pub mod full_mode;
 pub mod git;
 pub mod governance;
+pub mod handoff;
 pub mod harness;
 pub mod identity;
 pub mod implement;

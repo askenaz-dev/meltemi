@@ -503,7 +503,8 @@ fn companion_review_and_decision_regressions_have_browser_coverage() {
     }
     let activity = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
     let review = read("desktop/ui/src/lib/components/MobileReviewDiff.svelte");
-    assert!(activity.contains(r#"request<LogPage>("session/log""#));
+    // The thread of the conversation, every stretch (conversacion-que-continua D2).
+    assert!(activity.contains("readThread(sessionId, stretch, projectRoot, offset, limit)"));
     assert!(review.contains(r#">("worktree/diff", { projectRoot, change, task })"#));
     let matrix = read("docs/paridad-nucleo.md");
     assert!(matrix.contains("session/log") && matrix.contains("worktree/diff"));
@@ -743,9 +744,8 @@ fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
         "a reason is said after the surface's own word for what failed"
     );
     assert!(
-        mobile.contains(
-            "<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)} />"
-        ),
+        mobile
+            .contains("<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)}"),
         "with the name of the agent that pilots the session"
     );
 
@@ -793,7 +793,9 @@ fn the_companion_shows_the_notices_and_they_leave_by_themselves() {
     // The session on screen is said to the stores, and a notice that names one
     // opens it.
     assert!(
-        mobile.contains("viewedSession.set(view === \"sessions\" ? openedSessionId : null);"),
+        mobile.contains(
+            "viewedSession.set(view === \"sessions\" ? (openedSession?.sessionId ?? openedSessionId) : null);"
+        ),
         "the companion says which session is in view"
     );
     let go = mobile
@@ -850,6 +852,63 @@ fn the_companion_shows_the_notices_and_they_leave_by_themselves() {
             "missing browser assertion: {witness}"
         );
     }
+}
+
+// Scenario: Una conversación en pausa no se lee como terminada en el teléfono
+// Scenario: El hilo del teléfono muestra las pausas
+// Scenario: Retomar desde el teléfono
+// Scenario: El teléfono dice qué va a pasar
+// Scenario: El informe no se edita en el teléfono
+// Scenario: El teléfono no abre conversaciones
+#[test]
+fn the_phone_reads_a_conversation_as_a_thread_and_continues_it() {
+    // `npm run test:conversation-ui` mounts the real companion over a fake
+    // daemon after the desktop; here it is checked that each witness is there.
+    let browser = read("desktop/ui/tests/conversation-browser.mjs");
+    for witness in [
+        "The phone's row did not say paused",
+        "The phone listed a stretch as its own row",
+        "The phone's thread did not show its pauses",
+        "The phone did not say what sending will do",
+        "A control of the phone is under 48 px",
+        "The phone withdrew the field of a paused conversation",
+        "The phone did not ask to be detached",
+        "The phone kept the field waiting for the turn",
+        "The phone did not say the agent starts anew",
+        "The phone offered to edit the report",
+        "The phone offered to open a conversation",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    assert!(
+        mobile.contains("<PauseComposer session={openedSession}")
+            && mobile.contains(" phone")
+            && mobile.contains("...(paused ? { detach: true } : {}),"),
+        "the phone continues a paused conversation by the same verb, detached"
+    );
+    assert!(
+        mobile.contains("<StatusBadge state={shownState(session)} />"),
+        "the list says a pause with its glyph and its word"
+    );
+    // The phone never opens a conversation: it has no `session/start`.
+    assert!(
+        !mobile.contains("\"session/start\""),
+        "the phone opens nothing"
+    );
+    let composer = read("desktop/ui/src/lib/components/PauseComposer.svelte");
+    assert!(
+        composer.contains("readOnly={phone}") && composer.contains(".phone button,"),
+        "the report is read-only on the phone and its controls are touch targets"
+    );
+    let log = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
+    assert!(
+        log.contains("<PauseLine {item} />") && log.contains("$t(\"unsent.resend\")"),
+        "the phone draws every pause and sends again what did not go out"
+    );
 }
 
 // ---- paneles-a-un-gesto: the changes and the log of a session, as sheets ------
@@ -1108,6 +1167,74 @@ fn stopping_a_worker_from_the_phone_asks_first() {
         "Confirming did not stop the worker.",
         "Stopping a worker cancelled another session: ",
         "The way back from the tasks did not return to the session.",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// Scenario: El teléfono explica por qué pregunta y no acepta
+#[test]
+fn the_phone_says_a_rule_waits_on_the_computer_and_accepts_nothing() {
+    // The same question component on the phone, with its touch controls: it
+    // says that a rule of the project would allow it and that rules are
+    // accepted on the computer, and it offers no way to the rules
+    // (reglas-de-un-repositorio-ajeno D7).
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(
+        ask.contains("{$t(\"rules.ask.waiting\")}{touch ? ` ${$t(\"rules.ask.phone\")}` : \"\"}")
+    );
+    assert!(
+        ask.contains("{#if onReviewRules && !touch}"),
+        "the action to review the rules is never drawn on a phone"
+    );
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    let question = mobile
+        .split("<PermissionAsk")
+        .nth(1)
+        .and_then(|rest| rest.split("/>").next())
+        .expect("the phone asks with the shared component");
+    assert!(question.contains("touch"), "{question}");
+    assert!(
+        !question.contains("onReviewRules"),
+        "the phone leads nowhere to accept rules: {question}"
+    );
+    // Deciding the request and making the rule the daemon offers stay.
+    assert!(question.contains("onDecide="), "{question}");
+    for absent in [
+        "acceptRules",
+        "projectRules",
+        "ProjectRules",
+        "permission/accept-rules",
+        "permission/project-rules",
+        "announceProjectRules",
+        "reviewRules",
+    ] {
+        assert!(
+            !mobile.contains(absent),
+            "the companion has nothing to accept rules with: {absent}"
+        );
+    }
+    // And it is never told to announce a project's rules: the desktop does.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(stores.contains("let announcesRules = false;"));
+}
+
+// Scenario: El teléfono explica por qué pregunta y no acepta
+#[test]
+fn the_phone_that_says_a_rule_waits_is_driven_on_the_real_companion() {
+    // Measured on the real companion over a fake channel, by the same scenario
+    // that drives the desktop (`npm run test:rules-ui`).
+    let browser = read("desktop/ui/tests/rules-browser.mjs");
+    for witness in [
+        "The phone did not say that a rule waits on the computer: ",
+        "The phone offered to accept the project's rules",
+        "The phone reached the project's rules",
+        "A target under 48 px: ",
+        "The request widened the phone to ",
+        "The phone could not decide the request",
     ] {
         assert!(
             browser.contains(witness),

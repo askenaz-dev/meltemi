@@ -92,7 +92,7 @@ fn the_panel_is_born_closed_and_opens_only_by_a_gesture() {
     // What a conversation shows comes from what it remembers, and a
     // conversation that remembers nothing has no panel.
     assert!(
-        detail.contains("const panel = $derived(panelOf($uiState.sidePanels, sessionId));")
+        detail.contains("const panel = $derived(panelOf($uiState.sidePanels, conversationId));")
             && detail.contains("{#if panel.open}"),
         "the panel is drawn only for a conversation that has one open"
     );
@@ -403,7 +403,7 @@ fn the_menu_is_walked_with_the_arrows_and_an_entry_is_taken_with_enter() {
         "Opening the menu did not put the focus on its first entry",
         "Two presses of the down arrow are not on the third entry",
         "The up arrow does not wrap to the last entry",
-        "Enter on the third entry did not open it in the panel",
+        "Enter on the fourth entry did not open it in the panel",
         "With the panel open its strip carries the control, not the header",
     ]);
 }
@@ -542,8 +542,9 @@ fn an_entry_whose_capability_is_absent_is_not_drawn() {
         "the menu draws only what this installation can show, in the design's order",
     );
     let module = module();
-    // The terminal and the side chat have their place in the design's list and
-    // nothing else: they arrive with changes of their own.
+    // The terminal and the side chat have their place in the design's list.
+    // The terminal arrived with its change (terminal-en-el-panel); the side
+    // chat arrives with its own.
     assert!(
         module.contains("{ id: \"terminal\", icon: \"editor\", label: \"panel.tab.terminal\"")
             && module.contains("{ id: \"chat\", icon: \"sessions\", label: \"panel.tab.chat\""),
@@ -557,8 +558,8 @@ fn an_entry_whose_capability_is_absent_is_not_drawn() {
         .next()
         .expect("the list closes");
     assert!(
-        !offered.contains("terminal") && !offered.contains("chat"),
-        "this installation has neither, so neither is offered: {offered}"
+        offered.contains("...TERMINAL_TABS") && !offered.contains("chat"),
+        "this installation has the terminal and not the side chat: {offered}"
     );
     assert!(
         module.contains("if (!capabilities.includes(entry.id)) continue;"),
@@ -1130,7 +1131,7 @@ fn the_workers_of_a_coordinator_are_listed_in_the_tasks_tab() {
     // The participants of a work with several agents, and what waits.
     assert!(
         tab.contains("<ul class=\"participants\">")
-            && tab.contains("<StatusBadge state={member.state} />")
+            && tab.contains("<StatusBadge state={shownState(member)} />")
             && tab.contains("<ol class=\"queue\">"),
         "the tab also lists the participants and the queue"
     );
@@ -1264,7 +1265,7 @@ fn the_header_of_the_session_is_one_row_and_the_rest_is_the_session_tab() {
     for kept in [
         "<Avatar",
         "<span class=\"title\">{workTitle}</span>",
-        "<StatusBadge state={session.state} />",
+        "<StatusBadge state={shownState(session)} />",
         "aria-label={$t(\"transcript.search\")}",
         "class=\"ghost tasks\"",
         "<PanelMenu entries={panelEntries}",

@@ -23,6 +23,7 @@
     forgetRule,
     pushNotice,
     restorePointOf,
+    reviewRules,
     setAutonomy,
     sessionGoverning,
     type AutonomyMode,
@@ -59,6 +60,8 @@
 
   const full = $derived(mode === "full");
   const rules: ReachingRule[] | null = $derived(governing?.rules ?? null);
+  /** The project's rules that wait for acceptance and govern nothing here. */
+  const waiting = $derived(governing?.waiting?.length ?? 0);
   const until = $derived(full ? (governing?.until as AutonomyUntil | undefined) : undefined);
   /** Where the session goes back to: the mode it had, or its rules alone. */
   const back = $derived((governing?.returnsTo as ListedMode | undefined) ?? null);
@@ -189,11 +192,23 @@
       <span class="itemName">{$t("mode.full.item")}</span>
       <span class="itemMeta">{$t("mode.full.hint")}</span>
     </button>
-    {#if rules && rules.length > 0}
+    {#if (rules && rules.length > 0) || waiting > 0}
       <div class="rules" role="group" aria-label={$t("mode.rules")}>
         <p>{$t("mode.rules")}</p>
+        {#if waiting > 0 && session}
+          {@const root = session.projectRoot}
+          <p class="waiting">
+            <span>{$t("rules.menu.waiting", { n: waiting })}</span>
+            <button
+              onclick={() => {
+                close();
+                reviewRules(root);
+              }}>{$t("rules.menu.review")}</button
+            >
+          </p>
+        {/if}
         <ul>
-          {#each rules as one, at (at)}
+          {#each rules ?? [] as one, at (at)}
             <li title={one.file}>
               <span class="what">
                 {$t(one.rule.effect === "deny" ? "mode.rules.deny" : "mode.rules.allow")}
@@ -295,6 +310,14 @@
   .where {
     color: var(--text-faint);
   }
+  .rules .waiting {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sp-1) var(--sp-2);
+    color: var(--text);
+  }
+  .waiting button,
   li button {
     background: none;
     border-color: transparent;

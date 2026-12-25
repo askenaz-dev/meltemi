@@ -184,6 +184,7 @@ fn updates(events: &[Value]) -> Vec<&Value> {
 }
 
 async fn drive_propose(root: &Path, tag: &str) -> bool {
+    accept_rules(tag, root);
     let (endpoint, daemon) = spawn_daemon(tag).await;
     let (peer, mut incoming) = init_client(&endpoint).await;
     tokio::spawn(async move { while incoming.recv().await.is_some() {} });
@@ -705,4 +706,12 @@ async fn conformance_suite_runs_every_level_against_simulated_agents() {
     }
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

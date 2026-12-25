@@ -12,6 +12,7 @@
   import {
     activeProject,
     allSessions,
+    announceProjectRules,
     initProjectScope,
     leadToQuestion,
     pickAndRegisterProject,
@@ -24,13 +25,19 @@
     refreshIdentity,
     refreshProjects,
     refreshSessions,
+    reviewingRules,
+    reviewRules,
     startIncomingRouter,
     viewedSession,
   } from "./lib/stores";
   import { loadUiState, setLastView, uiState } from "./lib/ui-state";
+  import { stretches } from "./lib/conversation-store";
+  import { conversationOf, rowOf } from "./lib/conversations";
   import { closeTray, openTray, outside, trayOpen, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
   import { chordOf, type PanelTab } from "./lib/side-panel";
+  import { inTerminal, terminalKeeps } from "./lib/terminal";
+  import { terminalCount } from "./lib/live-terminals";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -114,8 +121,11 @@
   const inSession = $derived(view === "sessions" && activeSession !== null);
 
   /** Open a session, or bring it to the front if it is already open. */
-  function openSessionTab(sessionId: string) {
+  function openSessionTab(named: string) {
     view = "sessions";
+    // A tab holds a conversation, whichever stretch named it: continuing one
+    // never opens a second tab (conversacion-que-continua D2).
+    const sessionId = conversationOf($stretches, named);
     const next = openTab(openSessions, sessionId);
     if ("full" in next && next.full) {
       // Refuses rather than evicting: a background tab can hold an unsent
@@ -165,7 +175,7 @@
   $effect(() => {
     viewedSession.set(
       showSessions && activeSession !== null && activeSession !== NEW_SESSION_TAB
-        ? activeSession
+        ? (rowOf($allSessions, activeSession, $stretches)?.sessionId ?? activeSession)
         : null,
     );
   });
@@ -224,7 +234,7 @@
       return [root, $t("nav.open.newSession")];
     }
     if (inSession && activeSession) {
-      const info = $allSessions.find(s => s.sessionId === activeSession);
+      const info = rowOf($allSessions, activeSession, $stretches);
       return [root, info?.title || info?.profileLabel || info?.profile || info?.agentId || $t("sessions.detail.transcript")];
     }
     return [root];
@@ -238,7 +248,16 @@
     return $t(("nav." + view) as never);
   });
 
+  // A request, the composer or a notice asked to review a project's rules:
+  // they live in the permissions view (reglas-de-un-repositorio-ajeno D7).
+  $effect(() => {
+    if ($reviewingRules && view !== "permissions") navigate("permissions");
+  });
+
   onMount(() => {
+    // The desktop says when a project brings rules nobody saw; the companion
+    // never does, because rules are accepted here.
+    announceProjectRules(true);
     const cleanups: Promise<() => void>[] = [];
     cleanups.push(startConnListener());
     cleanups.push(
@@ -302,11 +321,13 @@
       if (!get(checking) && get(flow).step === "idle") void checkUpdates(false);
     }, CHECK_EVERY_MS);
 
-    // Closing the window asks the surface first when work is unsaved.
+    // Closing the window asks the surface first when work is unsaved, and
+    // when the person's terminals are open: closing ends their shells
+    // (terminal-en-el-panel D2, D5).
     cleanups.push(
       listen("app:close-requested", () => {
-        if (get(dirtyFiles).length > 0) guard = { kind: "close" };
-        else void closeDesktop();
+        if (get(terminalCount) > 0) quittingTerminals = get(terminalCount);
+        else closeAfterTerminals();
       }),
     );
 
@@ -396,6 +417,8 @@
       });
     } else if (target.type === "gate") {
       void openGate(target.change, target.artifact);
+    } else if (target.type === "rules") {
+      reviewRules(target.projectRoot);
     } else {
       noticeOpen.set(true);
     }
@@ -459,7 +482,7 @@
    * a session can start from somewhere that never had a composer.
    */
   function adoptComposerTab(sessionId: string) {
-    const adopted = adoptTab(openSessions, activeSession, sessionId);
+    const adopted = adoptTab(openSessions, activeSession, conversationOf($stretches, sessionId));
     if (!adopted) {
       openSessionTab(sessionId);
       return;
@@ -527,6 +550,15 @@
     view = "editor";
     editorContext = { root, target: null, initialFile: file, initialLine: null };
     setLastView("editor");
+  }
+
+  /** How many terminals the window holds while closing it waits to be confirmed. */
+  let quittingTerminals = $state(0);
+
+  /** What closing the window does once the terminals are not in the way. */
+  function closeAfterTerminals() {
+    if (get(dirtyFiles).length > 0) guard = { kind: "close" };
+    else void closeDesktop();
   }
 
   let preparing = $state(false);
@@ -659,6 +691,8 @@
 
   function onKeydown(event: KeyboardEvent) {
     if (preparing || event.defaultPrevented || overlayOpen || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    // In the person's terminal every key is the shell's (terminal-en-el-panel D5).
+    if (inTerminal(event.target)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
       event.preventDefault();
       void desktopCommand("open", null);
@@ -740,12 +774,17 @@
   // The chords of the side panel, wherever the focus is: in the composer too,
   // which is where one usually is when one wants to look at something else.
   const panel = panelSession ? chordOf(event) : null;
-  if (panel) {
+  // In the person's terminal every key is the shell's but its own chord,
+  // which goes back to the composer, and the one that hides the panel
+  // (terminal-en-el-panel D5): Ctrl+Shift+F or Ctrl+K mean something there.
+  const terminal = inTerminal(event.target);
+  if (panel && (!terminal || !terminalKeeps(panel))) {
     event.preventDefault();
     event.stopPropagation();
     askPanel(panel);
     return;
   }
+  if (terminal) return;
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
       event.shiftKey || event.altKey || event.isComposing) return;
   event.preventDefault();
@@ -892,6 +931,10 @@
                   active={showSessions && tab.sessionId === activeSession}
                   onOpenSession={(id) => openSessionTab(id)}
                   onActivity={() => (openSessions = markUnread(openSessions, tab.sessionId))}
+                  onNewConversation={(root, text) => {
+                    openComposer("free", root);
+                    void tick().then(() => composerView?.useText(text));
+                  }}
                   onOpenFile={(root, file, line) => {
                     view = "editor";
                     editorContext = { root, target: null, initialFile: file, initialLine: line ?? null };
@@ -999,6 +1042,19 @@
 
 {#if onboardingOpen}
   <Onboarding onClose={() => (onboardingOpen = false)} />
+{/if}
+
+{#if quittingTerminals > 0}
+  <ConfirmDialog
+    title={$t("terminal.quit.title")}
+    message={quittingTerminals === 1 ? $t("terminal.quit.one") : $t("terminal.quit.many", { n: quittingTerminals })}
+    confirmLabel={$t("terminal.quit.confirm")}
+    onConfirm={() => {
+      quittingTerminals = 0;
+      closeAfterTerminals();
+    }}
+    onCancel={() => (quittingTerminals = 0)}
+  />
 {/if}
 
 {#if guard}

@@ -530,6 +530,8 @@ async fn run_turn(
         // The method composed this prompt; naming a session after generated
         // text is what design D2 refuses.
         title: None,
+        // The first stretch of a conversation of its own (conversacion-que-continua D2).
+        stretch: meltemi_proto::Stretch::first(&session_id),
     });
     // Which binary ran and why that one, in the log itself: a reconstruction
     // from the log alone must recover the agent and the subscription. Only
@@ -582,6 +584,10 @@ async fn run_turn(
             // after generated text would put words in the log that nobody
             // wrote (titulo-de-sesion design D2, amended).
             title: None,
+            // Under the rules this flow gives it, which nothing else can: it
+            // is continued from here and by no instruction
+            // (conversacion-que-continua D5).
+            stretch: crate::session_index::StretchFacts::first(&session_id).under_its_own_posture(),
         },
     );
 

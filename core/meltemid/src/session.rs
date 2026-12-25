@@ -85,8 +85,44 @@ pub struct InstructionQueue {
     signal: Arc<Notify>,
 }
 
+/// An instruction of a person that the daemon accepted: its text as written,
+/// and the id its record goes by (conversacion-que-continua design D6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Accepted {
+    /// What the log names it by.
+    pub id: String,
+    /// The instruction as the person wrote it.
+    pub text: String,
+}
+
+impl Accepted {
+    fn new(text: String) -> Self {
+        Self {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            text,
+        }
+    }
+
+    fn queued(&self) -> SessionEventKind {
+        self.queued_with(None)
+    }
+
+    /// Its record, with the handoff report that travels with it when one does.
+    fn queued_with(&self, handoff: Option<String>) -> SessionEventKind {
+        SessionEventKind::InstructionQueued {
+            instruction: self.text.clone(),
+            id: Some(self.id.clone()),
+            handoff,
+        }
+    }
+}
+
 struct QueueInner {
-    items: VecDeque<String>,
+    /// The instruction the session was opened with, until its prompt goes out.
+    /// It is not in `items`: the first prompt is composed by whoever opens the
+    /// session, and the loop is handed it whole.
+    opening: Option<Accepted>,
+    items: VecDeque<Accepted>,
     accepting: bool,
     /// Set when the session is cancelled. Consulted by `take_or_close` under the
     /// same lock, so a cancel and a dequeue can never both win: once cancelled,
@@ -106,6 +142,7 @@ impl InstructionQueue {
         Self {
             signal: Arc::new(Notify::new()),
             inner: Arc::new(Mutex::new(QueueInner {
+                opening: None,
                 items: VecDeque::new(),
                 accepting: true,
                 cancelled: false,
@@ -132,13 +169,12 @@ impl InstructionQueue {
         // same queue to pop) cannot dispatch this instruction before it is
         // recorded. The queue lock is never acquired while holding the log lock,
         // so there is no lock-order inversion.
+        let accepted = Accepted::new(instruction);
         {
             let mut log = log.lock().await;
-            let _ = log.append(SessionEventKind::InstructionQueued {
-                instruction: instruction.clone(),
-            });
+            let _ = log.append(accepted.queued());
         }
-        inner.items.push_back(instruction);
+        inner.items.push_back(accepted);
         let position = inner.items.len();
         // Mutated first, signalled after, and both before the lock is released:
         // a boundary that wakes on this permit always finds the item already
@@ -161,12 +197,55 @@ impl InstructionQueue {
             return None;
         }
         match inner.items.pop_front() {
-            Some(instruction) => Some(instruction),
+            Some(instruction) => Some(instruction.text),
             None => {
                 inner.accepting = false;
                 None
             }
         }
+    }
+
+    /// Records the instruction a session is opened with, before its agent is
+    /// launched: what a person wrote is on the record from the moment it was
+    /// accepted, whatever becomes of the launch (conversacion-que-continua
+    /// design D6).
+    pub async fn open_with(
+        &self,
+        instruction: &str,
+        handoff: Option<String>,
+        log: &Arc<Mutex<SessionLog>>,
+    ) {
+        let mut inner = self.inner.lock().await;
+        let accepted = Accepted::new(instruction.to_string());
+        {
+            let mut log = log.lock().await;
+            let _ = log.append(accepted.queued_with(handoff));
+        }
+        inner.opening = Some(accepted);
+    }
+
+    /// Loop side: the first prompt is going out. Answers the id of the
+    /// instruction it carries, when a person's instruction opened the session.
+    pub async fn opening_sent(&self) -> Option<String> {
+        self.inner
+            .lock()
+            .await
+            .opening
+            .take()
+            .map(|opening| opening.id)
+    }
+
+    /// Stops accepting and hands back what was accepted and never sent, in the
+    /// order it was accepted: the opening instruction first, when its prompt
+    /// never went out. One lock, so nothing can be accepted after the account
+    /// is taken.
+    pub async fn close_unsent(&self) -> Vec<Accepted> {
+        let mut inner = self.inner.lock().await;
+        inner.accepting = false;
+        let mut unsent: Vec<Accepted> = inner.opening.take().into_iter().collect();
+        unsent.extend(inner.items.drain(..));
+        self.signal.notify_one();
+        unsent
     }
 
     /// Loop side: take the next queued instruction if there is one, WITHOUT
@@ -180,7 +259,7 @@ impl InstructionQueue {
     ///
     /// A cancelled session still closes here, unchanged: cancelling ends a
     /// session, and no queued turn runs after it.
-    pub async fn try_take(&self) -> Option<String> {
+    pub async fn try_take(&self) -> Option<Accepted> {
         let mut inner = self.inner.lock().await;
         if inner.cancelled {
             inner.accepting = false;
@@ -232,13 +311,12 @@ impl InstructionQueue {
         if !inner.accepting || inner.cancelled {
             return None;
         }
+        let accepted = Accepted::new(instruction);
         {
             let mut log = log.lock().await;
-            let _ = log.append(SessionEventKind::InstructionQueued {
-                instruction: instruction.clone(),
-            });
+            let _ = log.append(accepted.queued());
         }
-        inner.items.push_back(instruction);
+        inner.items.push_back(accepted);
         inner.interrupted = true;
         let position = inner.items.len();
         self.signal.notify_one();
@@ -249,7 +327,12 @@ impl InstructionQueue {
     /// record of an interruption names what relayed it, and naming it must not
     /// be what consumes it.
     pub async fn peek(&self) -> Option<String> {
-        self.inner.lock().await.items.front().cloned()
+        self.inner
+            .lock()
+            .await
+            .items
+            .front()
+            .map(|accepted| accepted.text.clone())
     }
 
     /// Whether an interruption is in flight, WITHOUT consuming it.
@@ -293,6 +376,57 @@ impl InstructionQueue {
         self.inner.lock().await.accepting = false;
         self.signal.notify_one();
     }
+}
+
+/// What a stretch ran as: where, and which agent. Said by the daemon that ran
+/// it, from what it launched and from what governed it, and never read from a
+/// record. The rules of a session are kept under it, and handed only to a
+/// stretch that runs as the same (conversacion-que-continua design D8).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RanAs {
+    /// The project whose rules reached it.
+    project: std::path::PathBuf,
+    /// The root it ran in: the project's own, or one of its lanes.
+    root: std::path::PathBuf,
+    /// The launch profile it ran under, by name.
+    profile: Option<String>,
+    /// The catalog id its agent resolved to.
+    agent_id: Option<String>,
+    /// The command that was launched.
+    command: Vec<String>,
+}
+
+impl RanAs {
+    /// What a stretch runs as. Both folders are named by their canonical
+    /// path, so that two ways of writing one folder are one folder and no way
+    /// of writing another is.
+    #[must_use]
+    pub fn new(
+        project: &std::path::Path,
+        root: &std::path::Path,
+        profile: Option<String>,
+        agent_id: Option<String>,
+        command: Vec<String>,
+    ) -> Self {
+        let canonical =
+            |path: &std::path::Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        Self {
+            project: canonical(project),
+            root: canonical(root),
+            profile,
+            agent_id,
+            command,
+        }
+    }
+}
+
+/// The rules of a session, kept between two stretches of its conversation.
+struct KeptRules {
+    /// The stretch they were kept from: the last one this daemon ran.
+    stretch: String,
+    /// What that stretch ran as.
+    ran: RanAs,
+    rules: Vec<meltemi_proto::PermissionRule>,
 }
 
 /// What a session opts into when it accepts remote direction: the queue the
@@ -361,7 +495,50 @@ struct Entry {
     /// `None` — a session still starting, or one already over — is a refusal,
     /// not a wait: there is no live connection to carry the change.
     config: Option<LiveConfig>,
+    /// Why the agent's session failed, and where, from the moment it did until
+    /// whoever closes the session writes it down (conversacion-que-continua
+    /// design D7).
+    failure: Option<crate::acp::Failure>,
+    /// The conversation this session is a stretch of: its own id, unless it
+    /// continues another's (conversacion-que-continua design D2). A
+    /// conversation has at most one stretch alive, and this is how the next
+    /// instruction finds it.
+    conversation_id: String,
+    /// The autonomy a person opened the session to run in, said when its slot
+    /// is created. It answers for the session until what governs it exists:
+    /// the agent is launched a moment after the session takes instructions,
+    /// and an instruction that names a mode must not be queued in that moment
+    /// under another one. `None` for a session nobody opened in a mode of a
+    /// person's: a flow's.
+    opens_in: Option<Option<meltemi_proto::AutonomyMode>>,
+    /// Who told the session to stop, when somebody did: a person, the cap of
+    /// waiting sessions, or the daemon shutting down. All three cancel it the
+    /// same way, and its end has to say which one it was
+    /// (conversacion-que-continua design D3). The first to ask is the one that
+    /// stopped it.
+    stopped_by: Option<&'static str>,
 }
+
+/// What is known of the autonomy of a session, for an instruction that names
+/// one (conversacion-que-continua design D8).
+pub enum InForce {
+    /// Its agent runs: what governs it answers.
+    Governed(Governed),
+    /// Its slot exists and its agent has not been launched yet: the mode it
+    /// was opened to run in, which is the one its governance will start with.
+    Opening(Option<meltemi_proto::AutonomyMode>),
+    /// Alive, not governed yet, and nobody opened it in a mode of a person's.
+    Undeclared,
+    /// Over, or not a session the registry holds.
+    Gone,
+}
+
+/// A person stopped the session: `session/cancel`.
+pub const STOPPED_BY_USER: &str = "user";
+/// The cap of waiting sessions closed it, being the oldest wait.
+pub const STOPPED_BY_IDLE_CAP: &str = "idle_cap";
+/// The daemon was shut down.
+pub const STOPPED_BY_DAEMON: &str = "daemon_stopped";
 
 impl Entry {
     /// Moves the session into `state`, stamping when it got there.
@@ -426,6 +603,16 @@ pub struct SessionRegistry {
     /// Defaulted for tests, which publish into a hub nobody listens to and are
     /// right not to care. The daemon wires the shared one at construction.
     events: crate::events::EventHub,
+    /// The rules a person made for each conversation, between its stretches
+    /// (conversacion-que-continua design D8). Here and nowhere else: not in
+    /// the log, not in the index, not in any file. They end with the daemon.
+    kept_rules: Arc<std::sync::Mutex<HashMap<String, KeptRules>>>,
+    /// Whose turn it is to open the next stretch of each conversation. Two
+    /// instructions that reach a paused conversation at once must not launch
+    /// two processes that load the same session of the agent: the second waits
+    /// here, finds the stretch the first opened, and queues in it
+    /// (conversacion-que-continua design D4).
+    openings: Arc<std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>>,
 }
 
 impl SessionRegistry {
@@ -436,7 +623,88 @@ impl SessionRegistry {
         Self {
             inner: Arc::default(),
             events,
+            kept_rules: Arc::default(),
+            openings: Arc::default(),
         }
+    }
+
+    /// Keeps the rules of the session a stretch ended with, for the next
+    /// stretch of its conversation, under what the stretch ran as. A stretch
+    /// that ends with none keeps none: a rule a person took back does not
+    /// come back.
+    ///
+    /// Only what was made in this daemon's lifetime is ever here. Nothing is
+    /// read back from a log or a file: a line that names a rule grants
+    /// nothing (permission-rules, "Una regla decidida rige desde ya").
+    pub async fn keep_session_rules(
+        &self,
+        session_id: &str,
+        ran: RanAs,
+        rules: Vec<meltemi_proto::PermissionRule>,
+    ) {
+        let Some(conversation) = self.conversation_of(session_id).await else {
+            return;
+        };
+        let mut kept = self
+            .kept_rules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if rules.is_empty() {
+            kept.remove(&conversation);
+        } else {
+            kept.insert(
+                conversation,
+                KeptRules {
+                    stretch: session_id.to_string(),
+                    ran,
+                    rules,
+                },
+            );
+        }
+    }
+
+    /// Hands the next stretch of a conversation the rules of its session: the
+    /// ones the stretch it continues ended with, and only when this daemon is
+    /// the one that ran that stretch. They are taken, not copied: from here on
+    /// they live in the new stretch, which keeps them again when it ends.
+    ///
+    /// A record says which conversation a stretch continues, which stretch of
+    /// it, in which folder and with which agent, and a record is a file.
+    /// So the new stretch gets them only when it continues the very stretch
+    /// they were kept from and runs as that one ran: the same project, the
+    /// same root, the same configuration of the agent and the same command.
+    /// Any mismatch gets none, and they are dropped: what the files say the
+    /// conversation is does not decide what is granted.
+    #[must_use]
+    pub fn take_session_rules(
+        &self,
+        conversation_id: &str,
+        continued: &str,
+        runs_as: &RanAs,
+    ) -> Vec<meltemi_proto::PermissionRule> {
+        let kept = self
+            .kept_rules
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(conversation_id);
+        match kept {
+            Some(kept) if kept.stretch == continued && kept.ran == *runs_as => kept.rules,
+            _ => Vec::new(),
+        }
+    }
+
+    /// Waits for the turn to open the next stretch of a conversation, and
+    /// holds it until the guard is dropped: once the stretch is registered and
+    /// takes instructions.
+    pub async fn opening(&self, conversation_id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let turn = {
+            let mut openings = self
+                .openings
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Arc::clone(openings.entry(conversation_id.to_string()).or_default())
+        };
+        turn.lock_owned().await
     }
 
     /// Registers a new session in the `Starting` state, returning the cancel
@@ -466,6 +734,10 @@ impl SessionRegistry {
                 waiting: 0,
                 governed: None,
                 config: None,
+                failure: None,
+                conversation_id: session_id.to_string(),
+                opens_in: None,
+                stopped_by: None,
             },
         );
         self.announce(session_id).await;
@@ -514,6 +786,30 @@ impl SessionRegistry {
             .collect()
     }
 
+    /// Says the autonomy a person opened a session to run in, as soon as its
+    /// slot exists and before it can take an instruction.
+    pub async fn opens_in(&self, session_id: &str, mode: Option<meltemi_proto::AutonomyMode>) {
+        if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
+            entry.opens_in = Some(mode);
+        }
+    }
+
+    /// What is known of the autonomy of a session, read at once: what governs
+    /// it when its agent runs, and before that the mode it was opened in.
+    pub async fn in_force(&self, session_id: &str) -> InForce {
+        let guard = self.inner.lock().await;
+        match guard.get(session_id) {
+            Some(entry) if entry.state != SessionState::Ended => {
+                match (&entry.governed, entry.opens_in) {
+                    (Some(governed), _) => InForce::Governed(governed.clone()),
+                    (None, Some(mode)) => InForce::Opening(mode),
+                    (None, None) => InForce::Undeclared,
+                }
+            }
+            _ => InForce::Gone,
+        }
+    }
+
     /// Opt a session into remote direction: create its instruction queue and
     /// record the log handle so `session/direct` can enqueue (and audit) turns.
     /// Returns the queue the session loop drains, or `None` if the session is
@@ -531,6 +827,111 @@ impl SessionRegistry {
             log,
         });
         Some(queue)
+    }
+
+    /// Says which conversation a session is a stretch of, when it continues
+    /// one. A session nobody says this of is the first stretch of its own.
+    pub async fn set_conversation(&self, session_id: &str, conversation_id: &str) {
+        if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
+            entry.conversation_id = conversation_id.to_string();
+        }
+    }
+
+    /// The conversation a session the registry holds is a stretch of.
+    pub async fn conversation_of(&self, session_id: &str) -> Option<String> {
+        Some(
+            self.inner
+                .lock()
+                .await
+                .get(session_id)?
+                .conversation_id
+                .clone(),
+        )
+    }
+
+    /// The stretch of a conversation that is alive, when one is. Being
+    /// registered is not being alive: a flow that ended and stays registered
+    /// is over.
+    pub async fn live_stretch_of(&self, conversation_id: &str) -> Option<String> {
+        self.inner
+            .lock()
+            .await
+            .iter()
+            .find(|(_, entry)| {
+                entry.conversation_id == conversation_id && entry.state != SessionState::Ended
+            })
+            .map(|(session_id, _)| session_id.clone())
+    }
+
+    /// The stretches that are alive and continue a conversation another
+    /// stretch began: each with its conversation and the root it runs in. A
+    /// first stretch is not among them: its conversation is named by its own
+    /// id, and nothing has to be read to find it.
+    pub async fn live_continuations(&self) -> Vec<(String, String, String)> {
+        self.inner
+            .lock()
+            .await
+            .iter()
+            .filter(|(session_id, entry)| {
+                entry.state != SessionState::Ended && entry.conversation_id != **session_id
+            })
+            .map(|(session_id, entry)| {
+                (
+                    session_id.clone(),
+                    entry.conversation_id.clone(),
+                    entry.project_root.clone(),
+                )
+            })
+            .collect()
+    }
+
+    /// Who told a session to stop, when somebody did. `None` for a session
+    /// nobody stopped, or that is gone.
+    pub async fn stopped_by(&self, session_id: &str) -> Option<&'static str> {
+        self.inner.lock().await.get(session_id)?.stopped_by
+    }
+
+    /// Keeps why a session's agent failed until its end is written. The first
+    /// account stands: the one closest to the failure is the one that knows.
+    pub async fn note_failure(&self, session_id: &str, failure: crate::acp::Failure) {
+        if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
+            entry.failure.get_or_insert(failure);
+        }
+    }
+
+    /// Takes the account of a session's failure, for the record of its end.
+    pub async fn take_failure(&self, session_id: &str) -> Option<crate::acp::Failure> {
+        self.inner.lock().await.get_mut(session_id)?.failure.take()
+    }
+
+    /// Records the instruction of a person that opens a session, before its
+    /// agent is launched. A session that does not accept direction records
+    /// nothing: its first prompt is its flow's, not a person's.
+    pub async fn opened_with(&self, session_id: &str, instruction: &str) {
+        self.opened_with_report(session_id, instruction, None).await;
+    }
+
+    /// The same, for a stretch that continues a conversation with a handoff
+    /// report: the report that travels is on the record with the instruction
+    /// (conversacion-que-continua design D9).
+    pub async fn opened_with_report(
+        &self,
+        session_id: &str,
+        instruction: &str,
+        handoff: Option<String>,
+    ) {
+        if let Some((queue, log)) = self.direct_target(session_id).await {
+            queue.open_with(instruction, handoff, &log).await;
+        }
+    }
+
+    /// Closes a session's queue and hands back what it accepted and never
+    /// sent. Empty for a session that accepts no direction, or that is gone.
+    pub async fn unsent(&self, session_id: &str) -> Vec<Accepted> {
+        match self.direct_target(session_id).await {
+            Some((queue, _)) => queue.close_unsent().await,
+            None => Vec::new(),
+        }
     }
 
     /// The queue and log of a session that accepts direction, when it is still
@@ -722,9 +1123,10 @@ impl SessionRegistry {
     /// the next instruction being taken.
     pub async fn cancel(&self, session_id: &str) -> bool {
         let queue = {
-            let guard = self.inner.lock().await;
-            match guard.get(session_id) {
+            let mut guard = self.inner.lock().await;
+            match guard.get_mut(session_id) {
                 Some(entry) => {
+                    entry.stopped_by.get_or_insert(STOPPED_BY_USER);
                     entry.cancelled.store(true, Ordering::SeqCst);
                     entry.cancel.notify_waiters();
                     entry.direction.as_ref().map(|d| d.queue.clone())
@@ -782,7 +1184,7 @@ impl SessionRegistry {
         // announces itself through the cancellation it causes.
         self.announce(session_id).await;
 
-        let guard = self.inner.lock().await;
+        let mut guard = self.inner.lock().await;
         let mut idle: Vec<(std::time::Instant, String)> = guard
             .iter()
             .filter_map(|(id, entry)| entry.idle_since.map(|since| (since, id.clone())))
@@ -794,7 +1196,9 @@ impl SessionRegistry {
         let (_, evicted) = idle.first()?.clone();
         // Cancelled, not merely un-marked: what is being reclaimed is the agent
         // subprocess, and only cancellation reaches the loop that holds it.
-        if let Some(entry) = guard.get(&evicted) {
+        if let Some(entry) = guard.get_mut(&evicted) {
+            // Not a person's gesture, and its end must not read as one.
+            entry.stopped_by.get_or_insert(STOPPED_BY_IDLE_CAP);
             entry.cancelled.store(true, Ordering::SeqCst);
             entry.cancel.notify_waiters();
             let queue = entry.direction.as_ref().map(|d| d.queue.clone());
@@ -840,7 +1244,8 @@ impl SessionRegistry {
 
     /// Signals cancellation for every session (used by shutdown).
     pub async fn cancel_all(&self) {
-        for entry in self.inner.lock().await.values() {
+        for entry in self.inner.lock().await.values_mut() {
+            entry.stopped_by.get_or_insert(STOPPED_BY_DAEMON);
             entry.cancelled.store(true, Ordering::SeqCst);
             entry.cancel.notify_waiters();
         }
@@ -921,6 +1326,391 @@ impl SessionRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Scenario: El arranque falla y el mensaje consta
+    // Scenario: Lo encolado al detener consta como no enviado
+    #[tokio::test]
+    async fn what_a_queue_accepted_and_never_sent_is_handed_back_in_order() {
+        let dir = std::env::temp_dir().join(format!("meltemi-queue-unsent-{}", std::process::id()));
+        let log = Arc::new(Mutex::new(
+            SessionLog::create(&dir, "k", "s").expect("a log"),
+        ));
+        let registry = SessionRegistry::default();
+        registry
+            .register("s", vec!["mock".into()], "/repo".into())
+            .await;
+        let queue = registry
+            .enable_direction("s", log.clone())
+            .await
+            .expect("a queue");
+
+        registry.opened_with("s", "the one that opened it").await;
+        queue
+            .enqueue("second".into(), &log)
+            .await
+            .expect("accepted");
+        queue.enqueue("third".into(), &log).await.expect("accepted");
+
+        // The opening instruction is not in the line of the next turns: the
+        // first prompt is composed by whoever opened the session.
+        assert_eq!(queue.peek().await.as_deref(), Some("second"));
+
+        let unsent = registry.unsent("s").await;
+        let texts: Vec<&str> = unsent.iter().map(|a| a.text.as_str()).collect();
+        assert_eq!(texts, ["the one that opened it", "second", "third"]);
+        // Each goes by the id its record carries.
+        let path = log.lock().await.path().to_path_buf();
+        let recorded: Vec<String> = std::fs::read_to_string(path)
+            .expect("the log")
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("JSON"))
+            .filter(|event| event["type"] == "instruction_queued")
+            .map(|event| event["payload"]["id"].as_str().expect("an id").to_string())
+            .collect();
+        let ids: Vec<String> = unsent.iter().map(|a| a.id.clone()).collect();
+        assert_eq!(recorded, ids);
+
+        // The account closed the queue: nothing is accepted after it, and
+        // nothing is handed back twice.
+        assert_eq!(queue.enqueue("late".into(), &log).await, None);
+        assert!(registry.unsent("s").await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn session_rule(command: &str) -> meltemi_proto::PermissionRule {
+        meltemi_proto::PermissionRule {
+            effect: meltemi_proto::PermissionRuleEffect::Allow,
+            tool: Some("execute".into()),
+            exact: false,
+            command_prefix: Some(command.into()),
+            path_prefix: None,
+            scope: meltemi_proto::PermissionRuleScope::Session,
+        }
+    }
+
+    // Scenario: La regla de sesión sobrevive a la pausa
+    // Scenario: La regla de sesión no sobrevive al daemon
+    #[tokio::test]
+    async fn the_rules_of_a_session_are_kept_for_the_stretch_that_continues_it_and_no_other() {
+        let registry = SessionRegistry::default();
+        let rule = session_rule("npm test");
+        let here = || ran_as("/repo", "/repo", None, None, &["mock"]);
+
+        // The first stretch of a conversation ends with a rule of its session.
+        registry
+            .register("first", vec!["mock".into()], "/repo".into())
+            .await;
+        registry
+            .keep_session_rules("first", here(), vec![rule.clone()])
+            .await;
+        registry.deregister("first").await;
+
+        // A stretch that claims to continue something else gets nothing, and
+        // asking under the wrong name is not a way to keep trying: what a file
+        // says a conversation is does not decide what is granted.
+        assert!(
+            registry
+                .take_session_rules("other", "first", &here())
+                .is_empty()
+        );
+        assert!(
+            registry
+                .take_session_rules("first", "not-the-last", &here())
+                .is_empty(),
+            "only the stretch this daemon ran last is continued with them"
+        );
+        assert!(
+            registry
+                .take_session_rules("first", "first", &here())
+                .is_empty(),
+            "and a mismatch drops them: they are not there for the next to ask"
+        );
+
+        // Kept again, the stretch that continues it takes them, once.
+        registry
+            .register("first", vec!["mock".into()], "/repo".into())
+            .await;
+        registry
+            .keep_session_rules("first", here(), vec![rule.clone()])
+            .await;
+        registry.deregister("first").await;
+        assert_eq!(
+            registry.take_session_rules("first", "first", &here()),
+            vec![rule.clone()]
+        );
+        assert!(
+            registry
+                .take_session_rules("first", "first", &here())
+                .is_empty()
+        );
+
+        // The second stretch, of the same conversation, keeps them under the
+        // conversation when it ends, and names itself as the one to continue.
+        registry
+            .register("second", vec!["mock".into()], "/repo".into())
+            .await;
+        registry.set_conversation("second", "first").await;
+        registry
+            .keep_session_rules("second", here(), vec![rule.clone()])
+            .await;
+        registry.deregister("second").await;
+        assert!(
+            registry
+                .take_session_rules("first", "first", &here())
+                .is_empty()
+        );
+        registry
+            .register("second", vec!["mock".into()], "/repo".into())
+            .await;
+        registry.set_conversation("second", "first").await;
+        registry
+            .keep_session_rules("second", here(), vec![rule.clone()])
+            .await;
+        assert_eq!(
+            registry.take_session_rules("first", "second", &here()),
+            vec![rule.clone()]
+        );
+
+        // A stretch that ends with none keeps none: a rule a person took back
+        // does not come back.
+        registry
+            .keep_session_rules("second", here(), vec![rule.clone()])
+            .await;
+        registry
+            .keep_session_rules("second", here(), Vec::new())
+            .await;
+        assert!(
+            registry
+                .take_session_rules("first", "second", &here())
+                .is_empty()
+        );
+
+        // A session the registry does not hold keeps nothing, and another
+        // daemon — another registry — has none of this one's.
+        registry
+            .keep_session_rules("gone", here(), vec![rule.clone()])
+            .await;
+        assert!(
+            registry
+                .take_session_rules("gone", "gone", &here())
+                .is_empty()
+        );
+        registry
+            .keep_session_rules("second", here(), vec![rule])
+            .await;
+        let restarted = SessionRegistry::default();
+        assert!(
+            restarted
+                .take_session_rules("first", "second", &here())
+                .is_empty()
+        );
+    }
+
+    /// What a stretch ran as, for the tests that keep and take rules.
+    fn ran_as(
+        project: &str,
+        root: &str,
+        profile: Option<&str>,
+        agent_id: Option<&str>,
+        command: &[&str],
+    ) -> RanAs {
+        RanAs::new(
+            std::path::Path::new(project),
+            std::path::Path::new(root),
+            profile.map(str::to_string),
+            agent_id.map(str::to_string),
+            command.iter().map(|part| (*part).to_string()).collect(),
+        )
+    }
+
+    // Scenario: La regla de sesión sobrevive a la pausa
+    #[tokio::test]
+    async fn the_rules_of_a_session_go_only_to_a_stretch_that_runs_as_theirs_ran() {
+        let registry = SessionRegistry::default();
+        let rule = session_rule("npm test");
+        let ran = || {
+            ran_as(
+                "/repo",
+                "/repo/.meltemi/worktrees/change/lane",
+                Some("work"),
+                Some("scripted"),
+                &["agent", "--acp"],
+            )
+        };
+        let keep = || async {
+            registry
+                .register("first", vec!["agent".into()], "/repo".into())
+                .await;
+            registry
+                .keep_session_rules("first", ran(), vec![rule.clone()])
+                .await;
+            registry.deregister("first").await;
+        };
+
+        // The same stretch of the same conversation, as a record may say of
+        // any folder and any agent: one thing that differs and nothing is
+        // handed over, and what was kept is gone.
+        let lane = "/repo/.meltemi/worktrees/change/lane";
+        let agent = ["agent", "--acp"];
+        let others = [
+            // Another project.
+            ran_as("/other", lane, Some("work"), Some("scripted"), &agent),
+            // The same project, another root of it.
+            ran_as("/repo", "/repo", Some("work"), Some("scripted"), &agent),
+            // Another configuration of the agent, and none.
+            ran_as("/repo", lane, Some("personal"), Some("scripted"), &agent),
+            ran_as("/repo", lane, None, Some("scripted"), &agent),
+            ran_as("/repo", lane, Some("work"), Some("another"), &agent),
+            ran_as("/repo", lane, Some("work"), None, &agent),
+            // Another command, by one argument, and by its order.
+            ran_as(
+                "/repo",
+                lane,
+                Some("work"),
+                Some("scripted"),
+                &["agent", "--acp", "--yolo"],
+            ),
+            ran_as(
+                "/repo",
+                lane,
+                Some("work"),
+                Some("scripted"),
+                &["--acp", "agent"],
+            ),
+            ran_as("/repo", lane, Some("work"), Some("scripted"), &["agent"]),
+        ];
+        for other in &others {
+            keep().await;
+            assert!(
+                registry
+                    .take_session_rules("first", "first", other)
+                    .is_empty(),
+                "{other:?}"
+            );
+            assert!(
+                registry
+                    .take_session_rules("first", "first", &ran())
+                    .is_empty(),
+                "a mismatch drops them: {other:?}"
+            );
+        }
+
+        // And the stretch that runs as theirs ran takes them.
+        keep().await;
+        assert_eq!(
+            registry.take_session_rules("first", "first", &ran()),
+            vec![rule.clone()]
+        );
+    }
+
+    // Scenario: La regla de sesión sobrevive a la pausa
+    #[test]
+    fn one_folder_written_two_ways_is_one_and_another_is_not() {
+        let dir = std::env::temp_dir().join(format!("meltemi-ran-as-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("one")).expect("a folder");
+        std::fs::create_dir_all(dir.join("two")).expect("another");
+        let at = |project: &std::path::Path| {
+            RanAs::new(project, project, None, None, vec!["agent".into()])
+        };
+        assert_eq!(
+            at(&dir.join("one")),
+            at(&dir.join("two").join("..").join("one"))
+        );
+        assert_ne!(at(&dir.join("one")), at(&dir.join("two")));
+        // A folder that is gone is named as it was written.
+        assert_eq!(at(&dir.join("gone")), at(&dir.join("gone")));
+        assert_ne!(at(&dir.join("gone")), at(&dir.join("one")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_opening_instruction_whose_prompt_went_out_is_not_unsent() {
+        let dir = std::env::temp_dir().join(format!("meltemi-queue-sent-{}", std::process::id()));
+        let log = Arc::new(Mutex::new(
+            SessionLog::create(&dir, "k", "s").expect("a log"),
+        ));
+        let registry = SessionRegistry::default();
+        registry
+            .register("s", vec!["mock".into()], "/repo".into())
+            .await;
+        let queue = registry
+            .enable_direction("s", log.clone())
+            .await
+            .expect("a queue");
+        registry.opened_with("s", "go").await;
+        let id = queue.opening_sent().await.expect("the prompt names it");
+        assert!(!id.is_empty());
+        assert_eq!(
+            queue.opening_sent().await,
+            None,
+            "only the first prompt carries it"
+        );
+        assert!(registry.unsent("s").await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: Nombrar otro modo sobre una sesión viva no encola nada
+    #[tokio::test]
+    async fn the_mode_a_session_opens_in_answers_until_what_governs_it_does() {
+        use meltemi_proto::AutonomyMode;
+        let dir = std::env::temp_dir().join(format!("meltemi-opens-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let registry = SessionRegistry::default();
+        assert!(matches!(registry.in_force("s").await, InForce::Gone));
+
+        // A slot nobody said a mode of is a flow's: it has none to compare.
+        registry
+            .register("s", vec!["mock".into()], "/repo".into())
+            .await;
+        assert!(matches!(registry.in_force("s").await, InForce::Undeclared));
+
+        // Said with the slot, the mode answers before any agent is launched;
+        // and naming none is said too, and is not the same as saying nothing.
+        registry.opens_in("s", Some(AutonomyMode::Autonomous)).await;
+        assert!(matches!(
+            registry.in_force("s").await,
+            InForce::Opening(Some(AutonomyMode::Autonomous))
+        ));
+        registry
+            .register("plain", vec!["mock".into()], "/repo".into())
+            .await;
+        registry.opens_in("plain", None).await;
+        assert!(matches!(
+            registry.in_force("plain").await,
+            InForce::Opening(None)
+        ));
+
+        // Once its agent runs, what governs it answers, whatever was said: a
+        // person may have changed the mode since.
+        let governance = Governance::new(
+            crate::tree::SessionTree::new(&dir, None),
+            &dir,
+            crate::permissions::RuleSet::default(),
+            crate::governance::Posture {
+                mode: Some(AutonomyMode::Manual),
+                ..Default::default()
+            },
+        );
+        let log = Arc::new(Mutex::new(
+            SessionLog::create(&dir, "k", "s").expect("a log"),
+        ));
+        registry.govern("s", Governed { governance, log }).await;
+        match registry.in_force("s").await {
+            InForce::Governed(governed) => {
+                assert_eq!(governed.governance.mode(), Some(AutonomyMode::Manual));
+            }
+            _ => panic!("a governed session answers by its governance"),
+        }
+
+        // And a session that is over is in no mode at all.
+        registry.set_state("s", SessionState::Ended).await;
+        assert!(matches!(registry.in_force("s").await, InForce::Gone));
+        registry.deregister("plain").await;
+        assert!(matches!(registry.in_force("plain").await, InForce::Gone));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The state the registry reports to `session/list`, for the one session.
     async fn listed(registry: &SessionRegistry, session_id: &str) -> Option<SessionState> {
@@ -1439,7 +2229,7 @@ mod tests {
             .await
             .expect("the permit survived the gap: no wake-up was lost");
         assert_eq!(
-            queue.try_take().await.as_deref(),
+            queue.try_take().await.map(|next| next.text).as_deref(),
             Some("llegue justo entonces"),
             "and the work is there when the boundary looks again"
         );

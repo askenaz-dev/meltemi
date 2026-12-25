@@ -71,6 +71,7 @@ async fn run(tag: &str, mock_args: &str) -> String {
     let root = std::env::temp_dir().join(format!("meltemi-e2e-mcp-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     fixture(&root, mock_args);
+    accept_rules(tag, &root);
     // SAFETY: single test per binary; env is not read concurrently.
     unsafe {
         std::env::remove_var("MELTEMI_AGENT_COMMAND");
@@ -170,4 +171,12 @@ async fn stdio_is_delivered_without_optional_http_support() {
         log.contains(r#""servers":["fs"]"#),
         "only stdio was injected: {log}"
     );
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

@@ -1,7 +1,9 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
-  import { clockTime } from "../time";
-  import { t } from "../i18n";
+  import { dayTime } from "../time";
+  import { stretches } from "../conversation-store";
+  import { conversationIdOf, rowOf, shownState } from "../conversations";
+  import { locale, t } from "../i18n";
   import type { IconName } from "../icons";
   import type { ViewId } from "../registry";
   import {
@@ -80,7 +82,7 @@
    */
   const openRows = $derived(
     openSessions.map((sessionId) => {
-      const session = $allSessions.find((s) => s.sessionId === sessionId) ?? null;
+      const session = rowOf($allSessions, sessionId, $stretches) ?? null;
       return {
         sessionId,
         session,
@@ -265,6 +267,11 @@
         return "▲";
       case "ended":
         return "■";
+      // A conversation with no process (conversacion-que-continua D3, P6).
+      case "paused":
+        return "‖";
+      case "failed":
+        return "▲";
       default:
         // Every state the contract declares is named above, and a test enforces
         // that. This arm exists only for a daemon newer than this build.
@@ -285,7 +292,7 @@
 
   function rowLabel(session: import("../stores").SessionInfo): string {
     if (session.title) return session.title;
-    return [agentLabelOf(session), clockTime(session.startedAt)].join(" · ");
+    return [agentLabelOf(session), dayTime(session.startedAt, $locale)].join(" · ");
   }
 
   /**
@@ -664,7 +671,7 @@
                 <li>
                   <button
                     class="leaf ghost"
-                    title={$t(("state." + session.state) as never)}
+                    title={$t(("state." + shownState(session)) as never)}
                     onclick={() => onOpenSession(session.sessionId)}
                   >
                     <Avatar id={agentLabelOf(session)} size={16} />
@@ -673,7 +680,7 @@
                       <span class="pill sub">{configurationOf(session)}</span>
                     {/if}
                     {#if session.mode === "full"}<FullMark />{/if}
-                    {#if openIds.has(session.sessionId)}
+                    {#if openIds.has(conversationIdOf(session))}
                       <!-- Shape AND word: a dot alone would be colour by
                            another name. -->
                       <span class="openMark">
@@ -681,9 +688,9 @@
                         <span class="sr">{$t("nav.bucket.open")}</span>
                       </span>
                     {/if}
-                    <span class="leafState" data-state={session.state}>
-                      <span aria-hidden="true">{stateGlyph(session.state)}</span>
-                      <span class="sr">{$t(("state." + session.state) as never)}</span>
+                    <span class="leafState" data-state={shownState(session)}>
+                      <span aria-hidden="true">{stateGlyph(shownState(session))}</span>
+                      <span class="sr">{$t(("state." + shownState(session)) as never)}</span>
                     </span>
                   </button>
                 </li>

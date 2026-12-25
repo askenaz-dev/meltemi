@@ -18,7 +18,10 @@
     "test:full-ui": "node scripts/forge-browser-smoke.mjs full",
     "test:fleet-ui": "node scripts/forge-browser-smoke.mjs fleet",
     "test:notices-ui": "node scripts/forge-browser-smoke.mjs notices",
+    "test:conversation-ui": "node scripts/forge-browser-smoke.mjs conversation",
+    "test:rules-ui": "node scripts/forge-browser-smoke.mjs rules",
     "test:panels-ui": "node scripts/forge-browser-smoke.mjs panels",
+    "test:terminal-ui": "node scripts/forge-browser-smoke.mjs terminal",
     "gen:forms": "node scripts/gen-method-forms.mjs",
     "check:forms": "node scripts/gen-method-forms.mjs --check",
     "test": "node --test \"tests/*.test.ts\""
@@ -37,7 +40,9 @@
     "@codemirror/view": "6.43.6",
     "@lezer/markdown": "1.7.2",
     "@tauri-apps/api": "2.11.1",
-    "@tauri-apps/plugin-notification": "^2.3.3"
+    "@tauri-apps/plugin-notification": "^2.3.3",
+    "@xterm/addon-fit": "0.11.0",
+    "@xterm/xterm": "6.0.0"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "7.2.0",

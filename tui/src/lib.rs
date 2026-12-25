@@ -174,12 +174,20 @@ pub async fn dispatch_with(
         // very guard this process locked (see `run::bridge`), and an error
         // halfway closes the stream with its error object (verbos-del-agent-boss
         // design D5).
-        Action::Run(Command::Watch { session }) => {
-            let result = follow::watch(&session, endpoint, format, out, err).await;
+        Action::Run(Command::Watch { session, thread }) => {
+            let result = if thread {
+                follow::watch_thread(&session, endpoint, format, out, err).await
+            } else {
+                follow::watch(&session, endpoint, format, out, err).await
+            };
             close_stream(result, format, out, err)
         }
-        Action::Run(Command::Log { session }) => {
-            let result = follow::log(&session, endpoint, format, out).await;
+        Action::Run(Command::Log { session, thread }) => {
+            let result = if thread {
+                follow::log_thread(&session, endpoint, format, out).await
+            } else {
+                follow::log(&session, endpoint, format, out).await
+            };
             close_stream(result, format, out, err)
         }
         // What a session changed is written here for the same reason: what it

@@ -225,7 +225,9 @@ try {
     kind: "agent_session_failed", detail: 'acp session failed: Error { code: -32010, data: "provider_handshake_failed" }' } }),
     JSON.stringify({ ts: "2026-12-11T00:02:01Z", type: "session_ended", payload: { reason: "idle_timeout" } }));
   await published();
-  await until(() => visible("closed after sitting idle"), "The ending was not said in words.");
+  // Nothing ends: the stretch does, and the conversation pauses, said with why
+  // (conversacion-que-continua D3).
+  await until(() => visible("Paused since") && visible("no activity"), "The ending was not said in words.");
   if (visible("idle_timeout") || visible("-32010") || visible("acp session failed")) {
     throw Error("The phone showed the protocol.");
   }

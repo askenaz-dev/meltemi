@@ -26,6 +26,10 @@ future change — never a silent omission.
 | `harness/effective` | `harness` | `harness [agente]` (bajo Flota) | registry + drill-in de Flota |
 | `session/list` | `sessions` | `sessions` | registry + Sessions view |
 | `session/log` | `log` | `sessions` (drill-in) | registry + session drill-in |
+| `conversation/list` | `conversations`, `continue` | `sessions` (one row per conversation, its pause and what Enter does) | registry |
+| `conversation/log` | `log --thread` | `sessions` (the thread in the drill-in, with its pause lines) | registry |
+| `conversation/watch` | `watch --thread` | `sessions` (palette entry) | registry |
+| `conversation/handoff-report` | `continue --report` | `sessions` (drill-in, `i`: the report, read-only) | registry |
 | `session/changes` | `changes <session>` | `sessions` (drill-in, `c`) | registry + session panel, Changes tab |
 | `session/diff` | `changes <session> --diff [path]` | `sessions` (drill-in, `c`; the file in focus) | registry + session panel, Changes tab |
 | `forge/profiles` | `forge profiles` | `forge` (reserved in the palette) | registry + session composer |
@@ -75,6 +79,8 @@ future change — never a silent omission.
 | `permission/decide` | `approve`, `deny`; the terminal approver (`s`, or `r` + `y`) | `permissions` (tray: Enter, `s`, `r`, `d`) | registry + the question in the composer, the Permissions view and the companion |
 | `permission/rules` | `rules` | `rules` (reserved; the CLI lists them) | registry + the autonomy chip of the composer |
 | `permission/forget` | `forget` | `rules` (reserved; the CLI takes them back) | registry + the autonomy chip of the composer |
+| `permission/project-rules` | `projects rules`; `rules <session>` says how many wait | `project rules` / `reglas del proyecto` (the list, symbol and word); `g` from a request in the tray | registry; the project's section in Permissions pending (task 2.2) |
+| `permission/accept-rules` | `projects accept <root> <fingerprint> [<n>…]`, `projects withdraw <root> <n>…` | `project rules`: `a` (confirmed), Enter, `d`, `r` | registry; the project's section in Permissions pending (task 2.2) |
 | `worktree/assign` | `assign` | `assign` | registry |
 | `worktree/list` | `worktrees` | `worktrees` | registry |
 | `worktree/remove` | — | `worktree-remove` | registry |

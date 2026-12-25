@@ -19,12 +19,13 @@
     pendingStatus,
     pushNotice,
     refreshSessions,
+    reviewRules,
     setAutonomy,
     type PermissionRule,
     type SessionState,
   } from "../stores";
   import { agentLabelOf, agentNameOf, configurationOf, projectName } from "../tree";
-  import { scopeKey, membersOf } from "../work-groups";
+  import { scopeKey } from "../work-groups";
   import { sendAct } from "../send-key";
   import { sessionFailure } from "../session-failure";
   import {
@@ -43,14 +44,20 @@
     clampPanelWidth,
     closePanelTab,
     fitsBeside,
+    isTerminalTab,
+    nextTerminalTab,
     offeredEntries,
     openPanelTab,
     panelOf,
     projectFile,
+    terminalToShow,
     togglePanel,
     type PanelMemory,
     type PanelTab,
   } from "../side-panel";
+  import { get } from "svelte/store";
+  import { endTerminal, keyOf as terminalKey, moveTerminals, terminalCount, terminalRunning } from "../live-terminals";
+  import { TERMINAL_LIMIT, inTerminal, quoted } from "../terminal";
   import Home from "./Home.svelte";
   import type { SessionInfo } from "../stores";
   import {
@@ -75,15 +82,31 @@
   import PanelFiles from "../components/PanelFiles.svelte";
   import PanelMenu from "../components/PanelMenu.svelte";
   import PanelTasks from "../components/PanelTasks.svelte";
+  import PanelTerminal from "../components/PanelTerminal.svelte";
+  import TerminalClose from "../components/TerminalClose.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
   import SidePanel from "../components/SidePanel.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
+  // The conversation that goes on (conversacion-que-continua).
+  import FailureNote from "../components/FailureNote.svelte";
+  import PauseComposer from "../components/PauseComposer.svelte";
+  import PauseLine from "../components/PauseLine.svelte";
+  import { readThread, stretches, watchThread } from "../conversation-store";
+  import { conversationIdOf, conversationMembers, conversationOf, rowOf, shownState, startOf } from "../conversations";
+  import { canResend, type HumanTurn } from "../conversation";
+  import { reasonKey } from "../pause-words";
+  import { dayTime, isToday, relativeTime } from "../time";
+  import type { ListedMode } from "../stores";
 
   let {
-    sessionId,
+    // The tab names a conversation, by its id or by any of its stretches; the
+    // `sessionId` below is its current stretch, which every live verb needs
+    // (conversacion-que-continua D2).
+    sessionId: named,
     onOpenSession,
     active = true,
     onActivity = () => {},
+    onNewConversation,
     onOpenFile = () => {},
   }: {
     sessionId: string;
@@ -95,6 +118,8 @@
     active?: boolean;
     /** Something arrived while this session was not on screen. */
     onActivity?: () => void;
+    /** A new conversation in the same project, with this text in its field. */
+    onNewConversation?: (projectRoot: string, text: string) => void;
   } = $props();
 
   interface Line {
@@ -146,6 +171,8 @@
     permission_decided: { glyph: "●", tone: "warn" },
     permission_rule_added: { glyph: "●", tone: "info" },
     permission_rule_removed: { glyph: "●", tone: "info" },
+    permission_rules_accepted: { glyph: "●", tone: "info" },
+    permission_rules_withdrawn: { glyph: "●", tone: "info" },
     autonomy_changed: { glyph: "◎", tone: "info" },
     mcp_injected: { glyph: "·", tone: "faint" },
     mcp_not_delivered: { glyph: "▲", tone: "warn" },
@@ -159,9 +186,11 @@
     checkpoint_restored: { glyph: "·", tone: "info" },
     agent_resolved: { glyph: "·", tone: "faint" },
     agent_process: { glyph: "·", tone: "faint" },
+    agent_session_opened: { glyph: "·", tone: "faint" },
     task_started: { glyph: "▸", tone: "accent" },
     task_committed: { glyph: "■", tone: "ok" },
     instruction_queued: { glyph: "▸", tone: "info" },
+    instruction_unsent: { glyph: "▸", tone: "warn" },
     usage_reported: { glyph: "∑", tone: "info" },
     human_edit: { glyph: "✎", tone: "info" },
     session_cancelled: { glyph: "▲", tone: "danger" },
@@ -201,7 +230,11 @@
   // tree offers sessions of every known project, and the composer can launch on
   // a project without moving the scope — either way the drill-in would have
   // rendered a bare id for a session the shell was holding all along.
-  const session = $derived($allSessions.find((s) => s.sessionId === sessionId));
+  const session = $derived(rowOf($allSessions, named, $stretches));
+  const sessionId = $derived(session?.sessionId ?? named);
+  const conversationId = $derived(session ? conversationIdOf(session) : conversationOf($stretches, named));
+  /** When the conversation began, which the header says with its day. */
+  const begun = $derived(startOf($stretches, conversationId) ?? session?.startedAt ?? "");
   // Strings and booleans, so a refreshed session that says the same thing does
   // not re-run what depends on it.
   const projectRoot = $derived(session?.projectRoot ?? null);
@@ -217,8 +250,8 @@
     });
     return () => { cancelled = true; };
   });
-  const group = $derived(membersOf($uiState.workGroups, scope, sessionId));
-  const members = $derived(group.map(id => $allSessions.find(s => s.sessionId === id && s.projectRoot === projectRoot))
+  const group = $derived(conversationMembers($uiState.workGroups, scope, conversationId, $stretches));
+  const members = $derived(group.map(id => rowOf($allSessions, id, $stretches)).filter(s => s?.projectRoot === projectRoot)
     .filter((s): s is SessionInfo => !!s));
   const workTitle = $derived(members[0]?.title || session?.title || (session && projectName(session.projectRoot)));
   let participantDialog = $state<HTMLDialogElement>();
@@ -234,9 +267,10 @@
     participantDialog?.querySelector("textarea")?.focus();
   }
   function followParticipant(id: string) {
-    linkParticipant(scope, sessionId, id);
+    linkParticipant(scope, conversationId, id);
     // The conversation goes on in another session, and its panel with it.
-    inheritPanel(sessionId, id);
+    inheritPanel(conversationId, id);
+    moveTerminals(conversationId, id);
     participantDialog?.close();
     if (active) onOpenSession(id);
   }
@@ -531,7 +565,7 @@
   // The transcript IS the log, read from where the last read ended. Live events
   // only say there is more of it (pantalla-quieta D1).
   const tail = tailLog({
-    read: (offset, limit) => request("session/log", { projectRoot, sessionId, offset, limit }),
+    read: (offset, limit) => readThread(conversationId, sessionId, projectRoot, offset, limit),
     admit: (raw, first) => append(raw.map((line, at) => lineOf(line, first + at))),
     // A tab behind another one catches up without hurry.
     pause: () => (active ? 80 : 1000),
@@ -546,23 +580,30 @@
   // connection, so a new one asks again and reads what it missed.
   $effect(() => {
     if (!projectRoot || !linked) return;
-    const watched = sessionId;
-    void request("session/watch", { sessionId: watched, watch: true })
+    // The conversation, not one stretch: its next stretch is followed too,
+    // without asking again (conversacion-que-continua D2).
+    const watched = conversationId;
+    const stretch = sessionId;
+    void watchThread(watched, stretch, true)
       .catch(() => {
         // The log is still readable; it is only not live.
       })
       .then(() => tail.pull());
     return () => {
-      void request("session/watch", {
-        sessionId: watched,
-        watch: false,
-      }).catch(() => {});
+      void watchThread(watched, stretch, false).catch(() => {});
     };
   });
 
   $effect(() =>
     onSessionEvent((message) => {
-      if (message.sessionId !== sessionId) return;
+      const opened = message.event.payload as { conversationId?: string } | undefined;
+      if (
+        message.sessionId !== sessionId &&
+        conversationOf($stretches, message.sessionId) !== conversationId &&
+        opened?.conversationId !== conversationId
+      ) return;
+      // A stretch this list has not seen yet: its row is fetched once.
+      if (message.sessionId !== sessionId) void refreshSessions().catch(() => {});
       wasStreaming = true;
       if (projectRoot) tail.ring();
     }),
@@ -641,7 +682,9 @@
   });
 
   /** What this conversation remembers of its panel. It is born closed. */
-  const panel = $derived(panelOf($uiState.sidePanels, sessionId));
+  // Keyed by the conversation, so a stretch that continues it keeps its panel
+  // (conversacion-que-continua D2).
+  const panel = $derived(panelOf($uiState.sidePanels, conversationId));
   /** What this installation can show in it. */
   const panelEntries = offeredEntries();
   const mac = /Mac|iPhone|iPad/.test(navigator.platform);
@@ -654,7 +697,7 @@
   const shownWidth = $derived(clampPanelWidth(panelWidth, area));
 
   function setPanel(next: PanelMemory) {
-    rememberPanel(sessionId, next);
+    rememberPanel(conversationId, next);
   }
 
   function panelBody(tab: PanelTab): HTMLElement | null {
@@ -689,6 +732,44 @@
     (shown?.querySelector<HTMLElement>("[data-panel-focus]") ?? shown)?.focus({ preventScroll: true });
   }
 
+  /**
+   * The terminal's chord (terminal-en-el-panel D5): to the terminal in front,
+   * or the last one opened, with the focus; pressed again with the focus in
+   * it, back to the composer. A conversation with none opens one.
+   */
+  async function showTerminal() {
+    const existing = terminalToShow(panel);
+    if (!existing) {
+      await newTerminal();
+      return;
+    }
+    const inside = panel.tabs.filter(isTerminalTab).some((tab) => panelBody(tab)?.contains(document.activeElement));
+    if (panel.open && inside) {
+      focusWriting();
+      return;
+    }
+    await showTab(existing);
+  }
+
+  /**
+   * A new terminal, from the menu: the next number this conversation has
+   * free, within the window's cap, which is said when it is reached.
+   */
+  async function newTerminal() {
+    const tab = nextTerminalTab(panel.tabs);
+    if (!tab || get(terminalCount) >= TERMINAL_LIMIT) {
+      pushNotice($t("terminal.refused.limit", { n: TERMINAL_LIMIT }), "warn");
+      return;
+    }
+    await showTab(tab);
+  }
+
+  /** What the "+" menu opens: a terminal is always a new one. */
+  function openFromMenu(tab: PanelTab) {
+    if (isTerminalTab(tab)) void newTerminal();
+    else void showTab(tab);
+  }
+
   /** A file somebody activated in the conversation, for the Files tab to open. */
   let fileAsked: { file: string; line?: number; nonce: number } | null = $state(null);
 
@@ -708,7 +789,8 @@
 
   /** The session this one continues, when it says so as it starts. */
   const continues = $derived.by(() => {
-    const started = events.find((line) => line.kind === "session_started");
+    // The thread holds every stretch's start: the last is the current one's.
+    const started = [...events].reverse().find((line) => line.kind === "session_started");
     const earlier = (started?.payload as { resumedFrom?: unknown } | undefined)?.resumedFrom;
     return typeof earlier === "string" ? earlier : null;
   });
@@ -736,6 +818,18 @@
     }),
   );
 
+  /**
+   * Takes what the person selected in a terminal to the composer, as a quote
+   * that waits there: nothing is sent to the agent (terminal-en-el-panel D1).
+   */
+  async function quote(text: string) {
+    draft = quoted(draft, text);
+    await tick();
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(draft.length, draft.length);
+  }
+
   /** Takes a file's path to the composer, where it waits to be sent or not. */
   async function mention(path: string) {
     draft = mentioned(draft, path);
@@ -751,8 +845,22 @@
     if (inside) focusWriting();
   }
 
-  async function closeTabOf(tab: PanelTab) {
+  /** A terminal whose X waits for the person: something runs in it (D5). */
+  let closingTerminal: { tab: PanelTab; known: boolean } | null = $state(null);
+
+  async function closeTabOf(tab: PanelTab, confirmed = false) {
+    // A terminal with something running asks first; one whose host cannot
+    // tell asks every time (terminal-en-el-panel D5).
+    if (isTerminalTab(tab) && !confirmed) {
+      const running = await terminalRunning(terminalKey(conversationId, tab));
+      if (running !== false) {
+        closingTerminal = { tab, known: running === true };
+        return;
+      }
+    }
     const inside = focusInPanel();
+    // A terminal's X ends its shell and what it launched (D5).
+    if (isTerminalTab(tab)) await endTerminal(terminalKey(conversationId, tab));
     const next = closePanelTab(panel, tab);
     setPanel(next);
     if (!inside) return;
@@ -776,6 +884,8 @@
         const inside = focusInPanel();
         setPanel(togglePanel(panel, panelEntries[0].id as PanelTab));
         if (inside) focusWriting();
+      } else if (isTerminalTab(what)) {
+        void showTerminal();
       } else if (panelEntries.some((entry) => entry.id === what)) {
         void showTab(what);
       }
@@ -790,6 +900,8 @@
     if (!active || !panel.open || !over) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // In the person's terminal, Escape is the program's (terminal-en-el-panel D5).
+      if (inTerminal(event.target)) return;
       if (document.querySelector('[role="menu"], dialog[open], [aria-modal="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
@@ -801,7 +913,7 @@
 
   /** Beside the conversation, Escape inside the panel goes back to writing. */
   function onPanelKeys(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.defaultPrevented || over) return;
+    if (event.key !== "Escape" || event.defaultPrevented || over || inTerminal(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     focusWriting();
@@ -943,13 +1055,59 @@
     if (refused) return false;
     if (!session) return false;
     if (LIVE.includes(session.state)) return true;
+    // A paused conversation keeps its field: writing continues it, by what the
+    // daemon declared (conversacion-que-continua D5). Only one a flow opened
+    // is continued from its flow.
+    if (session.pause) return session.pause.continuation !== "none" && !configMissing;
     return session.resumable;
   });
 
-  /** A terminated-but-resumable session is resumed, not sent to. */
+  /** A paused conversation is continued, not sent to. */
   const resumes = $derived(
-    session !== undefined && !LIVE.includes(session.state) && session.resumable,
+    session !== undefined && !LIVE.includes(session.state) && (session.pause !== undefined || session.resumable),
   );
+
+  // ---- the pause (conversacion-que-continua D5, D6, D8) -------------------
+  /** The autonomy chosen for the next stretch; `undefined` keeps the one it had. */
+  let pauseMode: ListedMode | undefined = $state();
+  /** The report as the person left it; `undefined` lets the daemon decide. */
+  let pauseReport: string | undefined = $state();
+  /** The configuration the daemon said no longer launches this agent. */
+  let configMissing: string | null = $state(null);
+  $effect(() => {
+    // A new stretch starts from nothing chosen.
+    void session?.sessionId;
+    pauseMode = undefined;
+    pauseReport = undefined;
+  });
+  /** The last instruction that did not go out, while nothing went out after it. */
+  const resendable = $derived.by<HumanTurn | null>(() => {
+    for (let index = conversation.length - 1; index >= 0; index -= 1) {
+      const item = conversation[index];
+      if (item.kind === "human" && item.unsent) return canResend(conversation, item) ? item : null;
+    }
+    return null;
+  });
+  /** What the send control is named in a pause: the action it takes. */
+  const continueLabel = $derived(
+    session?.pause?.continuation === "handoff"
+      ? $t("compose.handoff.button")
+      : session?.pause?.continuation === "retry"
+        ? $t("compose.retry.button")
+        : $t("compose.resume.button"),
+  );
+
+  /** Brings an instruction that did not go out to the field, to be edited. */
+  async function editUnsent(text: string) {
+    draft = draft.trim() ? `${draft}\n${text}` : text;
+    await tick();
+    field?.focus();
+  }
+
+  /** Sends an instruction again as it was written; what is in the field stays. */
+  function resend(text: string, handoff?: string) {
+    void direct(false, text, handoff);
+  }
 
   /**
    * Whether the agent is working RIGHT NOW, which is not the same as the
@@ -1008,23 +1166,16 @@
       $t(waitingOn ? "conv.ask.up" : working ? "composer.newline.queue" : "composer.newline"),
   );
 
-  async function direct(interrupt = false) {
-    const instruction = draft.trim();
+  async function direct(interrupt = false, again?: string, report?: string) {
+    const instruction = again ?? draft.trim();
     if (!instruction || sending || optionBusy || !canSend || !session) return;
     sending = true;
     outcome = null;
-    // A resume starts a NEW session, and it runs a whole turn before the call
-    // answers. Its `session_started` reaches this connection first (design D3),
-    // so the conversation follows the resumed session instead of waiting.
-    const stop = onSessionEvent((message) => {
-      if (message.event.type !== "session_started" ||
-          (message.event.payload as {resumedFrom?: string} | undefined)?.resumedFrom !== sessionId) return;
-      stop();
-      if (draft.trim() === instruction) draft = "";
-      sending = false;
-      void refreshSessions().catch(() => {});
-      followParticipant(message.sessionId);
-    });
+    // Continuing a paused conversation opens its next stretch IN this tab: the
+    // daemon answers as soon as the stretch exists (`detach`), and the thread
+    // follows it by conversation (conversacion-que-continua D4).
+    const paused = session.pause !== undefined && !LIVE.includes(session.state);
+    const handoff = report ?? (paused ? pauseReport : undefined);
     try {
       const result = await request<{
         disposition: string;
@@ -1035,16 +1186,16 @@
         sessionId,
         instruction,
         ...(interrupt ? { interrupt: true } : {}),
+        ...(paused && pauseMode !== undefined ? { mode: pauseMode } : {}),
+        ...(paused && handoff !== undefined ? { handoff } : {}),
         // This surface is staying, so a session it resumes stays alive between
         // turns too. Without this the resumed conversation would die at its
         // first reply — which is the exact complaint this change exists to fix,
         // just moved one step later (sesion-que-espera design D2).
         detach: true,
       });
-      if (draft.trim() === instruction) draft = "";
-      if (result.disposition === "resumed" && !group.includes(result.sessionId)) {
-        followParticipant(result.sessionId);
-      } else if (result.disposition === "queued") {
+      if (again === undefined && draft.trim() === instruction) draft = "";
+      if (result.disposition === "queued") {
         // Queued is NOT attended: say so with its position and let the
         // transcript show it arrive.
         outcome = { queuePosition: result.queuePosition ?? 0 };
@@ -1056,9 +1207,12 @@
     } catch (raw) {
       const e = raw as { message?: string; detail?: string | null; remedy?: string | null };
       const detail = e?.detail ?? e?.message ?? String(raw);
-      refused = { detail, remedy: e?.remedy ?? null };
+      // The configuration a conversation ran under is gone: said with its name,
+      // and the way out is a new conversation (D5).
+      const gone = /configuration `([^`]+)`[^]*no longer/.exec(detail);
+      if (paused && gone) configMissing = gone[1];
+      else refused = { detail, remedy: e?.remedy ?? null };
     } finally {
-      stop();
       sending = false;
       void refreshSessions().catch(() => {});
     }
@@ -1350,12 +1504,21 @@
         >
           <span class="title">{workTitle}</span>
           <span class="identity">
-            <StatusBadge state={session.state} />
+            <StatusBadge state={shownState(session)} />
+            {#if session.pause && !LIVE.includes(session.state)}
+              <span class="agentName" title={absoluteTime(session.pause.since, $locale)}
+                >· {$t("thread.pausedFor", { when: relativeTime(session.pause.since, $locale) })}</span
+              >
+            {/if}
             <span class="agentName">{agentNameOf(session)}{session.profile ? " · " + configurationOf(session) : ""}</span>
           </span>
         </div>
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
-        <span class="faint since" title={absoluteTime(session.startedAt, $locale)}>{clockTime(session.startedAt)}</span>
+        <span class="faint since" title={absoluteTime(begun, $locale)}
+          >{$t(isToday(begun) ? "thread.started.today" : "thread.started.day", {
+            when: dayTime(begun, $locale),
+          })}</span
+        >
       {:else}
         <div class="ids">
           <span class="title" aria-busy="true">{$t("conv.agent")}</span>
@@ -1429,7 +1592,7 @@
       {#if !panel.open}
         <!-- The way into the panel while it is closed; open, its strip carries
              the same control. -->
-        <PanelMenu entries={panelEntries} {mac} onOpen={(tab) => void showTab(tab)} />
+        <PanelMenu entries={panelEntries} {mac} onOpen={openFromMenu} />
       {/if}
     </div>
   </div>
@@ -1457,9 +1620,28 @@
         {#if item.kind === "human"}
           <div class="turn human arrive">
             <span class="who">{$t("conv.you")}</span>
-            <div class="bubble" class:pending={item.pending}>
+            <div class="bubble" class:pending={item.pending || item.unsent !== undefined}>
               <p class="prose">{item.text}</p>
-              {#if item.pending}
+              {#if item.handoff}
+                <!-- What the new session of the agent was told, folded under
+                     the message: not something the agent remembers (D9). -->
+                <details class="thought">
+                  <summary>{$t("report.folded")}</summary>
+                  <p class="prose" translate="no">{item.handoff}</p>
+                </details>
+              {/if}
+              {#if item.unsent}
+                <!-- Accepted and never sent: said so, with why, and never as
+                     queued. Sent again or edited while nothing went out after
+                     it (conversacion-que-continua D6). -->
+                <span class="pill warn">{$t("unsent.label", { reason: $t(reasonKey(item.unsent.reason) as MessageKey) })}</span>
+                {#if canResend(conversation, item)}
+                  <span class="unsentWays">
+                    <button class="link" disabled={sending || !canSend} onclick={() => resend(item.text)}>{$t("unsent.resend")}</button>
+                    <button class="link" onclick={() => editUnsent(item.text)}>{$t("unsent.edit")}</button>
+                  </span>
+                {/if}
+              {:else if item.pending}
                 <span class="pill info">{$t("conv.pendingTurn")}</span>
               {/if}
             </div>
@@ -1587,6 +1769,14 @@
               {/if}
             </div>
           </div>
+        {:else if item.kind === "failure"}
+          <FailureNote
+            failure={item.failure}
+            agent={session ? agentNameOf(session) : $t("conv.agent")}
+            onOpenLog={() => void showTab("log")}
+          />
+        {:else if item.kind === "pause"}
+          <PauseLine {item} />
         {:else if item.kind === "permission"}
           {@render asked(item)}
         {:else if item.kind === "facts"}
@@ -1677,9 +1867,31 @@
         onDecide={(optionId, rule) => void decide(optionId, rule)}
         onMode={(mode) => void setAutonomy(sessionId, mode).catch(failed)}
         onFree={canSend ? () => void speakFreely() : undefined}
+        onReviewRules={session ? () => reviewRules(session.projectRoot) : undefined}
       />
     {/if}
 
+    {#if session?.pause && !LIVE.includes(session.state)}
+      <!-- What writing will do, said before anything is sent; the field stays
+           below it (conversacion-que-continua D5). -->
+      <PauseComposer
+        {session}
+        agent={agentNameOf(session)}
+        bind:mode={pauseMode}
+        bind:handoff={pauseReport}
+        {configMissing}
+        canRetry={resendable !== null && !sending}
+        onRetry={() => resendable && resend(resendable.text)}
+        onContinueWithReport={(report) => {
+          const text = draft.trim() || resendable?.text;
+          if (text) void direct(false, text, report);
+          else field?.focus();
+        }}
+        onNewConversation={onNewConversation && session
+          ? (report) => session && onNewConversation?.(session.projectRoot, report)
+          : undefined}
+      />
+    {/if}
     {#if canSend}
       <textarea
         bind:this={field}
@@ -1690,7 +1902,9 @@
         aria-label={$t("conv.placeholder")}
         placeholder={waitingOn && freeText
           ? $t("conv.ask.relayPlaceholder")
-          : $t("conv.placeholder") + keyHint}
+          : session?.pause?.continuation === "retry" && resendable
+            ? $t("compose.retry.placeholder") + keyHint
+            : $t("conv.placeholder") + keyHint}
       ></textarea>
     {:else if !session && !gone}
       <!-- A session just started is not in the list yet. Its field will be, so
@@ -1705,7 +1919,7 @@
            can hold responsible (modos-de-autonomia design D7). -->
       {#if session && LIVE.includes(session.state)}
         <AutonomyMenu {sessionId} mode={session.mode} {session} />
-      {:else if session?.mode}
+      {:else if session?.mode && !session.pause}
         <span class="modeChip" title={$t(`mode.${session.mode}.hint` as MessageKey)}>
           {$t("mode.label")}: {$t(`mode.${session.mode}` as MessageKey)}
         </span>
@@ -1778,7 +1992,7 @@
       {/if}
 
         {#if session?.state === "waiting_instruction"}
-          <button class="ghost end" onclick={() => confirmCancel = true}>{$t("work.end")}</button>
+          <button class="ghost end" onclick={() => confirmCancel = true}>{$t("pause.action")}</button>
         {/if}
       </div>
       {/if}
@@ -1794,17 +2008,15 @@
           <span class="queued">{$t("conv.relayed")}</span>
         {:else if outcome}
           <span class="queued">{$t("conv.queued", { n: String(outcome.queuePosition ?? 0) })}</span>
-        {:else if resumes}
+        {:else if resumes && !session?.pause}
           <span class="faint">{$t("conv.resumeHint")}</span>
-        {:else if !canSend}
-          <span class="faint">{$t("conv.closed")}</span>
         {/if}
       </span>
 
       <div class="turnActions">
       {#if session && LIVE.includes(session.state) && session.state !== "waiting_instruction"}
-        <button class="ghost destructive stop" title={$t("sessions.cancel")} onclick={() => (confirmCancel = true)}>
-          ■ {$t("sessions.cancelShort")}
+        <button class="ghost destructive stop" title={$t("pause.stopConfirm")} onclick={() => (confirmCancel = true)}>
+          ■ {$t("pause.stop")}
         </button>
       {/if}
 
@@ -1843,7 +2055,7 @@
           <kbd>{$t("conv.chord.dispatch")}</kbd>
         </button>
       {:else if canSend}
-        {@const label = resumes ? $t("sessions.resume") : $t("home.send")}
+        {@const label = session?.pause && resumes ? continueLabel : resumes ? $t("sessions.resume") : $t("home.send")}
         <button class="primary send" aria-busy={sending} aria-label={label} title={label + " · " + $t("home.sendHint")}
           disabled={sending || !!optionBusy || draft.trim() === ""}
           onclick={() => waitingOn && freeText ? void answerFreely() : void direct()}>
@@ -1872,7 +2084,7 @@
       entries={panelEntries}
       {mac}
       onFront={(tab) => setPanel({ ...panel, front: tab })}
-      onOpen={(tab) => void showTab(tab)}
+      onOpen={openFromMenu}
       onCloseTab={(tab) => void closeTabOf(tab)}
       onHide={hidePanel}
       onWidth={onPanelWidth}
@@ -1900,6 +2112,14 @@
             participants={members}
             {queued}
             {onOpenSession}
+          />
+        {:else if isTerminalTab(id) && projectRoot}
+          <PanelTerminal
+            host={conversationId}
+            tab={id}
+            folder={projectRoot}
+            shown={active && panel.open && panel.front === id}
+            onQuote={(text) => void quote(text)}
           />
         {:else if id === "files" && projectRoot}
           <PanelFiles
@@ -1930,11 +2150,31 @@
   </dialog>
 {/if}
 
+{#if closingTerminal}
+  {@const closing = closingTerminal}
+  <TerminalClose
+    known={closing.known}
+    onConfirm={() => {
+      // Read before it is let go: `closing` follows `closingTerminal`.
+      const tab = closing.tab;
+      closingTerminal = null;
+      void closeTabOf(tab, true);
+    }}
+    onCancel={() => {
+      const tab = closing.tab;
+      closingTerminal = null;
+      panelBody(tab)?.querySelector<HTMLElement>("[data-panel-focus]")?.focus();
+    }}
+  />
+{/if}
+
 {#if confirmCancel}
   <ConfirmDialog
     title={$t("confirm.title")}
-    message={$t(session?.state === "waiting_instruction" ? "work.endHint" : "sessions.cancel.warning")}
-    confirmLabel={$t(session?.state === "waiting_instruction" ? "work.end" : "sessions.cancel")}
+    message={session?.state === "waiting_instruction"
+      ? $t("pause.confirm", { agent: agentNameOf(session) })
+      : $t("pause.stopConfirm")}
+    confirmLabel={$t(session?.state === "waiting_instruction" ? "pause.action" : "pause.stop")}
     onConfirm={cancelSession}
     onCancel={() => (confirmCancel = false)}
   />

@@ -33,6 +33,9 @@ struct Stream {
     /// and any other connection receives it only while watching.
     origin: u64,
     session_id: String,
+    /// The conversation the session is a stretch of. Its own id, unless it
+    /// continues another session's conversation.
+    conversation: std::sync::Arc<str>,
 }
 
 /// A per-session append-only event writer.
@@ -67,7 +70,20 @@ impl SessionLog {
             events,
             origin,
             session_id: session_id.to_string(),
+            conversation: std::sync::Arc::from(session_id),
         });
+        self
+    }
+
+    /// Says which conversation this session is a stretch of, so that a
+    /// connection that watches the conversation receives what this log
+    /// publishes (conversacion-que-continua design D2). A log that does not
+    /// say is the first stretch of its own.
+    #[must_use]
+    pub fn in_conversation(mut self, conversation_id: &str) -> Self {
+        if let Some(stream) = &mut self.stream {
+            stream.conversation = std::sync::Arc::from(conversation_id);
+        }
         self
     }
 
@@ -87,8 +103,9 @@ impl SessionLog {
         self.writer.write_all(b"\n")?;
         self.writer.flush()?;
         if let Some(stream) = &self.stream {
-            stream.events.publish(
+            stream.events.publish_in(
                 stream.origin,
+                std::sync::Arc::clone(&stream.conversation),
                 SessionEventParams {
                     session_id: stream.session_id.clone(),
                     event: event.clone(),
@@ -121,10 +138,12 @@ mod tests {
             agent_command: vec!["mock-agent".into()],
             project_root: "C:\\repos\\fixture".into(),
             title: Some("Corregir el login".into()),
+            stretch: meltemi_proto::Stretch::default(),
         })
         .unwrap();
         log.append(SessionEventKind::PromptSent {
             text: "hello".into(),
+            instruction_id: None,
         })
         .unwrap();
         log.append(SessionEventKind::TurnCompleted {
@@ -162,13 +181,19 @@ mod tests {
             std::env::temp_dir().join(format!("meltemi-log-reopen-{}", std::process::id()));
         {
             let mut log = SessionLog::create(&data_dir, "k", "s").unwrap();
-            log.append(SessionEventKind::PromptSent { text: "one".into() })
-                .unwrap();
+            log.append(SessionEventKind::PromptSent {
+                text: "one".into(),
+                instruction_id: None,
+            })
+            .unwrap();
         }
         {
             let mut log = SessionLog::create(&data_dir, "k", "s").unwrap();
-            log.append(SessionEventKind::PromptSent { text: "two".into() })
-                .unwrap();
+            log.append(SessionEventKind::PromptSent {
+                text: "two".into(),
+                instruction_id: None,
+            })
+            .unwrap();
         }
         let path = data_dir
             .join("projects")

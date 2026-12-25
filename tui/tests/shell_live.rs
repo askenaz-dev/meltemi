@@ -229,6 +229,7 @@ async fn a_dispatch_runs_a_whole_turn_without_stopping_the_shell() {
     }
     let root = race_fixture("dispatch", 2500);
     let (endpoint, daemon) = spawn_daemon("shell-race").await;
+    common::accept_rules("shell-race", &root);
 
     let (cmd_tx, cmd_rx) = unbounded_channel::<Command>();
     let (upd_tx, mut upd_rx) = unbounded_channel::<Update>();

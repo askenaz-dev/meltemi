@@ -82,6 +82,19 @@ pub enum Command {
         action: String,
         fingerprint: Option<String>,
     },
+    /// Read the rules a project brings (`permission/project-rules`): of this
+    /// root, or of the project the shell works in.
+    ProjectRules {
+        root: Option<String>,
+    },
+    /// Accept, leave or withdraw rules of a project with the fingerprint of the
+    /// list that was on screen (`permission/accept-rules`).
+    ChangeProjectRules {
+        root: String,
+        fingerprint: String,
+        action: meltemi_proto::ProjectRulesAction,
+        rules: Vec<meltemi_proto::PermissionRule>,
+    },
     WatchLead(Option<(String, String)>),
     StopLead {
         session_id: String,
@@ -91,6 +104,12 @@ pub enum Command {
     FetchSessionLog {
         session_id: String,
         project_root: String,
+    },
+    /// Read the hand-off report a conversation would be continued with
+    /// (`conversation/handoff-report`), to be read and never edited here
+    /// (conversacion-que-continua D9).
+    HandoffReport {
+        conversation_id: String,
     },
     /// Steer a session with an instruction (`session/direct`): queued as the
     /// next turn of a live session, or resumed when it has ended and can be.
@@ -588,6 +607,24 @@ async fn serve_connection(
                         }
                     }
                 }
+                Some(Command::ProjectRules { root }) => {
+                    let root = root.or_else(|| scope.clone()).or_else(|| {
+                        std::env::current_dir()
+                            .ok()
+                            .map(|path| path.display().to_string())
+                    });
+                    if let Some(root) = root {
+                        read_project_rules(&peer, updates, &root).await;
+                    }
+                }
+                Some(Command::ChangeProjectRules {
+                    root,
+                    fingerprint,
+                    action,
+                    rules,
+                }) => {
+                    change_project_rules(&peer, updates, root, fingerprint, action, rules).await;
+                }
                 Some(Command::WatchLead(next)) => {
                     if let Some((id, _)) = observed.take() {
                         let _ = peer.request(methods::SESSION_WATCH, &serde_json::json!({"sessionId":id,"watch":false})).await;
@@ -609,6 +646,27 @@ async fn serve_connection(
                     fetch_session_log(&peer, updates, &session_id, &project_root, lang, &present)
                         .await;
                 }
+                Some(Command::HandoffReport { conversation_id }) => {
+                    let title = crate::shell::thread::report_title(lang).to_string();
+                    let update = match peer
+                        .request(
+                            methods::CONVERSATION_HANDOFF_REPORT,
+                            &json!({ "conversationId": conversation_id }),
+                        )
+                        .await
+                    {
+                        Ok(value) => Update::Reading {
+                            title,
+                            body: format!(
+                                "{}\n\n{}",
+                                crate::shell::thread::report_lead(lang),
+                                crate::approver::clean(value["report"].as_str().unwrap_or(""))
+                            ),
+                        },
+                        Err(error) => Update::Notice(error.message),
+                    };
+                    let _ = updates.send(update);
+                }
                 Some(Command::Direct { session_id, project_root, instruction, interrupt }) => {
                     // Not awaited here, and the reason is the resume branch:
                     // directing an ended session runs a whole turn before it
@@ -619,6 +677,8 @@ async fn serve_connection(
                     let updates = updates.clone();
                     tokio::spawn(async move {
                         let params = SessionDirectParams {
+                            mode: None,
+                            handoff: None,
                             session_id,
                             instruction,
                             project_root: Some(project_root),
@@ -910,7 +970,23 @@ async fn refresh_sessions(peer: &Peer, updates: &UnboundedSender<Update>) -> Vec
     if let Ok(value) = peer.request(methods::SESSION_LIST, &params).await
         && let Ok(result) = serde_json::from_value::<SessionListResult>(value)
     {
-        let rows: Vec<SessionRow> = result.sessions.into_iter().map(SessionRow::from).collect();
+        // One row per conversation, with its pause (conversacion-que-continua
+        // D2, D10). A daemon that does not know conversations answers nothing,
+        // and the rows stay one per session.
+        let conversations = match peer
+            .request(methods::CONVERSATION_LIST, &json!({}))
+            .await
+            .ok()
+            .and_then(|value| {
+                serde_json::from_value::<meltemi_proto::ConversationListResult>(value).ok()
+            }) {
+            Some(listed) => listed.conversations,
+            None => Vec::new(),
+        };
+        let (sessions, pauses) =
+            crate::shell::thread::one_per_conversation(result.sessions, &conversations);
+        let _ = updates.send(Update::Pauses(pauses));
+        let rows: Vec<SessionRow> = sessions.into_iter().map(SessionRow::from).collect();
         let ids = rows.iter().map(|row| row.id.clone()).collect();
         let _ = updates.send(Update::Sessions(rows));
         return ids;
@@ -1105,6 +1181,36 @@ async fn fetch_session_log(
     lang: Lang,
     present: &Presentation,
 ) {
+    // The whole conversation, every stretch, with a line at each pause
+    // (conversacion-que-continua D2). A daemon that does not know
+    // conversations is read by session, as before.
+    let thread = peer
+        .request(
+            methods::CONVERSATION_LOG,
+            &json!({ "conversationId": session_id, "projectRoot": project_root }),
+        )
+        .await
+        .ok()
+        .and_then(|value| {
+            serde_json::from_value::<meltemi_proto::ConversationLogResult>(value).ok()
+        });
+    if let Some(result) = thread {
+        let read = summarize_thread(
+            &result.lines,
+            crate::shell::pulse::now_secs(),
+            lang,
+            present,
+        );
+        let _ = updates.send(Update::Resendable {
+            session_id: session_id.to_string(),
+            instruction: read.resendable,
+        });
+        let _ = updates.send(Update::SessionLog {
+            session_id: session_id.to_string(),
+            lines: read.lines,
+        });
+        return;
+    }
     let params = SessionLogParams {
         project_root: project_root.to_string(),
         session_id: session_id.to_string(),
@@ -1124,6 +1230,159 @@ async fn fetch_session_log(
             lines,
         });
     }
+}
+
+/// A conversation's thread read for the drill-in: every line summarized, a
+/// pause line where a stretch ended and the next began, a failure said by its
+/// class and its phase, an instruction that did not go out said as such, and
+/// the last of those while nothing was sent after it.
+pub(super) struct ThreadRead {
+    pub lines: Vec<String>,
+    pub resendable: Option<String>,
+}
+
+pub(super) fn summarize_thread(
+    raw: &[String],
+    now: i64,
+    lang: Lang,
+    present: &Presentation,
+) -> ThreadRead {
+    use crate::shell::thread::{
+        Continued, PauseFacts, failure_line, pause_line, reason_of_ending, unsent_words,
+    };
+    use meltemi_proto::{Continuity, FailurePhase};
+    let mut lines = Vec::new();
+    let mut resendable: Option<String> = None;
+    let mut started = false;
+    let mut prompts = 0u32;
+    let mut prompt_open = false;
+    let mut phase: Option<FailurePhase> = None;
+    let mut last_ts = String::new();
+    let mut last_activity = String::new();
+    // The pause the last ending left, until a stretch continues it.
+    let mut ended: Option<(String, meltemi_proto::PauseReason, Option<i64>, usize)> = None;
+    for line in raw {
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            lines.push(line.clone());
+            continue;
+        };
+        let kind = event["type"].as_str().unwrap_or("event");
+        let ts = event["ts"].as_str().unwrap_or("").to_string();
+        let payload = &event["payload"];
+        match kind {
+            "session_started" if started => {
+                let continuity = payload["continuity"]
+                    .as_str()
+                    .and_then(|said| serde_json::from_value::<Continuity>(json!(said)).ok())
+                    .or(payload["resumedFrom"].as_str().map(|_| Continuity::Resumed));
+                let continued = Some(Continued {
+                    at: ts.as_str(),
+                    continuity,
+                    model: payload["model"].as_str(),
+                    effort: payload["effort"].as_str(),
+                });
+                let said = match ended.take() {
+                    Some((since, reason, idle_minutes, at)) => {
+                        let said = pause_line(
+                            &PauseFacts {
+                                since: &since,
+                                reason,
+                                lost_turn: false,
+                                idle_minutes,
+                                continued,
+                            },
+                            now,
+                            true,
+                            lang,
+                        );
+                        lines.truncate(at);
+                        said
+                    }
+                    // No end on record: the daemon ended without closing it.
+                    None => pause_line(
+                        &PauseFacts {
+                            since: &last_ts,
+                            reason: meltemi_proto::PauseReason::DaemonCrashed,
+                            lost_turn: prompt_open,
+                            idle_minutes: None,
+                            continued,
+                        },
+                        now,
+                        true,
+                        lang,
+                    ),
+                };
+                lines.push(said);
+                prompts = 0;
+                prompt_open = false;
+                phase = None;
+            }
+            "session_ended" => {
+                let reason = reason_of_ending(payload["reason"].as_str(), phase, prompts);
+                let idle = (reason == meltemi_proto::PauseReason::IdleTimeout)
+                    .then(|| {
+                        let from = crate::shell::pulse::epoch_secs(&last_activity)?;
+                        let to = crate::shell::pulse::epoch_secs(&ts)?;
+                        Some((to - from) / 60)
+                    })
+                    .flatten();
+                ended = Some((ts.clone(), reason, idle, lines.len()));
+                lines.push(pause_line(
+                    &PauseFacts {
+                        since: &ts,
+                        reason,
+                        lost_turn: false,
+                        idle_minutes: idle,
+                        continued: None,
+                    },
+                    now,
+                    true,
+                    lang,
+                ));
+            }
+            "error" => {
+                phase = payload["phase"]
+                    .as_str()
+                    .and_then(|said| serde_json::from_value::<FailurePhase>(json!(said)).ok())
+                    .or(phase);
+                let kind = payload["cause"]["kind"].as_str();
+                lines.push(format!(
+                    "{ts}  ▲ {}",
+                    failure_line(crate::shell::thread::agent_word(lang), kind, phase, lang)
+                ));
+            }
+            "instruction_unsent" => {
+                let reason = reason_of_ending(payload["reason"].as_str(), phase, prompts);
+                let instruction = payload["instruction"].as_str().unwrap_or("").to_string();
+                lines.push(format!(
+                    "{ts}  {} — {}",
+                    unsent_words(reason, lang),
+                    crate::approver::clean(&instruction)
+                ));
+                resendable = Some(instruction);
+            }
+            "prompt_sent" => {
+                prompts += 1;
+                prompt_open = true;
+                resendable = None;
+                lines.push(summarize_log_line(line, lang, present));
+            }
+            _ => {
+                if kind == "session_started" {
+                    started = true;
+                }
+                if kind == "turn_completed" {
+                    prompt_open = false;
+                }
+                lines.push(summarize_log_line(line, lang, present));
+            }
+        }
+        last_ts = ts.clone();
+        if kind != "session_ended" && kind != "instruction_unsent" {
+            last_activity = ts;
+        }
+    }
+    ThreadRead { lines, resendable }
 }
 
 /// Summarizes one raw JSONL session-event line into a transcript row. An
@@ -1334,6 +1593,75 @@ fn dispatch_notice(value: &serde_json::Value, agent: &str, lang: Lang) -> String
 }
 
 /// Regenerates the projected context and reports the result as a notice.
+/// Reads the rules a project brings and hands them to the list.
+async fn read_project_rules(peer: &Peer, updates: &UnboundedSender<Update>, root: &str) {
+    use crate::shell::live::RulesStatus;
+    let params = meltemi_proto::PermissionProjectRulesParams {
+        project_root: root.to_string(),
+    };
+    match peer
+        .request(methods::PERMISSION_PROJECT_RULES, &params)
+        .await
+    {
+        Ok(value) => match serde_json::from_value(value) {
+            Ok(listing) => {
+                let _ = updates.send(Update::ProjectRules(listing));
+            }
+            Err(error) => {
+                let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Failed(
+                    error.to_string(),
+                )));
+            }
+        },
+        Err(error) => {
+            let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Failed(
+                error.message,
+            )));
+        }
+    }
+}
+
+/// Accepts, leaves or withdraws rules of a project. When the file changed
+/// since the list was read nothing is done, and the list is read again.
+async fn change_project_rules(
+    peer: &Peer,
+    updates: &UnboundedSender<Update>,
+    root: String,
+    fingerprint: String,
+    action: meltemi_proto::ProjectRulesAction,
+    rules: Vec<meltemi_proto::PermissionRule>,
+) {
+    use crate::shell::live::RulesStatus;
+    let params = meltemi_proto::PermissionAcceptRulesParams {
+        project_root: root.clone(),
+        fingerprint,
+        action,
+        rules,
+    };
+    match peer
+        .request(methods::PERMISSION_ACCEPT_RULES, &params)
+        .await
+    {
+        Ok(value) => {
+            if let Ok(done) =
+                serde_json::from_value::<meltemi_proto::PermissionAcceptRulesResult>(value)
+            {
+                let _ = updates.send(Update::ProjectRules(done.listing));
+                let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Done(action)));
+            }
+        }
+        Err(error) if error.code == meltemi_proto::error_codes::PROJECT_RULES_CHANGED => {
+            let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Changed));
+            read_project_rules(peer, updates, &root).await;
+        }
+        Err(error) => {
+            let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Failed(
+                error.message,
+            )));
+        }
+    }
+}
+
 async fn project_context(peer: &Peer, updates: &UnboundedSender<Update>, scope: Option<&str>) {
     let root = match scope {
         Some(root) => root.to_string(),
@@ -1392,8 +1720,15 @@ pub(super) fn direct_notice(value: &Value, lang: Lang) -> String {
         DirectDisposition::Relayed => {
             format!("{} — {}", text(Msg::DirectRelayed, lang), result.session_id)
         }
-        DirectDisposition::Resumed => {
-            let mut notice = format!("{} — {}", text(Msg::DirectResumed, lang), result.session_id);
+        // A retry is told apart from a resumption: the agent does not remember
+        // what it never opened (conversacion-que-continua D5).
+        DirectDisposition::Resumed | DirectDisposition::Retried | DirectDisposition::HandedOff => {
+            let said = match result.disposition {
+                DirectDisposition::Retried => Msg::DirectRetried,
+                DirectDisposition::HandedOff => Msg::DirectHandedOff,
+                _ => Msg::DirectResumed,
+            };
+            let mut notice = format!("{} — {}", text(said, lang), result.session_id);
             if result.denied_permissions > 0 {
                 notice.push_str(&format!(" ({} denegado/s)", result.denied_permissions));
             }
@@ -1532,6 +1867,12 @@ fn summarize_event(params: &Value, lang: Lang, present: &Presentation) -> Option
     if let Some(line) = autonomy_said(kind, event.and_then(|e| e.get("payload")), lang) {
         return Some(format!("[{session}] {line}"));
     }
+    // A failure by its class and its phase, an instruction that did not go out,
+    // and the pause a stretch leaves: in words, never as the event's name
+    // (conversacion-que-continua D3, D6, D7).
+    if let Some(line) = conversation_said(kind, event.and_then(|e| e.get("payload")), lang) {
+        return Some(format!("[{session}] {line}"));
+    }
     if let Some(line) = internal_said(kind, event.and_then(|e| e.get("payload")), lang, present) {
         return Some(format!("[{session}] {line}"));
     }
@@ -1542,6 +1883,44 @@ fn summarize_event(params: &Value, lang: Lang, present: &Presentation) -> Option
         Some(text) => format!("[{session}] {text}"),
         None => format!("[{session}] {kind}"),
     })
+}
+
+/// What a live event of the conversation says, in words.
+fn conversation_said(kind: &str, payload: Option<&Value>, lang: Lang) -> Option<String> {
+    use crate::shell::thread::{
+        failure_line, pause_mark, reason_of_ending, reason_words, unsent_words,
+    };
+    let payload = payload?;
+    let phase = || {
+        payload["phase"].as_str().and_then(|said| {
+            serde_json::from_value::<meltemi_proto::FailurePhase>(json!(said)).ok()
+        })
+    };
+    match kind {
+        "error" => Some(format!(
+            "▲ {}",
+            failure_line(
+                crate::shell::thread::agent_word(lang),
+                payload["cause"]["kind"].as_str(),
+                phase(),
+                lang
+            )
+        )),
+        "instruction_unsent" => Some(format!(
+            "{} — {}",
+            unsent_words(reason_of_ending(payload["reason"].as_str(), None, 1), lang),
+            crate::approver::clean(payload["instruction"].as_str().unwrap_or(""))
+        )),
+        "session_ended" => {
+            let reason = reason_of_ending(payload["reason"].as_str(), None, 1);
+            let (glyph, word) = pause_mark(reason.is_failure(), true, lang);
+            Some(format!(
+                "{glyph} {word} · {}",
+                reason_words(reason, false, None, lang)
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// What an `agent_update` payload says, if it says anything.
@@ -1608,6 +1987,85 @@ mod tests {
         }
     }
     use meltemi_proto::{DirectDisposition, FullTally, SessionDirectResult, TurnStatus};
+
+    // Scenario: El drill-in muestra los tramos en un hilo
+    #[test]
+    fn the_thread_of_two_stretches_has_a_pause_line_with_its_reason() {
+        let raw: Vec<String> = [
+            json!({"type": "session_started", "ts": "2026-12-18T16:00:00Z", "payload": {}}),
+            json!({"type": "prompt_sent", "ts": "2026-12-18T16:00:02Z", "payload": {"text": "uno"}}),
+            json!({"type": "turn_completed", "ts": "2026-12-18T16:27:00Z", "payload": {}}),
+            json!({"type": "session_ended", "ts": "2026-12-18T16:42:00Z", "payload": {"reason": "idle_timeout"}}),
+            json!({"type": "session_started", "ts": "2026-12-19T09:10:00Z",
+                   "payload": {"continuity": "resumed", "model": "opus"}}),
+            json!({"type": "prompt_sent", "ts": "2026-12-19T09:10:02Z", "payload": {"text": "dos"}}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect();
+        let read = summarize_thread(&raw, 1_798_131_600, Lang::Es, &plain());
+        let pauses: Vec<&String> = read
+            .lines
+            .iter()
+            .filter(|line| line.contains("En pausa desde"))
+            .collect();
+        assert_eq!(pauses.len(), 1, "{:?}", read.lines);
+        assert!(
+            pauses[0].contains("15 min sin actividad") && pauses[0].contains("retomada 19 dic"),
+            "{}",
+            pauses[0]
+        );
+        assert_eq!(
+            read.lines.len(),
+            5,
+            "both stretches, one pause line: {:?}",
+            read.lines
+        );
+    }
+
+    // Scenario: El fallo se lee con palabras en el terminal
+    // Scenario: Lo que no salió se reenvía con una tecla
+    #[test]
+    fn a_failure_and_what_did_not_go_out_are_said_in_words() {
+        let raw: Vec<String> = [
+            json!({"type": "session_started", "ts": "2026-12-24T07:00:00Z", "payload": {}}),
+            json!({"type": "instruction_queued", "ts": "2026-12-24T07:00:01Z",
+                   "payload": {"instruction": "Arregla el build", "id": "i1"}}),
+            json!({"type": "error", "ts": "2026-12-24T07:00:04Z", "payload": {
+                "kind": "acp", "detail": "the CLI refused the connection", "phase": "handshake",
+                "cause": {"kind": "provider_handshake_failed", "detail": "no answer"}}}),
+            json!({"type": "instruction_unsent", "ts": "2026-12-24T07:00:05Z",
+                   "payload": {"instruction": "Arregla el build", "id": "i1", "reason": "error"}}),
+            json!({"type": "session_ended", "ts": "2026-12-24T07:00:05Z", "payload": {"reason": "error"}}),
+        ]
+        .iter()
+        .map(Value::to_string)
+        .collect();
+        let read = summarize_thread(&raw, 1_798_131_600, Lang::Es, &plain());
+        let all = read.lines.join("\n");
+        assert!(
+            all.contains("El agente no arrancó. No se pudo abrir la sesión con el CLI."),
+            "{all}"
+        );
+        assert!(
+            !all.contains("rechazó la conexión") && !all.contains("  error"),
+            "{all}"
+        );
+        assert!(
+            all.contains("no enviada: el agente no arrancó — Arregla el build"),
+            "{all}"
+        );
+        assert_eq!(read.resendable.as_deref(), Some("Arregla el build"));
+        // Live, the same words.
+        let live = summarize_event(
+            &json!({"sessionId": "s-1", "event": {"type": "error", "payload": {
+                "kind": "acp", "detail": "x", "phase": "turn", "cause": {"kind": "provider_turn_failed", "detail": "x"}}}}),
+            Lang::En,
+            &plain(),
+        )
+        .unwrap();
+        assert!(live.contains("The agent: the turn failed."), "{live}");
+    }
 
     // Scenario: El rehúso llega en el idioma del shell
     #[test]
@@ -1707,6 +2165,7 @@ mod tests {
             status: None,
             denied_permissions: 0,
             empty_turn: false,
+            conversation_id: None,
         })
         .expect("serializes");
         let notice = direct_notice(&queued, Lang::Es);
@@ -1729,6 +2188,7 @@ mod tests {
             status: Some(TurnStatus::Completed),
             denied_permissions: 0,
             empty_turn: false,
+            conversation_id: None,
         })
         .expect("serializes");
         let notice = direct_notice(&resumed, Lang::En);

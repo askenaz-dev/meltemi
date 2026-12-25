@@ -229,7 +229,9 @@
       </span>
       {#if notice.target}
         <span class="acts">
-          <button class="link" onclick={() => go(notice)}>{$t(GO[notice.kind])}</button>
+          <button class="link" onclick={() => go(notice)}>
+            {$t(notice.target.type === "rules" ? "rules.notice.review" : GO[notice.kind])}
+          </button>
         </span>
       {/if}
     </div>

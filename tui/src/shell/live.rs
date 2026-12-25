@@ -381,6 +381,25 @@ pub struct GateRow {
     pub artifact: String,
 }
 
+/// What became of the last thing done with a project's rules, said in the list
+/// in the reader's language (reglas-de-un-repositorio-ajeno).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RulesStatus {
+    /// It was done.
+    Done(meltemi_proto::ProjectRulesAction),
+    /// The file changed since the list was read: nothing was done, and the list
+    /// was read again.
+    Changed,
+    /// The key takes a rule that waits, and that one does not.
+    NotWaiting,
+    /// The key takes an accepted rule, and that one is not.
+    NotAccepted,
+    /// No rule waits.
+    NoneWaiting,
+    /// The daemon refused, in its words.
+    Failed(String),
+}
+
 /// An update pushed from the connection actor to the UI.
 #[derive(Debug, Clone)]
 pub enum Update {
@@ -402,6 +421,10 @@ pub enum Update {
     /// The diagnosis, composed in the client (meltemi-doctor).
     Doctor(meltemi_client::doctor::Report),
     WorktreeSetup(serde_json::Value),
+    /// The rules a project brings were (re)read (reglas-de-un-repositorio-ajeno).
+    ProjectRules(meltemi_proto::PermissionProjectRulesResult),
+    /// What became of the last thing done with them.
+    ProjectRulesStatus(RulesStatus),
     /// The known-project registry was (re)queried.
     Projects(Vec<ProjectRow>),
     /// The lanes of a race were (re)read for the board.
@@ -460,6 +483,22 @@ pub enum Update {
     /// and this coexist without either having to win (estado-en-vivo design
     /// D1).
     SessionState(meltemi_proto::SessionStateParams),
+    /// The pause of every row that stands for a conversation with no process,
+    /// by row id, as `conversation/list` declared it (conversacion-que-continua
+    /// D3). Sent with each refresh of the list, before the rows.
+    Pauses(HashMap<String, meltemi_proto::ConversationPause>),
+    /// A text to read in its own window: the hand-off report, or what the
+    /// agent said of a failure (conversacion-que-continua D7, D9).
+    Reading {
+        title: String,
+        body: String,
+    },
+    /// The instruction of the open conversation that did not go out and may be
+    /// sent again: nothing was sent after it (conversacion-que-continua D6).
+    Resendable {
+        session_id: String,
+        instruction: Option<String>,
+    },
 }
 
 /// How many notices the list remembers of this run (avisos-que-se-van D10).
@@ -533,6 +572,10 @@ pub struct LiveData {
     pub lead_selected: usize,
     pub lead_return: Option<String>,
     pub worktree_setup: Option<serde_json::Value>,
+    /// The rules a project brings, as the daemon listed them last.
+    pub project_rules: Option<meltemi_proto::PermissionProjectRulesResult>,
+    /// What became of the last thing done with them, said in the list.
+    pub project_rules_status: Option<RulesStatus>,
     /// The live session the detail view is showing, when one is open. While
     /// set, transcript lines of any other session are dropped instead of
     /// interleaving two transcripts in one buffer.
@@ -544,6 +587,12 @@ pub struct LiveData {
     /// The spinner's frame and the instant the clocks count against, fixed by
     /// the event loop before each draw (senales-de-vida D5).
     pub pulse: Pulse,
+    /// The pause of each row whose conversation has no process, by row id.
+    pub pauses: HashMap<String, meltemi_proto::ConversationPause>,
+    /// What the reading window shows, when it is open: its title and its text.
+    pub reading: Option<(String, String)>,
+    /// The open conversation's instruction that did not go out, and whose.
+    pub resendable: Option<(String, String)>,
 }
 
 impl Default for LiveData {
@@ -587,9 +636,35 @@ impl LiveData {
             lead_selected: 0,
             lead_return: None,
             worktree_setup: None,
+            project_rules: None,
+            project_rules_status: None,
             observed_live: None,
             governing: HashMap::new(),
             pulse: Pulse::default(),
+            pauses: HashMap::new(),
+            reading: None,
+            resendable: None,
+        }
+    }
+
+    /// The pause of a row that stands for a conversation with no process.
+    #[must_use]
+    pub fn pause_of(&self, row: &SessionRow) -> Option<&meltemi_proto::ConversationPause> {
+        if row.is_historical() {
+            self.pauses.get(&row.id)
+        } else {
+            None
+        }
+    }
+
+    /// Whether an instruction has anywhere to go: a live session takes it, a
+    /// paused conversation is continued by what the daemon declared, and one a
+    /// flow opened is continued from its flow (conversacion-que-continua D5).
+    #[must_use]
+    pub fn accepts(&self, row: &SessionRow) -> bool {
+        match self.pause_of(row) {
+            Some(pause) => pause.continuation != meltemi_proto::Continuation::None,
+            None => row.accepts_instruction(),
         }
     }
 
@@ -706,6 +781,12 @@ impl LiveData {
                 }
                 self.conn = conn;
             }
+            Update::Pauses(pauses) => self.pauses = pauses,
+            Update::Reading { title, body } => self.reading = Some((title, body)),
+            Update::Resendable {
+                session_id,
+                instruction,
+            } => self.resendable = instruction.map(|text| (session_id, text)),
             Update::Sessions(rows) => {
                 self.sessions = rows;
                 if self.selected >= self.sessions.len() {
@@ -816,6 +897,8 @@ impl LiveData {
                 }
             }
             Update::WorktreeSetup(setup) => self.worktree_setup = Some(setup),
+            Update::ProjectRules(listing) => self.project_rules = Some(listing),
+            Update::ProjectRulesStatus(status) => self.project_rules_status = Some(status),
             Update::Notice(text) => {
                 self.notices.push(text);
                 // Bounded: the oldest leave, and the count never exceeds the list.

@@ -36,6 +36,31 @@ export function absoluteTime(iso: string, locale: Locale): string {
   }).format(date);
 }
 
+/**
+ * An instant of a conversation as a person says it: the time alone when it is
+ * today, the day and the month when it is this year, and the year as well when
+ * it is not (conversacion-que-continua, Pantallas). Always through `Intl`, with
+ * the app's locale; `now` is explicit so a test can say what today is.
+ */
+export function dayTime(iso: string, locale: Locale, now = Date.now()): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  const today = new Date(now);
+  const clock: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit" };
+  if (date.toDateString() === today.toDateString()) {
+    return new Intl.DateTimeFormat(locale, clock).format(date);
+  }
+  const day: Intl.DateTimeFormatOptions = { ...clock, day: "numeric", month: "short" };
+  if (date.getFullYear() !== today.getFullYear()) day.year = "numeric";
+  return new Intl.DateTimeFormat(locale, day).format(date);
+}
+
+/** Whether an instant fell on the day of `now`, in local time. */
+export function isToday(iso: string, now = Date.now()): boolean {
+  const date = new Date(iso);
+  return !Number.isNaN(date.getTime()) && date.toDateString() === new Date(now).toDateString();
+}
+
 /** `hh:mm:ss` of an ISO instant, for transcript lines. */
 export function clockTime(iso: string): string {
   const date = new Date(iso);

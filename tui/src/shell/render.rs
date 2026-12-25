@@ -343,7 +343,12 @@ fn footer_text(state: &ShellState, live: &LiveData, ctx: &ShellCtx, width: usize
     if state.input_mode() == crate::shell::keymap::InputMode::TextInput {
         return ctx.msg(Msg::HintExitField).to_string();
     }
-    let mut keys = ctx.msg(Msg::HintKeys).to_string();
+    // Over a paused conversation, what Enter will do comes first
+    // (conversacion-que-continua D10).
+    let mut keys = paused_hint(state, live, ctx).map_or_else(
+        || ctx.msg(Msg::HintKeys).to_string(),
+        |hint| format!("{hint} | {}", ctx.msg(Msg::HintKeys)),
+    );
     if live.notices_unseen > 0 {
         let unseen = ctx
             .msg(Msg::NoticesUnseen)
@@ -384,6 +389,42 @@ fn fleet_key_hint(state: &ShellState, live: &LiveData, ctx: &ShellCtx) -> Option
         Msg::FleetUnfold
     });
     Some(format!("{} {word}", crate::shell::state::FLEET_UNFOLD_KEY))
+}
+
+/// What Enter will do to the paused conversation under the cursor, before
+/// anything is pressed, with the keys that read its report or its failure and
+/// send again what did not go out (conversacion-que-continua D10).
+fn paused_hint(state: &ShellState, live: &LiveData, ctx: &ShellCtx) -> Option<String> {
+    if state.view() != View::Sessions || state.top_overlay().is_some() {
+        return None;
+    }
+    let row = live.selected_session()?;
+    let pause = live.pause_of(row)?;
+    let resend = state.is_drilled()
+        && live
+            .resendable
+            .as_ref()
+            .is_some_and(|(session, _)| session == &row.id);
+    Some(crate::shell::thread::pause_hint(pause, resend, ctx.lang))
+}
+
+/// How a row stands: its stretch's state, or the pause of its conversation —
+/// `‖` / `=` «en pausa», and a failed one `▲` / `!` «falló» (D3, P6).
+fn row_state_label(live: &LiveData, row: &SessionRow, lang: Lang) -> (Glyph, &'static str) {
+    match live.pause_of(row) {
+        Some(pause) => {
+            let (_, word) = crate::shell::thread::pause_mark(pause.failed, true, lang);
+            (
+                if pause.failed {
+                    glyphs::FAILED
+                } else {
+                    glyphs::PAUSED
+                },
+                word,
+            )
+        }
+        None => session_state_label(row.state, lang),
+    }
 }
 
 /// The list of notices, the most recent first.
@@ -1488,7 +1529,7 @@ fn render_sessions(
                     .iter()
                     .position(|candidate| candidate.id == session.id)
                     .unwrap_or(usize::MAX);
-                let (glyph, word) = session_state_label(session.state, ctx.lang);
+                let (glyph, word) = row_state_label(live, session, ctx.lang);
                 let marker = if index == live.selected {
                     glyphs::FOCUS.text(&ctx.present)
                 } else {
@@ -1578,7 +1619,7 @@ pub(crate) fn direction_prospect(row: Option<&SessionRow>, relay: bool) -> Msg {
 fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &ShellCtx) {
     let header = match live.selected_session() {
         Some(row) => {
-            let (glyph, word) = session_state_label(row.state, ctx.lang);
+            let (glyph, word) = row_state_label(live, row, ctx.lang);
             // The mode rides with the state, because what a session is allowed
             // to decide is as much its condition as whether it is running.
             let mut line = format!("{} {} {}", glyph.text(&ctx.present), word, row.id);
@@ -1634,7 +1675,33 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
     // foot of a live session and of one that ended, because the changes of
     // both can be read (paneles-a-un-gesto D3).
     let changes_key = crate::shell::changes::word(crate::shell::changes::Word::Key, ctx.lang);
-    let subtitle = if historical {
+    let paused = live
+        .selected_session()
+        .and_then(|row| live.pause_of(row).map(|pause| (row, pause)));
+    let subtitle = if let Some((row, pause)) = paused {
+        // A paused conversation, not a finished one: what Enter does, the keys
+        // that read and resend, and since when (conversacion-que-continua D10).
+        let resend = live
+            .resendable
+            .as_ref()
+            .is_some_and(|(session, _)| session == &row.id);
+        let since = crate::shell::thread::day_time(
+            &pause.since,
+            live.pulse.now.unwrap_or_else(pulse::now_secs),
+            ctx.lang,
+        )
+        .unwrap_or_else(|| pause.since.clone());
+        let (_, word) = crate::shell::thread::pause_mark(pause.failed, true, ctx.lang);
+        format!(
+            "{word} · {since} · {} | {changes_key} | Esc {}",
+            crate::shell::thread::pause_hint(pause, resend, ctx.lang),
+            if ctx.lang == Lang::Es {
+                "atrás"
+            } else {
+                "back"
+            }
+        )
+    } else if historical {
         let resumable = live.selected_session().is_some_and(|r| r.resumable);
         if ctx.lang == Lang::Es {
             if resumable {
@@ -1658,10 +1725,16 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
     // What `: direct` would do to THIS session, before anything is typed: queue
     // a turn, resume it, or nothing at all. The drill-in is where the user
     // decides, so it is where the consequence belongs.
-    let prospect = format!(
-        ": direct — {}",
-        ctx.msg(direction_prospect(live.selected_session(), false))
-    );
+    let prospect = match paused {
+        Some((_, pause)) => format!(
+            ": direct — {}",
+            crate::shell::thread::continuation_words(pause.continuation, ctx.lang)
+        ),
+        None => format!(
+            ": direct — {}",
+            ctx.msg(direction_prospect(live.selected_session(), false))
+        ),
+    };
 
     let mut lines = vec![
         Line::styled(header, ctx.heading()),
@@ -1912,6 +1985,17 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
             lines.push(Line::styled(label, ctx.emphasis()));
         } else {
             lines.push(Line::from(label));
+        }
+        // On the daemon's word: a rule of the project nobody accepted on this
+        // machine would have granted it, and `g` goes to the rules
+        // (reglas-de-un-repositorio-ajeno D6).
+        if row.waiting_rule.is_some() {
+            lines.push(Line::from(format!(
+                "    {} {} · {}",
+                glyphs::RULE_WAITING.text(&ctx.present),
+                ctx.msg(Msg::TrayWaitingRule),
+                ctx.msg(Msg::TrayWaitingRuleKey)
+            )));
         }
         if let Some(coordinator) = &row.coordinator_session_id {
             let session_label = |id: &str| {
@@ -2445,6 +2529,9 @@ fn render_overlay(
                     }
                 }
                 ConfirmAction::CreateRule => create_rule_prompt(live, ctx),
+                ConfirmAction::AcceptProjectRules => {
+                    crate::shell::rules_list::confirm_all(live.project_rules.as_ref(), ctx.lang)
+                }
             };
             (
                 if ctx.lang == Lang::Es {
@@ -2471,11 +2558,22 @@ fn render_overlay(
             ctx.msg(Msg::NoticesTitle).to_string(),
             notices_list(live, ctx),
         ),
+        Overlay::Reading => match &live.reading {
+            Some((title, body)) => (
+                title.clone(),
+                format!("{body}\n\n{}", ctx.msg(Msg::HintExitField)),
+            ),
+            None => (String::new(), ctx.msg(Msg::HintExitField).to_string()),
+        },
+        Overlay::ProjectRules { selected } => (
+            ctx.msg(Msg::RulesTitle).to_string(),
+            project_rules_overlay(*selected, live, ctx),
+        ),
     };
 
     let (pct_w, pct_h) = match overlay {
         Overlay::Onboarding => (72, 72),
-        Overlay::Notices => (84, 80),
+        Overlay::Notices | Overlay::Reading => (84, 80),
         Overlay::Palette { .. } => (72, 90),
         Overlay::Help => (60, 50),
         Overlay::Input { .. } => (72, 40),
@@ -2484,6 +2582,7 @@ fn render_overlay(
         // lines, which are the ones that say what Enter does.
         Overlay::Autonomy { .. } => (80, 70),
         Overlay::FullWarning { .. } => (92, 96),
+        Overlay::ProjectRules { .. } => (90, 80),
         _ => (60, 30),
     };
     let popup = centered(area, pct_w, pct_h);
@@ -2499,6 +2598,44 @@ fn render_overlay(
             .wrap(Wrap { trim: true }),
         popup,
     );
+}
+
+/// The rules a project brings, with what became of the last thing done with
+/// them first: that the file changed, above all, is read before the list.
+fn project_rules_overlay(selected: usize, live: &LiveData, ctx: &ShellCtx) -> String {
+    use crate::shell::live::RulesStatus;
+    use meltemi_proto::ProjectRulesAction;
+    let status = live
+        .project_rules_status
+        .as_ref()
+        .map(|status| match status {
+            RulesStatus::Done(ProjectRulesAction::Accept) => {
+                ctx.msg(Msg::RulesAccepted).to_string()
+            }
+            RulesStatus::Done(ProjectRulesAction::Leave) => ctx.msg(Msg::RulesLeft).to_string(),
+            RulesStatus::Done(ProjectRulesAction::Withdraw) => {
+                ctx.msg(Msg::RulesWithdrawn).to_string()
+            }
+            RulesStatus::Changed => format!(
+                "{} {}",
+                glyphs::RULE_BROAD.text(&ctx.present),
+                ctx.msg(Msg::RulesChanged)
+            ),
+            RulesStatus::NotWaiting => ctx.msg(Msg::RulesNotWaiting).to_string(),
+            RulesStatus::NotAccepted => ctx.msg(Msg::RulesNotAccepted).to_string(),
+            RulesStatus::NoneWaiting => ctx.msg(Msg::RulesNoneWaiting).to_string(),
+            RulesStatus::Failed(why) => crate::approver::clean(why),
+        });
+    let list = crate::shell::rules_list::overlay(
+        live.project_rules.as_ref(),
+        selected,
+        &ctx.present,
+        ctx.lang,
+    );
+    match status {
+        Some(status) => format!("{status}\n\n{list}"),
+        None => list,
+    }
 }
 
 /// The confirmation text for creating a rule from the selected request: names
@@ -5330,6 +5467,48 @@ mod tests {
     }
 
     #[test]
+    fn the_tray_says_a_rule_of_the_project_waits_and_the_key_that_leads_to_it() {
+        // Scenario: La bandeja dice que una regla espera
+        let mut waits = pending("perm-1", "execute", false, false);
+        waits.summary = "npm test".into();
+        waits.waiting_rule = Some(meltemi_proto::PermissionRule {
+            effect: meltemi_proto::PermissionRuleEffect::Allow,
+            tool: Some("execute".into()),
+            command_prefix: Some("npm test".into()),
+            exact: false,
+            path_prefix: None,
+            scope: meltemi_proto::PermissionRuleScope::Project,
+        });
+        let mut other = pending("perm-2", "execute", false, false);
+        other.summary = "make".into();
+        let mut live = connected();
+        live.apply(Update::PermissionQueue(vec![waits, other]));
+        let out = draw(&permissions_view(), &live, &ctx(default_present()), 200, 30);
+        assert!(
+            out.contains("○ Una regla de este proyecto lo permitiría. No rige porque no la has aceptado en este equipo. · g revisa las reglas del proyecto"),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches("Una regla de este proyecto").count(),
+            1,
+            "only where the daemon says so:\n{out}"
+        );
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = draw(&permissions_view(), &live, &english, 200, 30);
+        assert!(out.contains("g reviews the project's rules"), "{out}");
+        // The ASCII twin.
+        let ascii = Presentation::resolve(&PresentationEnv {
+            ascii_flag: true,
+            ..Default::default()
+        });
+        let out = draw(&permissions_view(), &live, &ctx(ascii), 200, 30);
+        assert!(out.contains("    o Una regla de este proyecto"), "{out}");
+    }
+
+    #[test]
     fn a_title_cannot_write_the_trays_mark_for_itself() {
         // Scenario: La bandeja marca la herramienta interna que espera
         // Scenario: Un título no dibuja la marca de la bandeja
@@ -5645,5 +5824,102 @@ mod tests {
             !idle.contains("03:08"),
             "an idle session shows no clock: {idle}"
         );
+    }
+
+    /// `s-1` ended, standing for a conversation paused with this pause.
+    fn paused_conversation(continuation: meltemi_proto::Continuation, failed: bool) -> LiveData {
+        let mut live = connected();
+        let mut pauses = std::collections::HashMap::new();
+        pauses.insert(
+            "s-1".to_string(),
+            meltemi_proto::ConversationPause {
+                reason: if failed {
+                    meltemi_proto::PauseReason::StartFailed
+                } else {
+                    meltemi_proto::PauseReason::IdleTimeout
+                },
+                since: "2026-08-16T08:36:00Z".into(),
+                failed,
+                phase: failed.then_some(meltemi_proto::FailurePhase::Handshake),
+                cause: failed.then(|| meltemi_proto::FailureCause {
+                    kind: Some("provider_handshake_failed".into()),
+                    layer: Some("cli".into()),
+                    detail: "no answer in 60 s".into(),
+                    remedy: None,
+                }),
+                continuation,
+                unsent: u32::from(failed),
+            },
+        );
+        live.apply(Update::Pauses(pauses));
+        live.apply(Update::Sessions(vec![session(SessionState::Ended, None)]));
+        live
+    }
+
+    // Scenario: Una conversación en pausa se lista con su glifo
+    #[test]
+    fn a_paused_conversation_is_listed_with_its_glyph_and_its_word() {
+        let live = paused_conversation(meltemi_proto::Continuation::Resume, false);
+        let unicode = draw(&ShellState::new(), &live, &ctx(default_present()), 100, 24);
+        assert!(unicode.contains("‖ en pausa"), "{unicode}");
+        assert!(!unicode.contains("finalizada"), "{unicode}");
+        let ascii = draw(&ShellState::new(), &live, &ctx(ascii_no_color()), 100, 24);
+        assert!(ascii.contains("= en pausa"), "the ASCII twin: {ascii}");
+        // A failed pause wears the failure's row.
+        let failed = paused_conversation(meltemi_proto::Continuation::Retry, true);
+        let out = draw(
+            &ShellState::new(),
+            &failed,
+            &ctx(default_present()),
+            100,
+            24,
+        );
+        assert!(out.contains("▲ falló"), "{out}");
+    }
+
+    // Scenario: El pie dice qué hará Enter
+    #[test]
+    fn the_footer_says_what_enter_will_do_over_a_paused_conversation() {
+        let live = paused_conversation(meltemi_proto::Continuation::Handoff, false);
+        let out = draw(&ShellState::new(), &live, &ctx(default_present()), 120, 24);
+        let footer: String = out.chars().skip(120 * 23).collect();
+        assert!(
+            footer.contains("Enter continúa con un informe") && footer.contains("i informe"),
+            "the footer says Enter continues with a report and the key that shows it: {footer}"
+        );
+        let resumes = paused_conversation(meltemi_proto::Continuation::Resume, false);
+        let out = draw(
+            &ShellState::new(),
+            &resumes,
+            &ctx(default_present()),
+            120,
+            24,
+        );
+        let footer: String = out.chars().skip(120 * 23).collect();
+        assert!(
+            footer.contains("Enter retoma") && !footer.contains("i informe"),
+            "{footer}"
+        );
+    }
+
+    // Scenario: Lo que no salió se reenvía con una tecla
+    #[test]
+    fn the_footer_announces_the_key_that_sends_again_what_did_not_go_out() {
+        let mut live = paused_conversation(meltemi_proto::Continuation::Retry, true);
+        live.resendable = Some(("s-1".into(), "Arregla el build".into()));
+        let out = draw(&in_the_detail(), &live, &ctx(default_present()), 120, 24);
+        let footer: String = out.chars().skip(120 * 23).collect();
+        assert!(
+            footer.contains("r reenvía")
+                && footer.contains("d detalle")
+                && footer.contains("Enter reintenta"),
+            "{footer}"
+        );
+        // The detail says it is paused, never finished, and what Enter does.
+        assert!(
+            out.contains("falló") && out.contains("Enter lo intenta de nuevo"),
+            "{out}"
+        );
+        assert!(!out.contains("no reanudable"), "{out}");
     }
 }

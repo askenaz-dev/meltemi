@@ -375,6 +375,7 @@ fn permission_rules_and_queue_conform() {
     );
 
     let pending = PendingPermission {
+        waiting_rule: None,
         coordinator_session_id: None,
         request_id: "req-1".into(),
         session_id: "sess-1".into(),
@@ -426,6 +427,7 @@ fn permission_rules_and_queue_conform() {
             "permission",
             "pendingPermission",
             &PendingPermission {
+                waiting_rule: None,
                 command: Some("meltemi status".into()),
                 path: None,
                 preview: None,
@@ -443,6 +445,7 @@ fn permission_rules_and_queue_conform() {
         "permission",
         "pendingPermission",
         &PendingPermission {
+            waiting_rule: None,
             expires_in_seconds: Some(-4),
             expired: true,
             suggested_rule: None,
@@ -454,6 +457,7 @@ fn permission_rules_and_queue_conform() {
         "permission",
         "pendingPermission",
         &PendingPermission {
+            waiting_rule: None,
             expires_in_seconds: None,
             suggested_rule: None,
             ..pending.clone()
@@ -496,6 +500,7 @@ fn permission_rules_and_queue_conform() {
         "permission",
         "rulesResult",
         &PermissionRulesResult {
+            waiting: vec![],
             mode: None,
             until: None,
             returns_to: None,
@@ -552,6 +557,7 @@ fn permission_rules_and_queue_conform() {
                 status,
                 rule_saved: None,
                 rule_file: None,
+                rule_accepted: None,
             },
         );
     }
@@ -563,7 +569,24 @@ fn permission_rules_and_queue_conform() {
             status: PermissionDecideStatus::Applied,
             rule_saved: Some(false),
             rule_file: Some("/repo/.meltemi/permissions.toml".into()),
+            rule_accepted: None,
         },
+    );
+    // A rule of the project written and not accepted on this machine.
+    assert_conforms(
+        "permission",
+        "decideResult",
+        &PermissionDecideResult {
+            status: PermissionDecideStatus::Applied,
+            rule_saved: Some(true),
+            rule_file: Some("/repo/.meltemi/permissions.toml".into()),
+            rule_accepted: Some(false),
+        },
+    );
+    assert_rejected(
+        "permission",
+        "decideResult",
+        &json!({ "status": "applied", "ruleAccepted": "yes" }),
     );
 }
 
@@ -661,6 +684,7 @@ fn what_governs_a_session_says_when_full_ends() {
         "permission",
         "rulesResult",
         &PermissionRulesResult {
+            waiting: vec![],
             mode: Some(AutonomyMode::Full),
             until: Some(AutonomyUntil::Turn),
             returns_to: Some(AutonomyMode::Semi),
@@ -689,6 +713,7 @@ fn what_governs_a_session_says_when_full_ends() {
 fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them() {
     // Scenario: Manual pregunta también por una herramienta interna
     let waiting = PendingPermission {
+        waiting_rule: None,
         request_id: "perm-1".into(),
         session_id: "sess-1".into(),
         tool: "other".into(),
@@ -723,6 +748,7 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
     // What is not one does not say so: the field is absent, never `false`, so
     // an entry of any other request is byte for byte what it was.
     let other = PendingPermission {
+        waiting_rule: None,
         internal: false,
         ..waiting.clone()
     };
@@ -777,6 +803,7 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
         (InternalTools::Deny, "deny"),
     ] {
         let governing = PermissionRulesResult {
+            waiting: vec![],
             mode: None,
             until: None,
             returns_to: None,
@@ -811,6 +838,7 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
         "permission",
         "rulesResult",
         &serde_json::to_value(PermissionRulesResult {
+            waiting: vec![],
             internal_tools: Some(InternalTools::Unknown),
             ..later
         })
@@ -996,6 +1024,9 @@ fn session_list_and_log_conform() {
         profile_label: None,
         // And what the session is about (titulo-de-sesion D3).
         title: Some("Corregir el login del portal".into()),
+        // And the conversation it is a stretch of (conversacion-que-continua).
+        conversation_id: Some("sess-0".into()),
+        continuity: Some(Continuity::Resumed),
     };
     assert_conforms("session-list", "sessionInfo", &info);
     // An interrupted session has no end and is not resumable.
@@ -1536,6 +1567,8 @@ fn session_direct_conforms() {
             project_root: Some("C:\\repos\\fixture".into()),
             interrupt: false,
             detach: false,
+            mode: None,
+            handoff: None,
         },
     );
     // The additive flag, the three ways tablero-de-carrera fixed in writing:
@@ -1547,6 +1580,8 @@ fn session_direct_conforms() {
         project_root: None,
         interrupt: true,
         detach: false,
+        mode: None,
+        handoff: None,
     };
     assert_conforms("session-direct", "params", &asking);
     let plain = SessionDirectParams {
@@ -1577,6 +1612,7 @@ fn session_direct_conforms() {
             status: None,
             denied_permissions: 0,
             empty_turn: false,
+            conversation_id: None,
         },
     );
     // Resumed: a terminated resumable session was resumed with the instruction.
@@ -1591,6 +1627,7 @@ fn session_direct_conforms() {
             status: Some(TurnStatus::Completed),
             denied_permissions: 2,
             empty_turn: false,
+            conversation_id: None,
         },
     );
 }
@@ -2062,6 +2099,8 @@ fn project_registry_conforms() {
         },
     );
     let project = ProjectInfo {
+        rules_new: 0,
+        rules_waiting: 0,
         project_key: "a1b2c3d4e5f60718".into(),
         root: "C:\\repos\\fixture".into(),
         exists: true,
@@ -2223,6 +2262,7 @@ fn session_events_conform() {
             agent_command: vec!["mock-agent".into()],
             project_root: "C:\\repos\\fixture".into(),
             title: Some("Corregir el login del portal".into()),
+            stretch: Stretch::continuing("grandparent", Continuity::Resumed, None),
         },
         // The same event without a title: what a dispatched lane writes, and
         // what every session recorded before titles existed looks like.
@@ -2233,9 +2273,11 @@ fn session_events_conform() {
             agent_command: vec!["mock-agent".into()],
             project_root: "C:\\repos\\fixture".into(),
             title: None,
+            stretch: Stretch::default(),
         },
         SessionEventKind::PromptSent {
             text: "Complete the proposal".into(),
+            instruction_id: None,
         },
         SessionEventKind::RefsExpanded {
             expansions: vec![RefExpansion {
@@ -2484,6 +2526,16 @@ fn session_events_conform() {
             agent_id: Some("claude-code".into()),
             level: 1,
         },
+        // The agent's own session, on record when it opens
+        // (conversacion-que-continua D1): one that loads and one that does not.
+        SessionEventKind::AgentSessionOpened {
+            agent_session_id: "0f3c2a9e-agent".into(),
+            supports_load: true,
+        },
+        SessionEventKind::AgentSessionOpened {
+            agent_session_id: "thread-7".into(),
+            supports_load: false,
+        },
         SessionEventKind::TaskStarted {
             change: "add-thing".into(),
             task: "1.1".into(),
@@ -2504,6 +2556,8 @@ fn session_events_conform() {
         },
         SessionEventKind::InstructionQueued {
             instruction: "also add a dark theme".into(),
+            id: None,
+            handoff: None,
         },
         SessionEventKind::HumanEdit {
             file: "src/lib.rs".into(),
@@ -2520,6 +2574,8 @@ fn session_events_conform() {
         SessionEventKind::Error {
             kind: "agent_spawn_failed".into(),
             detail: "No such file or directory".into(),
+            phase: None,
+            cause: None,
         },
     ];
     for kind in events {
@@ -2532,9 +2588,1001 @@ fn session_events_conform() {
             session_id: "sess-1".into(),
             event: event(SessionEventKind::PromptSent {
                 text: "hello".into(),
+                instruction_id: None,
             }),
         },
     );
+}
+
+/// The events and fields of conversacion-que-continua, held to the discipline
+/// every additive change of the log is held to: what is new conforms, what is
+/// degenerate is refused, a log written before it is still read, and a reader
+/// built before it is not broken by it.
+mod conversacion_que_continua {
+    use super::*;
+
+    /// A line of a log, as a reader finds it.
+    fn line(kind: &str, payload: Value) -> Value {
+        json!({ "v": 1, "ts": TS, "type": kind, "payload": payload })
+    }
+
+    // Scenario: El índice reconstruido conserva el id del agente
+    #[test]
+    fn the_opening_of_the_agents_session_names_its_id_and_whether_it_loads() {
+        let opened = event(SessionEventKind::AgentSessionOpened {
+            agent_session_id: "agent-1".into(),
+            supports_load: true,
+        });
+        assert_conforms("session-event", "sessionEvent", &opened);
+        assert_eq!(
+            serde_json::to_value(&opened).unwrap(),
+            line(
+                "agent_session_opened",
+                json!({ "agentSessionId": "agent-1", "supportsLoad": true })
+            ),
+            "the id and the capability, and nothing an authentication would need"
+        );
+        // Both facts are the event: one without either is not one.
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line("agent_session_opened", json!({ "supportsLoad": true })),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "agent_session_opened",
+                json!({ "agentSessionId": "agent-1" }),
+            ),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "agent_session_opened",
+                json!({ "agentSessionId": "", "supportsLoad": true }),
+            ),
+        );
+        // A reader meets a field a later daemon added to it, and reads the rest.
+        let later: SessionEvent = serde_json::from_value(line(
+            "agent_session_opened",
+            json!({ "agentSessionId": "agent-1", "supportsLoad": false, "later": 1 }),
+        ))
+        .expect("an unknown field is ignored");
+        assert_eq!(
+            later,
+            event(SessionEventKind::AgentSessionOpened {
+                agent_session_id: "agent-1".into(),
+                supports_load: false,
+            })
+        );
+    }
+
+    // Scenario: El prompt nombra su instrucción aunque el texto cambie
+    #[test]
+    fn an_accepted_instruction_has_an_id_and_its_prompt_names_it() {
+        let queued = event(SessionEventKind::InstructionQueued {
+            instruction: "read @notes.md".into(),
+            id: Some("3f2a".into()),
+            handoff: None,
+        });
+        assert_conforms("session-event", "sessionEvent", &queued);
+        let sent = event(SessionEventKind::PromptSent {
+            text: "read @notes.md\n\n<notes.md>\nremember the milk\n</notes.md>".into(),
+            instruction_id: Some("3f2a".into()),
+        });
+        assert_conforms("session-event", "sessionEvent", &sent);
+        assert_eq!(
+            serde_json::to_value(&sent).unwrap()["payload"]["instructionId"],
+            serde_json::to_value(&queued).unwrap()["payload"]["id"],
+            "the pairing is by id: the texts differ by design"
+        );
+
+        // Omitted, both are byte for byte what they were before the fields.
+        let unnamed = event(SessionEventKind::InstructionQueued {
+            instruction: "also add a dark theme".into(),
+            id: None,
+            handoff: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&unnamed).unwrap(),
+            line(
+                "instruction_queued",
+                json!({ "instruction": "also add a dark theme" })
+            )
+        );
+        let flow = event(SessionEventKind::PromptSent {
+            text: "Complete the proposal".into(),
+            instruction_id: None,
+        });
+        assert_eq!(
+            serde_json::to_value(&flow).unwrap(),
+            line("prompt_sent", json!({ "text": "Complete the proposal" }))
+        );
+        // And a log written before them is read as it always was.
+        let older: SessionEvent = serde_json::from_value(line(
+            "instruction_queued",
+            json!({ "instruction": "also add a dark theme" }),
+        ))
+        .expect("a queued instruction without an id");
+        assert_eq!(older, unnamed);
+        let older: SessionEvent = serde_json::from_value(line(
+            "prompt_sent",
+            json!({ "text": "Complete the proposal" }),
+        ))
+        .expect("a prompt without an instruction");
+        assert_eq!(older, flow);
+
+        // An id that names nothing is a broken record, not an unknown one.
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "instruction_queued",
+                json!({ "instruction": "x", "id": "" }),
+            ),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line("prompt_sent", json!({ "text": "x", "instructionId": "" })),
+        );
+    }
+
+    /// A start event as a flow wrote it before conversations existed.
+    fn started(stretch: Stretch) -> SessionEvent {
+        event(SessionEventKind::SessionStarted {
+            resumed_from: None,
+            mode: None,
+            session_id: "sess-1".into(),
+            agent_command: vec!["mock-agent".into()],
+            project_root: "/repo".into(),
+            title: None,
+            stretch,
+        })
+    }
+
+    // Scenario: Tres tramos declaran una conversación
+    // Scenario: Una cadena anterior al cambio es una conversación
+    #[test]
+    fn a_session_says_which_conversation_it_is_a_stretch_of() {
+        // The first stretch names itself; the next ones name it and say how
+        // they continue it, in each of the three ways there are.
+        assert_conforms(
+            "session-event",
+            "sessionEvent",
+            &started(Stretch::first("sess-1")),
+        );
+        for continuity in Continuity::ALL {
+            let continued = started(Stretch::continuing("sess-0", continuity, None));
+            assert_conforms("session-event", "sessionEvent", &continued);
+            let payload = &serde_json::to_value(&continued).unwrap()["payload"];
+            // Beside the other fields of the event, not nested under a name.
+            assert_eq!(payload["conversationId"], "sess-0");
+            assert_eq!(payload["continuity"], continuity.as_str());
+            assert!(payload.get("stretch").is_none(), "{payload}");
+        }
+        // The schema's ways of continuing are the type's, one for one.
+        let schema = schema_doc("session-event");
+        let listed = schema["$defs"]["sessionEvent"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["properties"]["type"]["const"] == "session_started")
+            .expect("the start event")["properties"]["payload"]["properties"]["continuity"]["enum"]
+            .clone();
+        let known: Vec<Value> = Continuity::ALL
+            .iter()
+            .map(|continuity| json!(continuity.as_str()))
+            .collect();
+        assert_eq!(listed, Value::Array(known.clone()));
+        assert_eq!(
+            schema_doc("session-list")["$defs"]["sessionInfo"]["properties"]["continuity"]["enum"],
+            Value::Array(known),
+            "and the listing's are the same"
+        );
+
+        // Naming no conversation, the event is byte for byte what it was, and a
+        // log written before conversations existed reads as naming none: its
+        // conversation is then the root of its `resumedFrom` chain.
+        let before = line(
+            "session_started",
+            json!({ "sessionId": "sess-1", "agentCommand": ["mock-agent"], "projectRoot": "/repo" }),
+        );
+        assert_eq!(
+            serde_json::to_value(started(Stretch::default())).unwrap(),
+            before
+        );
+        let older: SessionEvent = serde_json::from_value(before).expect("a start without one");
+        assert_eq!(older, started(Stretch::default()));
+        let chained: SessionEvent = serde_json::from_value(line(
+            "session_started",
+            json!({
+                "sessionId": "sess-2", "resumedFrom": "sess-1",
+                "agentCommand": ["mock-agent"], "projectRoot": "/repo"
+            }),
+        ))
+        .expect("a resumed start without one");
+        assert!(matches!(
+            chained.kind,
+            SessionEventKind::SessionStarted { stretch, .. } if stretch == Stretch::default()
+        ));
+
+        // A conversation with no name, or a way of continuing that is not one.
+        for broken in [
+            json!({ "conversationId": "" }),
+            json!({ "continuity": "forked" }),
+        ] {
+            let mut instance = serde_json::to_value(started(Stretch::default())).unwrap();
+            for (key, value) in broken.as_object().unwrap() {
+                instance["payload"][key] = value.clone();
+            }
+            assert_rejected("session-event", "sessionEvent", &instance);
+        }
+    }
+
+    // Scenario: El listado por sesión no cambia
+    #[test]
+    fn the_listing_by_session_names_each_sessions_conversation() {
+        let stretch = SessionInfo {
+            mode: None,
+            model: None,
+            effort: None,
+            session_id: "sess-2".into(),
+            agent_command: vec!["mock-agent".into()],
+            project_root: "/repo".into(),
+            state: SessionState::Ended,
+            level: 1,
+            final_status: Some(TurnStatus::Completed),
+            started_at: TS.into(),
+            ended_at: Some(TS.into()),
+            resumable: true,
+            agent_id: None,
+            profile: None,
+            profile_label: None,
+            title: None,
+            conversation_id: Some("sess-1".into()),
+            continuity: Some(Continuity::Retried),
+        };
+        assert_conforms("session-list", "sessionInfo", &stretch);
+        let encoded = serde_json::to_value(&stretch).unwrap();
+        assert_eq!(encoded["conversationId"], "sess-1");
+        assert_eq!(encoded["continuity"], "retried");
+
+        // What a daemon built before the fields answers is still read, and an
+        // entry that names neither is byte for byte what it was.
+        let mut before = encoded.clone();
+        before.as_object_mut().unwrap().remove("conversationId");
+        before.as_object_mut().unwrap().remove("continuity");
+        let older: SessionInfo = serde_json::from_value(before.clone()).expect("an older entry");
+        assert_eq!(older.conversation_id, None);
+        assert_eq!(older.continuity, None);
+        assert_eq!(serde_json::to_value(&older).unwrap(), before);
+
+        let mut unnamed = encoded;
+        unnamed["conversationId"] = json!("");
+        assert_rejected("session-list", "sessionInfo", &unnamed);
+    }
+
+    /// The enum a `$defs` entry of the conversation schema lists.
+    fn listed(def: &str) -> Value {
+        schema_doc("conversation")["$defs"][def]["enum"].clone()
+    }
+
+    fn names<T: Copy>(all: &[T], name: fn(T) -> &'static str) -> Value {
+        Value::Array(all.iter().map(|value| json!(name(*value))).collect())
+    }
+
+    /// A conversation that is paused after a start that failed.
+    fn paused() -> ConversationInfo {
+        ConversationInfo {
+            conversation_id: "sess-1".into(),
+            project_root: "/repo".into(),
+            title: Some("Corregir el login del portal".into()),
+            agent_command: vec!["mock-agent".into()],
+            agent_id: Some("claude-code".into()),
+            profile: Some("work".into()),
+            state: ConversationState::Paused,
+            session_id: "sess-3".into(),
+            stretches: 3,
+            started_at: "2026-08-16T08:36:00Z".into(),
+            last_activity_at: "2026-12-18T16:42:00Z".into(),
+            mode: Some(AutonomyMode::Semi),
+            model: Some("opus".into()),
+            effort: Some("high".into()),
+            pending_permissions: 0,
+            pause: Some(ConversationPause {
+                reason: PauseReason::StartFailed,
+                since: "2026-12-18T16:42:00Z".into(),
+                failed: true,
+                phase: Some(FailurePhase::Open),
+                cause: Some(FailureCause {
+                    kind: Some("provider_refused_session".into()),
+                    layer: Some("the official `claude` CLI".into()),
+                    detail: "the CLI did not answer in 60 seconds".into(),
+                    remedy: Some("Try again.".into()),
+                }),
+                continuation: Continuation::Resume,
+                unsent: 1,
+            }),
+        }
+    }
+
+    // Scenario: Una conversación de tres tramos es una entrada
+    // Scenario: La entrada en pausa dice qué hará escribir
+    #[test]
+    fn a_conversation_is_listed_with_its_state_its_pause_and_what_writing_will_do() {
+        assert_conforms(
+            "conversation",
+            "listParams",
+            &ConversationListParams::default(),
+        );
+        assert_conforms(
+            "conversation",
+            "listParams",
+            &ConversationListParams {
+                project_root: Some("/repo".into()),
+                state: Some(ConversationState::Paused),
+                limit: Some(20),
+            },
+        );
+
+        let paused = paused();
+        assert_conforms("conversation", "conversationInfo", &paused);
+        // Every reason and every answer, in an entry that is otherwise whole.
+        for reason in PauseReason::ALL {
+            for continuation in Continuation::ALL {
+                let mut entry = paused.clone();
+                let pause = entry.pause.as_mut().unwrap();
+                pause.reason = reason;
+                pause.continuation = continuation;
+                pause.failed = reason.is_failure();
+                assert_conforms("conversation", "conversationInfo", &entry);
+            }
+        }
+        // A pause that is not a failure names no phase and no cause, and still
+        // says whether it failed and how many instructions did not leave.
+        let idle = ConversationPause {
+            reason: PauseReason::IdleTimeout,
+            since: "2026-12-18T16:42:00Z".into(),
+            failed: false,
+            phase: None,
+            cause: None,
+            continuation: Continuation::Handoff,
+            unsent: 0,
+        };
+        assert_conforms("conversation", "pause", &idle);
+        assert_eq!(
+            serde_json::to_value(&idle).unwrap(),
+            json!({
+                "reason": "idle_timeout", "since": "2026-12-18T16:42:00Z", "failed": false,
+                "continuation": "handoff", "unsent": 0
+            })
+        );
+
+        // A conversation with a live stretch, in each of its states: no pause.
+        for state in ConversationState::ALL {
+            if state == ConversationState::Paused {
+                continue;
+            }
+            let live = ConversationInfo {
+                state,
+                pending_permissions: 2,
+                pause: None,
+                ..paused.clone()
+            };
+            assert_conforms("conversation", "conversationInfo", &live);
+            assert!(serde_json::to_value(&live).unwrap().get("pause").is_none());
+        }
+        assert_conforms(
+            "conversation",
+            "listResult",
+            &ConversationListResult {
+                conversations: vec![paused.clone()],
+            },
+        );
+        assert_conforms(
+            "conversation",
+            "listResult",
+            &ConversationListResult::default(),
+        );
+
+        // The schema's words are the types', one for one.
+        assert_eq!(
+            listed("conversationState"),
+            names(&ConversationState::ALL, ConversationState::as_str)
+        );
+        assert_eq!(
+            listed("pauseReason"),
+            names(&PauseReason::ALL, PauseReason::as_str)
+        );
+        assert_eq!(
+            listed("continuation"),
+            names(&Continuation::ALL, Continuation::as_str)
+        );
+        assert_eq!(
+            listed("failurePhase"),
+            names(&FailurePhase::ALL, FailurePhase::as_str)
+        );
+        // And the state of a conversation is the state of its stretch, with
+        // the two endings of a session read as a pause.
+        for state in ALL_SESSION_STATES {
+            let conversation = ConversationState::of(state);
+            if state.is_live() {
+                assert_eq!(
+                    serde_json::to_value(conversation).unwrap(),
+                    serde_json::to_value(state).unwrap()
+                );
+            } else {
+                assert_eq!(conversation, ConversationState::Paused, "{state:?}");
+            }
+        }
+
+        // What is not a conversation: one without an id, with no stretch, in a
+        // state or for a reason nobody defined.
+        let whole = serde_json::to_value(&paused).unwrap();
+        for (pointer, broken) in [
+            ("/conversationId", json!("")),
+            ("/stretches", json!(0)),
+            ("/state", json!("ended")),
+            ("/pause/reason", json!("finished")),
+            ("/pause/continuation", json!("fork")),
+            ("/pause/unsent", json!(-1)),
+            ("/pause/phase", json!("stderr")),
+        ] {
+            let mut instance = whole.clone();
+            *instance.pointer_mut(pointer).expect(pointer) = broken;
+            assert_rejected("conversation", "conversationInfo", &instance);
+        }
+        let mut without_reason = whole.clone();
+        without_reason["pause"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reason");
+        assert_rejected("conversation", "conversationInfo", &without_reason);
+
+        // A client reads an entry a later daemon added a field to.
+        let mut later = whole;
+        later["somethingNew"] = json!(1);
+        later["pause"]["somethingNew"] = json!(1);
+        let read: ConversationInfo = serde_json::from_value(later).expect("unknown fields");
+        assert_eq!(read, paused);
+    }
+
+    // Scenario: El hilo se lee de principio a fin con sus tramos
+    // Scenario: Seguir una conversación alcanza al tramo que venga
+    #[test]
+    fn a_thread_is_read_by_pages_and_followed_by_conversation() {
+        assert_conforms(
+            "conversation",
+            "logParams",
+            &ConversationLogParams {
+                conversation_id: "sess-2".into(),
+                project_root: Some("/repo".into()),
+                offset: Some(40),
+                limit: Some(20),
+            },
+        );
+        let bare = ConversationLogParams {
+            conversation_id: "sess-1".into(),
+            project_root: None,
+            offset: None,
+            limit: None,
+        };
+        assert_conforms("conversation", "logParams", &bare);
+        assert_eq!(
+            serde_json::to_value(&bare).unwrap(),
+            json!({ "conversationId": "sess-1" }),
+            "no project is asked for: any stretch names the conversation"
+        );
+        let page = ConversationLogResult {
+            conversation_id: "sess-1".into(),
+            total: 42,
+            offset: 40,
+            lines: vec!["{\"v\":1}".into(), "{\"v\":1}".into()],
+            stretches: vec![
+                StretchStart {
+                    session_id: "sess-1".into(),
+                    offset: 0,
+                    lines: 30,
+                },
+                StretchStart {
+                    session_id: "sess-2".into(),
+                    offset: 30,
+                    lines: 12,
+                },
+            ],
+        };
+        assert_conforms("conversation", "logResult", &page);
+        // A thread says where each of its stretches starts, on every page.
+        let mut mapless = serde_json::to_value(&page).unwrap();
+        mapless["stretches"] = json!([]);
+        assert_rejected("conversation", "logResult", &mapless);
+        assert_rejected(
+            "conversation",
+            "logParams",
+            &json!({ "conversationId": "" }),
+        );
+        assert_rejected(
+            "conversation",
+            "logParams",
+            &json!({ "projectRoot": "/repo" }),
+        );
+
+        for watch in [true, false] {
+            assert_conforms(
+                "conversation",
+                "watchParams",
+                &ConversationWatchParams {
+                    conversation_id: "sess-1".into(),
+                    project_root: None,
+                    watch,
+                },
+            );
+        }
+        // Paused: there is no stretch to name. Alive: the one that is.
+        let paused = ConversationWatchResult {
+            conversation_id: "sess-1".into(),
+            watching: true,
+            session_id: None,
+        };
+        assert_conforms("conversation", "watchResult", &paused);
+        assert!(
+            serde_json::to_value(&paused)
+                .unwrap()
+                .get("sessionId")
+                .is_none()
+        );
+        assert_conforms(
+            "conversation",
+            "watchResult",
+            &ConversationWatchResult {
+                session_id: Some("sess-3".into()),
+                ..paused
+            },
+        );
+        assert_rejected(
+            "conversation",
+            "watchParams",
+            &json!({ "conversationId": "sess-1" }),
+        );
+    }
+
+    // Scenario: Continuar desacoplado responde con el tramo
+    // Scenario: Instrucción tras un arranque fallido lo reintenta
+    #[test]
+    fn directing_a_conversation_says_what_happened_and_in_which_conversation() {
+        // Answered as soon as the new stretch exists: its id, the
+        // conversation's, and no status, because the turn has not happened.
+        let detached = SessionDirectResult {
+            disposition: DirectDisposition::Resumed,
+            session_id: "sess-3".into(),
+            resumed_from: Some("sess-2".into()),
+            queue_position: None,
+            status: None,
+            denied_permissions: 0,
+            empty_turn: false,
+            conversation_id: Some("sess-1".into()),
+        };
+        assert_conforms("session-direct", "result", &detached);
+        let encoded = serde_json::to_value(&detached).unwrap();
+        assert_eq!(encoded["conversationId"], "sess-1");
+        assert!(encoded.get("status").is_none(), "{encoded}");
+
+        // A retry is its own answer, never a resumption.
+        let retried = SessionDirectResult {
+            disposition: DirectDisposition::Retried,
+            status: Some(TurnStatus::Completed),
+            ..detached.clone()
+        };
+        assert_conforms("session-direct", "result", &retried);
+        assert_eq!(
+            serde_json::to_value(&retried).unwrap()["disposition"],
+            "retried"
+        );
+        // Queued in the stretch somebody else opened: the same conversation.
+        assert_conforms(
+            "session-direct",
+            "result",
+            &SessionDirectResult {
+                disposition: DirectDisposition::Queued,
+                resumed_from: None,
+                queue_position: Some(1),
+                ..detached.clone()
+            },
+        );
+
+        // Without the conversation, the answer is byte for byte what a daemon
+        // built before the field sent, and that answer is still read.
+        let before = json!({
+            "disposition": "resumed", "sessionId": "sess-3", "resumedFrom": "sess-2",
+            "deniedPermissions": 0
+        });
+        let older: SessionDirectResult = serde_json::from_value(before.clone()).expect("older");
+        assert_eq!(older.conversation_id, None);
+        assert_eq!(serde_json::to_value(&older).unwrap(), before);
+
+        let mut unnamed = encoded.clone();
+        unnamed["conversationId"] = json!("");
+        assert_rejected("session-direct", "result", &unnamed);
+        let mut unknown = encoded;
+        unknown["disposition"] = json!("forked");
+        assert_rejected("session-direct", "result", &unknown);
+    }
+
+    // Scenario: El modelo cambiado en vivo rige al retomar
+    #[test]
+    fn a_stretch_says_the_model_and_the_effort_it_starts_with() {
+        let starts = started(
+            Stretch::continuing("sess-0", Continuity::Resumed, Some(OpenedBy::Person))
+                .starting_with(Some("opus".into()), Some("high".into())),
+        );
+        assert_conforms("session-event", "sessionEvent", &starts);
+        let payload = &serde_json::to_value(&starts).unwrap()["payload"];
+        assert_eq!(payload["model"], "opus");
+        assert_eq!(payload["effort"], "high");
+        // One without the other, and neither: a lever nobody chose is absent,
+        // never empty.
+        let only_model =
+            started(Stretch::by_person("sess-1").starting_with(Some("opus".into()), None));
+        assert_conforms("session-event", "sessionEvent", &only_model);
+        assert!(
+            serde_json::to_value(&only_model).unwrap()["payload"]
+                .get("effort")
+                .is_none()
+        );
+        let neither = serde_json::to_value(started(Stretch::by_person("sess-1"))).unwrap();
+        assert!(neither["payload"].get("model").is_none(), "{neither}");
+        for lever in ["model", "effort"] {
+            let mut empty = serde_json::to_value(&starts).unwrap();
+            empty["payload"][lever] = json!("");
+            assert_rejected("session-event", "sessionEvent", &empty);
+        }
+        // A reader of a log from before the fields reads a start that names
+        // neither.
+        let older: SessionEvent = serde_json::from_value(line(
+            "session_started",
+            json!({ "sessionId": "sess-1", "agentCommand": ["mock-agent"], "projectRoot": "/repo" }),
+        ))
+        .expect("a start without levers");
+        assert!(matches!(
+            older.kind,
+            SessionEventKind::SessionStarted { stretch, .. }
+                if stretch.model.is_none() && stretch.effort.is_none()
+        ));
+    }
+
+    // Scenario: Bajar la autonomía al retomar rige desde la primera petición
+    // Scenario: El cambio al continuar queda en el registro
+    #[test]
+    fn the_autonomy_of_the_next_stretch_is_kept_named_or_named_none() {
+        let direct = |mode: Option<Option<AutonomyMode>>| SessionDirectParams {
+            session_id: "sess-1".into(),
+            instruction: "carry on".into(),
+            project_root: None,
+            interrupt: false,
+            detach: false,
+            mode,
+            handoff: None,
+        };
+        // Three things can be said, and they are three shapes on the wire.
+        let kept = serde_json::to_value(direct(None)).unwrap();
+        assert_eq!(
+            kept,
+            json!({ "sessionId": "sess-1", "instruction": "carry on" }),
+            "not naming one sends what a caller sent before the field existed"
+        );
+        let rules_alone = serde_json::to_value(direct(Some(None))).unwrap();
+        assert_eq!(rules_alone["mode"], Value::Null);
+        assert!(rules_alone.as_object().unwrap().contains_key("mode"));
+        for mode in AutonomyMode::BY_LIST {
+            let named = direct(Some(Some(mode)));
+            assert_conforms("session-direct", "params", &named);
+            assert_eq!(serde_json::to_value(&named).unwrap()["mode"], mode.as_str());
+        }
+        assert_conforms("session-direct", "params", &direct(None));
+        assert_conforms("session-direct", "params", &direct(Some(None)));
+
+        // And each is read back as what it was.
+        for said in [None, Some(None), Some(Some(AutonomyMode::Manual))] {
+            let wire = serde_json::to_value(direct(said)).unwrap();
+            let read: SessionDirectParams = serde_json::from_value(wire).expect("reads back");
+            assert_eq!(read.mode, said);
+        }
+
+        // No conversation is continued in `full`, and a word that is no mode
+        // is not degraded into one.
+        for not_a_mode in [json!("full"), json!("yolo"), json!(true)] {
+            let mut instance = kept.clone();
+            instance["mode"] = not_a_mode;
+            assert_rejected("session-direct", "params", &instance);
+        }
+
+        // The change is on the record with the client that asked for it.
+        assert_conforms(
+            "session-event",
+            "sessionEvent",
+            &event(SessionEventKind::AutonomyChanged {
+                from: Some(AutonomyMode::Autonomous),
+                to: Some(AutonomyMode::Manual),
+                until: None,
+                declared_by: Some("meltemi-desktop".into()),
+                cause: None,
+                granted: None,
+            }),
+        );
+    }
+
+    // Scenario: El informe se lee antes de enviar
+    // Scenario: El informe editado es el que viaja
+    // Scenario: Sin informe también se continúa
+    #[test]
+    fn the_handoff_report_is_read_sent_edited_or_left_out_and_is_on_the_record() {
+        assert_conforms(
+            "conversation",
+            "handoffReportParams",
+            &ConversationHandoffReportParams {
+                conversation_id: "sess-2".into(),
+                project_root: None,
+            },
+        );
+        let read = ConversationHandoffReportResult {
+            conversation_id: "sess-1".into(),
+            report: "Handoff report.\nConversation sess-1: 2 stretch(es).".into(),
+            lines: 2,
+            omitted: 0,
+        };
+        assert_conforms("conversation", "handoffReportResult", &read);
+        // A report says how many lines it has and how many it left out.
+        for missing in ["report", "lines", "omitted"] {
+            let mut instance = serde_json::to_value(&read).unwrap();
+            instance.as_object_mut().unwrap().remove(missing);
+            assert_rejected("conversation", "handoffReportResult", &instance);
+        }
+
+        let direct = |handoff: Option<&str>| SessionDirectParams {
+            session_id: "sess-1".into(),
+            instruction: "carry on".into(),
+            project_root: None,
+            interrupt: false,
+            detach: false,
+            mode: None,
+            handoff: handoff.map(str::to_string),
+        };
+        // The person's text, an empty one that sends none, and none at all:
+        // three things, and the last is what every caller sent before.
+        assert_conforms(
+            "session-direct",
+            "params",
+            &direct(Some("what I kept of it")),
+        );
+        assert_conforms("session-direct", "params", &direct(Some("")));
+        assert_eq!(
+            serde_json::to_value(direct(Some(""))).unwrap()["handoff"],
+            "",
+            "an empty report is said, not dropped: it asks for none to travel"
+        );
+        assert_eq!(
+            serde_json::to_value(direct(None)).unwrap(),
+            json!({ "sessionId": "sess-1", "instruction": "carry on" })
+        );
+
+        // What happened is said, and is never a resumption.
+        let handed_off = SessionDirectResult {
+            disposition: DirectDisposition::HandedOff,
+            session_id: "sess-2".into(),
+            resumed_from: Some("sess-1".into()),
+            queue_position: None,
+            status: Some(TurnStatus::Completed),
+            denied_permissions: 0,
+            empty_turn: false,
+            conversation_id: Some("sess-1".into()),
+        };
+        assert_conforms("session-direct", "result", &handed_off);
+        assert_eq!(
+            serde_json::to_value(&handed_off).unwrap()["disposition"],
+            "handed_off"
+        );
+
+        // The report that travelled is on the record with the instruction that
+        // opened the stretch; an instruction with none is what it always was.
+        let opening = event(SessionEventKind::InstructionQueued {
+            instruction: "carry on".into(),
+            id: Some("3f2a".into()),
+            handoff: Some("Handoff report.".into()),
+        });
+        assert_conforms("session-event", "sessionEvent", &opening);
+        assert_eq!(
+            serde_json::to_value(&opening).unwrap()["payload"]["handoff"],
+            "Handoff report."
+        );
+        let older: SessionEvent = serde_json::from_value(line(
+            "instruction_queued",
+            json!({ "instruction": "carry on", "id": "3f2a" }),
+        ))
+        .expect("an instruction with no report");
+        assert!(matches!(
+            older.kind,
+            SessionEventKind::InstructionQueued { handoff: None, .. }
+        ));
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &line(
+                "instruction_queued",
+                json!({ "instruction": "x", "handoff": "" }),
+            ),
+        );
+    }
+
+    #[test]
+    fn a_session_says_who_opened_its_conversation() {
+        let by_person = started(Stretch::by_person("sess-1"));
+        assert_conforms("session-event", "sessionEvent", &by_person);
+        assert_eq!(
+            serde_json::to_value(&by_person).unwrap()["payload"]["openedBy"],
+            "person"
+        );
+        let by_flow = started(Stretch::first("sess-1"));
+        assert_conforms("session-event", "sessionEvent", &by_flow);
+        assert_eq!(
+            serde_json::to_value(&by_flow).unwrap()["payload"]["openedBy"],
+            "flow"
+        );
+        // A stretch that continues carries over who opened the conversation.
+        let continued = started(Stretch::continuing(
+            "sess-0",
+            Continuity::Retried,
+            Some(OpenedBy::Person),
+        ));
+        assert_conforms("session-event", "sessionEvent", &continued);
+        let mut nobody = serde_json::to_value(&by_person).unwrap();
+        nobody["payload"]["openedBy"] = json!("agent");
+        assert_rejected("session-event", "sessionEvent", &nobody);
+    }
+
+    // Scenario: La causa del adaptador llega entera
+    // Scenario: Un agente sin causa estructurada conserva su mensaje
+    // Scenario: El error dice en qué fase ocurrió
+    #[test]
+    fn an_error_says_its_phase_and_carries_its_cause() {
+        let whole = FailureCause {
+            kind: Some("provider_cli_not_launchable".into()),
+            layer: Some("the official `claude` CLI".into()),
+            detail: "the binary could not be launched".into(),
+            remedy: Some("Install the provider CLI and sign in.".into()),
+        };
+        // Every phase, with the cause an adapter gives.
+        for phase in FailurePhase::ALL {
+            let failed = event(SessionEventKind::Error {
+                kind: "agent_session_failed".into(),
+                detail: "acp session failed".into(),
+                phase: Some(phase),
+                cause: Some(whole.clone()),
+            });
+            assert_conforms("session-event", "sessionEvent", &failed);
+            assert_eq!(
+                serde_json::to_value(&failed).unwrap()["payload"]["phase"],
+                phase.as_str()
+            );
+        }
+        // An agent that gave a message and nothing else: the detail alone.
+        let plain = event(SessionEventKind::Error {
+            kind: "agent_session_failed".into(),
+            detail: "acp session failed".into(),
+            phase: Some(FailurePhase::Turn),
+            cause: Some(FailureCause {
+                detail: "Internal error: the provider gave up".into(),
+                ..FailureCause::default()
+            }),
+        });
+        assert_conforms("session-event", "sessionEvent", &plain);
+        assert_eq!(
+            serde_json::to_value(&plain).unwrap()["payload"]["cause"],
+            json!({ "detail": "Internal error: the provider gave up" }),
+            "no class, layer or remedy is invented for it"
+        );
+
+        // Omitted, the event is byte for byte what it was before the fields,
+        // and a log written before them is read as it always was.
+        let bare = event(SessionEventKind::Error {
+            kind: "agent_spawn_failed".into(),
+            detail: "No such file or directory".into(),
+            phase: None,
+            cause: None,
+        });
+        let before = line(
+            "error",
+            json!({ "kind": "agent_spawn_failed", "detail": "No such file or directory" }),
+        );
+        assert_eq!(serde_json::to_value(&bare).unwrap(), before);
+        let older: SessionEvent = serde_json::from_value(before).expect("an error without a phase");
+        assert_eq!(older, bare);
+
+        // A phase that is not one, and a cause that says nothing, are refused.
+        let with = |phase: Value, cause: Value| {
+            line(
+                "error",
+                json!({ "kind": "k", "detail": "d", "phase": phase, "cause": cause }),
+            )
+        };
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &with(json!("stderr"), json!({ "detail": "d" })),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &with(json!("turn"), json!({ "kind": "k" })),
+        );
+        assert_rejected(
+            "session-event",
+            "sessionEvent",
+            &with(json!("turn"), json!({ "detail": "d", "kind": "" })),
+        );
+        // The schema's phases are the type's, one for one.
+        let schema = schema_doc("session-event");
+        let listed = schema["$defs"]["sessionEvent"]["oneOf"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|event| event["properties"]["type"]["const"] == "error")
+            .expect("the error event")["properties"]["payload"]["properties"]["phase"]["enum"]
+            .clone();
+        let known: Vec<Value> = FailurePhase::ALL
+            .iter()
+            .map(|phase| json!(phase.as_str()))
+            .collect();
+        assert_eq!(listed, Value::Array(known));
+    }
+
+    // Scenario: El arranque falla y el mensaje consta
+    // Scenario: Lo encolado al detener consta como no enviado
+    #[test]
+    fn what_was_accepted_and_never_sent_is_on_record_with_its_text_and_why() {
+        let unsent = event(SessionEventKind::InstructionUnsent {
+            instruction: "find out why the build is slow".into(),
+            id: Some("3f2a".into()),
+            reason: "error".into(),
+        });
+        assert_conforms("session-event", "sessionEvent", &unsent);
+        assert_eq!(
+            serde_json::to_value(&unsent).unwrap(),
+            line(
+                "instruction_unsent",
+                json!({
+                    "instruction": "find out why the build is slow",
+                    "id": "3f2a",
+                    "reason": "error"
+                })
+            )
+        );
+        // The text and the reason are the event.
+        for broken in [
+            json!({ "instruction": "x" }),
+            json!({ "reason": "error" }),
+            json!({ "instruction": "x", "reason": "" }),
+            json!({ "instruction": "x", "reason": "error", "id": "" }),
+        ] {
+            assert_rejected(
+                "session-event",
+                "sessionEvent",
+                &line("instruction_unsent", broken),
+            );
+        }
+        // An empty instruction is still a text somebody sent.
+        assert_conforms(
+            "session-event",
+            "sessionEvent",
+            &event(SessionEventKind::InstructionUnsent {
+                instruction: String::new(),
+                id: None,
+                reason: "lever_refused".into(),
+            }),
+        );
+    }
 }
 
 /// The live-state notification (estado-en-vivo design D1).
@@ -3011,6 +4059,8 @@ fn project_list_conforms() {
         },
     );
     let project = ProjectInfo {
+        rules_new: 0,
+        rules_waiting: 0,
         project_key: "a1b2c3d4e5f60718".into(),
         root: "C:\\repos\\fixture".into(),
         exists: true,
@@ -3026,6 +4076,8 @@ fn project_list_conforms() {
         "project-list",
         "projectInfo",
         &ProjectInfo {
+            rules_new: 0,
+            rules_waiting: 0,
             active_sessions: 0,
             ..project.clone()
         },
@@ -3035,6 +4087,8 @@ fn project_list_conforms() {
         "project-list",
         "projectInfo",
         &ProjectInfo {
+            rules_new: 0,
+            rules_waiting: 0,
             exists: false,
             ..project.clone()
         },
@@ -4232,6 +5286,8 @@ fn error_codes_match_catalog() {
         // 6xxx opens a domain: identity and mesh. A list somebody has to edit is
         // the point — it is what made 2005's drift visible.
         error_codes::IDENTITY_UNAVAILABLE,
+        // 7xxx: what a person consents to about the rules a project brings.
+        error_codes::PROJECT_RULES_CHANGED,
     ];
     let mut sorted = constants.to_vec();
     sorted.sort_unstable();
@@ -5052,6 +6108,8 @@ fn a_session_carries_the_name_of_its_configuration() {
         profile: Some("trabajo".into()),
         profile_label: Some("Cliente A".into()),
         title: None,
+        conversation_id: None,
+        continuity: None,
     };
     assert_conforms("session-list", "sessionInfo", &named);
     let wire = serde_json::to_value(&named).unwrap();
@@ -5197,4 +6255,231 @@ fn change_land_conforms() {
             ..previewed
         },
     );
+}
+
+/// The rules a repository brings, and what a person does with them on this
+/// machine (reglas-de-un-repositorio-ajeno D5, D6).
+#[test]
+fn the_rules_a_project_brings_conform() {
+    let rule = |effect: PermissionRuleEffect, command: Option<&str>| PermissionRule {
+        effect,
+        tool: Some("execute".into()),
+        exact: false,
+        command_prefix: command.map(Into::into),
+        path_prefix: None,
+        scope: PermissionRuleScope::Project,
+    };
+    let npm = rule(PermissionRuleEffect::Allow, Some("npm test"));
+    let every = rule(PermissionRuleEffect::Allow, None);
+    let push = rule(PermissionRuleEffect::Deny, Some("git push"));
+    assert_conforms(
+        "permission",
+        "projectRulesParams",
+        &PermissionProjectRulesParams {
+            project_root: "C:\\repos\\scheduled".into(),
+        },
+    );
+    let listing = PermissionProjectRulesResult {
+        project_root: "C:\\repos\\scheduled".into(),
+        file: "C:\\repos\\scheduled\\.meltemi\\permissions.toml".into(),
+        exists: true,
+        rules: vec![
+            ProjectRule {
+                number: 1,
+                rule: npm.clone(),
+                state: ProjectRuleState::Waiting,
+                broad: false,
+                new: true,
+                accepted_at: None,
+            },
+            ProjectRule {
+                number: 2,
+                rule: every.clone(),
+                state: ProjectRuleState::Waiting,
+                broad: true,
+                new: false,
+                accepted_at: None,
+            },
+            ProjectRule {
+                number: 3,
+                rule: push.clone(),
+                state: ProjectRuleState::Restriction,
+                broad: false,
+                new: false,
+                accepted_at: None,
+            },
+            ProjectRule {
+                number: 4,
+                rule: rule(PermissionRuleEffect::Allow, Some("cargo test")),
+                state: ProjectRuleState::Accepted,
+                broad: false,
+                new: false,
+                accepted_at: Some(TS.into()),
+            },
+        ],
+        gone: vec![GoneRule {
+            rule: rule(PermissionRuleEffect::Allow, Some("make")),
+            accepted_at: TS.into(),
+        }],
+        fingerprint: "4f1c9a2e00c0ffee".into(),
+        waiting: 2,
+        new: 1,
+        diagnostics: vec!["rule #5: unknown effect `maybe`; skipped".into()],
+    };
+    assert_conforms("permission", "projectRulesResult", &listing);
+    let value = serde_json::to_value(&listing).unwrap();
+    assert_eq!(value["rules"][0]["state"], "waiting");
+    assert_eq!(value["rules"][1]["broad"], true);
+    assert!(value["rules"][0].get("broad").is_none(), "absent means no");
+    let empty = PermissionProjectRulesResult {
+        exists: false,
+        rules: vec![],
+        gone: vec![],
+        waiting: 0,
+        new: 0,
+        diagnostics: vec![],
+        ..listing.clone()
+    };
+    assert_conforms("permission", "projectRulesResult", &empty);
+    for action in [
+        ProjectRulesAction::Accept,
+        ProjectRulesAction::Leave,
+        ProjectRulesAction::Withdraw,
+    ] {
+        assert_conforms(
+            "permission",
+            "acceptRulesParams",
+            &PermissionAcceptRulesParams {
+                project_root: "C:\\repos\\scheduled".into(),
+                fingerprint: listing.fingerprint.clone(),
+                action,
+                rules: vec![npm.clone()],
+            },
+        );
+    }
+    assert_conforms(
+        "permission",
+        "acceptRulesParams",
+        &PermissionAcceptRulesParams {
+            project_root: "/repo".into(),
+            fingerprint: "0123456789abcdef".into(),
+            action: ProjectRulesAction::Accept,
+            rules: vec![],
+        },
+    );
+    assert_conforms(
+        "permission",
+        "acceptRulesResult",
+        &PermissionAcceptRulesResult {
+            listing: listing.clone(),
+            accepted: vec![npm.clone()],
+            left: vec![],
+            withdrawn: vec![],
+            sessions: 2,
+            resolved: 1,
+        },
+    );
+    // The fingerprint that no longer matches: refused with its own code, and
+    // the refusal carries what to do.
+    let changed = ErrorData {
+        kind: "project_rules_changed".into(),
+        detail: "the rules file says something else than the listing with that fingerprint".into(),
+        remedy: Some("Read the rules again with permission/project-rules.".into()),
+        candidates: None,
+        lever_refused: None,
+        subscription_refused: None,
+    };
+    assert_conforms("error", "errorData", &changed);
+    let catalog = schema_doc("error");
+    assert_eq!(
+        catalog["$defs"]["errorCode"]["x-catalog"]["7000"]["kind"],
+        "project_rules_changed"
+    );
+    assert_eq!(error_codes::PROJECT_RULES_CHANGED, 7000);
+    // What is not the contract is refused.
+    for bad in [
+        json!({ "projectRoot": "/r", "fingerprint": "x", "action": "trust" }),
+        json!({ "projectRoot": "/r", "action": "accept" }),
+        json!({ "projectRoot": "", "fingerprint": "x", "action": "accept" }),
+    ] {
+        assert_rejected("permission", "acceptRulesParams", &bad);
+    }
+    let mut wrong = serde_json::to_value(&listing).unwrap();
+    wrong["fingerprint"] = json!("4F1C");
+    assert_rejected("permission", "projectRulesResult", &wrong);
+    let mut wrong = serde_json::to_value(&listing).unwrap();
+    wrong["rules"][0]["state"] = json!("trusted");
+    assert_rejected("permission", "projectRulesResult", &wrong);
+
+    // The waiting entry names the rule that would have granted it.
+    let pending = PendingPermission {
+        request_id: "perm-1".into(),
+        session_id: "s-1".into(),
+        tool: "execute".into(),
+        summary: "npm test".into(),
+        options: vec![PermissionOption {
+            option_id: "allow".into(),
+            name: "Allow".into(),
+            kind: PermissionOptionKind::AllowOnce,
+        }],
+        command: Some("npm test".into()),
+        waiting_rule: Some(npm.clone()),
+        ..PendingPermission::default()
+    };
+    assert_conforms("permission", "pendingPermission", &pending);
+    assert_eq!(
+        serde_json::to_value(&pending).unwrap()["waitingRule"]["commandPrefix"],
+        "npm test"
+    );
+    // What governs a session, with what waits apart.
+    let governing = PermissionRulesResult {
+        mode: None,
+        until: None,
+        returns_to: None,
+        rules: vec![ReachingRule {
+            rule: push.clone(),
+            file: Some("/r/.meltemi/permissions.toml".into()),
+        }],
+        internal_tools: None,
+        waiting: vec![ReachingRule {
+            rule: npm.clone(),
+            file: Some("/r/.meltemi/permissions.toml".into()),
+        }],
+    };
+    assert_conforms("permission", "rulesResult", &governing);
+    // The listing of projects says how many wait.
+    let project = ProjectInfo {
+        project_key: "a1b2c3d4e5f60718".into(),
+        root: "/r".into(),
+        exists: true,
+        first_seen_at: TS.into(),
+        last_seen_at: TS.into(),
+        sessions_total: 0,
+        active_sessions: 0,
+        resumable_sessions: 0,
+        rules_waiting: 3,
+        rules_new: 3,
+    };
+    for file in ["project-list", "project-registry"] {
+        assert_conforms(file, "projectInfo", &project);
+    }
+    let read: ProjectInfo = serde_json::from_value(json!({
+        "projectKey": "k", "root": "/r", "exists": true, "firstSeenAt": TS,
+        "lastSeenAt": TS, "sessionsTotal": 0, "resumableSessions": 0
+    }))
+    .expect("a daemon before the fields");
+    assert_eq!((read.rules_waiting, read.rules_new), (0, 0));
+    // And the log of each live session reached says it.
+    for kind in [
+        SessionEventKind::PermissionRulesAccepted {
+            rules: vec![npm.clone()],
+            file: "/r/.meltemi/permissions.toml".into(),
+        },
+        SessionEventKind::PermissionRulesWithdrawn {
+            rules: vec![npm],
+            file: "/r/.meltemi/permissions.toml".into(),
+        },
+    ] {
+        assert_conforms("session-event", "sessionEvent", &event(kind));
+    }
 }

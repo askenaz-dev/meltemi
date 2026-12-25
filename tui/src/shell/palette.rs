@@ -67,6 +67,13 @@ pub const ENTRIES: &[Entry] = &[
             m::SESSION_CHANGES,
             m::SESSION_DIFF,
             m::SESSION_WATCH,
+            // The same sessions, one entry per conversation
+            // (conversacion-que-continua): their view arrives with its task
+            // 4.4, and until then this is the home the parity gate asks for.
+            m::CONVERSATION_LIST,
+            m::CONVERSATION_LOG,
+            m::CONVERSATION_WATCH,
+            m::CONVERSATION_HANDOFF_REPORT,
             m::LEAD_STATUS,
             m::LEAD_STOP,
         ],
@@ -442,6 +449,13 @@ pub const ENTRIES: &[Entry] = &[
         methods: &[m::PERMISSION_RULES, m::PERMISSION_FORGET],
         desc_es: "las reglas que rigen una sesión, y retirar una (meltemi rules, forget)",
         desc_en: "the rules that reach a session, and taking one back (meltemi rules, forget)",
+    },
+    Entry {
+        name: "project rules",
+        reserved: false,
+        methods: &[m::PERMISSION_PROJECT_RULES, m::PERMISSION_ACCEPT_RULES],
+        desc_es: "reglas del proyecto: las que trae su archivo y aceptarlas en este equipo",
+        desc_en: "the project's rules: what its file brings, and accepting them on this machine",
     },
     Entry {
         name: "harness",

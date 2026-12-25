@@ -14,6 +14,7 @@
   import { agentNameOf, configurationOf } from "../tree";
   import LeadPanel from "./LeadPanel.svelte";
   import StatusBadge from "./StatusBadge.svelte";
+  import { shownState } from "../conversations";
 
   let {
     sessionId,
@@ -94,7 +95,9 @@
       <ul class="participants">
         {#each participants as member (member.sessionId)}
           <li aria-current={member.sessionId === sessionId ? "true" : undefined}>
-            <StatusBadge state={member.state} />
+            <!-- A participant is a conversation: paused, never ended
+                 (conversacion-que-continua D10). -->
+            <StatusBadge state={shownState(member)} />
             <span class="who">
               <strong>{agentNameOf(member)}{member.profile ? " · " + configurationOf(member) : ""}</strong>
               <span class="small">{member.title || member.sessionId}</span>

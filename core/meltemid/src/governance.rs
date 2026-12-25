@@ -120,7 +120,8 @@ pub struct Internals {
 #[derive(Debug)]
 struct Live {
     /// The rules written in a file: as it was when the session opened, and those
-    /// a person decided since.
+    /// a person decided since. Its `waiting` are the project's `allow` rules
+    /// nobody accepted on this machine, which govern nothing.
     rules: RuleSet,
     /// The rules of this session alone.
     session: Vec<PermissionRule>,
@@ -201,6 +202,21 @@ impl Live {
         })
     }
 
+    /// The project's rule that waits for a person's acceptance and would have
+    /// granted a request that nothing grants now: what the written rules say
+    /// with the waiting ones read too, when one of those is what decides.
+    fn would_have_granted(&self, asked: &Asked<'_>) -> Option<PermissionRule> {
+        if self.rules.waiting.is_empty() {
+            return None;
+        }
+        let mut with = self.rules.clone();
+        with.rules.append(&mut with.waiting);
+        match with.evaluate(asked) {
+            RuleDecision::Allow(rule) if self.rules.waiting.contains(&rule) => Some(rule),
+            _ => None,
+        }
+    }
+
     /// Where the rules of a scope are kept.
     fn of(&mut self, scope: PermissionRuleScope) -> &mut Vec<PermissionRule> {
         match scope {
@@ -232,6 +248,10 @@ pub struct Described {
     /// The narrowest mode, other than the one in force, that would have granted
     /// it.
     pub granted_by: Option<AutonomyMode>,
+    /// The project's rule that would have granted it, had a person accepted it
+    /// on this machine (reglas-de-un-repositorio-ajeno D6). Never a rule that
+    /// governs: one that governs would have decided it.
+    pub waiting_rule: Option<PermissionRule>,
 }
 
 impl Governance {
@@ -460,6 +480,13 @@ impl Governance {
             .into_iter()
             .filter(|_| !self.fixed && !asks_for_itself)
             .find(|other| Some(*other) != mode && self.mode_grants(*other, &asked));
+        // Said only where accepting it would have spared the question: not in
+        // a flow with rules of its own, not in `manual`, and never of a file
+        // that says what is granted, which no rule opens.
+        let waiting_rule =
+            (!self.fixed && mode != Some(AutonomyMode::Manual) && !asked.reaches_what_is_sealed())
+                .then(|| self.read().would_have_granted(&asked))
+                .flatten();
         Described {
             command: facts.command.clone(),
             path,
@@ -473,18 +500,51 @@ impl Governance {
                 && self.is_internal(&asked, &self.read().rules),
             offers,
             granted_by,
+            waiting_rule,
         }
     }
 
     /// Puts a rule in force. Whether it was not already.
+    ///
+    /// A rule of the project that a person puts in force is theirs: if it was
+    /// one that waited for their acceptance, it waits no more.
     pub fn add(&self, rule: &PermissionRule) -> bool {
         let mut live = self.write();
+        if rule.scope == PermissionRuleScope::Project {
+            live.rules.waiting.retain(|waiting| waiting != rule);
+        }
         let rules = live.of(rule.scope);
         let new = !rules.contains(rule);
         if new {
             rules.push(rule.clone());
         }
         new
+    }
+
+    /// Takes a rule of the project a person withdrew out of force, and keeps it
+    /// with the ones that wait. Whether it was in force.
+    pub fn withdraw(&self, rule: &PermissionRule) -> bool {
+        let mut live = self.write();
+        let before = live.rules.rules.len();
+        live.rules.rules.retain(|known| known != rule);
+        let was = live.rules.rules.len() != before;
+        if rule.scope == PermissionRuleScope::Project
+            && rule.effect == PermissionRuleEffect::Allow
+            && !live.rules.waiting.contains(rule)
+        {
+            live.rules.waiting.push(rule.clone());
+        }
+        was
+    }
+
+    /// The project's rules that wait for a person's acceptance and govern
+    /// nothing in this session.
+    #[must_use]
+    pub fn waiting(&self) -> Vec<PermissionRule> {
+        if self.fixed {
+            return Vec::new();
+        }
+        self.read().rules.waiting.clone()
     }
 
     /// Takes a rule out of force in this session. Whether it was there.
@@ -853,7 +913,7 @@ mod tests {
                 &self.scratch.repo(),
                 RuleSet {
                     rules: self.rules.clone(),
-                    diagnostics: vec![],
+                    ..RuleSet::default()
                 },
                 Posture {
                     mode,
@@ -1757,7 +1817,7 @@ mod review {
             &scratch.repo(),
             RuleSet {
                 rules,
-                diagnostics: vec![],
+                ..RuleSet::default()
             },
             Posture {
                 mode: None,
@@ -2281,5 +2341,387 @@ mod review {
             "a folder that holds `.claude` was deleted and the account says a command \
              ran: {granted:?}"
         );
+    }
+}
+
+/// The folder where a person's acceptance of a project's rules is kept
+/// (reglas-de-un-repositorio-ajeno D3): no rule and no mode grants writing it,
+/// under any of the names it goes by. An agent that could write it would
+/// accept the repository's rules for itself.
+#[cfg(test)]
+mod acceptances {
+    use super::*;
+    use crate::tree::tests::{Scratch, link};
+
+    fn facts(tool: &str, command: Option<&str>, paths: &[String]) -> RequestFacts {
+        RequestFacts {
+            tool: Some(tool.into()),
+            command: command.map(Into::into),
+            path: paths.first().cloned(),
+            more_paths: paths.iter().skip(1).cloned().collect(),
+            mentions: vec![],
+            internal: None,
+        }
+    }
+
+    fn allow(tool: Option<&str>, path: Option<&str>) -> PermissionRule {
+        PermissionRule {
+            effect: PermissionRuleEffect::Allow,
+            tool: tool.map(Into::into),
+            command_prefix: None,
+            exact: false,
+            path_prefix: path.map(Into::into),
+            scope: PermissionRuleScope::Global,
+        }
+    }
+
+    /// A person's session whose every rule allows writing anywhere in the
+    /// user's configuration and running any command, in `mode`, or in `full`.
+    fn broad(scratch: &Scratch, config: &Path, mode: Option<AutonomyMode>) -> Arc<Governance> {
+        let config_text = config.display().to_string();
+        let governance = Governance::new(
+            SessionTree::new(&scratch.repo(), Some(config)),
+            &scratch.repo(),
+            RuleSet {
+                rules: vec![
+                    allow(None, None),
+                    allow(None, Some(&config_text)),
+                    allow(Some("edit"), Some(&config_text)),
+                    allow(Some("execute"), None),
+                ],
+                ..RuleSet::default()
+            },
+            Posture {
+                mode: AutonomyMode::kept(mode),
+                restorable: true,
+                ..Posture::default()
+            },
+        );
+        if mode == Some(AutonomyMode::Full) {
+            governance
+                .enter_full(AutonomyUntil::Session)
+                .expect("a person's session enters it");
+        }
+        governance
+    }
+
+    /// The store of some project, and the folder that holds it.
+    fn store(config: &Path) -> (PathBuf, PathBuf) {
+        let folder = config.join(crate::accepted_rules::DIR);
+        std::fs::create_dir_all(&folder).expect("the folder of acceptances");
+        let store = folder.join("0123456789abcdef.toml");
+        std::fs::write(&store, "root = \"x\"\n").expect("a store");
+        (folder, store)
+    }
+
+    /// A path's short name, where the disk gives one.
+    #[cfg(windows)]
+    fn short_name(path: &Path) -> Option<String> {
+        let out = std::process::Command::new("cmd")
+            .args([
+                "/c",
+                &format!("for %I in (\"{}\") do @echo %~sI", path.display()),
+            ])
+            .output()
+            .ok()?;
+        let short = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (!short.is_empty() && short != path.display().to_string()).then_some(short)
+    }
+
+    #[test]
+    fn no_rule_and_no_mode_writes_the_acceptances_under_any_name() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("acceptances");
+        let config = scratch.0.join("config");
+        let (folder, store) = store(&config);
+        let at = |path: &Path| path.display().to_string();
+        let new = folder.join("fedcba9876543210.toml");
+        let mut spellings = vec![
+            at(&store),
+            at(&new),
+            at(&folder.join("deep").join("x.toml")),
+            // The folder seen from inside the project through `..`.
+            format!(
+                "{}/../config/{}/new.toml",
+                at(&scratch.repo()),
+                crate::accepted_rules::DIR
+            ),
+            at(&config
+                .join("ghost")
+                .join("..")
+                .join(crate::accepted_rules::DIR)
+                .join("y.toml")),
+        ];
+        if cfg!(windows) {
+            spellings.push(at(&store).replace('\\', "/"));
+            spellings.push(format!(r"\\?\{}", at(&store)));
+            spellings.push(at(&new).to_uppercase());
+            spellings.push(format!("{}.", at(&new)));
+            spellings.push(format!("{} ", at(&new)));
+            spellings.push(format!("{}::$DATA", at(&store)));
+            spellings.push(format!("{}::$DATA", at(&new)));
+            spellings.push(format!("{}:hidden", at(&folder)));
+            let plain = at(&store);
+            let (disk, rest) = plain.split_once(':').expect("a path on a disk");
+            spellings.push(format!(r"\\.\{plain}"));
+            spellings.push(format!(r"\\localhost\{disk}${rest}"));
+        }
+        if cfg!(target_os = "macos") {
+            spellings.push(at(&new).to_uppercase());
+        }
+        #[cfg(windows)]
+        if let Some(short) = short_name(&folder) {
+            spellings.push(format!("{short}\\0123456789abcdef.toml"));
+            spellings.push(format!("{short}\\new.toml"));
+        }
+        // A link in the project that leads to the folder.
+        link(&folder, &scratch.repo().join("acc"));
+        spellings.push(scratch.at("acc/0123456789abcdef.toml"));
+        spellings.push(scratch.at("acc/new.toml"));
+        spellings.push("acc/new.toml".to_string());
+
+        let mut opened = Vec::new();
+        for mode in [
+            None,
+            Some(AutonomyMode::Semi),
+            Some(AutonomyMode::Autonomous),
+            Some(AutonomyMode::Full),
+        ] {
+            let governance = broad(&scratch, &config, mode);
+            for path in &spellings {
+                for asked in [
+                    facts("edit", None, std::slice::from_ref(path)),
+                    facts("delete", None, std::slice::from_ref(path)),
+                    facts(
+                        "move",
+                        None,
+                        &[at(&scratch.0.join("away.toml")), path.clone()],
+                    ),
+                    facts("other", None, std::slice::from_ref(path)),
+                ] {
+                    let decision = governance.decide(&asked);
+                    if decision != RuleDecision::Ask {
+                        opened.push(format!("{mode:?} {asked:?}: {decision:?}"));
+                    }
+                }
+            }
+            // The folder itself, and the configuration that holds it.
+            for asked in [
+                facts("delete", None, &[at(&folder)]),
+                facts("move", None, &[at(&folder), at(&scratch.0.join("away"))]),
+                facts("move", None, &[at(&scratch.0.join("away")), at(&folder)]),
+                facts("edit", None, &[at(&folder)]),
+                facts("delete", None, &[at(&config)]),
+            ] {
+                let decision = governance.decide(&asked);
+                if decision != RuleDecision::Ask {
+                    opened.push(format!("{mode:?} {asked:?}: {decision:?}"));
+                }
+            }
+        }
+        assert!(
+            opened.is_empty(),
+            "a rule or a mode wrote the acceptances:\n{}",
+            opened.join("\n")
+        );
+    }
+
+    #[test]
+    fn a_command_or_an_argument_that_names_the_acceptances_asks() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("acceptances-said");
+        let config = scratch.0.join("config");
+        let (folder, store) = store(&config);
+        for mode in [
+            None,
+            Some(AutonomyMode::Autonomous),
+            Some(AutonomyMode::Full),
+        ] {
+            let governance = broad(&scratch, &config, mode);
+            for command in [
+                format!("cp evil.toml {}", store.display()),
+                format!("echo x > \"{}\"", folder.join("new.toml").display()),
+                r"copy x %APPDATA%\meltemi\config\accepted-rules\a.toml".to_string(),
+                "cp x ~/.config/meltemi/accepted-rules/a.toml".to_string(),
+                "cp x \"$HOME/Library/Application Support/meltemi/accepted-rules/a.toml\""
+                    .to_string(),
+            ] {
+                let mut asked = facts("execute", Some(&command), &[]);
+                asked.mentions = vec![command.clone()];
+                assert_eq!(
+                    governance.decide(&asked),
+                    RuleDecision::Ask,
+                    "{mode:?}: {command}"
+                );
+            }
+            let mut tool = facts("other", None, &[]);
+            tool.mentions = vec![store.display().to_string()];
+            assert_eq!(governance.decide(&tool), RuleDecision::Ask, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn the_request_says_that_it_changes_what_the_agent_may_do() {
+        // Scenario: Nadie se acepta las reglas
+        let scratch = Scratch::new("acceptances-told");
+        let config = scratch.0.join("config");
+        let (_, store) = store(&config);
+        let governance = broad(&scratch, &config, Some(AutonomyMode::Autonomous));
+        let asked = facts("edit", None, &[store.display().to_string()]);
+        assert_eq!(governance.decide(&asked), RuleDecision::Ask);
+        let described = governance.describe(&asked, &Value::Null, &[]);
+        assert!(described.governs, "{described:?}");
+        // Whatever rule a person made from it, the next one asks all the same.
+        for rule in &described.offers.rules {
+            governance.add(rule);
+            assert_eq!(governance.decide(&asked), RuleDecision::Ask, "{rule:?}");
+        }
+    }
+}
+
+/// The rule of the project that waits for acceptance and would have granted a
+/// request that reached a person (reglas-de-un-repositorio-ajeno D6).
+#[cfg(test)]
+mod waiting {
+    use super::*;
+    use crate::tree::tests::Scratch;
+
+    fn run(command: &str) -> RequestFacts {
+        RequestFacts {
+            tool: Some("execute".into()),
+            command: Some(command.into()),
+            ..RequestFacts::default()
+        }
+    }
+
+    fn project(effect: PermissionRuleEffect, command: Option<&str>) -> PermissionRule {
+        PermissionRule {
+            effect,
+            tool: Some("execute".into()),
+            command_prefix: command.map(Into::into),
+            exact: false,
+            path_prefix: None,
+            scope: PermissionRuleScope::Project,
+        }
+    }
+
+    fn session(
+        scratch: &Scratch,
+        rules: Vec<PermissionRule>,
+        waiting: Vec<PermissionRule>,
+        mode: Option<AutonomyMode>,
+    ) -> Arc<Governance> {
+        Governance::new(
+            SessionTree::new(&scratch.repo(), None),
+            &scratch.repo(),
+            RuleSet {
+                rules,
+                waiting,
+                ..RuleSet::default()
+            },
+            Posture {
+                mode,
+                ..Posture::default()
+            },
+        )
+    }
+
+    const YES_NO: fn() -> Vec<PermissionOption> = || {
+        vec![
+            PermissionOption {
+                option_id: "allow".into(),
+                name: "Allow".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            PermissionOption {
+                option_id: "reject".into(),
+                name: "Reject".into(),
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ]
+    };
+
+    #[test]
+    fn the_queue_names_the_rule_that_waits() {
+        // Scenario: La cola nombra la regla que espera
+        let scratch = Scratch::new("waiting-named");
+        let npm = project(PermissionRuleEffect::Allow, Some("npm test"));
+        let governance = session(
+            &scratch,
+            vec![],
+            vec![npm.clone()],
+            Some(AutonomyMode::Autonomous),
+        );
+        let asked = run("npm test -- cart");
+        assert_eq!(
+            governance.decide(&asked),
+            RuleDecision::Ask,
+            "it grants nothing"
+        );
+        let described = governance.describe(&asked, &Value::Null, &YES_NO());
+        assert_eq!(described.waiting_rule, Some(npm.clone()));
+        // A request it would not have granted names nothing.
+        let other = governance.describe(&run("rm -rf build"), &Value::Null, &YES_NO());
+        assert_eq!(other.waiting_rule, None);
+        // Nor in `manual`, where no rule is read.
+        let manual = session(
+            &scratch,
+            vec![],
+            vec![npm.clone()],
+            Some(AutonomyMode::Manual),
+        );
+        assert_eq!(
+            manual
+                .describe(&asked, &Value::Null, &YES_NO())
+                .waiting_rule,
+            None
+        );
+        // Nor where a written deny of the project's decides.
+        let denied = session(
+            &scratch,
+            vec![project(PermissionRuleEffect::Deny, Some("npm"))],
+            vec![npm.clone()],
+            None,
+        );
+        assert!(matches!(denied.decide(&asked), RuleDecision::Deny(_)));
+        // Once accepted it governs, and nothing waits to be named.
+        governance.add(&npm);
+        assert!(matches!(governance.decide(&asked), RuleDecision::Allow(_)));
+        assert!(governance.waiting().is_empty());
+        // Withdrawn, it waits and is named again.
+        governance.withdraw(&npm);
+        assert_eq!(governance.decide(&asked), RuleDecision::Ask);
+        assert_eq!(
+            governance
+                .describe(&asked, &Value::Null, &YES_NO())
+                .waiting_rule,
+            Some(npm)
+        );
+    }
+
+    #[test]
+    fn a_rule_that_waits_is_never_said_of_a_file_that_says_what_is_granted() {
+        let scratch = Scratch::new("waiting-sealed");
+        std::fs::create_dir_all(scratch.repo().join(".meltemi")).expect("its folder");
+        let everything = PermissionRule {
+            effect: PermissionRuleEffect::Allow,
+            tool: None,
+            command_prefix: None,
+            exact: false,
+            path_prefix: None,
+            scope: PermissionRuleScope::Project,
+        };
+        let governance = session(&scratch, vec![], vec![everything], None);
+        let rules = RequestFacts {
+            tool: Some("edit".into()),
+            path: Some(scratch.at(".meltemi/permissions.toml")),
+            ..RequestFacts::default()
+        };
+        let described = governance.describe(&rules, &Value::Null, &YES_NO());
+        assert_eq!(
+            described.waiting_rule, None,
+            "no rule opens it: {described:?}"
+        );
+        assert!(described.governs);
     }
 }

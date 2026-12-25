@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/session-cancel.schema.json",
   "title": "session/cancel",
-  "description": "Notification `session/cancel` (client -> daemon): cancel an active agent session. The daemon forwards the ACP cancellation to the agent subprocess and terminates it if it does not stop within a reasonable grace period; no orphan processes remain.",
+  "description": "Notification `session/cancel` (client -> daemon): cancel an active agent session. The daemon forwards the ACP cancellation to the agent subprocess and terminates it if it does not stop within a reasonable grace period; no orphan processes remain. `sessionId` may be any stretch of a conversation: the cancellation reaches the stretch of it that is alive, as an instruction of `session/direct` does. When none is, nothing is cancelled.",
   "$defs": {
     "params": {
       "type": "object",

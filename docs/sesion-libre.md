@@ -33,8 +33,8 @@ meltemi watch <session>
 meltemi log <session>
 ```
 
-A direction can be queued behind a running turn or resume an ended session when that agent
-supports resumption. If it cannot, Meltemi reports why. `watch` follows the log; Ctrl+C stops
+A direction can be queued behind a running turn, or continue a paused conversation as described
+in [a conversation that goes on](#a-conversation-that-goes-on). `watch` follows the log; Ctrl+C stops
 following without cancelling the session. Use `meltemi cancel <session>` to cancel it.
 
 ## Where the agent works
@@ -81,6 +81,7 @@ the tabs it had.
 |---|---|---|
 | **Changes** | The files that changed in the session's folder since its restore point | `Ctrl+Shift+D` |
 | **Files** | The project's tree, a search and a reader that only reads | `Ctrl+Shift+F` |
+| **Terminal** | Your own shell, in the session's folder | `` Ctrl+` `` |
 | **Log** | Every event of the session as it was recorded, counted | `Ctrl+Shift+L` |
 | **Tasks** | What runs besides the turn: a coordinator's workers, the other agents of the work and the messages that wait | |
 | **Session** | **Add agent**, **Change profile**, the Forge profile and the session's details | |
@@ -107,6 +108,30 @@ project. To edit, select **Open in the Editor** or **Open with…**.
 
 The header of the session counts what **Tasks** lists and leads to it. A message you send while a
 turn runs waits there until the turn ends. It cannot be taken back from the queue yet.
+
+### Your terminal
+
+**Terminal** opens your own shell in the session's folder: `pwsh` if it is installed and otherwise
+Windows PowerShell, or the shell `SHELL` names on macOS and Linux. To use another one, write its
+full path in **Settings › Tools › Terminal shell**. A project can never choose it for you.
+`` Ctrl+` `` opens the terminal and, pressed again, takes you back to the composer. The **Terminal** entry
+of the **+** opens another one, up to four per window.
+
+The terminal is yours, not the agent's. What you type does not go through Meltemi's permissions
+and is not kept in the session's log, and neither the agent nor the daemon can read it or write to
+it. Nothing it shows is saved to disk. To bring something into the conversation, select it and
+choose **Send to the composer**: it lands there as a quote, and nothing is sent until you send it.
+
+Inside the terminal every key is the shell's, Esc and the digits included, except `` Ctrl+` `` and
+`Ctrl+Alt+B`. Copy with `Ctrl+Shift+C` and paste with `Ctrl+Shift+V`, or `Cmd+C` and `Cmd+V` on
+macOS. A paste with a line break is shown before it is written, because the shell would run it at
+once. A program in the terminal cannot write to your clipboard. A link opens in your browser with
+`Ctrl`+click, or `Cmd`+click on macOS.
+
+Hiding the panel leaves the shell running. The tab's **x** ends the shell and whatever it started,
+and asks first when something is running. Closing Meltemi with terminals open asks too. On Windows
+the terminal reads for a screen reader when one is running; on macOS and Linux turn that on in
+**Settings › Tools**. The phone has no terminal.
 
 Drag the panel's left edge to change its width, or focus it and use the arrow keys, Home and End.
 The conversation always keeps its minimum width. In a narrow window the panel opens over the
@@ -160,8 +185,8 @@ the desktop composer, in the Android session view, with `m` in the interactive s
   `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
   `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` and similar, and Meltemi's own constitution and
   harness. No rule and no mode grants a change to Meltemi's `permissions.toml` and `config.toml`,
-  to the folder of your user configuration, or to the folder where the daemon keeps the logs of
-  your sessions.
+  to the folder of your user configuration, which holds what you accepted of each project's rules,
+  or to the folder where the daemon keeps the logs of your sessions.
 - Reading asks for files that usually hold secrets, such as `.env`, `.npmrc`, `*.pem` or SSH keys,
   when the agent names them, also with a pattern. A search over the tree can still pass through them. To be asked about
   every read, put `project-reads = "ask"` under `[permissions]` in your configuration or the
@@ -267,8 +292,101 @@ Meltemi's permissions.
 
 Keys typed before a readable question, or pasted together, do not answer it. Expired or already
 decided requests are withdrawn. In a script or pipe, unresolved requests are denied rather than
-waiting for input. Configure explicit permission rules in the project's
-`.meltemi/permissions.toml` or your user configuration when unattended work needs them.
+waiting for input. Configure explicit permission rules in your user configuration, or in the
+project's `.meltemi/permissions.toml` and accept them on this machine, when unattended work needs
+them.
+
+## Rules a repository brings
+
+A project keeps its rules in `.meltemi/permissions.toml`, inside the repository, so whoever writes
+the repository writes them. On your machine, an `allow` rule of that file governs only once you
+accept it here. A `deny` governs always: restricting needs nobody's yes. Your own rules, in your
+configuration, and the rules of a session need no acceptance.
+
+- **Until you accept a rule, you work the same.** The session opens and the agent works; you are
+  only asked more. A request that a rule of the project would have granted says so: "A rule of
+  this project would allow it. It does not govern because you have not accepted it on this
+  computer."
+- **A rule is accepted for what it says**: its effect, tool, command prefix, `exact` and path
+  prefix, exactly. A rule that changes in any of them is another rule and waits again; one that
+  only moves in the file, or gains a comment, asks nothing. One that leaves the file is forgotten
+  the next time you accept or leave.
+- **You accept what you saw.** The list carries a fingerprint of what it showed. If the file
+  changes between looking and accepting, after a `git pull` for instance, nothing is accepted and
+  you are asked to look again.
+- **The acceptance lives in your configuration**, under `accepted-rules/`, one file per project
+  folder. It never travels with the repository or to another machine. Moving the project, or
+  opening another copy of it, asks again; a task worktree uses the acceptance of its project. No
+  rule and no mode grants writing that folder: an agent that could would accept its own rules.
+- **What you create is yours.** A rule you make from a request with **Always…** is accepted on
+  this machine in the same step. If the acceptance cannot be kept, the rule governs the live
+  sessions and the answer says that the next session will ask for it.
+- **An accepted rule of the project weighs more than your rules for every project**, as before:
+  accepting one that allows what your global file denies lifts that `deny` in this project.
+
+Where to review them:
+
+- **Desktop**: Permissions shows a section for each project whose file brings rules that wait, and
+  for the project you work in: the rules in words with their file, those that wait with **Accept
+  all**, **Review one by one** and **Leave unaccepted**, those accepted here with **Withdraw**,
+  the restrictions, and what the file no longer has. A rule that names no command and no path is
+  marked `!`, and accepting it with the others asks a confirmation that names it. The autonomy
+  menu of the composer counts the rules that wait, and a notice names a project that brings rules
+  nobody saw yet. Leaving them unaccepted silences that notice until a rule is new.
+- **Terminal**: the palette's `project rules` (`reglas del proyecto`) lists them with their state
+  as a symbol and a word (`○ waiting`, `✓ accepted`, `✕ denies`). `a` accepts those that wait,
+  after a confirmation; Enter accepts the selected one, `d` leaves it and `r` withdraws an accepted
+  one. In the tray, `g` goes to the rules of the selected request's project.
+- **CLI**: `meltemi projects rules [root]` numbers them and ends with the fingerprint.
+  `meltemi projects accept <root> <fingerprint> [<n>…]` accepts the numbered ones, or all that
+  wait; with a fingerprint that no longer matches it accepts nothing and exits `12`.
+  `meltemi projects withdraw <root> <n>…` takes an acceptance back. `meltemi rules <session>` says
+  how many wait.
+- **Android**: the request says that a rule of the project would allow it and that rules are
+  accepted on the computer. The phone decides the request, and accepts no rule of the repository.
+
+### What you see after updating
+
+The rules already in your projects' files appear unaccepted, once per project: nothing tells a
+rule you wrote apart from one that arrived with a `git pull`. Until you accept them, what they
+granted asks. Open Permissions, or run `meltemi projects rules` in each project, and accept the
+ones you recognise; a rule you no longer want can stay unaccepted.
+
+## A conversation that goes on
+
+A conversation is what lasts. When its agent's process stops — the wait ran out, no window was
+connected, you paused it, Meltemi closed, or the agent failed — the conversation is **paused**,
+never finished: `‖ paused` on the desktop and the phone, `= paused` in an ASCII terminal, and
+`▲ failed` when the pause is a failure. Its history stays one thread, with a line at each pause
+that says since when, why and how it went on. The composer stays where it is.
+
+Writing into a paused conversation continues it in the same tab, and Meltemi says what will happen
+before you send:
+
+- **Resume.** The agent loads its own session and remembers.
+- **Try again.** The agent never got to start, so nothing is lost by starting over.
+- **Continue with a report.** The agent cannot load its session, so a new session of the same agent
+  starts with a report of what was done, composed by Meltemi from its own log. The agent does not
+  remember: it is told. On the desktop you can read and edit the report before sending, or send
+  without it; on the phone and in the terminal it is read and not edited.
+
+A message that was accepted and never sent says **not sent** and why, and can be sent again or
+edited while nothing was sent after it. A failure is said in words by its cause, with the agent's
+own text one gesture away. The autonomy of the next stretch is chosen in the pause, and raising it
+asks first. **Pause** closes the process of a conversation that waits for you; writing resumes it.
+
+```bash
+meltemi conversations
+meltemi continue <conversation>
+meltemi continue <conversation> "keep going" --mode manual
+meltemi continue --last --report
+meltemi log <session> --thread
+```
+
+`continue` without an instruction says what one would do and opens nothing. Any stretch's id names
+its conversation. In the terminal UI the footer over a paused conversation says what Enter does;
+`i` reads the report, `d` shows what the agent said of a failure, and `r` sends again what did not
+go out.
 
 ## Notices
 

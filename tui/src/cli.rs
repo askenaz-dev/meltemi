@@ -53,6 +53,11 @@ pub const FLAGS: &[&str] = &[
     "--id",
     "--dry-run",
     "--diff",
+    "--thread",
+    "--last",
+    "--report",
+    "--report-file",
+    "--no-report",
 ];
 
 /// What `approve` and `deny` answer to more than one request id: one decision
@@ -166,6 +171,24 @@ SUBCOMMANDS:
                         drop it from the listing and nothing else — no file, no
                         session and no log is touched, and it comes back the
                         moment the project is used or registered again
+    projects rules [root]
+                        the rules the project's .meltemi/permissions.toml
+                        brings, numbered, each in words with where it stands:
+                        `waiting` (an allow nobody accepted on this machine:
+                        it grants nothing), `accepted` or `always` (a deny,
+                        which needs nobody's yes). `!` marks one that names no
+                        command and no path. Ends with the fingerprint of what
+                        it listed. A repository's allow rules govern only once
+                        accepted here
+    projects accept <root> <fingerprint> [<n>...]
+                        accept the numbered rules that wait, or every one that
+                        waits, with the fingerprint `projects rules` printed:
+                        they govern at once in the project's live sessions. If
+                        the file changed since it was listed nothing is
+                        accepted and the command exits 12: list them again
+    projects withdraw <root> <n>...
+                        take back the acceptance of the numbered rules: they
+                        wait again, from the next request on
     usage [day|week|month|total] [--project <root>|--all] [--since <ts>] [--until <ts>]
                         local usage accounting folded from the session records;
                         tokens only where the agent's official output reports
@@ -209,7 +232,24 @@ SUBCOMMANDS:
                         (checkpoint → turn → commit → tick); `plan` previews
     direct <session> <instruction>
                         steer an existing session: queue the instruction as an
-                        active session's next turn, or resume a resumable one
+                        active session's next turn; on a paused conversation it
+                        does what `continue` does with an instruction
+    conversations [project-root]
+                        one entry per conversation, every stretch of it under
+                        one id: how it stands, its stretches, and for a paused
+                        one why it paused and what an instruction would do
+    continue <conversation>|--last [instruction] [--mode <mode>]
+             [--report | --report-file <path> | --no-report]
+                        any stretch id names its conversation; `--last` is the
+                        most recent of the project. Without an instruction it
+                        says what one would do (resume, try again, or continue
+                        with a report) and why it is paused, and changes
+                        nothing. With one it continues the conversation, waits
+                        for the turn and says first which of the three
+                        happened. `--mode` is the autonomy of the new stretch.
+                        `--report` prints the hand-off report and sends
+                        nothing; `--report-file` sends that file's text as the
+                        report; `--no-report` continues with none
     set-option <session> <option-id> <value>
                         set one of the options the AGENT announced for a live
                         session, without relaunching it; the option ids and
@@ -231,17 +271,24 @@ SUBCOMMANDS:
                         at once, with what it granted
     rules <session>     what governs a live session: its autonomy — until when,
                         when it is `full` — every rule that reaches it, with
-                        its file, and whether the agent's internal tools pass
-                        without asking or ask, and why
+                        its file, whether the agent's internal tools pass
+                        without asking or ask, and why, and how many rules of
+                        the project wait for acceptance and govern nothing
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
-    watch <session>     follow a live session: each record of it as it happens,
+    watch <session> [--thread]
+                        follow a live session: each record of it as it happens,
                         one JSON object per line, until the session ends —
                         records only `log` has if this reader falls behind.
-                        Ctrl+C stops following; the session keeps running
-    log <session>       the session's append-only record as it is: one JSON
-                        object per line, from its first record to now
+                        `--thread` follows its conversation, and every stretch
+                        that opens after, until Ctrl+C. Ctrl+C stops following;
+                        the session keeps running
+    log <session> [--thread]
+                        the session's append-only record as it is: one JSON
+                        object per line, from its first record to now;
+                        `--thread` prints every stretch of its conversation, in
+                        order
     cancel <session>    cancel a live session, as the interactive `x` does: the
                         agent closes its turn and the session ends; says
                         whether it was still running when answered
@@ -318,8 +365,10 @@ PERMISSIONS:
     and keys arriving together, answer nothing. A question that expires or
     is decided elsewhere is withdrawn with its reason.
     Without a terminal every request is denied with the agent's rejection;
-    to grant without a human, write a rule in .meltemi/permissions.toml or in
-    your global permissions.toml. No flag grants a permission on its own. The
+    to grant without a human, write a rule in your global permissions.toml,
+    or in .meltemi/permissions.toml and accept it on this machine with
+    `meltemi projects accept`: a repository's allow rules grant nothing until
+    then. No flag grants a permission on its own. The
     one way to stop being asked is the mode `full`, named in the command;
     where no terminal can ask, `--yes` stands for the answer to its warning.
     A request that waits in the daemon's queue — one opened by the desktop
@@ -334,6 +383,18 @@ GLOBAL FLAGS:
                         non-terminal stdout)
     -h, --help          print this help
     -V, --version       print the client version";
+
+/// The numbers of rules as `projects rules` printed them, from 1.
+fn rule_numbers(words: &[&str]) -> Result<Vec<usize>, String> {
+    words
+        .iter()
+        .map(|word| {
+            word.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| {
+                format!("`{word}` is not the number of a rule; `meltemi projects rules` numbers them")
+            })
+        })
+        .collect()
+}
 
 /// Renders the CLI reference markdown from the grammar ([`USAGE`]) and the
 /// exit-code taxonomy ([`crate::exit::EXIT_CODES`]) — a single source, so the
@@ -368,6 +429,19 @@ pub struct FullAsk {
     pub until: AutonomyUntil,
     /// `--yes`: somebody wrote the answer into the command.
     pub yes: bool,
+}
+
+/// What `continue` does with the hand-off report (conversacion-que-continua D9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportChoice {
+    /// The daemon decides: its own report, where it continues with one.
+    Daemon,
+    /// `--report`: print it and send nothing.
+    Print,
+    /// `--report-file <path>`: send this file's text as the report.
+    File(String),
+    /// `--no-report`: continue with no report.
+    Without,
 }
 
 /// An RPC-backed or local subcommand to run in scriptable mode.
@@ -450,6 +524,22 @@ pub enum Command {
     ProjectRegister { path: String },
     /// Drop a project from the registry's listing (`project/forget`).
     ProjectForget { path: String },
+    /// The rules a project's file brings and where each stands on this machine
+    /// (`permission/project-rules`).
+    ProjectRules { project_root: Option<String> },
+    /// Accept the numbered rules that wait, or all of them, with the
+    /// fingerprint of the listing (`permission/accept-rules`).
+    ProjectAccept {
+        project_root: String,
+        fingerprint: String,
+        numbers: Vec<usize>,
+    },
+    /// Take back the acceptance of the numbered rules
+    /// (`permission/accept-rules`).
+    ProjectWithdraw {
+        project_root: String,
+        numbers: Vec<usize>,
+    },
     /// Local usage accounting over the session records (`analytics/usage`).
     /// `scope` is `all` or a project root; `granularity` is day|week|month|total.
     Usage {
@@ -573,10 +663,26 @@ pub enum Command {
         value: String,
     },
     /// Follow a live session's records as they happen (`session/watch`),
-    /// until it ends. Writes to the process's own stdout as it goes.
-    Watch { session: String },
-    /// A session's append-only record, as it is (`session/log`, paged).
-    Log { session: String },
+    /// until it ends; with `--thread`, its conversation's, and of every
+    /// stretch that opens after (`conversation/watch`). Writes to the
+    /// process's own stdout as it goes.
+    Watch { session: String, thread: bool },
+    /// A session's append-only record, as it is (`session/log`, paged); with
+    /// `--thread`, every stretch of its conversation (`conversation/log`).
+    Log { session: String, thread: bool },
+    /// One entry per conversation (`conversation/list`), with its pause
+    /// (conversacion-que-continua D2).
+    Conversations { project_root: Option<String> },
+    /// Say what an instruction would do to a paused conversation, or continue
+    /// it with one (`conversation/list` and `session/direct`).
+    Continue {
+        /// The conversation, by its id or any stretch's; `None` with `--last`.
+        conversation: Option<String>,
+        instruction: Option<String>,
+        /// The autonomy of the next stretch (`--mode`); `None` keeps it.
+        mode: Option<AutonomyMode>,
+        report: ReportChoice,
+    },
     /// Cancel a live session (`session/cancel`), as the interactive `x` does.
     Cancel { session: String },
     /// The permission requests waiting for a decision (`permission/pending`).
@@ -749,7 +855,12 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             | "--hostname"
             | "--id"
             | "--dry-run"
-            | "--diff" => {
+            | "--diff"
+            | "--thread"
+            | "--last"
+            | "--report"
+            | "--report-file"
+            | "--no-report" => {
                 positionals.push(arg.as_str());
             }
             "--check" => {
@@ -1081,6 +1192,64 @@ fn full_ask(
     Ok(None)
 }
 
+/// `continue <conversation> [instruction]`, or `--last` for the most recent
+/// conversation of the project, with at most one of `--report`,
+/// `--report-file <path>` and `--no-report` (conversacion-que-continua D9).
+fn plan_continue(rest: &[&str], mode: Option<AutonomyMode>) -> Action {
+    const USAGE_LINE: &str = "`continue` requires: meltemi continue <conversation>|--last \
+         [\"<instruction>\"] [--mode <mode>] [--report | --report-file <path> | --no-report]";
+    let mut words = rest.to_vec();
+    let last = take_switch(&mut words, "--last");
+    let print = take_switch(&mut words, "--report");
+    let without = take_switch(&mut words, "--no-report");
+    let file = match take_string_flag(&mut words, "--report-file") {
+        Ok(file) => file,
+        Err(message) => return Action::Usage(message),
+    };
+    let report = match (print, file, without) {
+        (false, None, false) => ReportChoice::Daemon,
+        (true, None, false) => ReportChoice::Print,
+        (false, Some(path), false) => ReportChoice::File(path),
+        (false, None, true) => ReportChoice::Without,
+        _ => {
+            return Action::Usage(
+                "`--report`, `--report-file` and `--no-report` are one choice: name one".into(),
+            );
+        }
+    };
+    if words.iter().any(|word| word.starts_with("--")) {
+        return Action::Usage(USAGE_LINE.into());
+    }
+    let (conversation, instruction) = match (last, words.as_slice()) {
+        (true, []) => (None, None),
+        (true, [instruction]) => (None, Some((*instruction).to_string())),
+        (false, [conversation]) => (Some((*conversation).to_string()), None),
+        (false, [conversation, instruction]) => (
+            Some((*conversation).to_string()),
+            Some((*instruction).to_string()),
+        ),
+        _ => return Action::Usage(USAGE_LINE.into()),
+    };
+    if report == ReportChoice::Print && instruction.is_some() {
+        return Action::Usage(
+            "`--report` prints the report and sends nothing: leave the instruction out".into(),
+        );
+    }
+    Action::Run(Command::Continue {
+        conversation,
+        instruction,
+        mode,
+        report,
+    })
+}
+
+/// Lifts a flag that takes no value out of the positionals; whether it was there.
+fn take_switch(words: &mut Vec<&str>, flag: &str) -> bool {
+    let before = words.len();
+    words.retain(|word| *word != flag);
+    words.len() != before
+}
+
 /// Reads `--mode`, refusing an unknown name **with the valid ones**.
 ///
 /// A mode that does not exist is never degraded into one that does: the whole
@@ -1176,8 +1345,10 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
     // Same reasoning as `--agent`: a subcommand that starts no session has
     // nothing to do with a mode, and swallowing it would be a lie about how the
     // work ran.
-    if mode.is_some() && !matches!(subcommand, "session") {
-        return Action::Usage(format!("`--mode` applies to `session`, not `{subcommand}`"));
+    if mode.is_some() && !matches!(subcommand, "session" | "continue") {
+        return Action::Usage(format!(
+            "`--mode` applies to `session` and `continue`, not `{subcommand}`"
+        ));
     }
     // `--agent` names who runs a session. A subcommand that starts none has
     // nothing to do with it, and quietly swallowing the flag would be a lie
@@ -1548,6 +1719,38 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             ["forget", path] => Action::Run(Command::ProjectForget {
                 path: (*path).to_string(),
             }),
+            // The rules a repository brings (reglas-de-un-repositorio-ajeno).
+            ["rules"] => Action::Run(Command::ProjectRules { project_root: None }),
+            ["rules", root] => Action::Run(Command::ProjectRules {
+                project_root: Some((*root).to_string()),
+            }),
+            ["accept", root, fingerprint, numbers @ ..] => match rule_numbers(numbers) {
+                Ok(numbers) => Action::Run(Command::ProjectAccept {
+                    project_root: (*root).to_string(),
+                    fingerprint: (*fingerprint).to_string(),
+                    numbers,
+                }),
+                Err(message) => Action::Usage(message),
+            },
+            ["accept", ..] => Action::Usage(
+                "`projects accept` requires the fingerprint `projects rules` printed: \
+                 meltemi projects accept <root> <fingerprint> [<n>...]"
+                    .into(),
+            ),
+            ["withdraw", root, numbers @ ..] if !numbers.is_empty() => {
+                match rule_numbers(numbers) {
+                    Ok(numbers) => Action::Run(Command::ProjectWithdraw {
+                        project_root: (*root).to_string(),
+                        numbers,
+                    }),
+                    Err(message) => Action::Usage(message),
+                }
+            }
+            ["withdraw", ..] => Action::Usage(
+                "`projects withdraw` requires the numbers of the rules: \
+                 meltemi projects withdraw <root> <n>..."
+                    .into(),
+            ),
             ["register"] => Action::Usage(
                 "`projects register` requires a path: meltemi projects register <path>".into(),
             ),
@@ -1556,7 +1759,8 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             ),
             _ => Action::Usage(
                 "`projects` lists the registry; `projects register <path>` and \
-                 `projects forget <path>` change it"
+                 `projects forget <path>` change it; `projects rules`, `accept` and \
+                 `withdraw` are about the rules a project brings"
                     .into(),
             ),
         },
@@ -1695,15 +1899,37 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
         "watch" => match rest {
             [session] => Action::Run(Command::Watch {
                 session: (*session).to_string(),
+                thread: false,
             }),
-            _ => Action::Usage("`watch` requires one session id: meltemi watch <session>".into()),
+            [session, "--thread"] | ["--thread", session] => Action::Run(Command::Watch {
+                session: (*session).to_string(),
+                thread: true,
+            }),
+            _ => Action::Usage(
+                "`watch` requires one session id: meltemi watch <session> [--thread]".into(),
+            ),
         },
         "log" => match rest {
             [session] => Action::Run(Command::Log {
                 session: (*session).to_string(),
+                thread: false,
             }),
-            _ => Action::Usage("`log` requires one session id: meltemi log <session>".into()),
+            [session, "--thread"] | ["--thread", session] => Action::Run(Command::Log {
+                session: (*session).to_string(),
+                thread: true,
+            }),
+            _ => Action::Usage(
+                "`log` requires one session id: meltemi log <session> [--thread]".into(),
+            ),
         },
+        "conversations" => match rest {
+            [] => Action::Run(Command::Conversations { project_root: None }),
+            [root] => Action::Run(Command::Conversations {
+                project_root: Some((*root).to_string()),
+            }),
+            _ => Action::Usage("`conversations` takes at most a project root".into()),
+        },
+        "continue" => plan_continue(rest, mode),
         "cancel" => match rest {
             [session] => Action::Run(Command::Cancel {
                 session: (*session).to_string(),
@@ -3499,6 +3725,16 @@ mod tests {
                 // `changes <session>` only: print the diff instead of the list.
                 // It reads, and grants nothing (paneles-a-un-gesto D3).
                 "--diff",
+                // `log` and `watch`: the whole conversation, every stretch.
+                // Reading only (conversacion-que-continua D2).
+                "--thread",
+                // `continue`: the most recent conversation, and what is done
+                // with the hand-off report. They name and they send text;
+                // none grants a permission (conversacion-que-continua D9).
+                "--last",
+                "--report",
+                "--report-file",
+                "--no-report",
             ]
         );
         // Every listed flag is one the grammar knows: none is refused.
@@ -3662,6 +3898,51 @@ mod tests {
             plan_of(&["projects", "register"], false).action,
             Action::Usage(_)
         ));
+        // The rules a repository brings (reglas-de-un-repositorio-ajeno).
+        assert_eq!(
+            plan_of(&["projects", "rules"], false).action,
+            Action::Run(Command::ProjectRules { project_root: None })
+        );
+        assert_eq!(
+            plan_of(&["projects", "rules", "/repo"], false).action,
+            Action::Run(Command::ProjectRules {
+                project_root: Some("/repo".into())
+            })
+        );
+        assert_eq!(
+            plan_of(&["projects", "accept", ".", "4f1c9a2e00c0ffee"], false).action,
+            Action::Run(Command::ProjectAccept {
+                project_root: ".".into(),
+                fingerprint: "4f1c9a2e00c0ffee".into(),
+                numbers: vec![],
+            })
+        );
+        assert_eq!(
+            plan_of(&["projects", "accept", ".", "4f1c", "1", "3"], false).action,
+            Action::Run(Command::ProjectAccept {
+                project_root: ".".into(),
+                fingerprint: "4f1c".into(),
+                numbers: vec![1, 3],
+            })
+        );
+        assert_eq!(
+            plan_of(&["projects", "withdraw", ".", "2"], false).action,
+            Action::Run(Command::ProjectWithdraw {
+                project_root: ".".into(),
+                numbers: vec![2],
+            })
+        );
+        for line in [
+            &["projects", "accept", "."][..],
+            &["projects", "accept", ".", "4f1c", "0"],
+            &["projects", "accept", ".", "4f1c", "one"],
+            &["projects", "withdraw", "."],
+        ] {
+            assert!(
+                matches!(plan_of(line, false).action, Action::Usage(_)),
+                "{line:?}"
+            );
+        }
         // The reason these hang off `projects` and not `project`: that verb
         // already takes a root, so `project register` would name a directory.
         assert_eq!(
@@ -3749,12 +4030,14 @@ mod tests {
                 "watch",
                 Command::Watch {
                     session: "s-1".into(),
+                    thread: false,
                 },
             ),
             (
                 "log",
                 Command::Log {
                     session: "s-1".into(),
+                    thread: false,
                 },
             ),
             (

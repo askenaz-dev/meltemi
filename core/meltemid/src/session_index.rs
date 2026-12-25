@@ -15,8 +15,199 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use meltemi_proto::{
-    AutonomyExit, AutonomyMode, FleetResolutionSource, SessionEvent, SessionEventKind, TurnStatus,
+    AutonomyExit, AutonomyMode, Continuity, FailureCause, FailurePhase, FleetResolutionSource,
+    OpenedBy, SessionEvent, SessionEventKind, TurnStatus,
 };
+
+/// What a record knows of its session as one stretch of a conversation
+/// (conversacion-que-continua design D2). Its fields are written beside the
+/// record's own, so a reader built before them reads the rest as it always did.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StretchFacts {
+    /// The conversation the session is a stretch of: the id of its first
+    /// stretch. Absent in a record written before conversations existed; the
+    /// fold then follows `resumed_from` to the root of the chain.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_id: Option<String>,
+    /// How the session continues the stretch before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continuity: Option<Continuity>,
+    /// Who opened the conversation. Absent reads as a flow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_by: Option<OpenedBy>,
+    /// Why the session ended: the reason of its `session_ended`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_reason: Option<String>,
+    /// Where its agent failed, when it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_phase: Option<FailurePhase>,
+    /// The cause of that failure, as the agent gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_cause: Option<FailureCause>,
+    /// How many instructions it accepted and never sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<u32>,
+    /// Whether the session was last known waiting for an instruction, with no
+    /// turn in flight. The log has no event for a turn that ends while the
+    /// session goes on, so this is what tells a daemon that died in the middle
+    /// of a turn from one that died while the session waited. Kept in the
+    /// index alone, like the level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<bool>,
+    /// Whether the session ran under a posture of its own: the rules a flow
+    /// of the method gives the sessions it opens, which no person's rule and
+    /// no mode changes (deliberating, or writing the method's artifacts).
+    /// Only its flow can open a session under that posture, so an instruction
+    /// opens no stretch of it: one opened here would run under the project's
+    /// rules instead. Kept in the index alone, like the level; once said of a
+    /// session, no later line takes it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_posture: bool,
+    /// How many prompts the log says went out. Read from the log, never
+    /// written to the index.
+    #[serde(skip)]
+    pub prompts: u32,
+    /// When the log recorded its last event. Read from the log only.
+    #[serde(skip)]
+    pub last_event_at: Option<String>,
+}
+
+impl StretchFacts {
+    /// The first stretch of a conversation a flow opened.
+    #[must_use]
+    pub fn first(session_id: &str) -> Self {
+        Self {
+            conversation_id: Some(session_id.to_string()),
+            opened_by: Some(OpenedBy::Flow),
+            ..Self::default()
+        }
+    }
+
+    /// The first stretch of a conversation a person opened.
+    #[must_use]
+    pub fn by_person(session_id: &str) -> Self {
+        Self {
+            opened_by: Some(OpenedBy::Person),
+            ..Self::first(session_id)
+        }
+    }
+
+    /// The same stretch, of a session that runs under a posture of its own.
+    #[must_use]
+    pub fn under_its_own_posture(self) -> Self {
+        Self {
+            own_posture: true,
+            ..self
+        }
+    }
+
+    /// How a session ended, for the record that closes it.
+    #[must_use]
+    pub fn ended(reason: &str, unsent: u32) -> Self {
+        Self {
+            end_reason: Some(reason.to_string()),
+            unsent: Some(unsent),
+            ..Self::default()
+        }
+    }
+
+    /// Takes from `later` whatever it knows.
+    fn learn(&mut self, later: Self) {
+        if later.conversation_id.is_some() {
+            self.conversation_id = later.conversation_id;
+        }
+        if later.continuity.is_some() {
+            self.continuity = later.continuity;
+        }
+        if later.opened_by.is_some() {
+            self.opened_by = later.opened_by;
+        }
+        if later.end_reason.is_some() {
+            self.end_reason = later.end_reason;
+        }
+        if later.failure_phase.is_some() {
+            self.failure_phase = later.failure_phase;
+        }
+        if later.failure_cause.is_some() {
+            self.failure_cause = later.failure_cause;
+        }
+        if later.unsent.is_some() {
+            self.unsent = later.unsent;
+        }
+        if later.waiting.is_some() {
+            self.waiting = later.waiting;
+        }
+        self.own_posture |= later.own_posture;
+    }
+
+    /// Takes from the log whatever the index never said, and what only the
+    /// log says.
+    fn fill(&mut self, from_log: Self) {
+        self.conversation_id = self.conversation_id.take().or(from_log.conversation_id);
+        self.continuity = self.continuity.or(from_log.continuity);
+        self.opened_by = self.opened_by.or(from_log.opened_by);
+        self.end_reason = self.end_reason.take().or(from_log.end_reason);
+        self.failure_phase = self.failure_phase.or(from_log.failure_phase);
+        self.failure_cause = self.failure_cause.take().or(from_log.failure_cause);
+        self.unsent = self.unsent.or(from_log.unsent);
+        self.prompts = from_log.prompts;
+        self.last_event_at = from_log.last_event_at;
+    }
+}
+
+/// Notes in the index whether a session is waiting for its next instruction,
+/// with no turn in flight (conversacion-que-continua design D3). Written when
+/// it starts to wait and when a prompt goes out again; the last note is what a
+/// daemon that finds the session without an end reads.
+///
+/// The line is a record of the session like any other of the index: a reader
+/// built before the note folds it and ignores what it does not know.
+///
+/// # Errors
+///
+/// Returns the I/O error when the index cannot be written.
+pub fn note_waiting(
+    session_log: &Path,
+    session_id: &str,
+    agent_command: &[String],
+    project_root: &Path,
+    waiting: bool,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let note = SessionRecord {
+        session_id: session_id.to_string(),
+        agent_command: agent_command.to_vec(),
+        project_root: project_root.display().to_string(),
+        level: 1,
+        // Folded into the record the session already has, which keeps its own
+        // start: this one is never the first line of a session that waits.
+        started_at: crate::clock::now_rfc3339(),
+        ended_at: None,
+        final_status: None,
+        agent_session_id: None,
+        supports_load: false,
+        resumed_from: None,
+        agent_id: None,
+        profile: None,
+        mode: None,
+        model: None,
+        effort: None,
+        source: None,
+        title: None,
+        stretch: StretchFacts {
+            waiting: Some(waiting),
+            ..StretchFacts::default()
+        },
+    };
+    let mut line = serde_json::to_string(&note).expect("SessionRecord serializes");
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(session_log.with_file_name("index.jsonl"))?
+        .write_all(line.as_bytes())
+}
 
 /// One session's persisted metadata (one JSON line in `index.jsonl`). A start
 /// record has no end fields; the end record is complete, so a last-wins fold
@@ -83,6 +274,9 @@ pub struct SessionRecord {
     /// (titulo-de-sesion design D2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
+    /// The session as a stretch of its conversation.
+    #[serde(flatten)]
+    pub stretch: StretchFacts,
 }
 
 /// Serde default for the level field (level 1).
@@ -92,10 +286,21 @@ fn one_level() -> u8 {
 
 impl SessionRecord {
     /// Whether the session can be resumed: the agent supports load and its
-    /// session id is known.
+    /// session id is known. One that ran under a posture of its own is not:
+    /// it is continued from its flow, whatever its agent can load.
     #[must_use]
     pub fn resumable(&self) -> bool {
-        self.supports_load && self.agent_session_id.is_some()
+        self.supports_load && self.opened_agent_session() && !self.stretch.own_posture
+    }
+
+    /// Whether the session opened a session of its agent that a continuation
+    /// can go back to. One whose lever was refused opened one and never sent
+    /// it a prompt: there is nothing in it to go back to, and going back to
+    /// it would be going on with a model nobody chose.
+    #[must_use]
+    pub fn opened_agent_session(&self) -> bool {
+        self.agent_session_id.is_some()
+            && self.stretch.end_reason.as_deref() != Some("lever_refused")
     }
 }
 
@@ -234,11 +439,16 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
     }
 
     // Rebuild from logs when the index gave us nothing (missing/damaged): the
-    // logs are the source of truth. Also fills in sessions the index missed.
+    // logs are the source of truth. Also fills in sessions the index missed,
+    // and what the index missed of a session it has: a line of the index is
+    // written after the event it repeats, and a daemon can die in between.
     for record in rebuild_from_logs(&dir) {
-        folded
-            .entry(record.session_id.clone())
-            .or_insert_with(|| record.clone());
+        match folded.get_mut(&record.session_id) {
+            Some(known) => fill_from_log(known, record),
+            None => {
+                folded.insert(record.session_id.clone(), record);
+            }
+        }
     }
 
     // Whoever wrote the line, of the index or of a log, `full` is not a mode a
@@ -251,6 +461,54 @@ pub fn records_for_project(data_dir: &Path, project_key: &str) -> Vec<SessionRec
     // Most recent first.
     records.sort_by(|a, b| b.started_at.cmp(&a.started_at));
     records
+}
+
+/// Completes what the index knows of a session with what its log says: the end
+/// the index never got, and the agent's own session (conversacion-que-continua
+/// design D1). The index wins wherever it knows.
+fn fill_from_log(known: &mut SessionRecord, from_log: SessionRecord) {
+    if known.ended_at.is_none() && from_log.ended_at.is_some() {
+        known.ended_at = from_log.ended_at;
+        known.final_status = known.final_status.or(from_log.final_status);
+    }
+    if known.agent_session_id.is_none() {
+        known.agent_session_id = from_log.agent_session_id;
+    }
+    known.supports_load |= from_log.supports_load;
+    // And what governed, for a session whose only line of the index is the
+    // note of its opening: the agent confirms its levers after it.
+    known.model = known.model.take().or(from_log.model);
+    known.effort = known.effort.take().or(from_log.effort);
+    known.agent_id = known.agent_id.take().or(from_log.agent_id);
+    known.profile = known.profile.take().or(from_log.profile);
+    known.source = known.source.or(from_log.source);
+    known.title = known.title.take().or(from_log.title);
+    known.stretch.fill(from_log.stretch);
+}
+
+/// Notes in the index, beside a session's log, the agent session that log has
+/// just recorded as opened: the id a later load asks for and whether the agent
+/// announced load (conversacion-que-continua design D1).
+///
+/// The line is the session's record as its log tells it, so every reader of
+/// the index folds it like any other, including one built before this note
+/// existed. A log that names no agent session notes nothing.
+///
+/// # Errors
+///
+/// Returns the I/O error when the index cannot be written.
+pub fn note_agent_session(session_log: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    let Some(record) = record_from_log(session_log).filter(|r| r.agent_session_id.is_some()) else {
+        return Ok(());
+    };
+    let mut line = serde_json::to_string(&record).expect("SessionRecord serializes");
+    line.push('\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(session_log.with_file_name("index.jsonl"))?
+        .write_all(line.as_bytes())
 }
 
 /// Merges a record into the fold, preferring recorded ends and known agent
@@ -298,6 +556,7 @@ fn merge_into(folded: &mut BTreeMap<String, SessionRecord>, record: SessionRecor
             if record.effort.is_some() {
                 existing.effort = record.effort;
             }
+            existing.stretch.learn(record.stretch);
         }
     }
 }
@@ -340,6 +599,11 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
     let mut mode = None;
     let mut model = None;
     let mut effort = None;
+    let mut agent_session_id = None;
+    let mut supports_load = false;
+    let mut stretch = StretchFacts::default();
+    // The instructions accepted and not yet sent, by id.
+    let mut accepted: Vec<String> = Vec::new();
 
     for line in contents.lines().filter(|l| !l.trim().is_empty()) {
         let Ok(event) = serde_json::from_str::<SessionEvent>(line) else {
@@ -348,6 +612,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         if started_at.is_none() {
             started_at = Some(event.ts.clone());
         }
+        stretch.last_event_at = Some(event.ts.clone());
         match event.kind {
             SessionEventKind::SessionStarted {
                 resumed_from: parent,
@@ -355,8 +620,14 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                 project_root: root,
                 title: name,
                 mode: declared,
+                stretch: stands,
                 ..
             } => {
+                // Which conversation it is a stretch of, and how it continues
+                // it: the log says so too (conversacion-que-continua D2).
+                stretch.conversation_id = stands.conversation_id;
+                stretch.continuity = stands.continuity;
+                stretch.opened_by = stands.opened_by;
                 resumed_from = parent;
                 agent_command = cmd;
                 project_root = root;
@@ -408,10 +679,60 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
                     mode = to;
                 }
             }
+            // What a later load needs, on the record from the moment the agent
+            // answered (conversacion-que-continua design D1).
+            SessionEventKind::AgentSessionOpened {
+                agent_session_id: id,
+                supports_load: load,
+            } => {
+                agent_session_id = Some(id);
+                supports_load = load;
+            }
             SessionEventKind::TurnCompleted { stop_reason } => final_status = Some(stop_reason),
-            SessionEventKind::SessionEnded { .. } => ended_at = Some(event.ts.clone()),
+            SessionEventKind::SessionEnded { reason } => {
+                ended_at = Some(event.ts.clone());
+                stretch.end_reason = Some(reason);
+                stretch.unsent.get_or_insert(0);
+            }
+            // How the stretch stands as a pause, from the log alone
+            // (conversacion-que-continua design D3, D6, D7).
+            SessionEventKind::InstructionQueued { id: Some(id), .. } => accepted.push(id),
+            SessionEventKind::PromptSent { instruction_id, .. } => {
+                stretch.prompts += 1;
+                accepted.retain(|id| Some(id) != instruction_id.as_ref());
+            }
+            SessionEventKind::InstructionUnsent { .. } => {
+                stretch.unsent = Some(stretch.unsent.unwrap_or(0) + 1);
+            }
+            SessionEventKind::Error { phase, cause, .. } => {
+                stretch.failure_phase = phase;
+                stretch.failure_cause = cause;
+            }
+            // No prompt went out and the agent did not fail: the daemon's own
+            // account of what was refused, for a pause that has to say why.
+            SessionEventKind::LeverRefused(refusal) => {
+                stretch.failure_phase = Some(FailurePhase::Open);
+                stretch.failure_cause = Some(FailureCause {
+                    kind: Some("lever_refused".into()),
+                    detail: format!(
+                        "the agent did not take the {} `{}`",
+                        match refusal.lever {
+                            meltemi_proto::SessionLever::Model => "model",
+                            meltemi_proto::SessionLever::Effort => "effort",
+                        },
+                        refusal.requested
+                    ),
+                    ..FailureCause::default()
+                });
+            }
             _ => {}
         }
+    }
+
+    // A session nobody closed wrote no account of what it never sent: what it
+    // had accepted and not sent when it was last heard of is that account.
+    if ended_at.is_none() && !accepted.is_empty() {
+        stretch.unsent = Some(accepted.len() as u32);
     }
 
     // A log with no start event is not a usable session record.
@@ -429,10 +750,11 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         started_at,
         ended_at,
         final_status,
-        // The log does not carry the agent session id or the load capability,
-        // so a reconstructed session is inspectable but not resumable.
-        agent_session_id: None,
-        supports_load: false,
+        // The agent's own session and whether it loads, when the log recorded
+        // its opening. A log written before that event names neither, and its
+        // session is inspectable but not resumable.
+        agent_session_id,
+        supports_load,
         resumed_from,
         title,
         // Agent, subscription and HOW it resolved come from the resolution
@@ -444,6 +766,7 @@ fn record_from_log(path: &Path) -> Option<SessionRecord> {
         mode,
         model,
         effort,
+        stretch,
     })
 }
 
@@ -489,6 +812,7 @@ mod tests {
             profile: None,
             source: None,
             title: None,
+            stretch: StretchFacts::default(),
         }
     }
 
@@ -856,6 +1180,67 @@ mod tests {
         std::fs::remove_dir_all(&data).ok();
     }
 
+    // Scenario: Una sesión de un flujo del método no se reintenta
+    #[test]
+    fn a_posture_of_its_own_is_said_once_and_no_later_line_takes_it_back() {
+        let data = temp("own-posture");
+        // The record that opens the session says it; the one that closes it
+        // may not, and a line added later says the contrary by saying nothing.
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                stretch: StretchFacts::first("s-flow").under_its_own_posture(),
+                ..started("s-flow", "2026-12-24T10:00:00Z")
+            },
+        )
+        .unwrap();
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                ended_at: Some("2026-12-24T10:05:00Z".into()),
+                agent_session_id: Some("agent-1".into()),
+                supports_load: true,
+                stretch: StretchFacts::ended("completed", 0),
+                ..started("s-flow", "2026-12-24T10:00:00Z")
+            },
+        )
+        .unwrap();
+        // A session of another flow, which carries no posture of its own.
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                ended_at: Some("2026-12-24T10:06:00Z".into()),
+                agent_session_id: Some("agent-2".into()),
+                supports_load: true,
+                stretch: StretchFacts::first("s-proposal"),
+                ..started("s-proposal", "2026-12-24T10:01:00Z")
+            },
+        )
+        .unwrap();
+        let of = |id: &str| {
+            records_for_project(&data, "k")
+                .into_iter()
+                .find(|record| record.session_id == id)
+                .expect("the session")
+        };
+        assert!(of("s-flow").stretch.own_posture);
+        assert!(!of("s-flow").resumable(), "its agent loads, and still");
+        assert!(!of("s-proposal").stretch.own_posture);
+        assert!(of("s-proposal").resumable());
+
+        // On disk it is one more field of the line, absent when it is not so:
+        // a reader built before it reads the rest as it always did.
+        let index = std::fs::read_to_string(index_path(&data, "k")).unwrap();
+        let lines: Vec<&str> = index.lines().collect();
+        assert!(lines[0].contains(r#""ownPosture":true"#), "{}", lines[0]);
+        assert!(!lines[1].contains("ownPosture"), "{}", lines[1]);
+        assert!(!lines[2].contains("ownPosture"), "{}", lines[2]);
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
     #[test]
     fn no_line_of_the_index_hands_full_on() {
         // Scenario: Ningún archivo lo activa
@@ -970,6 +1355,202 @@ mod tests {
                 record.session_id
             );
         }
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    // Scenario: El índice reconstruido conserva el id del agente
+    #[test]
+    fn a_rebuilt_record_keeps_the_agents_session_and_whether_it_loads() {
+        let data = temp("opened-rebuild");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        let started = |id: &str| {
+            event_line(
+                "session_started",
+                "2026-12-24T10:00:00Z",
+                &format!(r#""sessionId":"{id}","agentCommand":["agent"],"projectRoot":"/r""#),
+            )
+        };
+        let opened = |load: bool| {
+            event_line(
+                "agent_session_opened",
+                "2026-12-24T10:00:01Z",
+                &format!(r#""agentSessionId":"agent-1","supportsLoad":{load}"#),
+            )
+        };
+        // No index at all: a turn failed, the daemon died, somebody deleted it.
+        std::fs::write(
+            dir.join("loads.jsonl"),
+            format!("{}\n{}\n", started("loads"), opened(true)),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("fresh-only.jsonl"),
+            format!("{}\n{}\n", started("fresh-only"), opened(false)),
+        )
+        .unwrap();
+        // A log from before the event existed, and one with a line this reader
+        // does not know: neither names an agent session, both still rebuild.
+        std::fs::write(
+            dir.join("older.jsonl"),
+            format!(
+                "{}\n{}\n",
+                started("older"),
+                event_line("a_type_of_the_future", "2026-12-24T10:00:02Z", r#""x":1"#)
+            ),
+        )
+        .unwrap();
+
+        let records = records_for_project(&data, "k");
+        let of = |id: &str| records.iter().find(|r| r.session_id == id).unwrap();
+        assert_eq!(of("loads").agent_session_id.as_deref(), Some("agent-1"));
+        assert!(of("loads").supports_load);
+        assert!(of("loads").resumable(), "what a later load needs is there");
+        assert_eq!(
+            of("fresh-only").agent_session_id.as_deref(),
+            Some("agent-1")
+        );
+        assert!(!of("fresh-only").resumable(), "the agent announced no load");
+        assert_eq!(of("older").agent_session_id, None);
+        assert!(!of("older").resumable());
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    // Scenario: Un turno que falla deja la conversación retomable
+    #[test]
+    fn the_note_of_an_opened_agent_session_outlives_an_end_that_names_none() {
+        let data = temp("opened-note");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        append(&data, "k", &started("s", "2026-12-24T10:00:00Z")).unwrap();
+        let log = dir.join("s.jsonl");
+        std::fs::write(
+            &log,
+            format!(
+                "{}\n{}\n",
+                event_line(
+                    "session_started",
+                    "2026-12-24T10:00:00Z",
+                    r#""sessionId":"s","agentCommand":["mock-agent"],"projectRoot":"/repo""#
+                ),
+                event_line(
+                    "agent_session_opened",
+                    "2026-12-24T10:00:01Z",
+                    r#""agentSessionId":"agent-s","supportsLoad":true"#
+                ),
+            ),
+        )
+        .unwrap();
+        note_agent_session(&log).unwrap();
+        // The session then fails: its closing record names no agent session.
+        let mut failed = started("s", "2026-12-24T10:00:00Z");
+        failed.ended_at = Some("2026-12-24T10:00:05Z".into());
+        append(&data, "k", &failed).unwrap();
+
+        // Read from the index alone, as a daemon that kept its index reads it.
+        std::fs::remove_file(&log).unwrap();
+        let records = records_for_project(&data, "k");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].agent_session_id.as_deref(), Some("agent-s"));
+        assert!(records[0].resumable());
+        assert!(
+            records[0].ended_at.is_some(),
+            "and the end is still its end"
+        );
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn a_log_completes_what_the_index_missed_of_its_session() {
+        // The index holds the start and nothing else: the daemon died before
+        // it wrote another line. The log knows the rest.
+        let data = temp("index-behind");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        append(&data, "k", &started("s", "2026-12-24T10:00:00Z")).unwrap();
+        std::fs::write(
+            dir.join("s.jsonl"),
+            format!(
+                "{}\n{}\n{}\n",
+                event_line(
+                    "session_started",
+                    "2026-12-24T10:00:00Z",
+                    r#""sessionId":"s","agentCommand":["mock-agent"],"projectRoot":"/repo""#
+                ),
+                event_line(
+                    "agent_session_opened",
+                    "2026-12-24T10:00:01Z",
+                    r#""agentSessionId":"agent-s","supportsLoad":true"#
+                ),
+                event_line(
+                    "session_ended",
+                    "2026-12-24T10:00:09Z",
+                    r#""reason":"completed""#
+                ),
+            ),
+        )
+        .unwrap();
+        let records = records_for_project(&data, "k");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].agent_session_id.as_deref(), Some("agent-s"));
+        assert_eq!(records[0].ended_at.as_deref(), Some("2026-12-24T10:00:09Z"));
+        std::fs::remove_dir_all(&data).ok();
+    }
+
+    #[test]
+    fn a_session_noted_at_its_opening_still_lists_what_governed_and_how_it_ended() {
+        // A flow that keeps no record of its own in the index — `implement`
+        // does not — gets one line from the note of its opening. Everything
+        // the log learns after it has to reach the listing all the same.
+        let data = temp("noted-only");
+        let dir = sessions_dir(&data, "k");
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("s.jsonl");
+        let opening = format!(
+            "{}\n{}\n",
+            event_line(
+                "session_started",
+                "2026-12-24T10:00:00Z",
+                r#""sessionId":"s","agentCommand":["mock-agent"],"projectRoot":"/repo""#
+            ),
+            event_line(
+                "agent_session_opened",
+                "2026-12-24T10:00:01Z",
+                r#""agentSessionId":"agent-s","supportsLoad":false"#
+            ),
+        );
+        std::fs::write(&log, &opening).unwrap();
+        note_agent_session(&log).unwrap();
+        std::fs::write(
+            &log,
+            format!(
+                "{opening}{}\n{}\n{}\n",
+                event_line(
+                    "levers_applied",
+                    "2026-12-24T10:00:02Z",
+                    r#""model":"slow""#
+                ),
+                event_line(
+                    "turn_completed",
+                    "2026-12-24T10:00:08Z",
+                    r#""stopReason":"completed""#
+                ),
+                event_line(
+                    "session_ended",
+                    "2026-12-24T10:00:09Z",
+                    r#""reason":"completed""#
+                ),
+            ),
+        )
+        .unwrap();
+        let records = records_for_project(&data, "k");
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].model.as_deref(), Some("slow"));
+        assert_eq!(records[0].final_status, Some(TurnStatus::Completed));
+        assert!(
+            records[0].ended_at.is_some(),
+            "it ended, and lists as ended"
+        );
         std::fs::remove_dir_all(&data).ok();
     }
 

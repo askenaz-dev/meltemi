@@ -548,6 +548,15 @@ pub fn describe_rule(rule: &PermissionRule) -> String {
     format!("{effect} {matched} {scope}")
 }
 
+/// Whether an `allow` names no command and no path: it grants everything of
+/// its tool, or everything (reglas-de-un-repositorio-ajeno, the `!` mark).
+#[must_use]
+pub fn names_nothing(rule: &PermissionRule) -> bool {
+    rule.effect == PermissionRuleEffect::Allow
+        && rule.command_prefix.is_none()
+        && rule.path_prefix.is_none()
+}
+
 /// An option's class in words.
 #[must_use]
 pub fn kind_words(kind: PermissionOptionKind) -> &'static str {

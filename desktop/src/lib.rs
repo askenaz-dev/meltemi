@@ -15,6 +15,7 @@ mod lan_pairing;
 pub mod lsp;
 pub mod popup;
 pub mod reveal;
+pub mod terminal;
 pub mod uistate;
 pub mod updates;
 
@@ -422,6 +423,11 @@ pub fn run() {
         // it through the capability below, which is deny-by-default like the
         // rest of this surface.
         .plugin(tauri_plugin_notification::init())
+        // The person's own terminal (terminal-en-el-panel design D2): it runs
+        // here, in the desktop host, and the daemon never learns it exists.
+        // Its commands are a plugin's, so only a capability that names them
+        // reaches them.
+        .plugin(terminal::plugin())
         .setup(|app| {
             let endpoint = meltemi_client::paths::endpoint();
             let started_at = endpoint.clone();
