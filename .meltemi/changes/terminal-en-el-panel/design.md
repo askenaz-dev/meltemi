@@ -276,6 +276,26 @@ cercano a su intención. La medida completa está en
   por la terminal. Ctrl+V llega al shell, que en PowerShell pega por su cuenta.
   Que WebKitGTK convierta Ctrl+Mayús+V en un pegado no se comprobó.
 
+**Lo que se pega y los enlaces (tarea 2.5)**
+
+- **Se confirma todo pegado que lleve un salto de línea**, aunque sea una sola
+  línea: el shell la ejecuta en cuanto llega, sin que nadie pulse Intro. La
+  confirmación cuenta las líneas, las muestra y empieza en «Cancelar». Lo que no
+  lleva salto se escribe sin preguntar.
+- **El portapapeles queda cerrado** porque no se instala el complemento que lo
+  abre, y además la terminal responde en código a la secuencia OSC 52 sin hacer
+  nada, para que una versión futura del emulador no lo abra sin que se note.
+- **Enlaces sin dependencia nueva.** Las direcciones web se reconocen con un
+  proveedor de enlaces propio, no con `@xterm/addon-web-links`, que D3 no
+  aprobó. Se abren con Ctrl+clic (Cmd+clic en macOS) por un comando nuevo del
+  escritorio, `open_link`, que solo acepta `http` y `https` enteras y las da
+  al abridor del sistema. Los hiperenlaces que escribe un programa (OSC 8) pasan
+  por la misma regla. El gesto sobre un enlace no se ejerció en el navegador:
+  lo cubren las pruebas de la regla y del comando.
+- **Capturas** en `artifacts/terminal-en-el-panel/` del espacio de trabajo, con
+  `node scripts/terminal-shots.mjs`: la pestaña en oscuro y en claro y la
+  confirmación de un pegado.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

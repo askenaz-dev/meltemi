@@ -145,3 +145,58 @@ export function inTerminal(target: unknown): boolean {
 export function terminalKeeps(chord: string | null): boolean {
   return chord !== "terminal" && chord !== "toggle";
 }
+
+/**
+ * The lines of a paste, as the confirmation shows them: every kind of line
+ * ending is one, and a final ending does not add an empty line.
+ */
+export function pasteLines(text: string): string[] {
+  const lines = text.replace(/\r\n?/g, "\n").split("\n");
+  if (lines.length > 1 && lines[lines.length - 1] === "") lines.pop();
+  return lines;
+}
+
+/**
+ * Whether a paste is confirmed before it is written (D5): any text with a line
+ * ending, because the shell runs a line the moment it ends — even one line
+ * with an ending runs without anybody pressing Enter.
+ */
+export function pasteNeedsConfirming(text: string): boolean {
+  return /[\r\n]/.test(text);
+}
+
+/** A web address found in a line of the terminal, by its columns (from 0). */
+export interface FoundLink {
+  start: number;
+  end: number;
+  url: string;
+}
+
+/**
+ * The web addresses in a line of the terminal. Punctuation that closes a
+ * sentence is not part of the address, and neither is a closing bracket that
+ * the address did not open.
+ */
+export function linksIn(line: string): FoundLink[] {
+  const found: FoundLink[] = [];
+  for (const match of line.matchAll(/https?:\/\/[^\s"'<>`^]+/g)) {
+    let url = match[0];
+    for (;;) {
+      const last = url[url.length - 1];
+      if (".,;:!?".includes(last)) url = url.slice(0, -1);
+      else if (last === ")" && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) url = url.slice(0, -1);
+      else if (last === "]" && !url.includes("[")) url = url.slice(0, -1);
+      else break;
+    }
+    if (url.split("://")[1]) found.push({ start: match.index ?? 0, end: (match.index ?? 0) + url.length, url });
+  }
+  return found;
+}
+
+/**
+ * Whether a click on a link is the gesture that opens it (D5): Ctrl+click, or
+ * Cmd+click on macOS. A plain click selects text, as in any terminal.
+ */
+export function linkGesture(event: { ctrlKey: boolean; metaKey: boolean }, mac: boolean): boolean {
+  return mac ? event.metaKey : event.ctrlKey;
+}

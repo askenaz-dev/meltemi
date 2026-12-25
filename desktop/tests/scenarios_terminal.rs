@@ -120,6 +120,43 @@ fn the_terminal_keeps_its_keys_and_lets_go_with_its_chord() {
     }
 }
 
+// Scenario: Pegar varias líneas se confirma
+// Scenario: Una secuencia de escape no toca el portapapeles
+#[test]
+fn a_paste_is_confirmed_and_the_clipboard_is_closed_to_programs() {
+    witnessed(
+        "desktop/ui/tests/terminal-browser.mjs",
+        &[
+            "A paste of six lines was not shown before it was written",
+            "The confirmation does not say how many lines",
+            "The confirmation does not show the lines",
+            "The lines reached the shell before they were confirmed",
+            "The confirmation does not start on Cancel",
+            "A cancelled paste reached the shell",
+            "The confirmed lines did not reach the shell",
+            "A program wrote to the clipboard through an escape sequence",
+        ],
+    );
+    witnessed(
+        "desktop/ui/tests/terminal.test.ts",
+        &[
+            "a paste with a line ending is shown, line by line, before it is written",
+            "a web address in the terminal is found whole, without the sentence around it",
+            "a link opens only with the gesture: Ctrl+click, or Cmd+click on macOS",
+        ],
+    );
+    // No clipboard addon is installed, and the sequence is answered in code.
+    let package = read("desktop/ui/package.json");
+    assert!(
+        !package.contains("addon-clipboard"),
+        "the emulator's clipboard addon would let a program write to the clipboard"
+    );
+    assert!(
+        read("desktop/ui/src/lib/live-terminals.ts").contains("registerOscHandler(52, () => true)"),
+        "the terminal does not swallow the sequence that writes to the clipboard"
+    );
+}
+
 #[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.

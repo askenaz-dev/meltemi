@@ -21,7 +21,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
   en claro y oscuro, ajuste al ancho, historial de 5.000 líneas, varias con tope (D5)
 - [x] 2.4 Teclado: el acorde alterna el foco, Esc y los dígitos llegan al shell, copiar
   y pegar por plataforma (D5); pruebas de teclado
-- [ ] 2.5 Pegar varias líneas con confirmación, portapapeles cerrado a secuencias de
+- [x] 2.5 Pegar varias líneas con confirmación, portapapeles cerrado a secuencias de
   escape y enlaces con gesto (D5)
 - [ ] 2.6 Cerrar con algo corriendo, y cerrar la aplicación con terminales abiertas (D5)
 - [x] 2.7 Prueba que recorre el contrato y falla si un método nombra la terminal (D1)

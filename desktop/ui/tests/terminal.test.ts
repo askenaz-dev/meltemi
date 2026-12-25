@@ -30,6 +30,10 @@ import {
   folderName,
   inTerminal,
   lengthPx,
+  linkGesture,
+  linksIn,
+  pasteLines,
+  pasteNeedsConfirming,
   refusalOf,
   terminalKeeps,
   terminalKey,
@@ -172,4 +176,35 @@ test("in the terminal every key is the shell's but its own chord and the panel's
   assert.equal(inTerminal(outside), false);
   assert.equal(inTerminal(null), false);
   assert.equal(inTerminal({}), false);
+});
+
+// Scenario: Pegar varias líneas se confirma
+test("a paste with a line ending is shown, line by line, before it is written", () => {
+  const six = "cd web\nnpm ci\nnpm run build\nnpm test\ngit add -A\ngit commit -m listo\n";
+  assert.ok(pasteNeedsConfirming(six));
+  assert.equal(pasteLines(six).length, 6, "a final line ending does not add a seventh, empty line");
+  assert.deepEqual(pasteLines("a\r\nb\rc"), ["a", "b", "c"], "every kind of line ending is one");
+  // One line that ends in a line ending runs as it lands: it is confirmed too.
+  assert.ok(pasteNeedsConfirming("rm -rf build\n"));
+  assert.deepEqual(pasteLines("rm -rf build\n"), ["rm -rf build"]);
+  // A plain word is written at once.
+  assert.ok(!pasteNeedsConfirming("echo hola"));
+});
+
+test("a web address in the terminal is found whole, without the sentence around it", () => {
+  assert.deepEqual(linksIn("Local: http://localhost:5173/ ready"), [{ start: 7, end: 29, url: "http://localhost:5173/" }]);
+  assert.deepEqual(linksIn("see https://meltemi.dev/docs."), [{ start: 4, end: 28, url: "https://meltemi.dev/docs" }]);
+  assert.deepEqual(linksIn("(https://example.com/a)").map((link) => link.url), ["https://example.com/a"]);
+  assert.deepEqual(linksIn("https://en.wikipedia.org/wiki/Meltemi_(wind)").map((link) => link.url),
+    ["https://en.wikipedia.org/wiki/Meltemi_(wind)"], "a bracket the address opened is its own");
+  assert.deepEqual(linksIn("file:///etc/passwd and javascript:alert(1)"), [], "only web addresses");
+  assert.deepEqual(linksIn("https:// nothing"), []);
+});
+
+test("a link opens only with the gesture: Ctrl+click, or Cmd+click on macOS", () => {
+  assert.ok(linkGesture({ ctrlKey: true, metaKey: false }, false));
+  assert.ok(!linkGesture({ ctrlKey: false, metaKey: false }, false), "a plain click selects text");
+  assert.ok(!linkGesture({ ctrlKey: false, metaKey: true }, false));
+  assert.ok(linkGesture({ ctrlKey: false, metaKey: true }, true));
+  assert.ok(!linkGesture({ ctrlKey: true, metaKey: false }, true));
 });

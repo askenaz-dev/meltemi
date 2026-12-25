@@ -5,7 +5,7 @@
 /// here is what gives each its permission — `terminal:allow-open` and so on —
 /// for a capability to grant: Tauri refuses a plugin command that no
 /// capability names.
-const TERMINAL_COMMANDS: &[&str] = &["open", "write", "resize", "close"];
+const TERMINAL_COMMANDS: &[&str] = &["open", "write", "resize", "close", "open_link"];
 
 fn main() {
     let attributes = tauri_build::Attributes::new().plugin(

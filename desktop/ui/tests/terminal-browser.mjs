@@ -16,12 +16,18 @@ import {
 
 /** The tab in front's terminal, as the page draws it. */
 const screen = () => one('[data-side-panel] [role="tabpanel"]:not([hidden]) [data-terminal]');
-const drawn = () => words(screen()?.querySelector(".xterm-rows"));
 const keyboard = () => screen()?.querySelector("textarea");
 /** Types text into the emulator the way the system's input does. */
 const typed = (text) =>
   keyboard().dispatchEvent(new InputEvent("input", { data: text, inputType: "insertText", bubbles: true }));
 const hostOf = (n) => openTerminals()[n];
+/** Everything a terminal of the window holds, line by line. */
+const buffer = (session, tab) => {
+  const { term } = liveOf(keyOf(session, tab));
+  const lines = [];
+  for (let at = 0; at < term.buffer.active.length; at += 1) lines.push(term.buffer.active.getLine(at)?.translateToString(true) ?? "");
+  return lines.join("\n");
+};
 
 try {
   setLocale("es");
@@ -36,7 +42,10 @@ try {
   const first = hostOf(0);
   assert(first.cwd === "/meltemi-ide", `The shell started in ${first.cwd}, not in the session's folder`);
   assert(first.cols > 10 && first.rows > 3, `The shell started at ${first.cols}x${first.rows}, not at the panel's size`);
-  await until(() => drawn().includes("PS /meltemi-ide>"), "What the shell printed is not on screen");
+  // What the shell printed is read from the emulator: a headless browser
+  // paints when it pleases, and the bytes reaching it is what is asked.
+  await until(() => buffer(FRONT, "terminal").includes("PS /meltemi-ide>"), "What the shell printed did not reach the terminal");
+  assert(screen().querySelector(".xterm-rows"), "The emulator draws no rows");
   await until(() => inPanel() && document.activeElement === keyboard(), "The chord did not give the focus to the terminal");
   assert(words(screen().querySelector(".head")).includes("meltemi-ide"), "The tab's head does not name the session's folder");
 
@@ -87,6 +96,33 @@ try {
   paste(keyboard(), "echo hola");
   await until(() => typedNow().endsWith("echo hola"), "A paste did not reach the shell");
 
+  // --- a paste of several lines is shown and confirmed first (D5) -----------------
+  const dialog = () => document.querySelector('[role="alertdialog"]');
+  const six = "cd web\nnpm ci\nnpm run build\nnpm test\ngit add -A\ngit commit -m listo";
+  const sent = typedNow().length;
+  paste(keyboard(), six);
+  await until(() => dialog(), "A paste of six lines was not shown before it was written");
+  assert(words(dialog()).includes("Vas a pegar 6 líneas en la terminal"), "The confirmation does not say how many lines");
+  assert(dialog().querySelector("[data-paste-lines]").textContent === six, "The confirmation does not show the lines");
+  assert(typedNow().length === sent, "The lines reached the shell before they were confirmed");
+  assert(document.activeElement === [...dialog().querySelectorAll("button")].find((b) => words(b) === "Cancelar"),
+    "The confirmation does not start on Cancel");
+  press(document.activeElement, "Escape", { keyCode: 27 });
+  await until(() => !dialog(), "Escape did not cancel the paste");
+  await until(() => document.activeElement === keyboard(), "Cancelling did not give the focus back to the terminal");
+  assert(typedNow().length === sent, "A cancelled paste reached the shell");
+  paste(keyboard(), six);
+  await until(() => dialog(), "The paste was not shown again");
+  [...dialog().querySelectorAll("button")].find((b) => words(b) === "Pegar").click();
+  await until(() => typedNow().endsWith("git commit -m listo"), "The confirmed lines did not reach the shell");
+  assert(typedNow().slice(sent).split("\r").length === 6, "The lines did not reach the shell as six lines");
+
+  // --- a program cannot write to the clipboard ---------------------------------------
+  const copiedBefore = world.copied.length;
+  printed(first.id, "\x1b]52;c;bWVsdGVtaQ==\x07");
+  await pause(80);
+  assert(world.copied.length === copiedBefore, "A program wrote to the clipboard through an escape sequence");
+
   // --- its colours are the design system's -----------------------------------------
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   // The emulator paints its background on its scrolling surface, inline.
@@ -109,7 +145,9 @@ try {
   const edge = one('[data-side-panel] [role="separator"]');
   edge.focus();
   for (let n = 0; n < 6; n += 1) press(edge, "ArrowLeft");
-  await until(() => first.cols > cols, `Widening the panel did not widen the shell (${cols} → ${first.cols})`);
+  // The emulator is fitted when the browser reports the new size, which a
+  // headless browser does on its own frames: it is given time for several.
+  await patiently(() => first.cols > cols, () => `Widening the panel did not widen the shell (${cols} → ${first.cols})`);
 
   // --- hiding the panel keeps the shell; showing it shows the same one -------------
   chord("b", { altKey: true });
@@ -117,7 +155,8 @@ try {
   await pause(50);
   assert(openTerminals().length === 1 && world.terminals.closed.length === 0, "Hiding the panel ended the shell");
   chord("b", { altKey: true });
-  await until(() => panel() && drawn().includes("PS /meltemi-ide>"),
+  await until(() => panel() && screen() && buffer(FRONT, "terminal").includes("PS /meltemi-ide>") &&
+    screen().querySelector(".xterm") && liveOf(keyOf(FRONT, "terminal")).term.element?.isConnected,
     "Showing the panel again did not show the same terminal");
 
   // --- the menu opens another one, numbered, up to the window's cap ----------------
@@ -147,12 +186,23 @@ try {
   assert(words(talk()).length > 0, "The conversation is gone");
 
   printed(first.id, "\r\nlisto\r\n");
-  await until(() => drawn().includes("listo"), "What the shell printed after the others closed is not on screen");
+  // Read from the emulator itself: a headless browser draws a tab that comes
+  // back to the front when it pleases, and what is asked here is whether the
+  // bytes reached this terminal and no other.
+  await until(() => buffer(FRONT, "terminal").includes("listo"), "What the shell printed after the others closed did not reach its terminal");
 
   await unmount(app);
   document.getElementById("result").textContent = "TERMINAL-BROWSER-PASS";
 } catch (error) {
   document.getElementById("result").textContent = "FAIL " + error.stack;
+}
+
+async function patiently(predicate, message) {
+  for (let at = 0; at < 600; at += 1) {
+    if (predicate()) return;
+    await pause(25);
+  }
+  throw Error(message());
 }
 
 function paste(target, text) {

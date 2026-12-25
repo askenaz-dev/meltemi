@@ -85,7 +85,7 @@ fn the_notice_popup_is_granted_nothing_but_to_listen() {
 fn the_terminal_is_granted_to_the_main_window_and_to_nothing_else() {
     // The person's terminal (terminal-en-el-panel 2.2). Its commands are a
     // plugin's, so Tauri refuses them unless a capability names them; this one
-    // names the main window and the four commands, and nothing more.
+    // names the main window and its commands, and nothing more.
     let raw = read("desktop/capabilities/terminal.json");
     let capability: serde_json::Value = serde_json::from_str(&raw).expect("a JSON capability");
     assert_eq!(
@@ -93,15 +93,15 @@ fn the_terminal_is_granted_to_the_main_window_and_to_nothing_else() {
         serde_json::json!(["main"]),
         "it names the main window and no other"
     );
-    let commands = ["open", "write", "resize", "close"];
+    let commands = ["open", "write", "resize", "close", "open_link"];
     let granted: Vec<String> = commands
         .iter()
-        .map(|command| format!("terminal:allow-{command}"))
+        .map(|command| format!("terminal:allow-{}", command.replace('_', "-")))
         .collect();
     assert_eq!(
         capability["permissions"],
         serde_json::json!(granted),
-        "it grants the four commands of the terminal, and nothing else"
+        "it grants the commands of the terminal, and nothing else"
     );
 
     // No other capability reaches the terminal: not the popup, not the
@@ -130,7 +130,7 @@ fn the_terminal_is_granted_to_the_main_window_and_to_nothing_else() {
         );
     }
     assert!(
-        read("desktop/src/terminal.rs").contains("generate_handler![open, write, resize, close]"),
+        read("desktop/src/terminal.rs").contains("open, write, resize, close, open_link"),
         "the plugin registers exactly the commands the capability grants"
     );
 }

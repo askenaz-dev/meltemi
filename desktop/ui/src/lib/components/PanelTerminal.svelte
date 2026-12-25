@@ -12,8 +12,19 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from "svelte";
   import { t } from "../i18n";
-  import { attach, detach, fitTerminal, keyOf, liveTerminal, retheme } from "../live-terminals";
-  import { TERMINAL_LIMIT, folderName } from "../terminal";
+  import {
+    attach,
+    cancelPaste,
+    confirmPaste,
+    detach,
+    fitTerminal,
+    keyOf,
+    liveTerminal,
+    pasteAsked,
+    retheme,
+  } from "../live-terminals";
+  import { TERMINAL_LIMIT, folderName, pasteLines } from "../terminal";
+  import ConfirmDialog from "./ConfirmDialog.svelte";
   import type { TerminalTab } from "../side-panel";
 
   let {
@@ -77,6 +88,9 @@
     return "";
   });
 
+  /** The paste that waits for the person, when it is this terminal's. */
+  const waiting = $derived($pasteAsked?.key === live.key ? pasteLines($pasteAsked.text) : null);
+
   const refusal = $derived.by(() => {
     const now = $phase;
     if (now.phase !== "refused") return "";
@@ -98,6 +112,18 @@
   {/if}
   <div class="screen" role="group" bind:this={screen} aria-label={$t("terminal.label")}></div>
 </div>
+
+{#if waiting}
+  <ConfirmDialog
+    title={waiting.length === 1 ? $t("terminal.paste.titleOne") : $t("terminal.paste.title", { n: waiting.length })}
+    message={$t("terminal.paste.message")}
+    confirmLabel={$t("terminal.paste.confirm")}
+    onConfirm={confirmPaste}
+    onCancel={cancelPaste}
+  >
+    <pre class="pasteLines" data-paste-lines>{waiting.join("\n")}</pre>
+  </ConfirmDialog>
+{/if}
 
 <style>
   .terminalTab {
@@ -152,6 +178,19 @@
   .screen:focus-within {
     outline: 2px solid var(--focus);
     outline-offset: -2px;
+  }
+  .pasteLines {
+    margin: 0;
+    max-height: 40vh;
+    max-width: 60ch;
+    overflow: auto;
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--bg);
+    border: 1px solid var(--hair);
+    border-radius: var(--radius-control);
+    font-family: var(--font-mono);
+    font-size: var(--fs-dense);
+    white-space: pre;
   }
   .screen :global(.terminalScreen) {
     width: 100%;

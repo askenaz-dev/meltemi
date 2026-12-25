@@ -16,11 +16,14 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal, type ITerminalOptions } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
-import { writable, type Readable, type Writable } from "svelte/store";
+import { get as getStore, writable, type Readable, type Writable } from "svelte/store";
 import {
   TERMINAL_CONTRAST,
   TERMINAL_SCROLLBACK,
   lengthPx,
+  linkGesture,
+  linksIn,
+  pasteNeedsConfirming,
   refusalOf,
   terminalKey,
   terminalTheme,
@@ -98,6 +101,12 @@ function options(): ITerminalOptions {
     theme: terminalTheme(token),
     cursorBlink: true,
     allowProposedApi: false,
+    // A hyperlink a program writes (OSC 8) opens only on the person's gesture,
+    // and only if it is a web address (D5).
+    linkHandler: {
+      allowNonHttpProtocols: false,
+      activate: (event, uri) => openOnGesture(event, uri),
+    },
     // ConPTY repaints instead of reflowing; the emulator is told so.
     ...(navigator.userAgent.includes("Windows") ? { windowsPty: { backend: "conpty" as const } } : {}),
   };
@@ -136,6 +145,22 @@ export function liveTerminal(key: string, folder: string): LiveTerminal {
     // A paste key is left to the system, whose paste reaches `pasted` below.
     return false;
   });
+  // A program may not write to the person's clipboard (D5). The emulator's
+  // core does not answer that sequence; this says so in code, so that no
+  // later version of it can start to without this being changed.
+  term.parser.registerOscHandler(52, () => true);
+  // A web address printed in the terminal opens on the person's gesture.
+  term.registerLinkProvider({
+    provideLinks(y, give) {
+      const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+      const found = linksIn(line).map((link) => ({
+        range: { start: { x: link.start + 1, y }, end: { x: link.end, y } },
+        text: link.url,
+        activate: (event: MouseEvent, text: string) => openOnGesture(event, text),
+      }));
+      give(found.length ? found : undefined);
+    },
+  });
   // Every paste is read here first, before the emulator writes it.
   element.addEventListener(
     "paste",
@@ -172,7 +197,41 @@ export function attach(live: LiveTerminal, host: HTMLElement): void {
  */
 function pasted(terminal: Held, text: string): void {
   if (terminal.id === null || terminal.ended) return;
+  // A paste with a line ending would run without anybody pressing Enter: it
+  // is shown first, and written only when the person says so (D5).
+  if (pasteNeedsConfirming(text)) {
+    asked.set({ key: terminal.key, text });
+    return;
+  }
   terminal.term.paste(text);
+}
+
+const asked = writable<{ key: string; text: string } | null>(null);
+
+/** A paste that waits for the person to confirm it, and in which terminal. */
+export const pasteAsked: Readable<{ key: string; text: string } | null> = asked;
+
+/** Writes the paste that was waiting, as the person confirmed it. */
+export function confirmPaste(): void {
+  const waiting = getStore(asked);
+  asked.set(null);
+  const terminal = waiting && held.get(waiting.key);
+  if (!terminal) return;
+  if (terminal.id !== null && !terminal.ended) terminal.term.paste(waiting.text);
+  terminal.term.focus();
+}
+
+/** Drops the paste that was waiting; nothing reaches the shell. */
+export function cancelPaste(): void {
+  const waiting = getStore(asked);
+  asked.set(null);
+  if (waiting) held.get(waiting.key)?.term.focus();
+}
+
+/** Opens a link in the person's browser, on their gesture and on nothing else. */
+function openOnGesture(event: MouseEvent, url: string): void {
+  if (!linkGesture(event, mac)) return;
+  void invoke(command("open_link"), { url }).catch(() => {});
 }
 
 /** Takes the terminal's view away; its shell goes on. */
@@ -191,6 +250,8 @@ export function fitTerminal(live: LiveTerminal): void {
   if (terminal.element.clientWidth === 0 || terminal.element.clientHeight === 0) return;
   try {
     terminal.fit.fit();
+    // A view that comes back to the front is drawn again whole.
+    terminal.term.refresh(0, terminal.term.rows - 1);
   } catch {
     // A view that is measured while it is being moved: the next fit holds.
     return;

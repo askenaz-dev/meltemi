@@ -19,8 +19,8 @@
 //!    a pseudoconsole that is closed while the shell waits on it does not end
 //!    the shell (docs/research/terminal-en-el-panel-medida.md).
 //!
-//! The webview reaches it through the four commands of the `terminal` plugin —
-//! `open`, `write`, `resize`, `close` — which `capabilities/terminal.json`
+//! The webview reaches it through the commands of the `terminal` plugin —
+//! `open`, `write`, `resize`, `close` and the rest — which `capabilities/terminal.json`
 //! grants to the main window alone, and the output comes back on the
 //! [`Channel`] it hands to `open`. A channel answers the webview that created
 //! it and no other, which is why the output does not travel as an app event:
@@ -765,6 +765,45 @@ fn resize(
         .resize(window.label(), id, Size { cols, rows })
 }
 
+/// The longest address a terminal's link may open.
+const MAX_LINK: usize = 2048;
+
+/// A link printed in a terminal that may be opened in the person's browser:
+/// a web address, whole, with nothing in it that an opener could read as
+/// another argument or a command (design D5). Anything else is refused.
+fn browser_link(url: &str) -> Option<&str> {
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    let plain = !url.chars().any(|c| {
+        c.is_whitespace() || c.is_control() || matches!(c, '"' | '\'' | '`' | '<' | '>' | '^')
+    });
+    (web && plain
+        && url.len() <= MAX_LINK
+        && url
+            .split_once("://")
+            .is_some_and(|(_, host)| !host.is_empty()))
+    .then_some(url)
+}
+
+/// Opens a link of a terminal in the person's browser, with the system's
+/// opener. The surface asks only on the person's gesture: Ctrl+click, or
+/// Cmd+click on macOS (design D5). The daemon is not involved.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), TerminalError> {
+    let url = browser_link(&url).ok_or_else(|| TerminalError::new("link", "not a web address"))?;
+    let opener = if cfg!(windows) {
+        "explorer.exe"
+    } else if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    std::process::Command::new(opener)
+        .arg(url)
+        .spawn()
+        .map(drop)
+        .map_err(|error| TerminalError::new("link", format!("opening the browser: {error}")))
+}
+
 /// Closes terminal `id`: its shell and what it launched end.
 #[tauri::command]
 async fn close(app: tauri::AppHandle, window: tauri::Window, id: u32) -> Result<(), TerminalError> {
@@ -782,7 +821,9 @@ async fn close(app: tauri::AppHandle, window: tauri::Window, id: u32) -> Result<
 #[must_use]
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new(PLUGIN)
-        .invoke_handler(tauri::generate_handler![open, write, resize, close])
+        .invoke_handler(tauri::generate_handler![
+            open, write, resize, close, open_link
+        ])
         .setup(|app, _api| {
             app.manage(Terminals::default());
             Ok(())
@@ -958,6 +999,33 @@ mod tests {
             folder(&dir.path().display().to_string()).unwrap(),
             dir.path()
         );
+    }
+
+    #[test]
+    fn only_a_whole_web_address_opens_in_the_browser() {
+        for good in [
+            "https://meltemi.dev/docs",
+            "http://localhost:5173/",
+            "https://example.com/search?q=a&page=2#top",
+        ] {
+            assert_eq!(browser_link(good), Some(good), "{good}");
+        }
+        for bad in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "ftp://example.com/x",
+            "https://example.com/a b",
+            "https://example.com/\"--x",
+            "https://example.com/`calc`",
+            "https://example.com/^x",
+            "https://example.com/\u{7}",
+            "https://",
+            "C:\\Windows\\System32\\calc.exe",
+        ] {
+            assert_eq!(browser_link(bad), None, "{bad}");
+        }
+        let long = format!("https://example.com/{}", "a".repeat(MAX_LINK));
+        assert_eq!(browser_link(&long), None, "an address too long to be one");
     }
 
     // Scenario: Nada queda en disco
