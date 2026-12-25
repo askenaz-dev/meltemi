@@ -55,7 +55,7 @@ de co-autoría. Cada grupo se puede fusionar y publicar por separado.
 - [x] 5.1 Escenario de navegador: abrir cada pestaña con su acorde, estrechar la
   ventana hasta el modo «encima» y volver
 - [ ] 5.2 Recorrido con teclado y con lector de pantalla
-- [ ] 5.3 `docs/ux/design-system.md` («Shell architecture»), la guía del escritorio, la
+- [x] 5.3 `docs/ux/design-system.md` («Shell architecture»), la guía del escritorio, la
   referencia de la CLI y sus pares en inglés
 - [ ] 5.4 Prueba con una sesión real y nota en `docs/qa/`
 - [ ] 5.5 `docs/plan-de-cambios.md` y archivo del cambio
