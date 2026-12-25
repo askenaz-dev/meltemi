@@ -410,6 +410,8 @@ async fn dispatch_request(
         methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,
         methods::PERMISSION_RULES => handle_permission_rules(params, state).await,
         methods::PERMISSION_FORGET => handle_permission_forget(params, state).await,
+        methods::PERMISSION_PROJECT_RULES => handle_project_rules(params, state),
+        methods::PERMISSION_ACCEPT_RULES => handle_accept_rules(params, state).await,
         methods::FORGE_PROFILES => {
             let root = params
                 .get("projectRoot")
@@ -3974,12 +3976,14 @@ async fn handle_permission_decide(
         status,
         rule_saved: None,
         rule_file: None,
+        rule_accepted: None,
     };
     match making {
         Some(making) if status == meltemi_proto::PermissionDecideStatus::Applied => {
-            let (saved, file) = making.keep(state, &params.request_id).await;
-            result.rule_saved = Some(saved);
-            result.rule_file = file;
+            let kept = making.keep(state, &params.request_id).await;
+            result.rule_saved = Some(kept.saved);
+            result.rule_file = kept.file;
+            result.rule_accepted = kept.accepted;
         }
         // Somebody else decided first, and their decision made no rule.
         Some(making) => making.undo(),
@@ -4036,20 +4040,38 @@ impl Making {
     }
 
     /// Writes the rule where its scope says, records it, and resolves what was
-    /// waiting for it. Answers whether it was kept, and its file.
-    async fn keep(self, state: &Arc<DaemonState>, request_id: &str) -> (bool, Option<String>) {
-        let file = crate::permissions::file_of(
-            self.rule.scope,
-            &state.config_dir,
-            self.session.governance.project(),
-        );
-        let saved = file.as_ref().is_none_or(|file| {
-            crate::permissions::write_rule(file, &self.rule)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, file = %file.display(), "a permission rule was not written");
-                })
-                .is_ok()
-        });
+    /// waiting for it. Answers whether it was kept, its file, and of a rule of
+    /// the project whether it was accepted on this machine.
+    ///
+    /// A rule of the project is the person's from the moment they make it, so
+    /// it is accepted in the same step (reglas-de-un-repositorio-ajeno D4). One
+    /// the file already has, waiting or not, is not written a second time.
+    async fn keep(self, state: &Arc<DaemonState>, request_id: &str) -> Kept {
+        let project = self.session.governance.project().to_path_buf();
+        let file = crate::permissions::file_of(self.rule.scope, &state.config_dir, &project);
+        let there = self.rule.scope == meltemi_proto::PermissionRuleScope::Project
+            && crate::permissions::project_rules(&project)
+                .rules
+                .iter()
+                .any(|known| crate::accepted_rules::same(known, &self.rule));
+        let saved = there
+            || file.as_ref().is_none_or(|file| {
+                crate::permissions::write_rule(file, &self.rule)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, file = %file.display(), "a permission rule was not written");
+                    })
+                    .is_ok()
+            });
+        // Accepted only once it is in the file: an acceptance of a rule the
+        // file does not have would accept it the day somebody wrote it there.
+        let accepted = (self.rule.scope == meltemi_proto::PermissionRuleScope::Project && saved)
+            .then(|| {
+                crate::accepted_rules::accept_created(&state.config_dir, &project, &self.rule)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "a rule made from a decision was not accepted");
+                    })
+                    .is_ok()
+            });
         let file = file.map(|file| file.display().to_string());
         append(
             &self.session.log,
@@ -4064,8 +4086,21 @@ impl Making {
         for (session_id, session) in self.reached {
             state.pending.settle(&session_id, &session.governance).await;
         }
-        (saved, file)
+        Kept {
+            saved,
+            file,
+            accepted,
+        }
     }
+}
+
+/// What became of a rule made with a decision.
+struct Kept {
+    saved: bool,
+    file: Option<String>,
+    /// Of a rule of the project that was written: whether it was accepted on
+    /// this machine. `false` says the next session will ask for it.
+    accepted: Option<bool>,
 }
 
 /// What governs a live session, or the refusal that it is not one.
@@ -4125,8 +4160,217 @@ async fn handle_permission_rules(
         // Said of every session, a flow with rules of its own included: that
         // one lists no rule, and this is what it does with these tools.
         internal_tools: Some(governance.internal_tools()),
+        // Apart from what governs, and never among it
+        // (reglas-de-un-repositorio-ajeno D6).
+        waiting: governance
+            .waiting()
+            .into_iter()
+            .map(|rule| ReachingRule {
+                file: crate::permissions::file_of(
+                    rule.scope,
+                    &state.config_dir,
+                    governance.project(),
+                )
+                .map(|file| file.display().to_string()),
+                rule,
+            })
+            .collect(),
     };
     Ok(serde_json::to_value(result).expect("PermissionRulesResult serializes"))
+}
+
+/// The root of a project whose rules are asked about: absolute, and there.
+fn rules_root(method: &str, root: &str) -> Result<PathBuf, RpcError> {
+    let root = PathBuf::from(root);
+    if !root.is_absolute() || !root.is_dir() {
+        return Err(RpcError::application(
+            error_codes::PROJECT_ROOT_INVALID,
+            "invalid project root",
+            "project_root_invalid",
+            format!(
+                "{method}: `{}` is not an existing absolute directory",
+                root.display()
+            ),
+            Some("Pass the absolute path to the project's root.".into()),
+        ));
+    }
+    Ok(root)
+}
+
+/// A listing of a project's rules as the contract says it.
+fn listing_result(
+    listing: crate::accepted_rules::Listing,
+) -> meltemi_proto::PermissionProjectRulesResult {
+    use crate::accepted_rules::Standing;
+    use meltemi_proto::{GoneRule, ProjectRule, ProjectRuleState};
+    let (waiting, new) = (listing.waiting(), listing.unseen());
+    meltemi_proto::PermissionProjectRulesResult {
+        project_root: crate::projects::shown(&listing.root),
+        file: listing.file.display().to_string(),
+        exists: listing.exists,
+        rules: listing
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(at, row)| ProjectRule {
+                number: u32::try_from(at + 1).unwrap_or(u32::MAX),
+                broad: crate::accepted_rules::is_broad(&row.rule),
+                state: match row.standing {
+                    Standing::Waiting => ProjectRuleState::Waiting,
+                    Standing::Accepted => ProjectRuleState::Accepted,
+                    Standing::Restriction => ProjectRuleState::Restriction,
+                },
+                new: row.new,
+                accepted_at: row.accepted_at,
+                rule: row.rule,
+            })
+            .collect(),
+        gone: listing
+            .gone
+            .into_iter()
+            .map(|gone| GoneRule {
+                rule: gone.rule,
+                accepted_at: gone.accepted_at,
+            })
+            .collect(),
+        fingerprint: listing.fingerprint,
+        waiting,
+        new,
+        diagnostics: listing.diagnostics,
+    }
+}
+
+/// `permission/project-rules`: what a project's own rules file brings and
+/// where each rule stands on this machine (reglas-de-un-repositorio-ajeno D5).
+fn handle_project_rules(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    let method = methods::PERMISSION_PROJECT_RULES;
+    let params: meltemi_proto::PermissionProjectRulesParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("{method}: {e}")))?;
+    let root = rules_root(method, &params.project_root)?;
+    let listing = crate::accepted_rules::listing(&state.config_dir, &root);
+    Ok(serde_json::to_value(listing_result(listing)).expect("the listing serializes"))
+}
+
+/// `permission/accept-rules`: accept, leave or withdraw rules of a project on
+/// this machine, if the file still says what was shown.
+async fn handle_accept_rules(params: Value, state: &Arc<DaemonState>) -> Result<Value, RpcError> {
+    use crate::accepted_rules::{Action, Refusal};
+    use meltemi_proto::ProjectRulesAction;
+    let method = methods::PERMISSION_ACCEPT_RULES;
+    let params: meltemi_proto::PermissionAcceptRulesParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("{method}: {e}")))?;
+    let root = rules_root(method, &params.project_root)?;
+    let action = match params.action {
+        ProjectRulesAction::Accept => Action::Accept,
+        ProjectRulesAction::Leave => Action::Leave,
+        ProjectRulesAction::Withdraw => Action::Withdraw,
+    };
+    let applied = crate::accepted_rules::apply(
+        &state.config_dir,
+        &root,
+        &params.fingerprint,
+        action,
+        &params.rules,
+    )
+    .map_err(|refusal| match refusal {
+        Refusal::Changed => RpcError::application(
+            error_codes::PROJECT_RULES_CHANGED,
+            "the project's rules changed",
+            "project_rules_changed",
+            format!(
+                "{method}: the rules file of `{}` says something else than the listing with \
+                 that fingerprint; nothing was accepted, left or withdrawn",
+                root.display()
+            ),
+            Some(
+                "Read the rules again with permission/project-rules and decide on what it shows."
+                    .into(),
+            ),
+        ),
+        Refusal::NotThere(why) => {
+            RpcError::invalid_params(format!("{method}: {why}; nothing was changed"))
+        }
+        Refusal::NoProject => RpcError::application(
+            error_codes::PROJECT_ROOT_INVALID,
+            "invalid project root",
+            "project_root_invalid",
+            format!("{method}: `{}` does not resolve", root.display()),
+            None,
+        ),
+        Refusal::Unwritable(why) => RpcError::internal(format!(
+            "{method}: the acceptance could not be kept: {why}; nothing was changed"
+        )),
+    })?;
+    let (sessions, resolved) = reach_live_sessions(state, &root, &applied).await;
+    Ok(
+        serde_json::to_value(meltemi_proto::PermissionAcceptRulesResult {
+            listing: listing_result(applied.listing),
+            accepted: applied.accepted,
+            left: applied.left,
+            withdrawn: applied.withdrawn,
+            sessions,
+            resolved,
+        })
+        .expect("the result serializes"),
+    )
+}
+
+/// Puts what a person accepted in force in the live sessions of the project,
+/// and takes out what they withdrew. Answers how many sessions it reached and
+/// how many waiting requests it resolved (reglas-de-un-repositorio-ajeno D5).
+///
+/// What enters is the rule accepted, not the file: an edit of the file in the
+/// middle of a session still grants nothing. A session of one of the
+/// project's task worktrees is the project's. A flow with rules of its own is
+/// not reached.
+async fn reach_live_sessions(
+    state: &Arc<DaemonState>,
+    root: &std::path::Path,
+    applied: &crate::accepted_rules::Applied,
+) -> (u32, u32) {
+    if applied.accepted.is_empty() && applied.withdrawn.is_empty() {
+        return (0, 0);
+    }
+    let project = crate::paths::project_key(root);
+    let file = applied.listing.file.display().to_string();
+    let mut reached = 0;
+    let mut resolved = 0;
+    for (session_id, session) in state.sessions.all_governed().await {
+        if crate::paths::project_key(session.governance.project()) != project {
+            continue;
+        }
+        reached += 1;
+        for rule in &applied.withdrawn {
+            session.governance.withdraw(rule);
+        }
+        for rule in &applied.accepted {
+            session.governance.add(rule);
+        }
+        if !applied.withdrawn.is_empty() {
+            append(
+                &session.log,
+                meltemi_proto::SessionEventKind::PermissionRulesWithdrawn {
+                    rules: applied.withdrawn.clone(),
+                    file: file.clone(),
+                },
+            )
+            .await;
+        }
+        if !applied.accepted.is_empty() {
+            append(
+                &session.log,
+                meltemi_proto::SessionEventKind::PermissionRulesAccepted {
+                    rules: applied.accepted.clone(),
+                    file: file.clone(),
+                },
+            )
+            .await;
+            // What was waiting and an accepted rule now grants goes through,
+            // with the rule as what decided it.
+            resolved += state.pending.settle(&session_id, &session.governance).await;
+        }
+    }
+    (u32::try_from(reached).unwrap_or(u32::MAX), resolved)
 }
 
 /// `permission/forget`: take back a rule of a live session.

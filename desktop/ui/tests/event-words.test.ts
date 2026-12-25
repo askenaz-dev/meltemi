@@ -85,4 +85,13 @@ test("what nobody was asked about is told apart from a rule somebody wrote", () 
   assert.equal(ruleReach({ ...by("edit"), pathPrefix: "notes/" }, ROOT), "notes/");
   assert.equal(ruleReach({ ...by("execute"), commandPrefix: "npm test" }, ROOT), "npm test");
   assert.equal(eventDetail("permission_rule_removed", { rule: { pathPrefix: "notes/" } }), "notes/");
+  // The rules of the project a person accepted or withdrew, each by its reach.
+  assert.equal(
+    eventDetail("permission_rules_accepted", {
+      rules: [{ commandPrefix: "npm test" }, { pathPrefix: "src/" }],
+      file: "/r/.meltemi/permissions.toml",
+    }),
+    "npm test, src/",
+  );
+  assert.equal(eventDetail("permission_rules_withdrawn", { rules: [{ tool: "execute" }] }), "execute");
 });

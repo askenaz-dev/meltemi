@@ -20,6 +20,8 @@
 //   permission/decide
 //   permission/rules
 //   permission/forget
+//   permission/project-rules
+//   permission/accept-rules
 
 export interface MethodField {
   name: string;

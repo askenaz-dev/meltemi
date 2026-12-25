@@ -37,6 +37,8 @@ export type NoticeTone = "warn" | "danger" | "info" | "ok" | "accent";
 export type NoticeTarget =
   | { type: "session"; sessionId: string; ask?: boolean }
   | { type: "gate"; change: string; artifact?: string }
+  /** The rules a project brings that wait for acceptance. */
+  | { type: "rules"; projectRoot: string }
   | { type: "update" };
 
 export interface Notice {

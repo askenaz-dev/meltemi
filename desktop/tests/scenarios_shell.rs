@@ -9094,3 +9094,162 @@ fn an_internal_tool_is_driven_on_the_real_shell() {
         "the scenario speaks the contract"
     );
 }
+
+// Scenario: Un proyecto con reglas que esperan las muestra en palabras
+// Scenario: Aceptar todas con una regla amplia pide confirmación
+// Scenario: Las reglas cambiaron mientras se miraban
+#[test]
+fn the_rules_a_project_brings_are_shown_in_words_and_accepted_as_they_were_seen() {
+    // The words, the confirmation and the refusal are executed by
+    // `project-rules.test.ts`; this pins the cases and the wiring of the view
+    // that uses them (reglas-de-un-repositorio-ajeno, design "Pantallas").
+    let tests = read("desktop/ui/tests/project-rules.test.ts");
+    for case in [
+        "a rule is said in words, never as an identifier of the contract",
+        "accepting all has to name the broad rule that waits",
+        "the refusal for a changed file is told apart from any other",
+    ] {
+        assert!(tests.contains(case), "the executed case is missing: {case}");
+    }
+    let section = read("desktop/ui/src/lib/components/ProjectRules.svelte");
+    for wiring in [
+        // Every change travels with the fingerprint of what is on screen.
+        "acceptRules(projectRoot, listing.fingerprint, action, rules)",
+        // The three ways out, and taking an acceptance back.
+        "rules.review",
+        "rules.leaveAll",
+        "act(\"withdraw\", [row.rule])",
+        // "Accept all" names the broad rule before anything happens.
+        "if (broad.length > 0) confirming = true;",
+        "rules.confirm.broad",
+        // The refusal is said where the person looks, and the list read again.
+        "if (rulesChanged(raw)) {",
+        "rules.changed",
+        "await read();",
+        // The broad rule: a symbol and its sentence, not the colour alone.
+        "<span class=\"mark\" aria-hidden=\"true\">!</span>",
+        "rules.broad",
+        // That one can work without accepting, and what an accepted rule weighs.
+        "rules.note",
+    ] {
+        assert!(section.contains(wiring), "the section lost: {wiring}");
+    }
+    assert!(
+        !section.contains("commandPrefix") || section.contains("ruleWords"),
+        "the rules are said through the words, not their fields"
+    );
+    let view = read("desktop/ui/src/lib/views/Permissions.svelte");
+    assert!(view.contains("<ProjectRules projectRoot={reviewing} focus />"));
+    assert!(view.contains("(project.rulesWaiting ?? 0) > 0"));
+    // Both languages, every key of the block.
+    let catalog = read("desktop/ui/src/lib/messages.ts");
+    for key in [
+        "\"rules.title\"",
+        "\"rules.changed\"",
+        "\"rules.confirm.broad\"",
+        "\"rules.note\"",
+        "\"rules.ask.waiting\"",
+        "\"rules.ask.phone\"",
+        "\"rules.menu.waiting\"",
+        "\"rules.notice.title\"",
+    ] {
+        assert_eq!(
+            catalog.matches(key).count(),
+            2,
+            "{key} in Spanish and English"
+        );
+    }
+}
+
+// Scenario: Dejar sin aceptar no bloquea el compositor
+// Scenario: La petición explica por qué pregunta
+#[test]
+fn a_request_says_a_rule_waits_the_menu_counts_them_and_a_notice_names_the_project() {
+    let tests = read("desktop/ui/tests/project-rules.test.ts");
+    for case in [
+        "a request says a rule would have granted it only on the daemon's word",
+        "a project is announced when it has rules nobody saw, and not again until one is new",
+    ] {
+        assert!(tests.contains(case), "the executed case is missing: {case}");
+    }
+    // The phrase, on the daemon's word, with a way to the rules on the desktop.
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(ask.contains("const waits = $derived(waitsOnARule(item));"));
+    assert!(ask.contains("{$t(\"rules.ask.waiting\")}"));
+    assert!(ask.contains("{#if onReviewRules && !touch}"));
+    for surface in [
+        "desktop/ui/src/lib/views/SessionDetail.svelte",
+        "desktop/ui/src/lib/views/Permissions.svelte",
+    ] {
+        assert!(
+            read(surface).contains("onReviewRules="),
+            "{surface} leads to the rules"
+        );
+    }
+    // The autonomy menu counts what waits, from the daemon's answer.
+    let menu = read("desktop/ui/src/lib/components/AutonomyMenu.svelte");
+    assert!(menu.contains("governing?.waiting?.length"));
+    assert!(menu.contains("rules.menu.waiting"));
+    // The notice: named after the project, leading to its rules, decided from
+    // what nobody saw; the desktop turns it on and nothing else.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(stores.contains("newlyWaiting(rulesAnnounced, listed)"));
+    assert!(stores.contains("target: { type: \"rules\", projectRoot: project.root }"));
+    let app = app();
+    assert!(app.contains("announceProjectRules(true);"));
+    assert!(app.contains("} else if (target.type === \"rules\") {"));
+    // Leaving the rules unaccepted touches nothing the composer needs.
+    let composer = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    assert!(
+        !composer.contains("rulesWaiting") && !composer.contains("projectRules("),
+        "the composer does not depend on what waits"
+    );
+}
+
+// Scenario: Un proyecto con reglas que esperan las muestra en palabras
+// Scenario: Aceptar todas con una regla amplia pide confirmación
+// Scenario: Dejar sin aceptar no bloquea el compositor
+// Scenario: La petición explica por qué pregunta
+// Scenario: Las reglas cambiaron mientras se miraban
+#[test]
+fn the_rules_a_project_brings_are_driven_on_the_real_shell() {
+    // `npm run test:rules-ui` drives the real desktop over a fake daemon that
+    // answers like the real one: accept all, one by one, leave, withdraw, and
+    // the fingerprint that changed. Here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/rules-browser.mjs");
+    for witness in [
+        "The project's rules were not announced: ",
+        "The notice did not lead to the project's rules",
+        "The section did not say «",
+        "The section showed an identifier of the contract: ",
+        "The broad rule was not marked with its symbol and tone",
+        "The confirmation did not name the broad rule: ",
+        "Something was accepted before the person confirmed",
+        "A file that changed was not said: ",
+        "The rules were not read again",
+        "The change did not travel with the fingerprint that was shown: ",
+        "A rule figured as accepted by a refused gesture",
+        "Reviewing one by one did not put Accept and Leave on each rule",
+        "Leaving all did not leave them",
+        "Withdrawing did not withdraw",
+        "The request did not say why it asks: ",
+        "Leaving the rules unaccepted blocked the composer",
+        "The autonomy menu did not count the rules that wait: ",
+        "The request did not lead to the rules with the keyboard on them",
+        "The project was announced again without a new rule",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The fake daemon refuses as the real one does: the code and the kind.
+    assert!(
+        browser.contains("code: 7000, kind: \"project_rules_changed\""),
+        "the scenario speaks the contract"
+    );
+    let runner = read("desktop/ui/scripts/forge-browser-smoke.mjs");
+    assert!(runner.contains("  rules: \"Passed the rules a repository brings"));
+    assert!(read("desktop/ui/package.json").contains("\"test:rules-ui\""));
+}

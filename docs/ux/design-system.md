@@ -230,9 +230,50 @@ One component asks, in the composer, in the tray and on the phone
   reason the agent gives for a failure is said after "failed:". Nothing the
   agent writes, a title or a reason, can be read as that line.
 
+- **A rule of the project that waits says so.** When a rule of the project's
+  file, which nobody accepted on this computer, would have granted the request,
+  the question says it under the change, in the muted caption tone: "A rule of
+  this project would allow it. It does not govern because you have not accepted
+  it on this computer", with a link that leads to the rules. On the phone the
+  sentence ends in "It is accepted on the computer." and there is no link.
+
 The autonomy of a session is always visible in its composer, says in words what
 each mode lets through, and is changed there. Raising it on the phone asks for a
 second tap; lowering it never does.
+
+### The rules a project brings
+
+A project's `allow` rules govern only once a person accepts them on this
+computer (`reglas-de-un-repositorio-ajeno`, 2026-12-24). They are reviewed in a
+section of Permissions per project (`ProjectRules.svelte`):
+
+- **Each rule in words**, with the same words as the button that makes one:
+  "Allows running `npm test` and nothing else", "Allows editing everything in
+  `src/`". No identifier of the contract is drawn. The file is named once, in
+  the section's heading.
+- **Four groups in a fixed order**: those that wait, those accepted here, the
+  restrictions, which always govern, and the accepted ones the file no longer
+  has. A rule nobody saw yet carries the `new` pill.
+- **A rule that names no command and no path** carries `!`, a 3 px `--warn`
+  leading edge on `--tint-warn` and its sentence, never the colour alone.
+  "Accept all" asks a confirmation that names it, with the focus on Cancel.
+- **Three ways out** for what waits, one solid: accept all, review one by one
+  (which puts Accept and Leave on each rule) and leave unaccepted. An accepted
+  rule offers Withdraw.
+- **What was seen is what is accepted.** When the file changed, the section says
+  so on a `--tint-warn` line with a `--warn` edge, as an alert, and is read
+  again; nothing figures as accepted by that gesture.
+- **The closing sentence** says that working without accepting only asks more,
+  and that an accepted rule of the project weighs more than the user's rules for
+  every project.
+- The autonomy menu says how many wait, with a way to them, and a notice of the
+  waiting class names a project that brings rules nobody saw. Its action reads
+  "Review". The phone has no section and no notice of these.
+
+In the terminal the states are a symbol with its ASCII twin and a word: `○`
+(`o`) waiting, `✓` (`v`) accepted, `✕` (`x`) denies, and `!` on the broad rule
+with its sentence. In the tray, a request a waiting rule would have granted says
+it on a line of its own, with `g` to reach the rules.
 
 ### The mode that stops asking
 

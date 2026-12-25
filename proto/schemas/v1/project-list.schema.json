@@ -55,6 +55,16 @@
         "resumableSessions": {
           "type": "integer",
           "minimum": 0
+        },
+        "rulesWaiting": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many rules of the project's .meltemi/permissions.toml wait for acceptance on this machine: allow rules nobody accepted here, which govern nothing. Zero for a project with no rules file, and for a root that does not exist. Absent from a daemon before the field."
+        },
+        "rulesNew": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "How many of those nobody saw yet: neither accepted nor left. Absent from a daemon before the field."
         }
       }
     },

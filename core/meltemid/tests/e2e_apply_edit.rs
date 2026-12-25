@@ -88,6 +88,7 @@ fn git_fixture(tag: &str, mock_args: &[&str]) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("edit-{tag}"), &root);
 
     git(&root, &["init", "-q"]);
     git(&root, &["config", "user.email", "e2e@meltemi.test"]);
@@ -350,4 +351,12 @@ async fn an_in_flight_turn_demands_reinforcement_and_notes_the_next_turn() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

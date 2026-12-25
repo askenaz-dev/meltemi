@@ -260,6 +260,15 @@ async fn a_dispatch_session_is_listed_whole_without_reconstruction() {
     let root = fixture("record");
     let root_str = root.display().to_string();
     let (endpoint, daemon, _data) = spawn_daemon("record").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!(
+                "meltemi-e2e-tablerod-{}-record",
+                std::process::id()
+            ))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     let result = dispatch(&peer, &root_str, "1.1", "work").await;
@@ -309,6 +318,12 @@ async fn the_safety_net_recovers_the_provenance_from_the_log() {
     let root = fixture("net");
     let root_str = root.display().to_string();
     let (endpoint, daemon, data) = spawn_daemon("net").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!("meltemi-e2e-tablerod-{}-net", std::process::id()))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     let result = dispatch(&peer, &root_str, "1.1", "work").await;
@@ -361,6 +376,15 @@ async fn every_dispatched_lane_declares_who_ran_it_and_how_it_ended() {
     let root = fixture("provenance");
     let root_str = root.display().to_string();
     let (endpoint, daemon, _data) = spawn_daemon("provenance").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!(
+                "meltemi-e2e-tablerod-{}-provenance",
+                std::process::id()
+            ))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     // Two lanes resolved two different ways: one through a launch profile, one
@@ -411,6 +435,15 @@ async fn a_lane_without_a_dispatch_shows_no_provenance_at_all() {
     let root = fixture("silent");
     let root_str = root.display().to_string();
     let (endpoint, daemon, _data) = spawn_daemon("silent").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!(
+                "meltemi-e2e-tablerod-{}-silent",
+                std::process::id()
+            ))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     // Two lanes assigned; only one of them ever ran a turn.
@@ -458,6 +491,12 @@ async fn lanes_cut_from_different_bases_each_keep_their_own() {
     let root = fixture("bases");
     let root_str = root.display().to_string();
     let (endpoint, daemon, _data) = spawn_daemon("bases").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!("meltemi-e2e-tablerod-{}-bases", std::process::id()))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     // The first lane is cut from the repository's HEAD...
@@ -486,4 +525,11 @@ async fn lanes_cut_from_different_bases_each_keep_their_own() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

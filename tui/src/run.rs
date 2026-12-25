@@ -204,6 +204,16 @@ pub async fn execute(
         Command::Projects => projects(endpoint).await,
         Command::ProjectRegister { path } => project_register(path, endpoint).await,
         Command::ProjectForget { path } => project_forget(path, endpoint).await,
+        Command::ProjectRules { project_root } => project_rules(project_root, endpoint).await,
+        Command::ProjectAccept {
+            project_root,
+            fingerprint,
+            numbers,
+        } => project_accept(project_root, fingerprint, numbers, endpoint).await,
+        Command::ProjectWithdraw {
+            project_root,
+            numbers,
+        } => project_withdraw(project_root, numbers, endpoint).await,
         Command::Usage {
             project_root,
             granularity,
@@ -1363,8 +1373,351 @@ fn render_projects(result: &meltemi_proto::ProjectListResult) -> String {
             project.resumable_sessions,
             project.root
         );
+        // What its rules file brings that waits on this machine.
+        if project.rules_waiting > 0 {
+            let _ = write!(
+                out,
+                "  · {} rule{} waiting ({} new): meltemi projects rules",
+                project.rules_waiting,
+                if project.rules_waiting == 1 { "" } else { "s" },
+                project.rules_new
+            );
+        }
     }
     out
+}
+
+/// A project root as the daemon takes it: absolute, from the current folder
+/// when it was written relative (`.`).
+fn absolute_root(project_root: Option<String>) -> Result<String, CliError> {
+    let written = std::path::PathBuf::from(cwd_or(project_root)?);
+    let absolute = if written.is_absolute() {
+        written
+    } else {
+        std::env::current_dir()
+            .map_err(CliError::internal)?
+            .join(written)
+    };
+    Ok(absolute.display().to_string())
+}
+
+/// Reads what a project's rules file brings (`permission/project-rules`).
+async fn read_project_rules(
+    peer: &Peer,
+    project_root: &str,
+) -> Result<
+    (
+        serde_json::Value,
+        meltemi_proto::PermissionProjectRulesResult,
+    ),
+    CliError,
+> {
+    let value = peer
+        .request(
+            methods::PERMISSION_PROJECT_RULES,
+            &meltemi_proto::PermissionProjectRulesParams {
+                project_root: project_root.to_string(),
+            },
+        )
+        .await
+        .map_err(CliError::contract)?;
+    let read = serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    Ok((value, read))
+}
+
+/// `projects rules`: the rules a project brings, numbered, in words, with
+/// where each stands and the fingerprint of what was listed
+/// (reglas-de-un-repositorio-ajeno, design "CLI").
+async fn project_rules(project_root: Option<String>, endpoint: &str) -> Result<Outcome, CliError> {
+    let root = absolute_root(project_root)?;
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let read = read_project_rules(&peer, &root).await;
+    background.finish(&peer).await;
+    let (value, read) = read?;
+    Ok(Outcome {
+        human: render_project_rules(&read, &root),
+        json: value,
+    })
+}
+
+/// A listing of a project's rules, as the terminal says it.
+fn render_project_rules(read: &meltemi_proto::PermissionProjectRulesResult, root: &str) -> String {
+    use meltemi_proto::ProjectRuleState;
+    let file = ".meltemi/permissions.toml";
+    if read.rules.is_empty() && read.gone.is_empty() {
+        let why = if read.exists {
+            "it brings no rule"
+        } else {
+            "there is no such file"
+        };
+        let mut out = format!("{file} · {why}");
+        for diagnostic in &read.diagnostics {
+            out.push_str(&format!("\n  unreadable: {}", clean(diagnostic)));
+        }
+        return out;
+    }
+    let count =
+        |state: ProjectRuleState| read.rules.iter().filter(|row| row.state == state).count();
+    let restrictions = count(ProjectRuleState::Restriction);
+    let mut lines = vec![format!(
+        "{file} · {} waiting · {} accepted · {restrictions} restriction{}",
+        read.waiting,
+        count(ProjectRuleState::Accepted),
+        if restrictions == 1 { "" } else { "s" }
+    )];
+    for row in &read.rules {
+        let state = match row.state {
+            ProjectRuleState::Waiting => "waiting",
+            ProjectRuleState::Accepted => "accepted",
+            ProjectRuleState::Restriction => "always",
+        };
+        let mark = if row.broad { "!" } else { " " };
+        let new = if row.new { " (new)" } else { "" };
+        lines.push(format!(
+            "  {:>2}  {state:<9}{mark}  {}{new}",
+            row.number,
+            project_rule_words(&row.rule)
+        ));
+    }
+    for gone in &read.gone {
+        lines.push(format!(
+            "      gone        {} — accepted, no longer in the file; forgotten at the next accept",
+            project_rule_words(&gone.rule)
+        ));
+    }
+    for diagnostic in &read.diagnostics {
+        lines.push(format!("  unreadable: {}", clean(diagnostic)));
+    }
+    if read.waiting > 0 {
+        lines.push(format!(
+            "accept what you have read: meltemi projects accept {} {} [<n>...]",
+            shell_word(root),
+            read.fingerprint
+        ));
+    }
+    lines.push(
+        "an accepted rule of the project weighs more than your rules for every project; \
+         without accepting them you work the same, and are only asked more"
+            .into(),
+    );
+    lines.join("\n")
+}
+
+/// A rule of a project's file in words, without its scope: the file is said
+/// once, above the list.
+fn project_rule_words(rule: &meltemi_proto::PermissionRule) -> String {
+    let said = crate::approver::describe_rule(rule);
+    let said = said
+        .strip_suffix(" in this project (.meltemi/permissions.toml)")
+        .unwrap_or(&said)
+        .to_string();
+    if crate::approver::names_nothing(rule) {
+        let every = match rule.tool.as_deref() {
+            Some("execute") => "every command",
+            Some(_) => "every request of that tool",
+            None => "every request",
+        };
+        format!("{said} — names no command and no path: {every}")
+    } else {
+        said
+    }
+}
+
+/// A path as one word of a command line.
+fn shell_word(text: &str) -> String {
+    if text.contains(char::is_whitespace) {
+        format!("\"{}\"", clean(text))
+    } else {
+        clean(text)
+    }
+}
+
+/// The rules of a listing the numbers name, each in the state the action
+/// takes. A number of another state is refused before anything changes.
+fn numbered(
+    read: &meltemi_proto::PermissionProjectRulesResult,
+    numbers: &[usize],
+    wanted: meltemi_proto::ProjectRuleState,
+    verb: &str,
+) -> Result<Vec<meltemi_proto::PermissionRule>, CliError> {
+    numbers
+        .iter()
+        .map(|number| {
+            let row = read
+                .rules
+                .iter()
+                .find(|row| usize::try_from(row.number).ok() == Some(*number))
+                .ok_or_else(|| {
+                    CliError::usage(format!(
+                        "there is no rule {number}; `meltemi projects rules` numbers them — \
+                         nothing was {verb}"
+                    ))
+                })?;
+            if row.state == wanted {
+                Ok(row.rule.clone())
+            } else {
+                Err(CliError::usage(format!(
+                    "rule {number} is not {}; nothing was {verb}",
+                    match wanted {
+                        meltemi_proto::ProjectRuleState::Waiting => "waiting",
+                        meltemi_proto::ProjectRuleState::Accepted => "accepted",
+                        meltemi_proto::ProjectRuleState::Restriction => "a restriction",
+                    }
+                )))
+            }
+        })
+        .collect()
+}
+
+/// The refusal of a fingerprint that no longer says what the file says.
+fn rules_changed() -> CliError {
+    CliError::denied(
+        "project_rules_changed",
+        "the project's rules changed since they were listed: nothing was accepted — list them \
+         again with `meltemi projects rules` and accept what you read",
+    )
+}
+
+/// Sends a change of the project's rules; a fingerprint the daemon does not
+/// recognize is the policy refusal (exit 12).
+async fn change_project_rules(
+    peer: &Peer,
+    params: &meltemi_proto::PermissionAcceptRulesParams,
+) -> Result<
+    (
+        serde_json::Value,
+        meltemi_proto::PermissionAcceptRulesResult,
+    ),
+    CliError,
+> {
+    let value = peer
+        .request(methods::PERMISSION_ACCEPT_RULES, params)
+        .await
+        .map_err(|error| {
+            if error.code == meltemi_proto::error_codes::PROJECT_RULES_CHANGED {
+                rules_changed()
+            } else {
+                CliError::contract(error)
+            }
+        })?;
+    let done = serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    Ok((value, done))
+}
+
+/// What a change reached, in words.
+fn reached(done: &meltemi_proto::PermissionAcceptRulesResult) -> String {
+    let mut said = format!(
+        "{} live session{} of the project",
+        done.sessions,
+        if done.sessions == 1 { "" } else { "s" }
+    );
+    if done.resolved > 0 {
+        said.push_str(&format!(" · {} waiting resolved by it", done.resolved));
+    }
+    said
+}
+
+/// `projects accept`: accept what was read, with the fingerprint of the listing.
+async fn project_accept(
+    project_root: String,
+    fingerprint: String,
+    numbers: Vec<usize>,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    let root = absolute_root(Some(project_root))?;
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let outcome = async {
+        let (_, read) = read_project_rules(&peer, &root).await?;
+        // The numbers mean what they meant when the person read them only if
+        // the listing is the same: otherwise nothing is accepted.
+        if read.fingerprint != fingerprint {
+            return Err(rules_changed());
+        }
+        let rules = numbered(
+            &read,
+            &numbers,
+            meltemi_proto::ProjectRuleState::Waiting,
+            "accepted",
+        )?;
+        if read.waiting == 0 {
+            return Err(CliError::usage(
+                "no rule of the project waits: nothing was accepted",
+            ));
+        }
+        let (value, done) = change_project_rules(
+            &peer,
+            &meltemi_proto::PermissionAcceptRulesParams {
+                project_root: root.clone(),
+                fingerprint,
+                action: meltemi_proto::ProjectRulesAction::Accept,
+                rules,
+            },
+        )
+        .await?;
+        let mut human = format!(
+            "accepted {} rule{} on this machine — they govern now in {}",
+            done.accepted.len(),
+            if done.accepted.len() == 1 { "" } else { "s" },
+            reached(&done)
+        );
+        for rule in &done.accepted {
+            human.push_str(&format!("\n  {}", project_rule_words(rule)));
+        }
+        if done.listing.waiting > 0 {
+            human.push_str(&format!("\n{} still wait", done.listing.waiting));
+        }
+        Ok(Outcome { human, json: value })
+    }
+    .await;
+    background.finish(&peer).await;
+    outcome
+}
+
+/// `projects withdraw`: take back the acceptance of the numbered rules.
+async fn project_withdraw(
+    project_root: String,
+    numbers: Vec<usize>,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    let root = absolute_root(Some(project_root))?;
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let outcome = async {
+        let (_, read) = read_project_rules(&peer, &root).await?;
+        let rules = numbered(
+            &read,
+            &numbers,
+            meltemi_proto::ProjectRuleState::Accepted,
+            "withdrawn",
+        )?;
+        let (value, done) = change_project_rules(
+            &peer,
+            &meltemi_proto::PermissionAcceptRulesParams {
+                project_root: root.clone(),
+                fingerprint: read.fingerprint.clone(),
+                action: meltemi_proto::ProjectRulesAction::Withdraw,
+                rules,
+            },
+        )
+        .await?;
+        let mut human = format!(
+            "withdrawn {} rule{} — the next request like {} asks, in {}",
+            done.withdrawn.len(),
+            if done.withdrawn.len() == 1 { "" } else { "s" },
+            if done.withdrawn.len() == 1 {
+                "it"
+            } else {
+                "them"
+            },
+            reached(&done)
+        );
+        for rule in &done.withdrawn {
+            human.push_str(&format!("\n  {}", project_rule_words(rule)));
+        }
+        Ok(Outcome { human, json: value })
+    }
+    .await;
+    background.finish(&peer).await;
+    outcome
 }
 
 /// `usage`: local accounting folded from the session records. Tokens are only
@@ -2190,6 +2543,7 @@ async fn decide_on(
                 json["rule"] = json!(rule);
                 json["ruleSaved"] = json!(answer.rule_saved);
                 json["ruleFile"] = json!(answer.rule_file);
+                json["ruleAccepted"] = json!(answer.rule_accepted);
             }
             Ok(Outcome { human, json })
         }

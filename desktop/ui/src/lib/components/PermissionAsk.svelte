@@ -25,6 +25,7 @@
     type Reach,
   } from "../permission-ask";
   import { inWords, optionWord, persists } from "../permission-words";
+  import { waitsOnARule } from "../project-rules";
   import { dismissedModes, dismissMode, type PendingPermission, type PermissionRule } from "../stores";
 
   let {
@@ -36,6 +37,7 @@
     onDecide,
     onMode,
     onFree,
+    onReviewRules,
   }: {
     item: PendingPermission;
     /** The agent, as the person knows it. */
@@ -50,6 +52,11 @@
     onMode?: (mode: NonNullable<PendingPermission["offeredMode"]>) => void;
     /** Stops the turn to say something else. */
     onFree?: () => void;
+    /**
+     * Opens the rules the project brings. Never on the companion: rules are
+     * accepted on the computer, with the file at hand (design D7).
+     */
+    onReviewRules?: () => void;
   } = $props();
 
   let host: HTMLDivElement | undefined = $state();
@@ -70,6 +77,8 @@
 
   const question = $derived(isQuestion(item));
   const internal = $derived(isInternal(item));
+  /** A rule of the project would have granted it, had somebody accepted it here. */
+  const waits = $derived(waitsOnARule(item));
   const answers = $derived(choices(item));
   const memories = $derived(agentMemories(item));
   const reaches = $derived(remembered(item));
@@ -175,6 +184,16 @@
     {#if internal}
       <!-- Why it is asked about at all is the session's: what it is, is said. -->
       <p class="internal">{$t("ask.internal.what")}</p>
+    {/if}
+    {#if waits}
+      <!-- The daemon's word on the waiting entry: why a person is asked what a
+           teammate with the same repository is not. -->
+      <p class="waits">
+        <span>{$t("rules.ask.waiting")}{touch ? ` ${$t("rules.ask.phone")}` : ""}</span>
+        {#if onReviewRules && !touch}
+          <button class="link" onclick={() => onReviewRules?.()}>{$t("rules.ask.review")}</button>
+        {/if}
+      </p>
     {/if}
   {/if}
 
@@ -343,6 +362,24 @@
     color: var(--text-muted);
     font-size: var(--fs-caption);
     overflow-wrap: anywhere;
+  }
+  .waits {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--sp-1) var(--sp-2);
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
+  }
+  .waits .link {
+    background: none;
+    border-color: transparent;
+    color: var(--accent);
+    font-size: inherit;
+    padding: 0 var(--sp-1);
+    min-height: 26px;
   }
   .answers {
     display: flex;

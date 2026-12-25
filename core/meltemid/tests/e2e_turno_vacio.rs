@@ -93,6 +93,7 @@ fn fixture(tag: &str, mock_args: &[&str]) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("vacio-{tag}"), &root);
     resolved(&root)
 }
 
@@ -463,6 +464,8 @@ async fn a_turn_a_human_stopped_is_never_declared_empty() {
         "interrupted",
         &["--silent-turn-at", "0", "--turn-delay-ms", "3000"],
     );
+    // A second project under the daemon this test already opened.
+    accept_rules("vacio-cancelled", &root);
     let root_str = root.display().to_string();
     let proposing = {
         let peer = peer.clone();
@@ -577,6 +580,7 @@ async fn a_dispatch_whose_turn_was_empty_says_so() {
     git(&root, &["commit", "-q", "-m", "init"]);
 
     let root_str = root.display().to_string();
+    accept_rules("vacio-dispatch", &root);
     let (endpoint, daemon) = spawn_daemon("dispatch").await;
     let peer = init_client(&endpoint).await;
 
@@ -655,4 +659,12 @@ async fn a_fast_forward_proposal_declares_any_empty_turn() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

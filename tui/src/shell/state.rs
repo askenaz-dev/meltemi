@@ -6,7 +6,7 @@
 //! optional [`Effect`] for the event loop to perform. It is pure and fully
 //! unit-testable without a terminal or a daemon.
 
-use meltemi_proto::{AutonomyMode, AutonomyUntil};
+use meltemi_proto::{AutonomyMode, AutonomyUntil, ProjectRulesAction};
 
 use crate::shell::keymap::{Action, Direction, InputMode};
 
@@ -52,6 +52,8 @@ pub enum ConfirmAction {
     Shutdown,
     /// Approve the selected permission and persist the proposed rule.
     CreateRule,
+    /// Accept every rule of the project that waits (reglas-de-un-repositorio-ajeno).
+    AcceptProjectRules,
 }
 
 /// What a free-text input overlay does with the text on Enter. The palette
@@ -130,6 +132,12 @@ pub enum Overlay {
     /// A text to read and nothing else: the hand-off report or what the agent
     /// said of a failure (conversacion-que-continua D7, D9). Back closes it.
     Reading,
+    /// The rules a project brings, with one under the cursor
+    /// (reglas-de-un-repositorio-ajeno, design "TUI"). The list itself is the
+    /// daemon's, in the live data.
+    ProjectRules {
+        selected: usize,
+    },
 }
 
 /// One entry of the autonomy list.
@@ -254,6 +262,19 @@ pub enum Effect {
     /// Read what the open session changed in its folder (`session/changes`),
     /// when the view opens and whenever it is asked to read again.
     SessionChanges,
+    /// Read the rules a project brings (`permission/project-rules`): of the
+    /// selected request's project when it comes from the tray, else of the
+    /// project the shell works in.
+    ProjectRules {
+        from_tray: bool,
+    },
+    /// Accept, leave or withdraw the rule under the cursor, or with `None`
+    /// every rule that waits, with the fingerprint of the list on screen
+    /// (`permission/accept-rules`). Which rule that is lives in the live data.
+    ChangeProjectRules {
+        action: ProjectRulesAction,
+        selected: Option<usize>,
+    },
 }
 
 /// What the shell is drilled into, one level below a first-level view. The
@@ -396,6 +417,7 @@ impl ShellState {
             Some(Overlay::Help | Overlay::Onboarding | Overlay::Notices | Overlay::Reading) => {
                 self.reduce_passive(action)
             }
+            Some(Overlay::ProjectRules { .. }) => self.reduce_project_rules(action),
             None => self.reduce_navigation(action),
         }
     }
@@ -523,6 +545,12 @@ impl ShellState {
                 });
                 None
             }
+            // `g` in the tray goes to the rules the selected request's project
+            // brings: the one the request says would have granted it is there.
+            Action::Local('g') if self.view == View::Permissions => {
+                self.overlays.push(Overlay::ProjectRules { selected: 0 });
+                Some(Effect::ProjectRules { from_tray: true })
+            }
             // Filter, focus cycling, movement and other local letters are
             // view-local; the shell skeleton has no effect for them yet.
             _ => None,
@@ -542,6 +570,10 @@ impl ShellState {
                     ConfirmAction::CancelSession => Effect::CancelActiveSession,
                     ConfirmAction::Shutdown => Effect::ShutdownDaemon,
                     ConfirmAction::CreateRule => Effect::CreateRuleForPermission,
+                    ConfirmAction::AcceptProjectRules => Effect::ChangeProjectRules {
+                        action: ProjectRulesAction::Accept,
+                        selected: None,
+                    },
                 })
             }
             // Esc / q / Backspace / `n` cancel safely without acting.
@@ -733,6 +765,12 @@ impl ShellState {
                         self.view = View::Project;
                         self.drill = None;
                         Some(Effect::ProjectContext)
+                    }
+                    // The rules the project brings, over the view where they
+                    // are asked for (reglas-de-un-repositorio-ajeno).
+                    "project rules" | "reglas del proyecto" => {
+                        self.overlays.push(Overlay::ProjectRules { selected: 0 });
+                        Some(Effect::ProjectRules { from_tray: false })
                     }
                     // A bare `link` opens the capture field empty: the name
                     // is free, and the palette line would lowercase it.
@@ -1066,6 +1104,57 @@ impl ShellState {
                 None
             }
             _ => None,
+        }
+    }
+
+    /// The rules a project brings: the arrows walk them, Enter accepts the one
+    /// under the cursor, `d` leaves it, `r` withdraws an accepted one, and `a`
+    /// asks before accepting every one that waits. Whether the rule under the
+    /// cursor is in the state the key takes is checked by the loop, which has
+    /// the list; the cursor is kept inside it by [`Self::fit_project_rules`].
+    fn reduce_project_rules(&mut self, action: Action) -> Option<Effect> {
+        let Some(Overlay::ProjectRules { selected }) = self.overlays.last_mut() else {
+            return None;
+        };
+        let at = *selected;
+        let change = |action| {
+            Some(Effect::ChangeProjectRules {
+                action,
+                selected: Some(at),
+            })
+        };
+        match action {
+            Action::Move(Direction::Down) | Action::Local('j') => {
+                *selected += 1;
+                None
+            }
+            Action::Move(Direction::Up) | Action::Local('k') => {
+                *selected = selected.saturating_sub(1);
+                None
+            }
+            Action::DrillIn => change(ProjectRulesAction::Accept),
+            Action::Local('d') => change(ProjectRulesAction::Leave),
+            Action::Local('r') => change(ProjectRulesAction::Withdraw),
+            Action::AttendPermissions | Action::Local('a') => {
+                self.overlays.push(Overlay::Confirm {
+                    action: ConfirmAction::AcceptProjectRules,
+                });
+                None
+            }
+            Action::Back => {
+                self.overlays.pop();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    /// Keeps the cursor of the rules list inside a list of `count` rules.
+    pub fn fit_project_rules(&mut self, count: usize) {
+        for overlay in &mut self.overlays {
+            if let Overlay::ProjectRules { selected } = overlay {
+                *selected = (*selected).min(count.saturating_sub(1));
+            }
         }
     }
 
@@ -2169,5 +2258,98 @@ mod tests {
         }
         assert_eq!(press(&mut s, Key::Enter), Some(Effect::RefreshProjects));
         assert_eq!(s.project_scope(), None);
+    }
+}
+
+/// The rules a project brings, in the terminal (reglas-de-un-repositorio-ajeno).
+#[cfg(test)]
+mod project_rules {
+    use super::*;
+
+    fn palette(state: &mut ShellState, line: &str) -> Option<Effect> {
+        state.reduce(Action::OpenPalette);
+        for c in line.chars() {
+            state.reduce(Action::InsertChar(c));
+        }
+        state.reduce(Action::Submit)
+    }
+
+    #[test]
+    fn the_palette_opens_the_rules_of_the_project() {
+        // Scenario: La paleta lista las reglas con su estado
+        for line in ["project rules", "reglas del proyecto"] {
+            let mut state = ShellState::new();
+            assert_eq!(
+                palette(&mut state, line),
+                Some(Effect::ProjectRules { from_tray: false })
+            );
+            assert_eq!(
+                state.top_overlay(),
+                Some(&Overlay::ProjectRules { selected: 0 })
+            );
+        }
+    }
+
+    #[test]
+    fn accepting_from_the_terminal_is_confirmed() {
+        // Scenario: Aceptar desde el terminal se confirma
+        let mut state = ShellState::new();
+        palette(&mut state, "project rules");
+        // `a` asks, and nothing is sent until `y`.
+        assert_eq!(state.reduce(Action::AttendPermissions), None);
+        assert_eq!(
+            state.top_overlay(),
+            Some(&Overlay::Confirm {
+                action: ConfirmAction::AcceptProjectRules
+            })
+        );
+        assert_eq!(state.reduce(Action::Local('n')), None, "no is no");
+        assert_eq!(
+            state.top_overlay(),
+            Some(&Overlay::ProjectRules { selected: 0 })
+        );
+        state.reduce(Action::Local('a'));
+        assert_eq!(
+            state.reduce(Action::Local('y')),
+            Some(Effect::ChangeProjectRules {
+                action: ProjectRulesAction::Accept,
+                selected: None
+            })
+        );
+        // One at a time: Enter accepts the one under the cursor, `d` leaves
+        // it, `r` withdraws it.
+        state.reduce(Action::Move(Direction::Down));
+        state.reduce(Action::Move(Direction::Down));
+        state.fit_project_rules(2);
+        for (key, action) in [
+            (Action::DrillIn, ProjectRulesAction::Accept),
+            (Action::Local('d'), ProjectRulesAction::Leave),
+            (Action::Local('r'), ProjectRulesAction::Withdraw),
+        ] {
+            assert_eq!(
+                state.reduce(key),
+                Some(Effect::ChangeProjectRules {
+                    action,
+                    selected: Some(1)
+                })
+            );
+        }
+        assert_eq!(state.reduce(Action::Back), None);
+        assert_eq!(state.top_overlay(), None);
+    }
+
+    #[test]
+    fn the_tray_leads_to_the_rules_of_the_request_s_project() {
+        // Scenario: La bandeja dice que una regla espera
+        let mut state = ShellState::new();
+        state.reduce(Action::SwitchView(3));
+        assert_eq!(
+            state.reduce(Action::Local('g')),
+            Some(Effect::ProjectRules { from_tray: true })
+        );
+        assert_eq!(
+            state.top_overlay(),
+            Some(&Overlay::ProjectRules { selected: 0 })
+        );
     }
 }

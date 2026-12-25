@@ -315,7 +315,7 @@ pub async fn handle_project_list(
     let live = live_sessions(state).await;
     let mut projects = Vec::with_capacity(records.len());
     for record in records {
-        let info = to_info(&state.data_dir, record, &live);
+        let info = to_info(&state.data_dir, &state.config_dir, record, &live);
         if params.existing_only.unwrap_or(false) && !info.exists {
             continue;
         }
@@ -345,16 +345,29 @@ async fn live_sessions(
 /// the shape the listing would describe it in — one row, one composition.
 fn to_info(
     data_dir: &Path,
+    config_dir: &Path,
     record: ProjectRecord,
     live: &std::collections::HashSet<String>,
 ) -> meltemi_proto::ProjectInfo {
     let sessions = crate::session_index::records_for_project(data_dir, &record.project_key);
+    let exists = PathBuf::from(&record.root).is_dir();
+    // What the project's own rules file brings that waits on this machine, so
+    // that no client has to read the repository to know it
+    // (reglas-de-un-repositorio-ajeno D6). A root that is gone has none.
+    let (rules_waiting, rules_new) = if exists {
+        let listing = crate::accepted_rules::listing(config_dir, Path::new(&record.root));
+        (listing.waiting(), listing.unseen())
+    } else {
+        (0, 0)
+    };
     // Live counts are the client's job: `session/list` already reports every
     // session with its real state and its project root, so a single response
     // aggregates the tree (design D7). Here we only report what the history
     // knows, which is stable and cheap.
     meltemi_proto::ProjectInfo {
-        exists: PathBuf::from(&record.root).is_dir(),
+        exists,
+        rules_waiting,
+        rules_new,
         project_key: record.project_key,
         root: record.root,
         first_seen_at: record.first_seen_at,
@@ -369,6 +382,20 @@ fn to_info(
             .filter(|session| session.resumable())
             .count() as u32,
     }
+}
+
+/// A resolved path as a person reads it: on Windows without the `\\?\` of a
+/// plain drive path, which no shell they paste it into likes. A share is left
+/// as it came.
+pub(crate) fn shown(resolved: &Path) -> String {
+    let text = resolved.display().to_string();
+    #[cfg(windows)]
+    if let Some(plain) = text.strip_prefix(r"\\?\")
+        && !plain.starts_with("UNC\\")
+    {
+        return plain.to_string();
+    }
+    text
 }
 
 /// The canonical form of a path, for the registry to store and show. Canonical
@@ -423,7 +450,7 @@ pub async fn handle_project_register(
     }
     let record = record_seen(&state.data_dir, &root);
     let live = live_sessions(state).await;
-    let project = to_info(&state.data_dir, record, &live);
+    let project = to_info(&state.data_dir, &state.config_dir, record, &live);
     serde_json::to_value(ProjectRegisterResult { project }).map_err(crate::rpc::RpcError::internal)
 }
 

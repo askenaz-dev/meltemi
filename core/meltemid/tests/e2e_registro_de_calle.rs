@@ -121,6 +121,7 @@ fn fixture(tag: &str) -> PathBuf {
         "[[rule]]\neffect = \"allow\"\n",
     )
     .unwrap();
+    accept_rules(&format!("calle-{tag}"), &root);
     std::fs::write(
         root.join(".meltemi/changes/dark-mode/tasks.md"),
         "## 1. Build\n\n- [ ] 1.1 Add the toggle\n- [ ] 1.2 Remember the choice\n",
@@ -333,4 +334,12 @@ async fn a_resumed_lane_is_logged_with_its_project() {
     daemon.abort();
     let _ = git(&root, &["worktree", "prune"]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

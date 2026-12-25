@@ -79,6 +79,10 @@ fn fixture(tag: &str, permissions: Option<&str>) -> PathBuf {
     .unwrap();
     if let Some(rules) = permissions {
         std::fs::write(root.join(".meltemi").join("permissions.toml"), rules).unwrap();
+        // The daemons of this file go by the fixture's own name or by it with
+        // `perm-` before it: the person accepted the rules on both.
+        accept_rules(tag, &root);
+        accept_rules(&format!("perm-{tag}"), &root);
     }
     root
 }
@@ -1478,4 +1482,12 @@ async fn asking_an_agent_for_a_lever_it_has_no_place_for_refuses_by_name() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

@@ -21,6 +21,7 @@ pub mod palette;
 pub mod present;
 pub mod pulse;
 pub mod render;
+pub mod rules_list;
 pub mod state;
 pub mod terminal;
 pub mod thread;
@@ -183,6 +184,56 @@ pub fn apply_update(
 
 /// Applies an action across the navigation state and the live data, issuing
 /// commands to the connection actor. Returns `true` if the shell should quit.
+/// Accepts, leaves or withdraws the rule under the cursor of the rules list,
+/// or every rule that waits, with the fingerprint of the list on screen. A key
+/// that does not take the rule under the cursor says so, and sends nothing.
+fn change_project_rules(
+    live: &mut LiveData,
+    commands: &UnboundedSender<Command>,
+    action: meltemi_proto::ProjectRulesAction,
+    selected: Option<usize>,
+) {
+    use crate::shell::live::RulesStatus;
+    use meltemi_proto::{ProjectRuleState, ProjectRulesAction};
+    let Some(listing) = &live.project_rules else {
+        return;
+    };
+    let rules = match selected {
+        None if listing.waiting == 0 => {
+            live.project_rules_status = Some(RulesStatus::NoneWaiting);
+            return;
+        }
+        None => Vec::new(),
+        Some(at) => {
+            let Some(row) = listing
+                .rules
+                .get(at.min(listing.rules.len().saturating_sub(1)))
+            else {
+                return;
+            };
+            let wanted = match action {
+                ProjectRulesAction::Accept | ProjectRulesAction::Leave => ProjectRuleState::Waiting,
+                ProjectRulesAction::Withdraw => ProjectRuleState::Accepted,
+            };
+            if row.state != wanted {
+                live.project_rules_status = Some(if wanted == ProjectRuleState::Waiting {
+                    RulesStatus::NotWaiting
+                } else {
+                    RulesStatus::NotAccepted
+                });
+                return;
+            }
+            vec![row.rule.clone()]
+        }
+    };
+    let _ = commands.send(Command::ChangeProjectRules {
+        root: listing.project_root.clone(),
+        fingerprint: listing.fingerprint.clone(),
+        action,
+        rules,
+    });
+}
+
 fn handle_action(
     state: &mut ShellState,
     live: &mut LiveData,
@@ -571,6 +622,28 @@ fn handle_action(
         // that mode says what is true now, not what was when the detail
         // opened.
         Some(Effect::NoticesOpened) => live.see_notices(),
+        // The rules a project brings: of the selected request's project from
+        // the tray, else of the project the shell works in. Read again each
+        // time the list opens, so it never shows what the file said before.
+        Some(Effect::ProjectRules { from_tray }) => {
+            let root = if from_tray {
+                live.selected_permission()
+                    .and_then(|request| {
+                        live.sessions
+                            .iter()
+                            .find(|session| session.id == request.session_id)
+                    })
+                    .map(|session| session.project_root.clone())
+            } else {
+                None
+            };
+            live.project_rules = None;
+            live.project_rules_status = None;
+            let _ = commands.send(Command::ProjectRules { root });
+        }
+        Some(Effect::ChangeProjectRules { action, selected }) => {
+            change_project_rules(live, commands, action, selected);
+        }
         Some(Effect::AutonomyOpened) => {
             if let Some(back) = live.leaving_full() {
                 state.offer_back(back);
@@ -597,6 +670,10 @@ fn handle_action(
             }
         }
         None => {}
+    }
+    // The cursor of the rules list stays inside the list the daemon gave.
+    if let Some(listing) = &live.project_rules {
+        state.fit_project_rules(listing.rules.len());
     }
     // Entering the Fleet view requests the catalog; the palette's `fleet`
     // additionally re-queries it on demand (design D5).

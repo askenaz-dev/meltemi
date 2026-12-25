@@ -233,6 +233,16 @@ export const REGISTRY: RegistryEntry[] = [
   R("permission/forget", "palette.m.permission.forget", {
     template: { sessionId: "", rule: {} },
   }),
+  R("permission/project-rules", "palette.m.permission.project-rules", {
+    template: { projectRoot: "" },
+    injectRoot: "projectRoot",
+    view: "permissions",
+  }),
+  R("permission/accept-rules", "palette.m.permission.accept-rules", {
+    template: { projectRoot: "", fingerprint: "", action: "accept", rules: [] },
+    injectRoot: "projectRoot",
+    view: "permissions",
+  }),
   R("worktree/assign", "palette.m.worktree.assign", {
     template: { projectRoot: "", change: "", tasks: [], agents: [] },
     injectRoot: "projectRoot",

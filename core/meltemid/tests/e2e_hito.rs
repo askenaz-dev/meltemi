@@ -177,6 +177,12 @@ async fn the_milestone_cycle_reaches_implemented_verified_archived() {
     let root = fixture("cycle");
     let root_str = root.display().to_string();
     let (endpoint, daemon) = spawn_daemon("cycle").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!("meltemi-e2e-hitod-{}-cycle", std::process::id()))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     // 1. propose — the product surface scaffolds a change and delegates it.
@@ -286,6 +292,12 @@ async fn two_distinct_profiles_work_in_parallel_worktrees_with_traceability() {
     let root = fixture("parallel");
     let root_str = root.display().to_string();
     let (endpoint, daemon) = spawn_daemon("parallel").await;
+    accept_rules_in(
+        &std::env::temp_dir()
+            .join(format!("meltemi-e2e-hitod-{}-parallel", std::process::id()))
+            .join("config"),
+        &root,
+    );
     let peer = init_client(&endpoint).await;
 
     // Assign task 1.1 to two distinct-profile agents: a race on one task.
@@ -367,4 +379,11 @@ async fn two_distinct_profiles_work_in_parallel_worktrees_with_traceability() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

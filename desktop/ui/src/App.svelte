@@ -12,6 +12,7 @@
   import {
     activeProject,
     allSessions,
+    announceProjectRules,
     initProjectScope,
     leadToQuestion,
     pickAndRegisterProject,
@@ -24,6 +25,8 @@
     refreshIdentity,
     refreshProjects,
     refreshSessions,
+    reviewingRules,
+    reviewRules,
     startIncomingRouter,
     viewedSession,
   } from "./lib/stores";
@@ -243,7 +246,16 @@
     return $t(("nav." + view) as never);
   });
 
+  // A request, the composer or a notice asked to review a project's rules:
+  // they live in the permissions view (reglas-de-un-repositorio-ajeno D7).
+  $effect(() => {
+    if ($reviewingRules && view !== "permissions") navigate("permissions");
+  });
+
   onMount(() => {
+    // The desktop says when a project brings rules nobody saw; the companion
+    // never does, because rules are accepted here.
+    announceProjectRules(true);
     const cleanups: Promise<() => void>[] = [];
     cleanups.push(startConnListener());
     cleanups.push(
@@ -401,6 +413,8 @@
       });
     } else if (target.type === "gate") {
       void openGate(target.change, target.artifact);
+    } else if (target.type === "rules") {
+      reviewRules(target.projectRoot);
     } else {
       noticeOpen.set(true);
     }
