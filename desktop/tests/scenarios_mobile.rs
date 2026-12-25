@@ -751,7 +751,10 @@ fn the_phone_reads_a_conversation_as_a_thread_and_continues_it() {
         "the list says a pause with its glyph and its word"
     );
     // The phone never opens a conversation: it has no `session/start`.
-    assert!(!mobile.contains("\"session/start\""), "the phone opens nothing");
+    assert!(
+        !mobile.contains("\"session/start\""),
+        "the phone opens nothing"
+    );
     let composer = read("desktop/ui/src/lib/components/PauseComposer.svelte");
     assert!(
         composer.contains("readOnly={phone}") && composer.contains(".phone button,"),

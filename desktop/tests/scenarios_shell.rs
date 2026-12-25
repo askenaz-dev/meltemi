@@ -7409,7 +7409,9 @@ fn the_transcript_is_read_once_and_only_grows() {
     );
     let stores = read("desktop/ui/src/lib/stores.ts");
     assert!(
-        stores.contains("keepUnchanged(get(allSessions), onePerConversation(result.sessions, threads))"),
+        stores.contains(
+            "keepUnchanged(get(allSessions), onePerConversation(result.sessions, threads))"
+        ),
         "and the list keeps the object of a session that did not change"
     );
 }
