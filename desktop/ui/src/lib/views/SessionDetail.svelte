@@ -56,7 +56,7 @@
   } from "../side-panel";
   import { get } from "svelte/store";
   import { endTerminal, keyOf as terminalKey, moveTerminals, terminalCount, terminalRunning } from "../live-terminals";
-  import { TERMINAL_LIMIT, inTerminal } from "../terminal";
+  import { TERMINAL_LIMIT, inTerminal, quoted } from "../terminal";
   import Home from "./Home.svelte";
   import type { SessionInfo } from "../stores";
   import {
@@ -781,6 +781,18 @@
       queued: queued.length,
     }),
   );
+
+  /**
+   * Takes what the person selected in a terminal to the composer, as a quote
+   * that waits there: nothing is sent to the agent (terminal-en-el-panel D1).
+   */
+  async function quote(text: string) {
+    draft = quoted(draft, text);
+    await tick();
+    if (!field) return;
+    field.focus();
+    field.setSelectionRange(draft.length, draft.length);
+  }
 
   /** Takes a file's path to the composer, where it waits to be sent or not. */
   async function mention(path: string) {
@@ -1971,6 +1983,7 @@
             tab={id}
             folder={projectRoot}
             shown={active && panel.open && panel.front === id}
+            onQuote={(text) => void quote(text)}
           />
         {:else if id === "files" && projectRoot}
           <PanelFiles

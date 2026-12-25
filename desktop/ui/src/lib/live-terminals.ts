@@ -53,6 +53,8 @@ export interface LiveTerminal {
   readonly folder: string;
   readonly term: Terminal;
   readonly state: Readable<TerminalPhase>;
+  /** Whether some of its text is selected: what offers to send it or copy it. */
+  readonly selected: Readable<boolean>;
   /** The host's id, once the shell runs. */
   id: number | null;
 }
@@ -61,6 +63,7 @@ interface Held extends LiveTerminal {
   readonly fit: FitAddon;
   readonly element: HTMLDivElement;
   readonly phase: Writable<TerminalPhase>;
+  readonly selection: Writable<boolean>;
   opened: boolean;
   starting: boolean;
   ended: boolean;
@@ -122,8 +125,10 @@ export function liveTerminal(key: string, folder: string): LiveTerminal {
   const fit = new FitAddon();
   term.loadAddon(fit);
   const phase = writable<TerminalPhase>({ phase: "waiting" });
+  const selection = writable(false);
+  term.onSelectionChange(() => selection.set(term.hasSelection()));
   const made: Held = {
-    key, folder, term, fit, element, phase, state: phase,
+    key, folder, term, fit, element, phase, state: phase, selection, selected: selection,
     id: null, opened: false, starting: false, ended: false,
   };
   term.onData((data) => {

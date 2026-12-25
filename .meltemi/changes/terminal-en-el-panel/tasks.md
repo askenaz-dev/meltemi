@@ -28,7 +28,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
 
 ## 3. Lo que la rodea
 
-- [ ] 3.1 La línea de la primera vez y «Enviar al compositor» (D1)
+- [x] 3.1 La línea de la primera vez y «Enviar al compositor» (D1)
 - [ ] 3.2 «Shell de la terminal» en Ajustes, de ámbito usuario (D4)
 - [ ] 3.3 Accesibilidad: modo de lector de pantalla y movimiento reducido (D6); recorrido
   con lector en Windows y macOS

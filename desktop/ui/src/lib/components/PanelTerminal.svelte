@@ -24,6 +24,8 @@
     retheme,
   } from "../live-terminals";
   import { TERMINAL_LIMIT, folderName, pasteLines } from "../terminal";
+  import { setTerminalNoticeSeen, uiState } from "../ui-state";
+  import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
   import type { TerminalTab } from "../side-panel";
 
@@ -32,6 +34,7 @@
     tab,
     folder,
     shown,
+    onQuote,
   }: {
     /** The conversation the tab belongs to. */
     host: string;
@@ -40,6 +43,8 @@
     folder: string;
     /** Whether the tab is the one in front, with the panel showing. */
     shown: boolean;
+    /** Takes a selection to the composer as a quote, without sending it (D1). */
+    onQuote: (text: string) => void;
   } = $props();
 
   // The terminal of this conversation's tab, made the first time it is shown
@@ -47,6 +52,24 @@
   // life of the tab, so they are read once.
   const live = untrack(() => liveTerminal(keyOf(host, tab), folder));
   const phase = live.state;
+  const selected = live.selected;
+
+  /** The selection, to the composer: it waits there, and nothing is sent. */
+  function sendToComposer() {
+    const text = live.term.getSelection();
+    if (text.trim()) onQuote(text);
+  }
+
+  async function copySelection() {
+    const text = live.term.getSelection();
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      // The keyboard's copy remains: Ctrl+Shift+C, or Cmd+C on macOS.
+    }
+    live.term.focus();
+  }
   let screen: HTMLDivElement | undefined = $state();
 
   onMount(() => {
@@ -106,7 +129,26 @@
   <div class="head">
     <strong class="folder" title={folder}>{folderName(folder)}</strong>
     {#if standing}<span class="standing">{standing}</span>{/if}
+    {#if $selected}
+      <span class="actions">
+        <button class="ghost" onclick={sendToComposer}>
+          <Icon name="send" size={13} />
+          {$t("terminal.toComposer")}
+        </button>
+        <button class="ghost" onclick={() => void copySelection()}>
+          <Icon name="copy" size={13} />
+          {$t("terminal.copy")}
+        </button>
+      </span>
+    {/if}
   </div>
+  {#if !$uiState.terminalNoticeSeen}
+    <!-- Said once, the first time a terminal opens (D1): whose it is. -->
+    <p class="yours" role="note">
+      <span>{$t("terminal.yours")}</span>
+      <button class="ghost" onclick={setTerminalNoticeSeen}>{$t("terminal.yours.ok")}</button>
+    </p>
+  {/if}
   {#if refusal}
     <p class="refused" role="alert">{refusal}</p>
   {/if}
@@ -154,6 +196,36 @@
   .standing {
     color: var(--text-faint);
     white-space: nowrap;
+  }
+  .actions {
+    margin-left: auto;
+    display: flex;
+    gap: var(--sp-1);
+  }
+  .actions button {
+    font-size: var(--fs-caption);
+    gap: var(--sp-1);
+    padding: 2px var(--sp-2);
+  }
+  .yours {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: var(--sp-2);
+    margin: 0;
+    padding: var(--sp-2) var(--sp-3);
+    background: var(--tint-info);
+    color: var(--text);
+    border-bottom: 1px solid var(--hair);
+    font-size: var(--fs-dense);
+  }
+  .yours span {
+    flex: 1 1 auto;
+  }
+  .yours button {
+    flex: none;
+    font-size: var(--fs-caption);
+    color: var(--accent);
   }
   .refused {
     flex: none;

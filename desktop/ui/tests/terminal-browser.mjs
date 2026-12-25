@@ -50,6 +50,13 @@ try {
   await until(() => inPanel() && document.activeElement === keyboard(), "The chord did not give the focus to the terminal");
   assert(words(screen().querySelector(".head")).includes("meltemi-ide"), "The tab's head does not name the session's folder");
 
+  // --- the first time, it says whose it is (D1) ---------------------------------------
+  const yours = () => screen().querySelector(".yours");
+  assert(yours() && words(yours()).includes("Esta terminal es tuya. Lo que escribas no pasa por los permisos de Meltemi ni queda en el registro de la sesión."),
+    "The first terminal does not say whose it is");
+  [...yours().querySelectorAll("button")].find((b) => words(b) === "Entendido").click();
+  await until(() => !yours() && world.saved.terminalNoticeSeen === true, "Got it did not put the line away for good");
+
   // --- what is typed goes to the shell, and only there ----------------------------
   const asked = world.asked.length;
   typed("git status");
@@ -57,6 +64,23 @@ try {
   await until(() => first.typed.join("") === "git status\r", `The shell received ${JSON.stringify(first.typed.join(""))}`);
   assert(world.asked.slice(asked).length === 0, "Typing in the terminal asked the daemon something");
   assert(world.notified.length === 0, "Typing in the terminal told the daemon something");
+
+  // --- a selection goes to the composer as a quote, and nothing is sent (D1) ---------
+  const actions = () => [...(screen().querySelector(".head .actions")?.querySelectorAll("button") ?? [])];
+  assert(actions().length === 0, "With nothing selected the tab offers to send something");
+  liveOf(keyOf(FRONT, "terminal")).term.selectAll();
+  await until(() => actions().length === 2, "A selection does not offer to send it to the composer and to copy it");
+  const sentBefore = world.sent.length;
+  actions().find((b) => words(b) === "Enviar al compositor").click();
+  await until(() => field().value.includes("> PS /meltemi-ide>"), "The selection did not reach the composer as a quote");
+  assert(document.activeElement === field(), "Sending to the composer did not leave the focus in it");
+  assert(world.sent.length === sentBefore && !world.asked.slice(asked).includes("session/direct"),
+    "Sending to the composer sent something to the agent");
+  field().value = "";
+  field().dispatchEvent(new Event("input", { bubbles: true }));
+  liveOf(keyOf(FRONT, "terminal")).term.clearSelection();
+  await until(() => actions().length === 0, "Clearing the selection did not put its actions away");
+  keyboard().focus();
 
   // --- the keys are the shell's (D5) ------------------------------------------------
   const typedNow = () => first.typed.join("");

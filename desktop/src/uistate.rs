@@ -156,6 +156,12 @@ pub struct UiState {
     /// conversation opens with its panel closed.
     #[serde(default)]
     pub side_panels: Vec<SidePanel>,
+
+    /// Whether the person read the terminal's first line, which says the
+    /// terminal is theirs and not governed (terminal-en-el-panel D1). Absent
+    /// means not yet: it is said the first time one opens.
+    #[serde(default)]
+    pub terminal_notice_seen: bool,
 }
 
 /// Whether a side panel's tab is one of the person's terminals: `terminal`,

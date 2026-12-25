@@ -185,6 +185,34 @@ fn closing_a_busy_terminal_or_the_window_asks_first() {
     );
 }
 
+// Scenario: La primera vez se dice de quién es
+// Scenario: Enviar al compositor no envía
+#[test]
+fn the_terminal_says_whose_it_is_and_quotes_without_sending() {
+    witnessed(
+        "desktop/ui/tests/terminal-browser.mjs",
+        &[
+            "The first terminal does not say whose it is",
+            "Got it did not put the line away for good",
+            "A selection does not offer to send it to the composer and to copy it",
+            "The selection did not reach the composer as a quote",
+            "Sending to the composer sent something to the agent",
+        ],
+    );
+    witnessed(
+        "desktop/ui/tests/terminal.test.ts",
+        &["a selection of the terminal waits in the composer as a quote"],
+    );
+    // The line's words are the design's, in both languages.
+    witnessed(
+        "desktop/ui/src/lib/messages.ts",
+        &[
+            "Esta terminal es tuya. Lo que escribas no pasa por los permisos de Meltemi ni queda en el registro de la sesión.",
+            "This terminal is yours.",
+        ],
+    );
+}
+
 #[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.

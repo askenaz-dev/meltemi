@@ -68,6 +68,9 @@ export interface UiState {
   /** What each conversation remembers of its side panel: its tabs, the one in
       front and whether it shows. The fifty most recent, the latest first. */
   sidePanels: StoredPanel[];
+  /** Whether the person read whose the terminal is: said once, the first
+      time one opens (terminal-en-el-panel D1). */
+  terminalNoticeSeen: boolean;
 }
 
 const EMPTY: UiState = {
@@ -96,6 +99,7 @@ const EMPTY: UiState = {
   updateOnExit: false,
   sidePanelWidth: null,
   sidePanels: [],
+  terminalNoticeSeen: false,
 };
 
 const store = writable<UiState>(EMPTY);
@@ -239,6 +243,11 @@ export function setUpdateOnExit(on: boolean): void {
 /** Remembers the side panel's width, on release and never mid-drag. */
 export function setSidePanelWidth(px: number | null): void {
   persist({ ...get(store), sidePanelWidth: px });
+}
+
+/** The person read the terminal's first line; it is not said again. */
+export function setTerminalNoticeSeen(): void {
+  persist({ ...get(store), terminalNoticeSeen: true });
 }
 
 /** Remembers what a conversation has in its side panel. */

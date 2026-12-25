@@ -313,6 +313,16 @@ cercano a su intención. La medida completa está en
 - Un comando más del escritorio, `running`, con su permiso en la capacidad de
   la terminal.
 
+**La primera vez y «Enviar al compositor» (tarea 3.1)**
+
+- **La línea de la primera vez** sale una sola vez en la aplicación, en la
+  primera terminal que se abre, y se guarda en el estado de la interfaz
+  (`terminalNoticeSeen`) al pulsar «Entendido».
+- **«Enviar al compositor» y «Copiar»** aparecen en la cabecera de la pestaña
+  mientras hay texto seleccionado. Enviar añade la selección al final de lo que
+  se está escribiendo como una cita de Markdown (`> ` en cada línea), deja el
+  foco en el compositor y no envía nada.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

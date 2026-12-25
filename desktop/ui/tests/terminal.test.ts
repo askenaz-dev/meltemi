@@ -34,6 +34,7 @@ import {
   linksIn,
   pasteLines,
   pasteNeedsConfirming,
+  quoted,
   refusalOf,
   terminalKeeps,
   terminalKey,
@@ -207,4 +208,12 @@ test("a link opens only with the gesture: Ctrl+click, or Cmd+click on macOS", ()
   assert.ok(!linkGesture({ ctrlKey: false, metaKey: true }, false));
   assert.ok(linkGesture({ ctrlKey: false, metaKey: true }, true));
   assert.ok(!linkGesture({ ctrlKey: true, metaKey: false }, true));
+});
+
+// Scenario: Enviar al compositor no envía
+test("a selection of the terminal waits in the composer as a quote", () => {
+  assert.equal(quoted("", "npm test\r\n✔ 290 pass\r\n"), "> npm test\n> ✔ 290 pass\n\n");
+  assert.equal(quoted("Mira esto:", "error TS2304"), "Mira esto:\n\n> error TS2304\n\n", "it goes after what is being written");
+  assert.equal(quoted("a", "x\n\ny"), "a\n\n> x\n>\n> y\n\n", "a blank line inside stays in the quote");
+  assert.equal(quoted("a", "\n\n   \n"), "a", "an empty selection quotes nothing");
 });

@@ -200,3 +200,17 @@ export function linksIn(line: string): FoundLink[] {
 export function linkGesture(event: { ctrlKey: boolean; metaKey: boolean }, mac: boolean): boolean {
   return mac ? event.metaKey : event.ctrlKey;
 }
+
+/**
+ * The composer's draft with a selection of the terminal quoted at its end
+ * (D1): the one way from the terminal to the conversation, and it sends
+ * nothing. Each line is quoted; blank lines at the edges are dropped, and the
+ * draft is left ready to go on writing below the quote.
+ */
+export function quoted(draft: string, selection: string): string {
+  const lines = selection.replace(/\r\n?/g, "\n").replace(/^\n+|\s+$/g, "").split("\n");
+  if (lines.length === 1 && lines[0] === "") return draft;
+  const block = lines.map((line) => (line.trimEnd() === "" ? ">" : `> ${line.trimEnd()}`)).join("\n");
+  const before = draft.trimEnd();
+  return `${before === "" ? "" : before + "\n\n"}${block}\n\n`;
+}
