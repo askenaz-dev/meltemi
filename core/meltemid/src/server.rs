@@ -3092,10 +3092,20 @@ pub(crate) async fn open_stretch(
     // The rules a person made for this conversation still govern, while this
     // daemon is the one that ran the stretch being continued. They come from
     // its memory: no log and no file gives one back (conversacion-que-continua
-    // D8).
+    // D8). And they are handed over only when this stretch runs as that one
+    // ran: where it is about to run and what it is about to launch are said
+    // here, from what is launched, and compared with what the daemon kept
+    // when it closed the other. The record that led here decides neither.
+    let runs_as = crate::session::RanAs::new(
+        governance.project(),
+        &project_root,
+        record.profile.clone(),
+        record.agent_id.clone(),
+        agent_command.clone(),
+    );
     for rule in state
         .sessions
-        .take_session_rules(conversation_id, &record.session_id)
+        .take_session_rules(conversation_id, &record.session_id, &runs_as)
     {
         governance.add(&rule);
     }

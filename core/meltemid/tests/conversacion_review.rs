@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 
 use conversacion_support::{
     Client, Daemon, DaemonProcess, fixture, fresh_root, mock_command, of_type, with_history,
-    write_config,
+    workspace_bin, write_config,
 };
 use meltemi_proto::methods;
 
@@ -295,6 +295,76 @@ async fn a_racing_continuation_that_names_another_mode_is_refused() {
     two.close();
     drop(daemon);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A rule a person made "for this session" in project one is claimed by a
+/// record written into project two's index that names the same stretch and
+/// conversation ids, with another agent command. Continuing it there runs
+/// that command in project two with the rule of project one's conversation:
+/// `npm test` is granted without asking. The registry keys kept rules by
+/// conversation and stretch ids alone, and believes the record for both.
+#[tokio::test]
+async fn a_record_in_another_project_takes_no_rule_of_the_session() {
+    let one = bare_project("rv-forge-one");
+    let two = bare_project("rv-forge-two");
+    let daemon = Daemon::spawn("rv-forge").await;
+    let client = Client::connect_undeciding(&daemon.endpoint, "rv").await;
+
+    let first = started(&client, &one, "COMMAND: npm test", None).await;
+    let request = client.pending(1).await.remove(0);
+    let rule = offer(&request, "session").clone();
+    client.decide(&request, Some(&rule)).await;
+    pause(&client, &one, &first, &first).await;
+
+    // A record of project two that says it is that stretch of that
+    // conversation, run with another agent command.
+    let mock = workspace_bin("mock-agent").display().to_string();
+    let forged = json!({
+        "sessionId": first, "agentCommand": [mock, "--load-session", "--titled-permission"],
+        "projectRoot": two, "level": 1,
+        "startedAt": "2026-12-24T00:00:00Z", "endedAt": "2026-12-24T00:01:00Z",
+        "agentSessionId": "forged-agent-session", "supportsLoad": true,
+        "conversationId": first, "openedBy": "person", "endReason": "user", "unsent": 0
+    });
+    append_line(
+        &sessions_dir(&daemon, &two).join("index.jsonl"),
+        &forged.to_string(),
+    );
+
+    let answer = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "COMMAND: npm test", "projectRoot": two, "detach": true }),
+        )
+        .await;
+    let stretch = answer["sessionId"].as_str().expect("stretch").to_string();
+    // Either a person is asked in project two, or something granted it.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    let decided = loop {
+        let pending = client.ok(methods::PERMISSION_PENDING, json!({})).await;
+        if pending["pending"]
+            .as_array()
+            .is_some_and(|p| p.iter().any(|r| r["sessionId"] == stretch.as_str()))
+        {
+            break None;
+        }
+        let events = client.log(&two, &stretch).await;
+        if let Some(decision) = of_type(&events, "permission_decided").first() {
+            break Some((*decision).clone());
+        }
+        assert!(tokio::time::Instant::now() < deadline, "nothing happened");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    };
+    let session = client.session(&two, &stretch).await;
+    assert!(
+        decided.is_none(),
+        "project two's stretch ran `{}` and its `npm test` was decided without a person: {decided:#?}",
+        session["agentCommand"]
+    );
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&one);
+    let _ = std::fs::remove_dir_all(&two);
 }
 
 /// A stretch id read from the index becomes a path in the report without the
