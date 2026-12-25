@@ -216,7 +216,7 @@ mockIPC((command, args) => {
         throw { kind: "limit", detail: "a window holds at most 4 terminals", limit: 4 };
       }
       const id = ++terminals.next;
-      terminals.open[id] = { id, cwd: args.cwd, cols: args.cols, rows: args.rows, events: args.events, typed: [] };
+      terminals.open[id] = { id, cwd: args.cwd, cols: args.cols, rows: args.rows, events: args.events, typed: [], asked: Object.keys(args) };
       setTimeout(() => printed(id, "PS " + args.cwd + "> "), 0);
       return { id, shell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", limit: 4 };
     }
@@ -226,6 +226,9 @@ mockIPC((command, args) => {
     if (verb === "close") { delete terminals.open[args.id]; terminals.closed.push(args.id); return null; }
     if (verb === "running") return args.id in terminals.running ? terminals.running[args.id] : false;
     if (verb === "open_link") { terminals.links.push(args.url); return null; }
+    if (verb === "info") {
+      return { defaultShell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", chosenShell: world.saved.terminalShell ?? null };
+    }
     return null;
   }
   if (command !== "daemon_request") return null;

@@ -139,6 +139,39 @@ pub struct Shell {
     pub args: Vec<OsString>,
 }
 
+/// The shell the person chose in Settings, from the value they saved; `None`
+/// when they chose none (design D4).
+///
+/// The value is a program, named by its full path: it is launched as it is,
+/// with no arguments and no lookup, so a name cannot be resolved against a
+/// folder a repository controls. A value that names nothing is a refusal the
+/// surface says, rather than a quiet fall back to another program.
+fn chosen_shell(setting: Option<&str>) -> Result<Option<Shell>, TerminalError> {
+    let Some(value) = setting.map(str::trim).filter(|value| !value.is_empty()) else {
+        return Ok(None);
+    };
+    let program = PathBuf::from(value);
+    if program.is_absolute() && program.is_file() {
+        Ok(Some(Shell {
+            program,
+            args: Vec::new(),
+        }))
+    } else {
+        Err(TerminalError::new(
+            "shell",
+            "the shell chosen in Settings is not a program named by its full path",
+        ))
+    }
+}
+
+/// The shell a terminal opens with: the person's choice, read from their own
+/// state in their data folder, or the platform's default. Never anything a
+/// project says (design D4).
+fn shell_to_open() -> Result<Shell, TerminalError> {
+    let state = crate::uistate::UiState::load();
+    Ok(chosen_shell(state.terminal_shell.as_deref())?.unwrap_or_else(default_shell))
+}
+
 /// The platforms whose default differs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Platform {
@@ -753,7 +786,7 @@ async fn open(
 ) -> Result<Opened, TerminalError> {
     let label = window.label().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        let shell = default_shell();
+        let shell = shell_to_open()?;
         let sink: Sink = Arc::new(move |output| {
             // A webview that went away does not take the terminal with it; the
             // window's own closing does that.
@@ -817,6 +850,23 @@ fn running(
     app.state::<Terminals>().running(window.label(), id)
 }
 
+/// What Settings shows of the terminal: the platform's default shell, and the
+/// one the person chose, if any (design D4).
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalInfo {
+    pub default_shell: String,
+    pub chosen_shell: Option<String>,
+}
+
+#[tauri::command]
+fn info() -> TerminalInfo {
+    TerminalInfo {
+        default_shell: default_shell().program.display().to_string(),
+        chosen_shell: crate::uistate::UiState::load().terminal_shell,
+    }
+}
+
 /// The longest address a terminal's link may open.
 const MAX_LINK: usize = 2048;
 
@@ -874,7 +924,7 @@ async fn close(app: tauri::AppHandle, window: tauri::Window, id: u32) -> Result<
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new(PLUGIN)
         .invoke_handler(tauri::generate_handler![
-            open, write, resize, close, open_link, running
+            open, write, resize, close, open_link, running, info
         ])
         .setup(|app, _api| {
             app.manage(Terminals::default());
@@ -973,6 +1023,63 @@ mod tests {
                 "a missing or bare SHELL falls back to /bin/sh"
             );
         }
+    }
+
+    #[test]
+    fn the_shell_chosen_in_settings_is_a_program_by_its_full_path() {
+        assert_eq!(chosen_shell(None), Ok(None), "no choice is the default");
+        assert_eq!(
+            chosen_shell(Some("  ")),
+            Ok(None),
+            "an emptied field is the default"
+        );
+        let program = tempfile::NamedTempFile::new().expect("a stand-in program");
+        let path = program.path().display().to_string();
+        assert_eq!(
+            chosen_shell(Some(&path))
+                .expect("a program by its full path")
+                .map(|shell| shell.program),
+            Some(program.path().to_path_buf())
+        );
+        for bad in ["pwsh", "bin/zsh", "/no/such/program", "C:\\no\\such.exe"] {
+            assert_eq!(chosen_shell(Some(bad)).unwrap_err().kind, "shell", "{bad}");
+        }
+        let folder = tempfile::tempdir().expect("a folder");
+        let folder = folder.path().display().to_string();
+        assert_eq!(
+            chosen_shell(Some(&folder)).unwrap_err().kind,
+            "shell",
+            "a folder is not a program"
+        );
+    }
+
+    // Scenario: El shell no se toma del proyecto
+    #[test]
+    fn the_shell_is_never_read_from_a_project() {
+        // The only place the shell comes from is the person's state in their
+        // data folder, or the platform. The module reads no project file: not
+        // `.meltemi/`, not a configuration, not anything under the folder the
+        // terminal opens in.
+        let source = include_str!("terminal.rs");
+        let body = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("the module before its tests");
+        let code: String = body
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        for project in [".meltemi", "config.toml", "Config::load", "read_to_string"] {
+            assert!(
+                !code.contains(project),
+                "the terminal module reads `{project}`"
+            );
+        }
+        assert!(
+            code.contains("crate::uistate::UiState::load()"),
+            "the chosen shell is read from the person's own state"
+        );
     }
 
     #[test]

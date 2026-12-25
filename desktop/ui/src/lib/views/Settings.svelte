@@ -32,6 +32,7 @@
     setNoticeOff,
     setOpenWithTemplate,
     setStoredLocale,
+    setTerminalShell,
     setTheme,
     setReading,
     setUpdatesEnabled,
@@ -436,6 +437,32 @@
     return () => { stale = true; };
   });
 
+  // The panel's terminal (terminal-en-el-panel D4): the program it opens, the
+  // person's alone. The host says which one the platform would open.
+  let terminalShell = $state("");
+  let defaultShell = $state("");
+  const savedShell = $derived($uiState.terminalShell ?? "");
+  $effect(() => {
+    terminalShell = savedShell;
+  });
+  $effect(() => {
+    if (category !== "settings-tools" || defaultShell) return;
+    void invoke<{ defaultShell: string }>("plugin:terminal|info")
+      .then((info) => (defaultShell = info?.defaultShell ?? ""))
+      .catch(() => {});
+  });
+
+  function saveShell() {
+    setTerminalShell(terminalShell);
+    pushNotice($t("settings.terminal.saved"), "info");
+  }
+
+  function resetShell() {
+    terminalShell = "";
+    setTerminalShell(null);
+    pushNotice($t("settings.terminal.resetDone"), "info");
+  }
+
   function saveTemplate() {
     setOpenWithTemplate(template);
     pushNotice($t("settings.openWith.saved"), "info");
@@ -656,6 +683,26 @@
         </div>
       </div>
       <p class="hint">{$t("settings.openWith.hint")}</p>
+    </section>
+    <section aria-labelledby="terminalSettings">
+      <h2 id="terminalSettings">{$t("settings.terminal")}</h2>
+      <div class="row">
+        <span class="label">{$t("settings.terminal.shell")}</span>
+        <div class="inline">
+          <input
+            bind:value={terminalShell}
+            placeholder={defaultShell}
+            aria-label={$t("settings.terminal.shell")}
+            spellcheck="false"
+          />
+          <button onclick={saveShell}>{$t("common.save")}</button>
+          <button onclick={resetShell} disabled={!savedShell}>{$t("settings.terminal.reset")}</button>
+        </div>
+      </div>
+      <p class="hint">
+        {savedShell ? $t("settings.terminal.chosen") : $t("settings.terminal.default", { shell: defaultShell })}
+      </p>
+      <p class="hint">{$t("settings.terminal.hint")}</p>
     </section>
     <section aria-labelledby="notices">
       <h2 id="notices">{$t("settings.notices")}</h2>

@@ -11,7 +11,7 @@ import { setLocale } from "../src/lib/i18n";
 import { keyOf, liveOf } from "../src/lib/live-terminals";
 import "../src/app.css";
 import {
-  FRONT, assert, chord, field, front, inPanel, items, menu, one, openConversation, openTerminals,
+  FRONT, assert, button, chord, field, front, inPanel, items, menu, one, openConversation, openTerminals,
   panel, pause, plus, printed, root, tabs, talk, until, words, world,
 } from "./panels-fixture.mjs";
 
@@ -233,6 +233,21 @@ try {
   // back to the front when it pleases, and what is asked here is whether the
   // bytes reached this terminal and no other.
   await until(() => buffer(FRONT, "terminal").includes("listo"), "What the shell printed after the others closed did not reach its terminal");
+
+  // --- the shell is chosen in Settings, and only there (D4) ---------------------------
+  // The surface never names a program: the host reads the person's choice.
+  assert(first.asked.sort().join() === "cols,cwd,events,rows", `The host was told what to open: ${first.asked}`);
+  button("Ajustes").click();
+  await until(() => document.getElementById("tab-settings-tools"), "Settings did not open");
+  document.getElementById("tab-settings-tools").click();
+  const shellField = () => [...root.querySelectorAll("input")].find((input) => input.getAttribute("aria-label") === "Shell de la terminal");
+  await until(() => shellField() && shellField().placeholder.includes("pwsh.exe"), "Settings does not show the terminal's shell with the platform's default");
+  shellField().value = "C:\\Program Files\\Git\\bin\\bash.exe";
+  shellField().dispatchEvent(new Event("input", { bubbles: true }));
+  button("Guardar", shellField().closest(".row")).click();
+  await until(() => world.saved.terminalShell === "C:\\Program Files\\Git\\bin\\bash.exe", "Saving did not keep the chosen shell in the person's state");
+  button("Restablecer", shellField().closest(".row")).click();
+  await until(() => world.saved.terminalShell === null && shellField().value === "", "Reset did not go back to the platform's shell");
 
   // --- closing the window with a terminal open asks first ------------------------------
   await emit("app:close-requested");

@@ -71,6 +71,10 @@ export interface UiState {
   /** Whether the person read whose the terminal is: said once, the first
       time one opens (terminal-en-el-panel D1). */
   terminalNoticeSeen: boolean;
+  /** The program the panel's terminal opens, by its full path; null for the
+      platform's default. The person's alone: never read from a project
+      (terminal-en-el-panel D4). */
+  terminalShell: string | null;
 }
 
 const EMPTY: UiState = {
@@ -100,6 +104,7 @@ const EMPTY: UiState = {
   sidePanelWidth: null,
   sidePanels: [],
   terminalNoticeSeen: false,
+  terminalShell: null,
 };
 
 const store = writable<UiState>(EMPTY);
@@ -243,6 +248,11 @@ export function setUpdateOnExit(on: boolean): void {
 /** Remembers the side panel's width, on release and never mid-drag. */
 export function setSidePanelWidth(px: number | null): void {
   persist({ ...get(store), sidePanelWidth: px });
+}
+
+/** The shell the panel's terminal opens; empty goes back to the default. */
+export function setTerminalShell(program: string | null): void {
+  persist({ ...get(store), terminalShell: program?.trim() || null });
 }
 
 /** The person read the terminal's first line; it is not said again. */

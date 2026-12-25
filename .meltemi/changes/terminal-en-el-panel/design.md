@@ -323,6 +323,19 @@ cercano a su intención. La medida completa está en
   se está escribiendo como una cita de Markdown (`> ` en cada línea), deja el
   foco en el compositor y no envía nada.
 
+**El shell en Ajustes (tarea 3.2)**
+
+- **«Shell de la terminal»** está en Ajustes › Herramientas, en una sección
+  «Terminal», con «Guardar» y «Restablecer». Muestra el shell por defecto de la
+  plataforma, que pregunta al escritorio con un comando nuevo, `info`.
+- **El valor es un programa con su ruta completa, sin argumentos.** Se lanza tal
+  cual, sin buscarlo: un nombre se buscaría desde una carpeta que un repositorio
+  controla. Un valor que no nombra un programa se rehúsa al abrir, con un aviso
+  que dice cambiarlo, y no se cae en silencio a otro shell.
+- **La interfaz nunca nombra el programa.** El escritorio lee la elección del
+  estado de la persona, en su carpeta de datos, cada vez que abre una terminal.
+  Una prueba comprueba que el módulo no lee nada de un proyecto.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

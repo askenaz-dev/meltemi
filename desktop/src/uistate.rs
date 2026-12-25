@@ -162,6 +162,12 @@ pub struct UiState {
     /// means not yet: it is said the first time one opens.
     #[serde(default)]
     pub terminal_notice_seen: bool,
+
+    /// The program the person chose for the panel's terminal, by its full
+    /// path (terminal-en-el-panel D4). Absent means the platform's default.
+    /// Kept here, in the person's own data, and never read from a project.
+    #[serde(default)]
+    pub terminal_shell: Option<String>,
 }
 
 /// Whether a side panel's tab is one of the person's terminals: `terminal`,

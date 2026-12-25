@@ -213,6 +213,45 @@ fn the_terminal_says_whose_it_is_and_quotes_without_sending() {
     );
 }
 
+// Scenario: El shell no se toma del proyecto
+#[test]
+fn the_shell_is_chosen_in_settings_and_named_by_the_host_alone() {
+    // The surface never names a program to the host, and Settings keeps the
+    // choice in the person's state; the host reads it there and nowhere else
+    // (tested in desktop/src/terminal.rs).
+    witnessed(
+        "desktop/ui/tests/terminal-browser.mjs",
+        &[
+            "The host was told what to open",
+            "Settings does not show the terminal's shell with the platform's default",
+            "Saving did not keep the chosen shell in the person's state",
+            "Reset did not go back to the platform's shell",
+        ],
+    );
+    witnessed(
+        "desktop/src/terminal.rs",
+        &[
+            "fn the_shell_is_never_read_from_a_project()",
+            "fn the_shell_chosen_in_settings_is_a_program_by_its_full_path()",
+        ],
+    );
+    // What the surface hands the host's `open`: a folder, a size, a channel.
+    let live = read("desktop/ui/src/lib/live-terminals.ts");
+    let asked = live
+        .split("command(\"open\"), {")
+        .nth(1)
+        .and_then(|rest| rest.split("});").next())
+        .expect("the surface opens a terminal through the host's command");
+    assert!(
+        asked.contains("cwd: terminal.folder,"),
+        "the folder is not handed over"
+    );
+    assert!(
+        !asked.contains("shell") && !asked.contains("program"),
+        "the surface names a program when it opens a terminal: {asked}"
+    );
+}
+
 #[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.

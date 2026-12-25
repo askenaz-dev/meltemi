@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "terminal",
-  "description": "The person's own terminal in the side panel (terminal-en-el-panel design D1, D2): the main window may open a shell in a pseudoterminal, type into it, resize it and close it, through the commands of the host's `terminal` plugin, ask whether something runs in one before closing it, and open a web address a terminal printed in the person's browser on their gesture, and nothing else. Its output comes back on the channel the main window hands to `open`, so no other window receives it, the notice popup included. No shell, fs or process plugin: the host decides which program runs, always the person's shell, never one that the webview or a project names. The daemon is not involved.",
+  "description": "The person's own terminal in the side panel (terminal-en-el-panel design D1, D2): the main window may open a shell in a pseudoterminal, type into it, resize it and close it, through the commands of the host's `terminal` plugin, ask whether something runs in one before closing it, read which shell Settings shows, and open a web address a terminal printed in the person's browser on their gesture, and nothing else. Its output comes back on the channel the main window hands to `open`, so no other window receives it, the notice popup included. No shell, fs or process plugin: the host decides which program runs, always the person's shell, never one that the webview or a project names. The daemon is not involved.",
   "windows": ["main"],
   "permissions": [
     "terminal:allow-open",
@@ -9,6 +9,7 @@
     "terminal:allow-resize",
     "terminal:allow-close",
     "terminal:allow-open-link",
-    "terminal:allow-running"
+    "terminal:allow-running",
+    "terminal:allow-info"
   ]
 }
