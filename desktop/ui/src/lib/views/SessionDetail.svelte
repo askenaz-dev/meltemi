@@ -1302,6 +1302,31 @@
   </div>
 {/snippet}
 
+<!-- What the session is and who works in it: adding an agent, a variant of
+     its profile, its Forge profile and its details. It was a second row of the
+     header; the header keeps one (paneles-a-un-gesto D7). -->
+{#snippet sessionTab()}
+  {#if session}
+    <div class="sessionTab">
+      <div class="participants">
+        <button class="ghost add" data-panel-focus disabled={!scope || !linked} onclick={() => void addParticipant(false)}><Icon name="plus" size={14}/>{$t("work.add")}</button>
+        <button class="ghost" disabled={!scope || !linked} title={$t("work.variantHint")} onclick={() => void addParticipant(true)}>{$t("work.variant")}</button>
+      </div>
+      <ForgeSession {sessionId} projectRoot={session.projectRoot} {latestPreview} bind:installation />
+      <dl class="facts" aria-label={$t("work.details")}>
+        <dt>{$t("panel.session.folder")}</dt>
+        <dd>{session.projectRoot}</dd>
+        <dt>{$t("panel.session.agent")}</dt>
+        <dd><code>{binaryName(session.agentCommand)}</code></dd>
+        <dt>{$t("panel.session.id")}</dt>
+        <dd><code>{sessionId}</code></dd>
+        <dt>{$t("panel.session.started")}</dt>
+        <dd>{absoluteTime(session.startedAt, $locale)}</dd>
+      </dl>
+    </div>
+  {/if}
+{/snippet}
+
 <section aria-label={$t("sessions.detail.transcript")}>
   <header>
   <div class="row">
@@ -1406,34 +1431,6 @@
       {/if}
     </div>
   </div>
-  {#if session}
-    <div class="participants">
-      {#if members.length > 1}
-        <select aria-label={$t("work.members")} value={sessionId} onchange={(e) => {
-          const id = e.currentTarget.value;
-          e.currentTarget.value = sessionId;
-          onOpenSession(id);
-        }}>
-          {#each members as member, index (member.sessionId)}
-            <option value={member.sessionId}>{index + 1} · {agentNameOf(member)}{member.profile ? " · " + member.profile : ""} · {member.title || clockTime(member.startedAt)} · {$t(("state." + member.state) as MessageKey)}</option>
-          {/each}
-        </select>
-      {/if}
-      <button class="ghost add" disabled={!scope || !linked} onclick={() => void addParticipant(false)}><Icon name="plus" size={14}/>{$t("work.add")}</button>
-      <button class="ghost" disabled={!scope || !linked} title={$t("work.variantHint")} onclick={() => void addParticipant(true)}>{$t("work.variant")}</button>
-      <ForgeSession {sessionId} projectRoot={session.projectRoot} {latestPreview} bind:installation />
-      <details class="details">
-        <summary aria-label={$t("work.details")} title={$t("work.details")}>···</summary>
-        <div>
-          <strong>{$t("work.details")}</strong>
-          <span>{session.projectRoot}</span>
-          <code>{binaryName(session.agentCommand)}</code>
-          <code>{sessionId}</code>
-          <span>{absoluteTime(session.startedAt, $locale)}</span>
-        </div>
-      </details>
-    </div>
-  {/if}
   </header>
 
   {#if gone}
@@ -1890,6 +1887,8 @@
             {continues}
             onMention={(path) => void mention(path)}
           />
+        {:else if id === "session"}
+          {@render sessionTab()}
         {:else if id === "tasks"}
           <PanelTasks
             {sessionId}
@@ -1983,10 +1982,37 @@
     border-radius: var(--radius-panel);
     overflow: hidden;
   }
+  /* The Session tab: what the header's second row held, with room to wrap. */
+  .sessionTab {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: auto;
+    display: grid;
+    align-content: start;
+    gap: var(--sp-3);
+    padding: var(--sp-3);
+    font-size: var(--fs-dense);
+  }
+  .facts {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--sp-1) var(--sp-3);
+    margin: 0;
+    font-size: var(--fs-caption);
+    user-select: text;
+  }
+  .facts dt {
+    color: var(--text-muted);
+  }
+  .facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
   /* The head of a tab of the panel: what it is and what can be done with it. */
   .tabHead {
     flex: none;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: var(--sp-2);
     min-height: var(--row-h);
@@ -2087,20 +2113,14 @@
   .agentName, .hint { color: var(--text-muted); }
   .hint { font-size: var(--fs-caption); }
   .row .clock { width: 10ch; text-align: right; font-variant-numeric: tabular-nums; }
-  .participants { display: flex; gap: var(--sp-2); align-items: center; margin-top: var(--sp-2); font-size: var(--fs-caption); }
+  .participants { display: flex; gap: var(--sp-2); align-items: center; font-size: var(--fs-caption); }
   .participants button { font-size: inherit; white-space: nowrap; }
   .participants .add { color: var(--accent); }
-  .participants select { color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-control); padding: var(--sp-1); max-width: 36%; min-width: 10ch; font: inherit; }
-  .details { margin-left: auto; position: relative; }
-  .details summary { list-style: none; cursor: pointer; padding: var(--sp-1) var(--sp-2); letter-spacing: .1em; font-weight: bold; }
-  .details div { display: grid; gap: var(--sp-2); position: absolute; right: 0; top: 100%; z-index: 2; padding: var(--sp-3); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--shadow-overlay); width: min(25rem, 75vw); overflow-wrap: anywhere; user-select: text; }
   dialog { max-height: 94vh; overflow: visible; width: min(820px, 92vw); padding: var(--sp-3); background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-panel); box-shadow: var(--shadow-overlay); }
   dialog::backdrop { background: rgb(0 0 0 / .52); }
   .dismiss { position: absolute; top: var(--sp-2); right: var(--sp-2); font-size: var(--fs-view); }
   @container (max-width: 760px) {
-    .row .clock, .tools.searching .copyAll { display: none; }
-    .participants { gap: var(--sp-1); }
-    .participants select { max-width: 28%; }
+    .row .clock { display: none; }
   }
   .tools {
     display: flex;
@@ -2114,21 +2134,11 @@
       display: none;
     }
   }
-  @container (max-width: 800px) {
-    .copyAll .label {
-      display: none;
-    }
-    .searching .total,
-    .searching .times,
-    .searching .copyAll {
-      display: none;
-    }
-  }
-  /* The narrowest window, with the sidebar open. Who it is and how it stands
-     remain; the rest is in the tooltip of the id. */
+  /* The narrowest window, with the sidebar open, and the conversation at its
+     minimum beside the panel. Who it is and how it stands remain; the rest is
+     in the tooltip of the id. */
   @container (max-width: 700px) {
-    .who > :global(.avatar),
-    .total {
+    .who > :global(.avatar) {
       display: none;
     }
   }

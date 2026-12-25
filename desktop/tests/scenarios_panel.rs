@@ -1228,3 +1228,85 @@ fn the_count_in_the_header_opens_the_panel_on_tasks() {
         "The other participant of the work is not counted in the header",
     ]);
 }
+
+#[test]
+fn the_header_of_the_session_is_one_row_and_the_rest_is_the_session_tab() {
+    // Design D7. The living scenario "La cabecera cabe en una fila" is held by
+    // `scenarios_shell.rs`; this holds what left the header and where it went.
+    let detail = detail();
+    let header = detail
+        .split("<header>")
+        .nth(1)
+        .expect("the header")
+        .split("</header>")
+        .next()
+        .expect("the header closes");
+    assert_eq!(
+        header.matches("<div class=\"row\">").count(),
+        1,
+        "the header has one row"
+    );
+    for gone in [
+        "class=\"participants\"",
+        "<select",
+        "<details",
+        "<ForgeSession",
+        "work.add",
+        "work.variant",
+    ] {
+        assert!(
+            !header.contains(gone),
+            "the header no longer carries `{gone}`"
+        );
+    }
+    // Who it is and how it stands, and to the right the search, the count of
+    // tasks and the way into the panel.
+    for kept in [
+        "<Avatar",
+        "<span class=\"title\">{workTitle}</span>",
+        "<StatusBadge state={session.state} />",
+        "aria-label={$t(\"transcript.search\")}",
+        "class=\"ghost tasks\"",
+        "<PanelMenu entries={panelEntries}",
+    ] {
+        assert!(header.contains(kept), "the header keeps `{kept}`");
+    }
+    // What left is the Session tab: adding an agent, a variant, the Forge
+    // profile and the session's details.
+    let tab = detail
+        .split("{#snippet sessionTab()}")
+        .nth(1)
+        .expect("the session tab")
+        .split("{/snippet}")
+        .next()
+        .expect("the snippet closes");
+    for moved in [
+        "onclick={() => void addParticipant(false)}",
+        "onclick={() => void addParticipant(true)}",
+        "<ForgeSession {sessionId} projectRoot={session.projectRoot} {latestPreview} bind:installation />",
+        "<dd>{session.projectRoot}</dd>",
+        "<dd><code>{sessionId}</code></dd>",
+    ] {
+        assert!(tab.contains(moved), "the session tab holds `{moved}`");
+    }
+    assert!(
+        detail.contains("{:else if id === \"session\"}\n          {@render sessionTab()}"),
+        "and the panel draws it"
+    );
+    // Measured on the real shell: closed, with the count, at the conversation's
+    // minimum beside the widest panel, and in the narrowest window.
+    driven(&[
+        ": the header carries a second row",
+        ": a piece of the header is pushed out of it",
+        ": a piece of the header went to a second row",
+        ": the header lost who the session is, how it stands or its search",
+        "oneRow(\"with the panel closed\");",
+        "oneRow(\"with the count of tasks\");",
+        "oneRow(\"at the conversation's minimum width\");",
+        "oneRow(\"in the narrowest window\");",
+        "At the minimum width the header lost the count of tasks",
+        "The header still offers what moved to the Session tab",
+        "The Session tab does not offer to add an agent",
+        "The Session tab does not say the session's folder, its agent and its id",
+    ]);
+}

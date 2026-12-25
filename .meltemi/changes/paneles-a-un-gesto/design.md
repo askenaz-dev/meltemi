@@ -366,6 +366,18 @@ No contradice D3: lo precisa.
 - **El equipo se sigue desde la sesión** (`lead/status` al conectar y con cada evento
   `lead_*`), para que la cuenta exista con el panel cerrado.
 
+**La cabecera en una fila (tarea 4.2).**
+
+- **Queda una fila**: avatar, título, estado y agente, duración y hora, y a la derecha
+  buscar, la cuenta de tareas y «+». Bajo 1.000 px de cabecera cede la hora; bajo 760
+  la duración; bajo 700 el avatar. El título se recorta con puntos suspensivos.
+- **La pestaña «Sesión»** lleva «Añadir agente», «Cambiar perfil», el perfil de Forge y
+  los detalles (carpeta, agente, identificador e inicio), ya sin desplegable.
+- **El selector de participante se retira**: los participantes están en Tareas, cada
+  uno con «Abrir sesión».
+- **Medido a cuatro anchos** en la prueba de navegador: panel cerrado, con la cuenta,
+  con la conversación en su mínimo junto al panel más ancho, y en la ventana mínima.
+
 **Catálogo y retirada (tarea 1.6).**
 
 - Los textos del panel van en un solo bloque al final de cada idioma, bajo

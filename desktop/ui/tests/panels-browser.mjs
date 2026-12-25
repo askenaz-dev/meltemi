@@ -12,7 +12,7 @@ import "../src/app.css";
 import {
   FRONT, LATER, LOG, OTHER, TEAM, TEAM_LANES, all, area, ask, assert, box, button, chord, composer,
   edge, field, front, inPanel, items, logged, menu, narrow, one, openConversation, overlaps, panel,
-  pause, plus, press, pushed, root, tabs, talk, until, words, workTogether, world,
+  pause, plus, press, pushed, root, shown, tabs, talk, until, words, workTogether, world,
 } from "./panels-fixture.mjs";
 
 try {
@@ -22,6 +22,25 @@ try {
   const app = mount(App, { target: root });
   await openConversation("Migrar la cola de avisos");
   await until(() => words(talk()).includes("Voy a leer"), "The conversation did not read its log");
+
+  // The header of the session, measured before anything is opened: one row,
+  // which is what it stays at every width below.
+  const head = () => one(".session > section > header");
+  const tall = Math.round(box(head()).height);
+  const oneRow = (where) => {
+    const row = box(head());
+    assert(head().children.length === 1 && head().querySelectorAll("select, details").length === 0,
+      `${where}: the header carries a second row`);
+    assert(Math.abs(Math.round(row.height) - tall) <= 1, `${where}: the header is ${Math.round(row.height)}px tall, and was ${tall}px`);
+    for (const piece of [...head().querySelectorAll(".who > *, .tools > *")].filter(shown)) {
+      const at = box(piece);
+      assert(at.left >= row.left - 1 && at.right <= row.right + 1, `${where}: a piece of the header is pushed out of it`);
+      assert(at.top >= row.top - 1 && at.bottom <= row.bottom + 1, `${where}: a piece of the header went to a second row`);
+    }
+    assert(shown(one("header .title")) && shown(one("header .identity")) && shown(one('header .tools button[aria-label="buscar en el registro…"]')),
+      `${where}: the header lost who the session is, how it stands or its search`);
+  };
+  oneRow("with the panel closed");
 
   // --- the panel is born closed ------------------------------------------------
   assert(!panel(), "A conversation opened for the first time already shows a panel");
@@ -279,6 +298,16 @@ try {
   tally().click();
   await until(() => panel() && front() === "Tareas" && inPanel(), "Activating the count did not open the panel on Tasks");
   await until(() => worker("Mover la bandeja") && worker("Probar los avisos"), "The workers a coordinator launched are not in Tasks");
+  // The header keeps its one row with the count in it, down to the
+  // conversation's minimum width beside the widest panel.
+  oneRow("with the count of tasks");
+  press(edge(), "End");
+  await until(() => Math.round(box(panel()).width) === Number(edge().getAttribute("aria-valuemax")), "End did not take the panel to its maximum with the count on screen");
+  assert(Math.round(box(talk()).width) < 460, `The conversation is not at its minimum: ${box(talk()).width}px`);
+  oneRow("at the conversation's minimum width");
+  assert(shown(tally()) && words(tally()) === "3 tareas", "At the minimum width the header lost the count of tasks");
+  press(edge(), "Home");
+  await until(() => Math.round(box(panel()).width) === 320, "Home did not take the panel back to its minimum");
   assert(words(tasksTab().querySelector(".head")) === "2 trabajadores · 1 mensaje en cola", `The tab does not sum what it holds: ${words(tasksTab().querySelector(".head"))}`);
   const running = words(worker("Mover la bandeja"));
   assert(running.startsWith("▸") && running.includes("En curso") && running.includes("codex-cli") && running.includes("meltemi/avisos-bandeja"),
@@ -305,6 +334,17 @@ try {
   await logged(FRONT, "lead_worker", { id: "w-2" });
   await until(() => !tally() && words(worker("Mover la bandeja")).includes("Completada"), "A finished team is still counted as running");
   assert(words(worker("Mover la bandeja")).startsWith("✓"), "A finished worker does not say so with its glyph");
+
+  // --- what the header's second row held is the Session tab ----------------------
+  assert(!button("Añadir agente", head()) && !button("Cambiar perfil", head()), "The header still offers what moved to the Session tab");
+  plus("[data-side-panel]").click();
+  await until(() => menu(), "The panel's control did not open its menu for the session tab");
+  items().find((item) => words(item.querySelector(".name")) === "Sesión").click();
+  await until(() => front() === "Sesión" && inPanel() && button("Añadir agente", tasksTab()), "The Session tab does not offer to add an agent");
+  assert(button("Cambiar perfil", tasksTab()), "The Session tab does not offer a variant of the profile");
+  const facts = words(tasksTab().querySelector("dl"));
+  assert(facts.includes("/meltemi-ide") && facts.includes(FRONT) && facts.includes("claude"),
+    `The Session tab does not say the session's folder, its agent and its id: ${facts}`);
   chord("L", { shiftKey: true });
   await until(() => front() === "Registro" && inPanel(), "The chord of the log did not come back to it");
 
@@ -379,6 +419,7 @@ try {
   assert(!overlaps(over, box(composer())), "Over the conversation, the panel covers the composer");
   assert(one(".composer .ask"), "The question left the composer when the panel went over the conversation");
   assert(button("Volver a la conversación", panel()), "Over the conversation there is no visible way back to it");
+  oneRow("in the narrowest window");
   assert(one(".transcript").inert, "What the panel covers can still take the focus");
   assert(!edge(), "Over the conversation there is no edge to move");
   field().focus();
@@ -418,6 +459,8 @@ try {
   assert(panel().contains(document.activeElement), "Closing a tab from the keyboard lost the focus");
   tabOf("Tareas").parentElement.querySelector("button.x").click();
   await until(() => !tabOf("Tareas"), "The X of a tab did not close it");
+  tabOf("Sesión").parentElement.querySelector("button.x").click();
+  await until(() => !tabOf("Sesión"), "The X of the session tab did not close it");
   chord("D", { shiftKey: true });
   await until(() => front() === "Cambios", "The chord of the changes did not bring them to the front");
   const kept = (id = FRONT) => world.saved.sidePanels?.find((entry) => entry.id === id);

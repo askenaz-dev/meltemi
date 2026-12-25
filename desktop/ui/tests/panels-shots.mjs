@@ -82,6 +82,9 @@ async function reach() {
     await until(() => root.querySelector("header .tools button.tasks"), "The header did not count the tasks");
     root.querySelector("header .tools button.tasks").click();
     await until(() => panel()?.querySelector("li.worker code.branch"), "The tasks did not list the workers");
+  } else if (state === "session") {
+    await open("Sesión");
+    await until(() => button("Añadir agente", panel()), "The session tab did not open");
   } else if (state === "menu") {
     plus("header").click();
     await until(() => menu(), "The menu did not open");

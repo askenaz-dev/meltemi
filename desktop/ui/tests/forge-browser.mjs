@@ -77,6 +77,15 @@ mockIPC(async (command, { method, params, url, state, action, lang } = {}) => {
 }, { shouldMockEvents: true });
 const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
 const button = (root, text) => [...root.querySelectorAll("button")].find((b) => b.textContent.includes(text));
+// What the header's second row held is a tab of the session's panel now: the
+// session's own menu opens it (paneles-a-un-gesto D7).
+async function openTab(root, name) {
+  (root.querySelector('header .panelMenu button[aria-haspopup="menu"]')
+    ?? root.querySelector('[data-side-panel] .panelMenu button[aria-haspopup="menu"]')).click();
+  await settled();
+  [...root.querySelectorAll('.panelMenu [role="menuitem"]')].find((item) => item.textContent.includes(name)).click();
+  await settled();
+}
 const assert = (value, detail) => { if (!value) throw Error(detail); };
 try {
   await loadUiState();
@@ -173,6 +182,8 @@ try {
   let opened;
   const detail = mount(SessionDetail, {target, props:{sessionId:"A", onOpenSession(id) {opened=id;}}});
   await settled();
+  assert(!button(target, "Add agent"), "The header still carries a second row");
+  await openTab(target, "Session");
   button(target, "Add agent").click(); await settled();
   const dialog = target.querySelector("dialog");
   button(dialog, "Agent or profile").click(); await tick();
@@ -196,16 +207,20 @@ try {
   allSessions.set([...sessions]);
   mount(SessionDetail, {target, props:{sessionId:"B", onOpenSession(id) {opened=id;}}});
   await settled();
-  const picker = () => target.querySelector(".participants > select");
-  assert(picker()?.options.length === 2, "Ended participants cannot be reopened");
+  // The participants of the work are listed in the Tasks tab, each with a way
+  // to open it: the selector of the header left with its second row.
+  await openTab(target, "Tasks");
+  const participants = () => [...target.querySelectorAll("ul.participants > li")];
+  assert(participants().length === 2 && button(participants()[0], "Open session"), "Ended participants cannot be reopened");
   await emit("daemon:state",{state:"connected", endpoint:"exec:ssh other", version:"test",sessions:0});
   await settled();
-  assert(!picker(), "Work crossed hosts");
+  assert(participants().length === 0, "Work crossed hosts");
   await emit("daemon:state",{state:"connected", endpoint:"local", version:"test",sessions:0});
   await settled();
-  assert(picker()?.options.length === 2, "Missing work after reconnect");
+  assert(participants().length === 2, "Missing work after reconnect");
   allSessions.set(sessions.slice(1)); await settled();
-  assert(!picker() && button(target,"Add agent"), "Partial history blocked further work");
+  await openTab(target, "Session");
+  assert(participants().length === 0 && button(target,"Add agent"), "Partial history blocked further work");
   button(home, "Lead Agent").click();
   await tick();
   textarea.value = "Coordinate the guide review";
