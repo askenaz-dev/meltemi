@@ -4,14 +4,16 @@
 > escritorio, pero el estado compartido entre ventanas pasa por el backend
 > Rust y merece un design. Nace del comparativo con Orca del 2026-09-24
 > (`docs/research/comparativo-orca-2026-09-24.md`, hallazgo C-B del
-> crítico). Depende de `panel-dividido` y de `escritorio-que-recuerda`.
+> crítico). Depende de `escritorio-que-recuerda`. Dependía de `panel-dividido`,
+> retirada el 2026-12-24: el caso de una pantalla lo cubre el panel lateral de
+> `paneles-a-un-gesto`.
 
 ## Why
 
 `desktop/tauri.conf.json` declara una sola ventana con `minWidth: 900`. Con
 dos monitores —el caso normal del desarrollador que monitorea una carrera
 mientras revisa un diff— no hay forma de tener una sesión en una pantalla y
-el tablero en la otra. `panel-dividido` cubre el caso de una pantalla; este
+el tablero en la otra. El panel lateral de `paneles-a-un-gesto` cubre el caso de una pantalla; este
 cubre el de dos.
 
 ## What Changes

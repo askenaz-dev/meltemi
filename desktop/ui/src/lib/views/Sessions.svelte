@@ -2,7 +2,7 @@
 <script lang="ts">
   import { invoke } from "@tauri-apps/api/core";
   import { binaryName } from "../agents";
-  import { agentLabelOf } from "../tree";
+  import { agentLabelOf, configurationOf } from "../tree";
   import { locale, t } from "../i18n";
   import { absoluteTime, durationLabel, relativeTime } from "../time";
   import {
@@ -89,6 +89,7 @@
         (session.title ?? "").toLowerCase().includes(needle) ||
         agentLabelOf(session).toLowerCase().includes(needle) ||
         displayAgent(agentLabelOf(session)).toLowerCase().includes(needle) ||
+        (configurationOf(session) ?? "").toLowerCase().includes(needle) ||
         (session.profile ?? "").toLowerCase().includes(needle) ||
         session.projectRoot.toLowerCase().includes(needle)
       );
@@ -234,7 +235,7 @@
               </td>
               <td>
                 {#if session.profile}
-                  <span class="pill" title={$t("sessions.subscription")}>{session.profile}</span>
+                  <span class="pill" title={$t("sessions.subscription")}>{configurationOf(session)}</span>
                 {:else}
                   <span class="faint">{$t("sessions.subscription.none")}</span>
                 {/if}

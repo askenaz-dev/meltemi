@@ -26,11 +26,13 @@ use meltemi_proto::{
 };
 
 use crate::full::{self, Change, Facts};
+use crate::shell::glyphs;
 use crate::shell::live::{
     FleetRow, FleetSnapshot, GateRow, Governing, HarnessSnapshot, MachineRow, MachinesSnapshot,
     ProjectRow, RaceBoard, RaceLane, SessionRow, Update,
 };
 use crate::shell::messages::{Lang, Msg, text};
+use crate::shell::present::Presentation;
 use crate::shell::render::ConnState;
 
 /// A command from the UI to the connection actor.
@@ -104,10 +106,24 @@ pub enum Command {
         project_root: String,
         instruction: String,
     },
-    /// Link a subscription (`subscription/link`); the name travels verbatim.
+    /// Add a configuration to an agent (`subscription/link`). The free name
+    /// travels verbatim; the daemon derives the identifier.
     LinkSubscription {
         agent: String,
-        name: String,
+        label: String,
+    },
+    /// Ask what identifier a name would get, creating nothing
+    /// (`subscription/link` with `dryRun`). `input` is the capture field the
+    /// question was read from.
+    PreviewLink {
+        input: String,
+        agent: String,
+        label: String,
+    },
+    /// Give a configuration another name (`subscription/rename`).
+    RenameSubscription {
+        id: String,
+        label: String,
     },
     /// Unlink a subscription (`subscription/unlink`).
     UnlinkSubscription(String),
@@ -184,6 +200,9 @@ pub async fn connection_actor(
     mut commands: UnboundedReceiver<Command>,
     updates: UnboundedSender<Update>,
 ) {
+    // What the terminal can draw, read as the shell reads it: a line of the
+    // conversation that carries a symbol is written here.
+    let present = Presentation::from_env();
     // A variable, not the constant it used to be: changing machines is
     // reconnecting, and this loop already reconnects (maquinas-remotas D2).
     let mut endpoint = endpoint;
@@ -216,7 +235,7 @@ pub async fn connection_actor(
 
         // A dropped UI sender ends the actor entirely; a dropped connection just
         // reconnects.
-        match serve_connection(stream, lang, &mut commands, &updates, &endpoint).await {
+        match serve_connection(stream, lang, present, &mut commands, &updates, &endpoint).await {
             ConnExit::UiGone => return,
             ConnExit::Disconnected => continue,
             ConnExit::Switch(next) => {
@@ -249,6 +268,7 @@ enum Waited {
 async fn serve_connection(
     stream: meltemi_client::transport::Stream,
     lang: Lang,
+    present: Presentation,
     commands: &mut UnboundedReceiver<Command>,
     updates: &UnboundedSender<Update>,
     endpoint: &str,
@@ -369,7 +389,7 @@ async fn serve_connection(
                             change,
                         });
                     }
-                    if let Some(line) = summarize_event(&params, lang) {
+                    if let Some(line) = summarize_event(&params, lang, &present) {
                         let _ = updates.send(Update::TranscriptLine { session_id, line });
                     }
                 }
@@ -467,30 +487,63 @@ async fn serve_connection(
                     let _ = updates.send(Update::Notice(notice));
                 }
                 Some(Command::ProjectList) => refresh_projects(&peer, updates).await,
-                Some(Command::LinkSubscription { agent, name }) => {
-                    let params = serde_json::json!({ "agent": agent, "name": name });
+                Some(Command::LinkSubscription { agent, label }) => {
+                    let params = serde_json::json!({ "agent": agent, "label": label });
                     let notice = match peer.request(methods::SUBSCRIPTION_LINK, &params).await {
                         // The gesture is the one thing the user must run; the
                         // notice leads with the platform's own shell form.
                         Ok(value) => {
                             let gesture = if cfg!(windows) {
-                                value["gesture"]["powershell"].as_str().unwrap_or("").to_string()
+                                value["gesture"]["powershell"].as_str().unwrap_or("")
                             } else {
-                                value["gesture"]["posix"].as_str().unwrap_or("").to_string()
+                                value["gesture"]["posix"].as_str().unwrap_or("")
                             };
-                            match lang {
-                                Lang::Es => format!(
-                                    "vinculada `{}`; autentícala una vez: {gesture}",
-                                    value["profile"].as_str().unwrap_or("?")
-                                ),
-                                Lang::En => format!(
-                                    "linked `{}`; authenticate it once: {gesture}",
-                                    value["profile"].as_str().unwrap_or("?")
-                                ),
-                            }
+                            let id = value["profile"].as_str().unwrap_or("?");
+                            text(Msg::LinkCreated, lang)
+                                .replace("{name}", value["label"].as_str().unwrap_or(id))
+                                .replace("{id}", id)
+                                .replace("{gesture}", gesture)
                         }
-                        // Display now carries the daemon's detail and remedy.
-                        Err(error) => format!("subscription/link: {error}"),
+                        Err(error) => text(Msg::LinkNotCreated, lang)
+                            .replace("{name}", &label)
+                            .replace("{why}", &subscription_refusal(&error, &agent, &label, lang)),
+                    };
+                    let _ = updates.send(Update::Notice(notice));
+                    refresh_fleet(&peer, updates, scope.as_deref()).await;
+                }
+                Some(Command::PreviewLink {
+                    input,
+                    agent,
+                    label,
+                }) => {
+                    // The query that creates nothing. Without an identifier of
+                    // its own it is no link to a daemon that predates the
+                    // query: that daemon refuses it, and nothing is shown.
+                    let params =
+                        serde_json::json!({ "agent": agent, "label": label, "dryRun": true });
+                    let answer = peer.request(methods::SUBSCRIPTION_LINK, &params).await.ok();
+                    let asked = answer
+                        .as_ref()
+                        .filter(|value| value["dryRun"].as_bool() == Some(true));
+                    let _ = updates.send(Update::LinkPreview(crate::shell::live::LinkPreview {
+                        input,
+                        id: asked
+                            .and_then(|value| value["profile"].as_str())
+                            .map(str::to_string),
+                        reuses_folder: asked
+                            .is_some_and(|value| value["reusesContextDir"].as_bool() == Some(true)),
+                    }));
+                }
+                Some(Command::RenameSubscription { id, label }) => {
+                    let params = serde_json::json!({ "name": id, "label": label });
+                    let notice = match peer.request(methods::SUBSCRIPTION_RENAME, &params).await {
+                        Ok(value) => text(Msg::ConfigRenamed, lang)
+                            .replace("{id}", value["profile"].as_str().unwrap_or(&id))
+                            .replace("{name}", value["label"].as_str().unwrap_or(&label)),
+                        Err(error) => text(Msg::ConfigNotRenamed, lang)
+                            .replace("{id}", &id)
+                            .replace("{name}", &label)
+                            .replace("{why}", &subscription_refusal(&error, &id, &label, lang)),
                     };
                     let _ = updates.send(Update::Notice(notice));
                     refresh_fleet(&peer, updates, scope.as_deref()).await;
@@ -498,19 +551,12 @@ async fn serve_connection(
                 Some(Command::UnlinkSubscription(name)) => {
                     let params = serde_json::json!({ "name": name });
                     let notice = match peer.request(methods::SUBSCRIPTION_UNLINK, &params).await {
-                        Ok(value) => match lang {
-                            Lang::Es => format!(
-                                "desvinculada `{}`; su contexto queda en {}",
-                                value["profile"].as_str().unwrap_or("?"),
-                                value["contextDir"].as_str().unwrap_or("?")
-                            ),
-                            Lang::En => format!(
-                                "unlinked `{}`; its context stays at {}",
-                                value["profile"].as_str().unwrap_or("?"),
-                                value["contextDir"].as_str().unwrap_or("?")
-                            ),
-                        },
-                        Err(error) => format!("subscription/unlink: {error}"),
+                        Ok(value) => text(Msg::ConfigRemoved, lang)
+                            .replace("{id}", value["profile"].as_str().unwrap_or("?"))
+                            .replace("{dir}", value["contextDir"].as_str().unwrap_or("?")),
+                        Err(error) => text(Msg::ConfigNotRemoved, lang)
+                            .replace("{id}", &name)
+                            .replace("{why}", &subscription_refusal(&error, &name, &name, lang)),
                     };
                     let _ = updates.send(Update::Notice(notice));
                     refresh_fleet(&peer, updates, scope.as_deref()).await;
@@ -566,7 +612,8 @@ async fn serve_connection(
                     }
                 }
                 Some(Command::FetchSessionLog { session_id, project_root }) => {
-                    fetch_session_log(&peer, updates, &session_id, &project_root, lang).await;
+                    fetch_session_log(&peer, updates, &session_id, &project_root, lang, &present)
+                        .await;
                 }
                 Some(Command::HandoffReport { conversation_id }) => {
                     let title = crate::shell::thread::report_title(lang).to_string();
@@ -977,6 +1024,42 @@ fn autonomy_said(kind: &str, payload: Option<&Value>, lang: Lang) -> Option<Stri
     Some(full::change_line(&Change::of(payload?)?, lang))
 }
 
+/// What a decision says when the daemon granted the request for being a tool of
+/// the agent's own: that nobody was asked, and why, with a symbol and its word
+/// (herramientas-internas-del-agente, Pantallas). `None` for every other
+/// decision, which keeps its line as it was.
+///
+/// The provenance is the daemon's, read by its exact name and only on a grant
+/// no person made: a rule somebody wrote, a refusal and an answer are not it.
+fn internal_said(
+    kind: &str,
+    payload: Option<&Value>,
+    lang: Lang,
+    present: &Presentation,
+) -> Option<String> {
+    let payload = payload.filter(|_| kind == "permission_decided")?;
+    let rule = payload.get("rule")?;
+    // The ledger's own entry and nothing that only names the same tool: a
+    // rule somebody made says what it reaches, and this one reaches nothing.
+    let granted = payload["decidedBy"] == "rule"
+        && payload["denied"] != true
+        && rule["effect"] == "allow"
+        && rule["tool"] == "internal"
+        && rule.get("commandPrefix").is_none_or(Value::is_null)
+        && rule.get("pathPrefix").is_none_or(Value::is_null);
+    let not_asked = match lang {
+        Lang::Es => "sin preguntar",
+        Lang::En => "not asked",
+    };
+    granted.then(|| {
+        format!(
+            "{} {not_asked}: {}",
+            glyphs::INTERNAL.text(present),
+            glyphs::internal_word(lang)
+        )
+    })
+}
+
 /// Queries `project/list` and pushes the known-project registry, so the
 /// Sessions view can group by project and mark a root that vanished.
 async fn refresh_projects(peer: &Peer, updates: &UnboundedSender<Update>) {
@@ -1065,6 +1148,7 @@ async fn fetch_session_log(
     session_id: &str,
     project_root: &str,
     lang: Lang,
+    present: &Presentation,
 ) {
     // The whole conversation, every stretch, with a line at each pause
     // (conversacion-que-continua D2). A daemon that does not know
@@ -1080,7 +1164,12 @@ async fn fetch_session_log(
             serde_json::from_value::<meltemi_proto::ConversationLogResult>(value).ok()
         });
     if let Some(result) = thread {
-        let read = summarize_thread(&result.lines, crate::shell::pulse::now_secs(), lang);
+        let read = summarize_thread(
+            &result.lines,
+            crate::shell::pulse::now_secs(),
+            lang,
+            present,
+        );
         let _ = updates.send(Update::Resendable {
             session_id: session_id.to_string(),
             instruction: read.resendable,
@@ -1103,7 +1192,7 @@ async fn fetch_session_log(
         let lines = result
             .lines
             .iter()
-            .map(|l| summarize_log_line(l, lang))
+            .map(|l| summarize_log_line(l, lang, present))
             .collect();
         let _ = updates.send(Update::SessionLog {
             session_id: result.session_id,
@@ -1121,7 +1210,12 @@ pub(super) struct ThreadRead {
     pub resendable: Option<String>,
 }
 
-pub(super) fn summarize_thread(raw: &[String], now: i64, lang: Lang) -> ThreadRead {
+pub(super) fn summarize_thread(
+    raw: &[String],
+    now: i64,
+    lang: Lang,
+    present: &Presentation,
+) -> ThreadRead {
     use crate::shell::thread::{
         Continued, PauseFacts, failure_line, pause_line, reason_of_ending, unsent_words,
     };
@@ -1240,7 +1334,7 @@ pub(super) fn summarize_thread(raw: &[String], now: i64, lang: Lang) -> ThreadRe
                 prompts += 1;
                 prompt_open = true;
                 resendable = None;
-                lines.push(summarize_log_line(line, lang));
+                lines.push(summarize_log_line(line, lang, present));
             }
             _ => {
                 if kind == "session_started" {
@@ -1249,7 +1343,7 @@ pub(super) fn summarize_thread(raw: &[String], now: i64, lang: Lang) -> ThreadRe
                 if kind == "turn_completed" {
                     prompt_open = false;
                 }
-                lines.push(summarize_log_line(line, lang));
+                lines.push(summarize_log_line(line, lang, present));
             }
         }
         last_ts = ts.clone();
@@ -1263,7 +1357,7 @@ pub(super) fn summarize_thread(raw: &[String], now: i64, lang: Lang) -> ThreadRe
 /// Summarizes one raw JSONL session-event line into a transcript row. An
 /// empty turn is said in words, as in the live transcript, and never left as
 /// the raw event name (turno-vacio-es-error design D6).
-fn summarize_log_line(line: &str, lang: Lang) -> String {
+fn summarize_log_line(line: &str, lang: Lang, present: &Presentation) -> String {
     match serde_json::from_str::<Value>(line) {
         Ok(event) => {
             let kind = event.get("type").and_then(Value::as_str).unwrap_or("event");
@@ -1294,6 +1388,9 @@ fn summarize_log_line(line: &str, lang: Lang) -> String {
             // The account of a stretch, and a conversation continued without
             // the mode, read the same in history as when they happened.
             if let Some(line) = autonomy_said(kind, event.get("payload"), lang) {
+                return format!("{ts}  {line}");
+            }
+            if let Some(line) = internal_said(kind, event.get("payload"), lang, present) {
                 return format!("{ts}  {line}");
             }
             format!("{ts}  {kind}")
@@ -1596,6 +1693,37 @@ fn lever_refusal(error: &RpcError, lang: Lang) -> Option<String> {
 }
 
 /// A refused direction, behind the surface's own label.
+/// Why a configuration was refused, in the language of the shell when the
+/// daemon says its reason as data (flota-en-arbol design D5). `whose` is the
+/// agent — or, for a configuration that exists, its identifier — and `name` is
+/// what the person typed. A reason this shell has no words for, and a daemon
+/// that sends none, are said with the daemon's own detail and remedy.
+fn subscription_refusal(error: &RpcError, whose: &str, name: &str, lang: Lang) -> String {
+    let reason = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("subscriptionRefused"))
+        .and_then(|refused| refused.get("reason"))
+        .and_then(Value::as_str);
+    let msg = match reason {
+        Some("label_empty") => Msg::RefusedLabelEmpty,
+        Some("label_too_long") => Msg::RefusedLabelTooLong,
+        Some("label_invalid") => Msg::RefusedLabelInvalid,
+        Some("label_taken") => Msg::RefusedLabelTaken,
+        Some("name_invalid") => Msg::RefusedNameInvalid,
+        Some("name_taken") => Msg::RefusedNameTaken,
+        Some("context_var_required") => Msg::RefusedContextVarRequired,
+        Some("context_var_invalid") => Msg::RefusedContextVarInvalid,
+        Some("agent_unknown") => Msg::RefusedAgentUnknown,
+        Some("hand_written") => Msg::RefusedHandWritten,
+        Some("not_found") => Msg::RefusedNotFound,
+        _ => return refusal_line(error),
+    };
+    text(msg, lang)
+        .replace("{whose}", whose)
+        .replace("{name}", name)
+}
+
 fn refusal_notice(error: &RpcError, lang: Lang) -> String {
     format!(
         "{}: {}",
@@ -1618,7 +1746,7 @@ fn init_params() -> InitializeParams {
 ///
 /// Events that carry something the user came to read say it; the rest keep
 /// their type line, which is what they are (pensamiento-a-la-vista design D2).
-fn summarize_event(params: &Value, lang: Lang) -> Option<String> {
+fn summarize_event(params: &Value, lang: Lang, present: &Presentation) -> Option<String> {
     let session = params
         .get("sessionId")
         .and_then(Value::as_str)
@@ -1643,6 +1771,9 @@ fn summarize_event(params: &Value, lang: Lang) -> Option<String> {
     // and the pause a stretch leaves: in words, never as the event's name
     // (conversacion-que-continua D3, D6, D7).
     if let Some(line) = conversation_said(kind, event.and_then(|e| e.get("payload")), lang) {
+        return Some(format!("[{session}] {line}"));
+    }
+    if let Some(line) = internal_said(kind, event.and_then(|e| e.get("payload")), lang, present) {
         return Some(format!("[{session}] {line}"));
     }
     let said = event
@@ -1746,6 +1877,15 @@ fn permission_notice(params: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal that draws every symbol, for the lines that carry one.
+    fn plain() -> Presentation {
+        Presentation {
+            color: false,
+            unicode: true,
+            truecolor: false,
+        }
+    }
     use meltemi_proto::{DirectDisposition, FullTally, SessionDirectResult, TurnStatus};
 
     // Scenario: El drill-in muestra los tramos en un hilo
@@ -1763,7 +1903,7 @@ mod tests {
         .iter()
         .map(Value::to_string)
         .collect();
-        let read = summarize_thread(&raw, 1_798_131_600, Lang::Es);
+        let read = summarize_thread(&raw, 1_798_131_600, Lang::Es, &plain());
         let pauses: Vec<&String> = read
             .lines
             .iter()
@@ -1801,7 +1941,7 @@ mod tests {
         .iter()
         .map(Value::to_string)
         .collect();
-        let read = summarize_thread(&raw, 1_798_131_600, Lang::Es);
+        let read = summarize_thread(&raw, 1_798_131_600, Lang::Es, &plain());
         let all = read.lines.join("\n");
         assert!(
             all.contains("El agente no arrancó. No se pudo abrir la sesión con el CLI."),
@@ -1821,9 +1961,97 @@ mod tests {
             &json!({"sessionId": "s-1", "event": {"type": "error", "payload": {
                 "kind": "acp", "detail": "x", "phase": "turn", "cause": {"kind": "provider_turn_failed", "detail": "x"}}}}),
             Lang::En,
+            &plain(),
         )
         .unwrap();
         assert!(live.contains("The agent: the turn failed."), "{live}");
+    }
+
+    // Scenario: El rehúso llega en el idioma del shell
+    #[test]
+    fn a_refused_configuration_is_said_in_the_language_of_the_shell() {
+        let refused = |reason: Option<&str>| RpcError {
+            code: 2005,
+            message: "subscription refused".into(),
+            data: Some(match reason {
+                Some(reason) => serde_json::json!({
+                    "kind": "subscription_refused",
+                    "detail": "the daemon's own detail",
+                    "remedy": "The daemon's own remedy.",
+                    "subscriptionRefused": { "reason": reason },
+                }),
+                None => serde_json::json!({
+                    "kind": "subscription_refused",
+                    "detail": "the daemon's own detail",
+                    "remedy": "The daemon's own remedy.",
+                }),
+            }),
+        };
+        // The reason as data becomes a sentence of the shell, with what the
+        // person typed in it: nothing typed is dropped in silence.
+        assert_eq!(
+            subscription_refusal(
+                &refused(Some("label_taken")),
+                "claude-code",
+                "Trabajo",
+                Lang::Es
+            ),
+            "`claude-code` ya tiene una configuración llamada «Trabajo»"
+        );
+        assert_eq!(
+            subscription_refusal(
+                &refused(Some("label_taken")),
+                "claude-code",
+                "Trabajo",
+                Lang::En
+            ),
+            "`claude-code` already has a configuration called “Trabajo”"
+        );
+        assert_eq!(
+            subscription_refusal(&refused(Some("agent_unknown")), "no-such", "x", Lang::Es),
+            "`no-such` no está en el catálogo: mira los agentes con `fleet`"
+        );
+
+        // Every reason of the contract has words here, in both languages: none
+        // falls back on the daemon's English.
+        let schema: Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../proto/schemas/v1/error.schema.json"),
+            )
+            .expect("the error schema is beside the crate"),
+        )
+        .expect("the schema is JSON");
+        let reasons = schema["$defs"]["subscriptionRefusal"]["properties"]["reason"]["enum"]
+            .as_array()
+            .expect("the reasons are an enum");
+        assert_eq!(reasons.len(), 11);
+        for reason in reasons {
+            let reason = reason.as_str().expect("a word");
+            for lang in [Lang::Es, Lang::En] {
+                let said = subscription_refusal(&refused(Some(reason)), "agent", "name", lang);
+                assert!(
+                    !said.contains("the daemon's own") && !said.is_empty(),
+                    "`{reason}` has no words in {lang:?}: {said}"
+                );
+            }
+            assert_ne!(
+                subscription_refusal(&refused(Some(reason)), "agent", "name", Lang::Es),
+                subscription_refusal(&refused(Some(reason)), "agent", "name", Lang::En),
+                "`{reason}` is said the same in both languages"
+            );
+        }
+
+        // A reason this shell has never heard of, and a daemon that sends
+        // none: the daemon's own detail and remedy, which are always there.
+        for unknown in [refused(Some("key_missing")), refused(None)] {
+            let said = subscription_refusal(&unknown, "agent", "name", Lang::Es);
+            assert!(
+                said.contains("the daemon's own detail")
+                    && said.contains("The daemon's own remedy."),
+                "{said}"
+            );
+        }
     }
 
     // Scenario: Instrucción dirigida desde el drill-in
@@ -1903,13 +2131,13 @@ mod tests {
             "sessionId": "s-1",
             "event": { "type": "lever_refused", "payload": refused_event() }
         });
-        let es = summarize_event(&event, Lang::Es).expect("a line");
+        let es = summarize_event(&event, Lang::Es, &plain()).expect("a line");
         assert!(
             es.starts_with("[s-1] el agente no tomó el modelo `gpt-x`"),
             "{es}"
         );
         assert!(es.contains("anunció: fast, slow"), "{es}");
-        let en = summarize_event(&event, Lang::En).expect("a line");
+        let en = summarize_event(&event, Lang::En, &plain()).expect("a line");
         assert!(
             en.starts_with("[s-1] the agent did not take the model `gpt-x`"),
             "{en}"
@@ -1925,7 +2153,7 @@ mod tests {
             r#"{{"v":1,"ts":"2026-09-25T10:00:00Z","type":"lever_refused","payload":{}}}"#,
             refused_event()
         );
-        let es = summarize_log_line(&line, Lang::Es);
+        let es = summarize_log_line(&line, Lang::Es, &plain());
         assert!(
             es.contains("2026-09-25T10:00:00Z  el agente no tomó el modelo"),
             "{es}"
@@ -1937,7 +2165,7 @@ mod tests {
             "event": { "type": "levers_applied", "payload": { "model": "slow" } }
         });
         assert_eq!(
-            summarize_event(&applied, Lang::Es).as_deref(),
+            summarize_event(&applied, Lang::Es, &plain()).as_deref(),
             Some("[s-1] modelo: slow")
         );
 
@@ -1962,13 +2190,13 @@ mod tests {
             "sessionId": "s-1",
             "event": { "type": "turn_empty", "payload": { "stopReason": "completed" } }
         });
-        let es = summarize_event(&event, Lang::Es).expect("a line");
+        let es = summarize_event(&event, Lang::Es, &plain()).expect("a line");
         assert!(es.starts_with("[s-1] turno vacío"), "{es}");
         assert!(
             es.contains("proveedor") && es.contains("credenciales"),
             "{es}"
         );
-        let en = summarize_event(&event, Lang::En).expect("a line");
+        let en = summarize_event(&event, Lang::En, &plain()).expect("a line");
         assert!(en.starts_with("[s-1] empty turn"), "{en}");
         assert!(!en.contains("turn_empty"), "never the raw event name: {en}");
     }
@@ -1994,12 +2222,12 @@ mod tests {
             "event": { "type": "autonomy_changed", "payload": stretch_ended() }
         });
         assert_eq!(
-            summarize_event(&event, Lang::Es).expect("a line"),
+            summarize_event(&event, Lang::Es, &plain()).expect("a line"),
             "[s-1] Sin preguntas terminó con el turno. Concedió 14 llamadas: 9 comandos, 2 \
              fuera del proyecto y 3 archivos que cambian lo que el agente puede hacer \
              (.claude/agents/a.md, .claude/agents/b.md, .claude/agents/c.md)."
         );
-        let en = summarize_event(&event, Lang::En).expect("a line");
+        let en = summarize_event(&event, Lang::En, &plain()).expect("a line");
         assert!(
             en.starts_with(
                 "[s-1] No questions ended with the turn. It granted 14 calls: 9 commands,"
@@ -2032,6 +2260,7 @@ mod tests {
                     "event": { "type": "autonomy_changed", "payload": payload }
                 }),
                 lang,
+                &plain(),
             )
             .expect("a line")
         };
@@ -2067,7 +2296,7 @@ mod tests {
             "payload": stretch_ended()
         })
         .to_string();
-        let es = summarize_log_line(&recorded, Lang::Es);
+        let es = summarize_log_line(&recorded, Lang::Es, &plain());
         assert!(
             es.starts_with(
                 "2026-12-21T10:42:00Z  Sin preguntas terminó con el turno. Concedió 14 llamadas"
@@ -2095,13 +2324,13 @@ mod tests {
     #[test]
     fn the_historical_detail_names_an_empty_turn_with_its_remedy() {
         let line = r#"{"v":1,"ts":"2026-09-24T10:00:00Z","type":"turn_empty","payload":{"stopReason":"completed"}}"#;
-        let es = summarize_log_line(line, Lang::Es);
+        let es = summarize_log_line(line, Lang::Es, &plain());
         assert!(es.contains("2026-09-24T10:00:00Z  turno vacío"), "{es}");
         assert!(
             es.contains("credenciales") && !es.contains("turn_empty"),
             "{es}"
         );
-        let en = summarize_log_line(line, Lang::En);
+        let en = summarize_log_line(line, Lang::En, &plain());
         assert!(
             en.contains("empty turn") && en.contains("credentials"),
             "{en}"
@@ -2109,9 +2338,88 @@ mod tests {
         // Any other event keeps its type line, as before.
         let other = r#"{"v":1,"ts":"2026-09-24T10:00:01Z","type":"turn_completed","payload":{}}"#;
         assert_eq!(
-            summarize_log_line(other, Lang::Es),
+            summarize_log_line(other, Lang::Es, &plain()),
             "2026-09-24T10:00:01Z  turn_completed"
         );
+    }
+
+    // Scenario: La conversación del terminal dice la procedencia interna
+    #[test]
+    fn the_transcript_says_that_an_internal_tool_passed_without_asking() {
+        let decided = |payload: Value| {
+            serde_json::json!({
+                "sessionId": "s-1",
+                "event": {
+                    "type": "permission_decided",
+                    "ts": "2026-12-24T10:00:00Z",
+                    "payload": payload,
+                },
+            })
+        };
+        let internal = serde_json::json!({
+            "decidedBy": "rule",
+            "denied": false,
+            "outcome": { "outcome": "selected", "optionId": "allow_once" },
+            "rule": { "effect": "allow", "tool": "internal", "scope": "project" },
+        });
+        let ascii = Presentation {
+            unicode: false,
+            ..plain()
+        };
+
+        // Live, with the symbol and the word, in both languages and with the
+        // ASCII twin where the terminal draws nothing else.
+        let line = |lang, present: &Presentation| {
+            summarize_event(&decided(internal.clone()), lang, present).expect("a line")
+        };
+        assert_eq!(
+            line(Lang::Es, &plain()),
+            "[s-1] ◇ sin preguntar: herramienta interna"
+        );
+        assert_eq!(line(Lang::En, &plain()), "[s-1] ◇ not asked: internal tool");
+        assert_eq!(
+            line(Lang::Es, &ascii),
+            "[s-1] <> sin preguntar: herramienta interna"
+        );
+        assert!(
+            line(Lang::Es, &ascii).is_ascii(),
+            "the twin leaves nothing a plain terminal cannot draw"
+        );
+
+        // And the same when the session is read from its log.
+        let recorded = decided(internal.clone())["event"].to_string();
+        assert_eq!(
+            summarize_log_line(&recorded, Lang::Es, &plain()),
+            "2026-12-24T10:00:00Z  ◇ sin preguntar: herramienta interna"
+        );
+        assert_eq!(
+            summarize_log_line(&recorded, Lang::En, &ascii),
+            "2026-12-24T10:00:00Z  <> not asked: internal tool"
+        );
+
+        // Any other decision keeps the line it had: a person's answer, a rule
+        // somebody wrote, the read of the project, a mode, a refusal, and a
+        // name that only looks like this one.
+        let with = |change: &dyn Fn(&mut Value)| {
+            let mut other = internal.clone();
+            change(&mut other);
+            summarize_event(&decided(other), Lang::Es, &plain()).expect("a line")
+        };
+        for other in [
+            with(&|d| d["decidedBy"] = serde_json::json!("client")),
+            with(&|d| d["rule"]["tool"] = serde_json::json!("other")),
+            with(&|d| d["rule"]["tool"] = serde_json::json!("read:project")),
+            with(&|d| d["rule"]["tool"] = serde_json::json!("mode:semi")),
+            with(&|d| d["rule"]["tool"] = serde_json::json!("Internal")),
+            with(&|d| d["rule"]["tool"] = serde_json::json!("internal-tools")),
+            with(&|d| d["rule"]["effect"] = serde_json::json!("deny")),
+            with(&|d| d["rule"]["commandPrefix"] = serde_json::json!("git push")),
+            with(&|d| d["rule"]["pathPrefix"] = serde_json::json!("src/")),
+            with(&|d| d["denied"] = serde_json::json!(true)),
+            with(&|d| d["rule"] = Value::Null),
+        ] {
+            assert_eq!(other, "[s-1] permission_decided");
+        }
     }
 
     // Scenario: El transcript dice lo que el agente dijo
@@ -2133,6 +2441,7 @@ mod tests {
                 "content": { "text": "Voy a revisar el login" }
             })),
             Lang::Es,
+            &plain(),
         )
         .expect("a line");
         assert!(
@@ -2148,6 +2457,7 @@ mod tests {
                 "content": { "text": "el fallo esta en la validacion" }
             })),
             Lang::Es,
+            &plain(),
         )
         .expect("a line");
         assert!(
@@ -2160,6 +2470,7 @@ mod tests {
                 "content": { "text": "checking" }
             })),
             Lang::En,
+            &plain(),
         )
         .expect("a line");
         assert!(
@@ -2175,6 +2486,7 @@ mod tests {
                 "status": "completed"
             })),
             Lang::Es,
+            &plain(),
         )
         .expect("a line");
         assert!(
@@ -2190,6 +2502,7 @@ mod tests {
                 "content": { "text": "   " }
             })),
             Lang::Es,
+            &plain(),
         )
         .expect("a line");
         assert!(
@@ -2199,6 +2512,7 @@ mod tests {
         let plain = summarize_event(
             &serde_json::json!({ "sessionId": "s-1", "event": { "type": "checkpoint_created" } }),
             Lang::Es,
+            &plain(),
         )
         .expect("a line");
         assert_eq!(plain, "[s-1] checkpoint_created");

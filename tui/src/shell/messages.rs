@@ -163,6 +163,44 @@ pub enum Msg {
     LinkTitle,
     LinkHint,
     LinkBadInput,
+    FleetHeaderOne,
+    FleetHeaderMany,
+    FleetStateReady,
+    FleetStateAdapterMissing,
+    FleetStateNotLaunchable,
+    FleetStateCliMissing,
+    FleetStateNotInstalled,
+    FleetProjectAgent,
+    FleetDefaultConfig,
+    FleetConfigAccount,
+    FleetConfigHandWritten,
+    FleetOrphans,
+    FleetOrphanPoints,
+    FleetUnfold,
+    FleetFold,
+    LinkId,
+    LinkReuses,
+    LinkCreated,
+    LinkNotCreated,
+    RenameTitle,
+    RenameHint,
+    RenameKeeps,
+    RenameBadInput,
+    ConfigRenamed,
+    ConfigNotRenamed,
+    ConfigRemoved,
+    ConfigNotRemoved,
+    RefusedLabelEmpty,
+    RefusedLabelTooLong,
+    RefusedLabelInvalid,
+    RefusedLabelTaken,
+    RefusedNameInvalid,
+    RefusedNameTaken,
+    RefusedContextVarRequired,
+    RefusedContextVarInvalid,
+    RefusedAgentUnknown,
+    RefusedHandWritten,
+    RefusedNotFound,
     DirectNoSession,
     DirectQueued,
     DirectResumed,
@@ -208,8 +246,8 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (Msg::NoProject, Lang::En) => "this directory is not a .meltemi/ project",
         (Msg::NoPermissions, Lang::Es) => "sin permisos pendientes",
         (Msg::NoPermissions, Lang::En) => "no pending permissions",
-        (Msg::NoAgents, Lang::Es) => "sin agentes detectados",
-        (Msg::NoAgents, Lang::En) => "no agents detected",
+        (Msg::NoAgents, Lang::Es) => "ningún agente instalado",
+        (Msg::NoAgents, Lang::En) => "no agent installed",
         (Msg::RaceLoading, Lang::Es) => "leyendo las calles de la carrera...",
         (Msg::RaceLoading, Lang::En) => "reading the race lanes...",
         (Msg::RaceEmpty, Lang::Es) => "sin competidores en esta tarea",
@@ -510,16 +548,144 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         }
         (Msg::SizeFloor, Lang::Es) => "terminal demasiado pequena; se requiere 80x24",
         (Msg::SizeFloor, Lang::En) => "terminal too small; 80x24 required",
-        (Msg::LinkTitle, Lang::Es) => "Vincular una suscripción",
-        (Msg::LinkTitle, Lang::En) => "Link a subscription",
+        (Msg::LinkTitle, Lang::Es) => "Nueva configuración",
+        (Msg::LinkTitle, Lang::En) => "New configuration",
         (Msg::LinkHint, Lang::Es) => {
-            "escribe `agente nombre` (el nombre viaja tal cual) | Enter enviar | Esc cancelar"
+            "escribe `agente nombre`: el nombre es libre y viaja tal cual | Enter crear | Esc cancelar"
         }
         (Msg::LinkHint, Lang::En) => {
-            "type `agent name` (the name travels verbatim) | Enter send | Esc cancel"
+            "type `agent name`: the name is free and travels verbatim | Enter create | Esc cancel"
         }
-        (Msg::LinkBadInput, Lang::Es) => "vincular necesita dos palabras: `agente nombre`",
-        (Msg::LinkBadInput, Lang::En) => "linking needs two words: `agent name`",
+        (Msg::LinkBadInput, Lang::Es) => "falta el nombre: escribe `agente nombre`",
+        (Msg::LinkBadInput, Lang::En) => "the name is missing: type `agent name`",
+        (Msg::FleetHeaderOne, Lang::Es) => {
+            "registro {version} — 1 agente instalado, {absent} sin instalar"
+        }
+        (Msg::FleetHeaderOne, Lang::En) => {
+            "registry {version} — 1 agent installed, {absent} not installed"
+        }
+        (Msg::FleetHeaderMany, Lang::Es) => {
+            "registro {version} — {installed} agentes instalados, {absent} sin instalar"
+        }
+        (Msg::FleetHeaderMany, Lang::En) => {
+            "registry {version} — {installed} agents installed, {absent} not installed"
+        }
+        (Msg::FleetStateReady, Lang::Es) => "listo",
+        (Msg::FleetStateReady, Lang::En) => "ready",
+        (Msg::FleetStateAdapterMissing, Lang::Es) => "falta el adaptador",
+        (Msg::FleetStateAdapterMissing, Lang::En) => "adapter missing",
+        (Msg::FleetStateNotLaunchable, Lang::Es) => "instalado, no se puede lanzar",
+        (Msg::FleetStateNotLaunchable, Lang::En) => "installed, cannot be launched",
+        (Msg::FleetStateCliMissing, Lang::Es) => "falta el CLI oficial",
+        (Msg::FleetStateCliMissing, Lang::En) => "official CLI missing",
+        (Msg::FleetStateNotInstalled, Lang::Es) => "sin instalar",
+        (Msg::FleetStateNotInstalled, Lang::En) => "not installed",
+        (Msg::FleetProjectAgent, Lang::Es) => "agente de este proyecto",
+        (Msg::FleetProjectAgent, Lang::En) => "this project's agent",
+        (Msg::FleetDefaultConfig, Lang::Es) => "Predeterminada",
+        (Msg::FleetDefaultConfig, Lang::En) => "Default",
+        (Msg::FleetConfigAccount, Lang::Es) => "cuenta",
+        (Msg::FleetConfigAccount, Lang::En) => "account",
+        (Msg::FleetConfigHandWritten, Lang::Es) => "escrita a mano",
+        (Msg::FleetConfigHandWritten, Lang::En) => "written by hand",
+        (Msg::FleetOrphans, Lang::Es) => "sin agente en el catálogo",
+        (Msg::FleetOrphans, Lang::En) => "no agent in the catalog",
+        (Msg::FleetOrphanPoints, Lang::Es) => "apunta a {agent}, que no está en el catálogo",
+        (Msg::FleetOrphanPoints, Lang::En) => "points to {agent}, which is not in the catalog",
+        (Msg::FleetUnfold, Lang::Es) => "desplegar",
+        (Msg::FleetUnfold, Lang::En) => "unfold",
+        (Msg::FleetFold, Lang::Es) => "plegar",
+        (Msg::FleetFold, Lang::En) => "fold",
+        (Msg::LinkId, Lang::Es) => "identificador: {id}",
+        (Msg::LinkId, Lang::En) => "identifier: {id}",
+        (Msg::LinkReuses, Lang::Es) => {
+            "ya hay una carpeta con ese identificador, de una configuración anterior: se reutiliza"
+        }
+        (Msg::LinkReuses, Lang::En) => {
+            "there is already a folder with that identifier, from an earlier configuration: it is reused"
+        }
+        (Msg::LinkCreated, Lang::Es) => {
+            "configuración «{name}» ({id}) creada; inicia sesión en ella una vez: {gesture}"
+        }
+        (Msg::LinkCreated, Lang::En) => {
+            "configuration “{name}” ({id}) created; sign in to it once: {gesture}"
+        }
+        (Msg::LinkNotCreated, Lang::Es) => "«{name}» no se creó: {why}",
+        (Msg::LinkNotCreated, Lang::En) => "“{name}” was not created: {why}",
+        (Msg::RenameTitle, Lang::Es) => "Cambiar el nombre de una configuración",
+        (Msg::RenameTitle, Lang::En) => "Rename a configuration",
+        (Msg::RenameHint, Lang::Es) => {
+            "escribe `identificador nombre nuevo` | Enter cambiar | Esc cancelar"
+        }
+        (Msg::RenameHint, Lang::En) => "type `identifier new name` | Enter rename | Esc cancel",
+        (Msg::RenameKeeps, Lang::Es) => "el identificador y la carpeta no cambian",
+        (Msg::RenameKeeps, Lang::En) => "the identifier and the folder do not change",
+        (Msg::RenameBadInput, Lang::Es) => {
+            "falta el nombre nuevo: escribe `identificador nombre nuevo`"
+        }
+        (Msg::RenameBadInput, Lang::En) => "the new name is missing: type `identifier new name`",
+        (Msg::ConfigRenamed, Lang::Es) => "`{id}` ahora se llama «{name}»",
+        (Msg::ConfigRenamed, Lang::En) => "`{id}` is now called “{name}”",
+        (Msg::ConfigNotRenamed, Lang::Es) => "`{id}` no cambió de nombre a «{name}»: {why}",
+        (Msg::ConfigNotRenamed, Lang::En) => "`{id}` was not renamed to “{name}”: {why}",
+        (Msg::ConfigRemoved, Lang::Es) => "configuración `{id}` quitada; su carpeta queda en {dir}",
+        (Msg::ConfigRemoved, Lang::En) => "configuration `{id}` removed; its folder stays at {dir}",
+        (Msg::ConfigNotRemoved, Lang::Es) => "`{id}` no se quitó: {why}",
+        (Msg::ConfigNotRemoved, Lang::En) => "`{id}` was not removed: {why}",
+        (Msg::RefusedLabelEmpty, Lang::Es) => "falta el nombre",
+        (Msg::RefusedLabelEmpty, Lang::En) => "the name is missing",
+        (Msg::RefusedLabelTooLong, Lang::Es) => "el nombre admite hasta 60 caracteres",
+        (Msg::RefusedLabelTooLong, Lang::En) => "the name takes up to 60 characters",
+        (Msg::RefusedLabelInvalid, Lang::Es) => "el nombre no puede tener saltos de línea",
+        (Msg::RefusedLabelInvalid, Lang::En) => "the name cannot have line breaks",
+        (Msg::RefusedLabelTaken, Lang::Es) => {
+            "`{whose}` ya tiene una configuración llamada «{name}»"
+        }
+        (Msg::RefusedLabelTaken, Lang::En) => {
+            "`{whose}` already has a configuration called “{name}”"
+        }
+        (Msg::RefusedNameInvalid, Lang::Es) => {
+            "el identificador solo admite minúsculas, cifras y guiones, y no un nombre reservado por Windows"
+        }
+        (Msg::RefusedNameInvalid, Lang::En) => {
+            "the identifier takes only lowercase letters, digits and hyphens, and not a name Windows reserves"
+        }
+        (Msg::RefusedNameTaken, Lang::Es) => {
+            "ese identificador ya nombra un agente u otra configuración"
+        }
+        (Msg::RefusedNameTaken, Lang::En) => {
+            "that identifier already names an agent or another configuration"
+        }
+        (Msg::RefusedContextVarRequired, Lang::Es) => {
+            "`{whose}` no declara su variable de carpeta: créala desde el escritorio, que la pide, o escríbela en config.toml (`[[fleet.profile]]`)"
+        }
+        (Msg::RefusedContextVarRequired, Lang::En) => {
+            "`{whose}` declares no folder variable: create it from the desktop, which asks for it, or write it in config.toml (`[[fleet.profile]]`)"
+        }
+        (Msg::RefusedContextVarInvalid, Lang::Es) => {
+            "la variable va en mayúsculas, con cifras y guiones bajos, y no empieza por MELTEMI_"
+        }
+        (Msg::RefusedContextVarInvalid, Lang::En) => {
+            "the variable is written in capitals, with digits and underscores, and does not start with MELTEMI_"
+        }
+        (Msg::RefusedAgentUnknown, Lang::Es) => {
+            "`{whose}` no está en el catálogo: mira los agentes con `fleet`"
+        }
+        (Msg::RefusedAgentUnknown, Lang::En) => {
+            "`{whose}` is not in the catalog: see the agents with `fleet`"
+        }
+        (Msg::RefusedHandWritten, Lang::Es) => {
+            "está escrita a mano: se cambia y se quita en su archivo"
+        }
+        (Msg::RefusedHandWritten, Lang::En) => {
+            "it is written by hand: it is changed and removed in its file"
+        }
+        (Msg::RefusedNotFound, Lang::Es) => {
+            "no hay ninguna configuración con ese identificador: míralos con `fleet`"
+        }
+        (Msg::RefusedNotFound, Lang::En) => {
+            "there is no configuration with that identifier: see them with `fleet`"
+        }
         (Msg::DirectTitle, Lang::Es) => "Dirigir la sesión",
         (Msg::DirectTitle, Lang::En) => "Direct the session",
         (Msg::DirectHint, Lang::Es) => {
@@ -749,6 +915,44 @@ pub const ALL: &[Msg] = &[
     Msg::LinkTitle,
     Msg::LinkHint,
     Msg::LinkBadInput,
+    Msg::FleetHeaderOne,
+    Msg::FleetHeaderMany,
+    Msg::FleetStateReady,
+    Msg::FleetStateAdapterMissing,
+    Msg::FleetStateNotLaunchable,
+    Msg::FleetStateCliMissing,
+    Msg::FleetStateNotInstalled,
+    Msg::FleetProjectAgent,
+    Msg::FleetDefaultConfig,
+    Msg::FleetConfigAccount,
+    Msg::FleetConfigHandWritten,
+    Msg::FleetOrphans,
+    Msg::FleetOrphanPoints,
+    Msg::FleetUnfold,
+    Msg::FleetFold,
+    Msg::LinkId,
+    Msg::LinkReuses,
+    Msg::LinkCreated,
+    Msg::LinkNotCreated,
+    Msg::RenameTitle,
+    Msg::RenameHint,
+    Msg::RenameKeeps,
+    Msg::RenameBadInput,
+    Msg::ConfigRenamed,
+    Msg::ConfigNotRenamed,
+    Msg::ConfigRemoved,
+    Msg::ConfigNotRemoved,
+    Msg::RefusedLabelEmpty,
+    Msg::RefusedLabelTooLong,
+    Msg::RefusedLabelInvalid,
+    Msg::RefusedLabelTaken,
+    Msg::RefusedNameInvalid,
+    Msg::RefusedNameTaken,
+    Msg::RefusedContextVarRequired,
+    Msg::RefusedContextVarInvalid,
+    Msg::RefusedAgentUnknown,
+    Msg::RefusedHandWritten,
+    Msg::RefusedNotFound,
     Msg::DirectNoSession,
     Msg::DirectQueued,
     Msg::DirectResumed,
@@ -809,6 +1013,107 @@ mod tests {
             placeholders(text(Msg::FullGrantedMany, Lang::Es)),
             ["kinds", "n"]
         );
+    }
+
+    // Scenario: Ningún mensaje nombra el nodo con otra palabra
+    #[test]
+    fn what_hangs_from_an_agent_has_one_name_in_the_terminal_too() {
+        // The same rule the desktop's catalog is held to (flota-en-arbol D2):
+        // no message of the shell, and no description of its palette, names a
+        // configuration «suscripción», «perfil», «cuenta» or «vínculo» — nor
+        // subscription, profile, account or link.
+        fn words(text: &str) -> Vec<String> {
+            let mut plain = String::new();
+            let mut depth = 0usize;
+            for c in text.chars() {
+                match c {
+                    '{' => depth += 1,
+                    '}' => depth = depth.saturating_sub(1),
+                    // What is between backticks is typed, not said: `link` is
+                    // a verb of the contract, and it stays one.
+                    _ if depth == 0 => plain.push(c),
+                    _ => {}
+                }
+            }
+            let mut said = String::new();
+            for (index, part) in plain.split('`').enumerate() {
+                if index % 2 == 0 {
+                    said.push_str(part);
+                    said.push(' ');
+                }
+            }
+            said.to_lowercase()
+                .split(|c: char| !c.is_alphabetic())
+                .filter(|word| !word.is_empty())
+                .map(str::to_string)
+                .collect()
+        }
+        fn old_es(word: &str) -> bool {
+            word.starts_with("suscrip")
+                || matches!(word, "perfil" | "perfiles" | "cuentas")
+                || word.contains("vincul")
+                || word.contains("víncul")
+        }
+        fn old_en(word: &str) -> bool {
+            word.starts_with("subscri")
+                || matches!(
+                    word,
+                    "profile" | "profiles" | "accounts" | "link" | "links" | "linked" | "linking"
+                )
+        }
+        // What else those words name in the terminal: the mesh of the person's
+        // own machines, which a machine is linked to; and «cuenta»/"account" in
+        // the singular, which is the kind of access of a configuration.
+        const OTHER_THINGS: &[Msg] = &[
+            Msg::IdentityNotLinked,
+            Msg::IdentityGestureHint,
+            Msg::IdentityNotConfigured,
+        ];
+        let mut offenders = Vec::new();
+        for &msg in ALL {
+            if OTHER_THINGS.contains(&msg) {
+                continue;
+            }
+            for (lang, is_old) in [
+                (Lang::Es, old_es as fn(&str) -> bool),
+                (Lang::En, old_en as fn(&str) -> bool),
+            ] {
+                if let Some(word) = words(text(msg, lang)).into_iter().find(|w| is_old(w)) {
+                    offenders.push(format!(
+                        "{msg:?} in {lang:?} says «{word}»: {}",
+                        text(msg, lang)
+                    ));
+                }
+            }
+        }
+        for entry in crate::shell::palette::ENTRIES {
+            // The verbs that link THIS MACHINE to the mesh keep their word, and
+            // so does the Forge profile, which is another thing altogether.
+            if entry.name.starts_with("identity") || entry.name == "forge" {
+                continue;
+            }
+            for (lang, is_old) in [
+                (Lang::Es, old_es as fn(&str) -> bool),
+                (Lang::En, old_en as fn(&str) -> bool),
+            ] {
+                if let Some(word) = words(entry.desc(lang)).into_iter().find(|w| is_old(w)) {
+                    offenders.push(format!(
+                        "palette `{}` in {lang:?} says «{word}»: {}",
+                        entry.name,
+                        entry.desc(lang)
+                    ));
+                }
+            }
+        }
+        assert!(
+            offenders.is_empty(),
+            "a message of the terminal names a configuration with another word:\n{}",
+            offenders.join("\n")
+        );
+        // And the one word is the one it says.
+        assert_eq!(text(Msg::LinkTitle, Lang::Es), "Nueva configuración");
+        assert_eq!(text(Msg::LinkTitle, Lang::En), "New configuration");
+        assert_eq!(text(Msg::FleetConfigAccount, Lang::Es), "cuenta");
     }
 
     #[test]

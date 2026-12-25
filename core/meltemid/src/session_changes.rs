@@ -441,15 +441,38 @@ impl PrivateIndex {
         // the way. If it cannot be copied — there is none, or it is being
         // replaced this instant — the point is read on its own, and every file
         // is read to compare it.
-        let seeded = users_index(tree)
-            .and_then(|theirs| std::fs::read(theirs).ok())
-            .is_some_and(|bytes| std::fs::write(&own.path, bytes).is_ok());
+        let seeded = users_index(tree).is_some_and(|theirs| own.seed_from(&theirs));
         if seeded && own.run(&["read-tree", "--reset", rev]).is_ok() {
             return Ok(own);
         }
         let _ = std::fs::remove_file(&own.path);
         own.run(&["read-tree", rev])?;
         Ok(own)
+    }
+
+    /// Copies their index, keeping the hour it was written at. Git tells a
+    /// file it must read from one whose date it can trust by comparing the
+    /// file's date with the index's own: a file written in the same second as
+    /// the index is read again. A copy dated now would make every such file look
+    /// unchanged where the clock counts in seconds, as git does on macOS. Without
+    /// that hour the copy is not used, and every file is read.
+    fn seed_from(&self, theirs: &Path) -> bool {
+        let Ok(written) = std::fs::metadata(theirs).and_then(|meta| meta.modified()) else {
+            return false;
+        };
+        let Ok(bytes) = std::fs::read(theirs) else {
+            return false;
+        };
+        let kept = std::fs::write(&self.path, bytes).is_ok()
+            && std::fs::File::options()
+                .write(true)
+                .open(&self.path)
+                .and_then(|copy| copy.set_modified(written))
+                .is_ok();
+        if !kept {
+            let _ = std::fs::remove_file(&self.path);
+        }
+        kept
     }
 
     /// A git command over this index, and no other.
@@ -1122,6 +1145,49 @@ mod tests {
         ] {
             assert_eq!(plain_relative(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn the_copy_of_their_index_keeps_the_hour_it_was_written_at() {
+        // Git reads again a file written in the same second as the index; a
+        // copy dated now would hide those files where the clock counts in
+        // seconds. The copy keeps the original's date.
+        let dir = std::env::temp_dir().join(format!(
+            "meltemi-index-hour-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let theirs = dir.join("index");
+        std::fs::write(&theirs, b"DIRC").unwrap();
+        let then =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&theirs)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        let own = PrivateIndex {
+            path: dir.join("own.index"),
+            tree: dir.clone(),
+        };
+        assert!(own.seed_from(&theirs));
+        assert_eq!(std::fs::read(&own.path).unwrap(), b"DIRC");
+        assert_eq!(
+            std::fs::metadata(&own.path).unwrap().modified().unwrap(),
+            then,
+            "the copy is dated when their index was written"
+        );
+        // Nothing to copy, nothing seeded.
+        let none = PrivateIndex {
+            path: dir.join("none.index"),
+            tree: dir.clone(),
+        };
+        assert!(!none.seed_from(&dir.join("missing")));
+        assert!(!none.path.exists());
+        drop(own);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

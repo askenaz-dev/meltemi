@@ -536,3 +536,38 @@ test("a fragment that is not text is told by what it is, without its content", (
   ]);
   assert.ok(line.kind === "system" && line.text === "image");
 });
+
+// paneles-a-un-gesto D4: a tool row names the file it acts on, so that the
+// person can read it beside the conversation.
+test("Una llamada a herramienta conserva el archivo sobre el que actúa", () => {
+  const items = fold([
+    event("agent_update", {
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "t1",
+        title: "Edit: /work/shop/src/cart/total.ts",
+        status: "in_progress",
+        locations: [{ path: "/work/shop/src/cart/total.ts", line: 12 }, { path: "/work/shop/b.ts" }],
+      },
+    }),
+    // The update that says how it ended says nothing of where: it is kept.
+    event("agent_update", {
+      update: { sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed" },
+    }),
+    // A call that names no place has none, and none is guessed from its title.
+    event("agent_update", {
+      update: { sessionUpdate: "tool_call", toolCallId: "t2", title: "Bash: npm test", status: "completed" },
+    }),
+    event("agent_update", {
+      update: { sessionUpdate: "tool_call", toolCallId: "t3", title: "Read", status: "completed", locations: [{}, "x"] },
+    }),
+  ]);
+  const turn = items[0];
+  assert.equal(turn.kind, "agent");
+  if (turn.kind !== "agent") return;
+  const [first, second, third] = turn.parts;
+  assert.equal(first.kind === "tool" && first.path, "/work/shop/src/cart/total.ts");
+  assert.equal(first.kind === "tool" && first.status, "completed");
+  assert.equal(second.kind === "tool" && "path" in second, false);
+  assert.equal(third.kind === "tool" && "path" in third, false);
+});

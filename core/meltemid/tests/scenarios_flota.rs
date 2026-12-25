@@ -1002,8 +1002,10 @@ fn every_surface_prints_the_remedy_it_is_given() {
         "the terminal view prints it beside the entry"
     );
     let gui = read("desktop/ui/src/lib/views/Fleet.svelte");
+    // The fleet is a tree since `flota-en-arbol`: the agent's panel takes the
+    // agent it describes, where the drawer used to read the selected one.
     assert!(
-        gui.contains("{selected.remedy}"),
+        gui.contains("{agent.remedy}"),
         "the desktop detail prints it too"
     );
     // And none of them composes one of its own.
@@ -1041,9 +1043,15 @@ fn the_three_surfaces_show_where_a_bundled_binary_came_from() {
         "the desktop layer detail marks it too"
     );
     let catalog = read("desktop/ui/src/lib/messages.ts");
+    // The word is "included" since `flota-en-arbol`, which names the layer
+    // "Meltemi's adapter" and so no longer repeats the product beside it.
+    assert!(
+        gui.contains("\"fleet.layer.included\""),
+        "and says so with a word of the catalog"
+    );
     let keys = catalog
         .lines()
-        .filter(|line| line.contains("\"fleet.layer.bundled\""))
+        .filter(|line| line.contains("\"fleet.layer.included\""))
         .count();
     assert_eq!(keys, 2, "the label exists in both message catalogs");
     // `--json` needs no work: it is the daemon's response verbatim, which is

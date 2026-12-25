@@ -15,6 +15,7 @@
     agentMemories,
     askTitle,
     choices,
+    isInternal,
     isQuestion,
     lineTone,
     READABLE_MS,
@@ -68,6 +69,7 @@
   });
 
   const question = $derived(isQuestion(item));
+  const internal = $derived(isInternal(item));
   const answers = $derived(choices(item));
   const memories = $derived(agentMemories(item));
   const reaches = $derived(remembered(item));
@@ -169,6 +171,10 @@
     {/if}
     {#if item.governs}
       <p class="governs"><span aria-hidden="true">▲</span> {$t("ask.governs")}</p>
+    {/if}
+    {#if internal}
+      <!-- Why it is asked about at all is the session's: what it is, is said. -->
+      <p class="internal">{$t("ask.internal.what")}</p>
     {/if}
   {/if}
 
@@ -331,6 +337,12 @@
     margin: 0;
     color: var(--warn);
     font-size: var(--fs-caption);
+  }
+  .internal {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: var(--fs-caption);
+    overflow-wrap: anywhere;
   }
   .answers {
     display: flex;

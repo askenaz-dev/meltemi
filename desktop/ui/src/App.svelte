@@ -32,6 +32,7 @@
   import { conversationOf, rowOf } from "./lib/conversations";
   import { closeTray, openTray, outside, trayOpen, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
+  import { chordOf, type PanelTab } from "./lib/side-panel";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -229,7 +230,7 @@
     }
     if (inSession && activeSession) {
       const info = rowOf($allSessions, activeSession, $stretches);
-      return [root, info?.title || info?.profile || info?.agentId || $t("sessions.detail.transcript")];
+      return [root, info?.title || info?.profileLabel || info?.profile || info?.agentId || $t("sessions.detail.transcript")];
     }
     return [root];
   });
@@ -573,7 +574,29 @@
     }
   }
 
+  /** Whether a conversation is what is on screen: only then is there a panel. */
+  const panelSession = $derived(
+    showSessions && activeSession !== null && activeSession !== NEW_SESSION_TAB,
+  );
+
+  /**
+   * Asks the session in front for its side panel: a tab, or to show or hide
+   * it. One way in for the chords, the "View" menu and the palette, so the
+   * three cannot come to mean different things (paneles-a-un-gesto D2).
+   */
+  function askPanel(what: PanelTab | "toggle") {
+    if (!panelSession) {
+      pushNotice($t("panel.noSession"), "info");
+      return;
+    }
+    window.dispatchEvent(new CustomEvent("meltemi:panel", { detail: what }));
+  }
+
   async function desktopCommand(action: string, origin: HTMLElement | null) {
+    if (action.startsWith("panel:")) {
+      askPanel(action.slice("panel:".length) as PanelTab | "toggle");
+      return;
+    }
     switch (action) {
       case "new": case "propose": case "explore": {
         const mode = action === "new" ? "free" : action;
@@ -647,6 +670,9 @@
       return;
     }
     if (isTextEntry(event.target)) return;
+    // Inside a session's side panel the keys are the panel's: a digit there
+    // does not change the view, as it does not inside a field.
+    if (event.target instanceof Element && event.target.closest("[data-side-panel]")) return;
 
     if (event.key >= "1" && event.key <= "5") {
       navigate(KEYED_VIEWS[Number(event.key) - 1]);
@@ -714,9 +740,19 @@
 </script>
 
 <svelte:window onkeydown={onKeydown} onkeydowncapture={(event) => {
+  if (event.defaultPrevented || preparing || overlayOpen ||
+      document.querySelector('dialog[open], [aria-modal="true"]')) return;
+  // The chords of the side panel, wherever the focus is: in the composer too,
+  // which is where one usually is when one wants to look at something else.
+  const panel = panelSession ? chordOf(event) : null;
+  if (panel) {
+    event.preventDefault();
+    event.stopPropagation();
+    askPanel(panel);
+    return;
+  }
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
-      event.shiftKey || event.altKey || event.isComposing || event.defaultPrevented ||
-      preparing || overlayOpen || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+      event.shiftKey || event.altKey || event.isComposing) return;
   event.preventDefault();
   event.stopPropagation();
   openPalette();
@@ -726,7 +762,7 @@
   <div class="preparing" role="status">{$t("updates.applying")}</div>
 {/if}
 <div inert={preparing}>
-<DesktopMenu command={desktopCommand} editor={!!editorContext && fileSelected} dirty={$dirtyFiles.length > 0} blocked={overlayOpen || preparing}/>
+<DesktopMenu command={desktopCommand} editor={!!editorContext && fileSelected} dirty={$dirtyFiles.length > 0} blocked={overlayOpen || preparing} panel={panelSession}/>
 <div class="shell">
   <Sidebar
     {view}
@@ -865,6 +901,10 @@
                     openComposer("free", root);
                     void tick().then(() => composerView?.useText(text));
                   }}
+                  onOpenFile={(root, file, line) => {
+                    view = "editor";
+                    editorContext = { root, target: null, initialFile: file, initialLine: line ?? null };
+                  }}
                 />
               </div>
             {/if}
@@ -941,7 +981,8 @@
 
 {#if paletteOpen}
   <Palette onClose={(restoreFocus) => void closePalette(restoreFocus)} onNavigate={navigate}
-    onOpenSession={(id) => leaveEditor(() => openSessionTab(id))} onOpenChange={openGate} />
+    onOpenSession={(id) => leaveEditor(() => openSessionTab(id))} onOpenChange={openGate}
+    onPanel={panelSession ? askPanel : undefined} />
 {/if}
 
 {#if discardComposer}

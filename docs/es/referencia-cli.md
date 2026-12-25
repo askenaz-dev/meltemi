@@ -26,10 +26,21 @@ SUBCOMMANDS:
     forge drawing <id> <input|output>
     forge capture <id> <input|output> <file> <diagram> [revision]
                         inspect a session or its saved drawing with the IDE daemon
-    fleet               list the agent fleet catalog (detection and levels)
-    link <agent> <name> link a subscription of a catalog agent: creates the
-                        launch profile and prints the login gesture to run
-    unlink <name>       unlink a subscription; its auth context is not deleted
+    fleet               list the fleet as a tree: each installed agent with its
+                        level, its state and its configurations, then the
+                        agents that are not installed, with how to install them
+    link <agent> <name…> [--id <identifier>] [--dry-run]
+                        add a configuration to a catalog agent. The name is
+                        free: capitals and spaces are welcome, in several words
+                        or in quotes. Its identifier is derived from it and
+                        printed with how to sign in. `--id` fixes the
+                        identifier; `--dry-run` prints the one it would get
+                        and creates nothing
+    rename <identifier> <name…>
+                        give a configuration another name; its identifier and
+                        the folder its CLI signed in to do not change
+    unlink <identifier> remove a configuration; the folder its CLI signed in to
+                        is not deleted
     project             regenerate the projected context (AGENTS.md, ...)
     session <instruction> [project-root] [--agent <id|profile>] [--mode <mode>]
             [--model <name>] [--effort <level>] [--forge-profile <id|lock> | --forge-installation <id>]
@@ -182,8 +193,9 @@ SUBCOMMANDS:
                         changes nothing and exits 17. Any other mode leaves it
                         at once, with what it granted
     rules <session>     what governs a live session: its autonomy — until when,
-                        when it is `full` — and every rule that reaches it,
-                        with its file
+                        when it is `full` — every rule that reaches it, with
+                        its file, and whether the agent's internal tools pass
+                        without asking or ask, and why
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -204,7 +216,8 @@ SUBCOMMANDS:
                         whether it was still running when answered
     permissions         the permission requests waiting for a decision: id,
                         session, tool, title, how long each has waited, when it
-                        expires, and the options its agent offered
+                        expires, the options its agent offered, and whether it
+                        is an internal tool of the agent
     approve <request> [--option <option-id>] [--remember session|project]
                         decide ONE waiting request with an option its agent
                         offered: its one-time approval when it offered exactly

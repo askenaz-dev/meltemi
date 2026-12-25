@@ -20,11 +20,17 @@
 //!    reaches this step**: a person gave up being asked, for a stretch they
 //!    named, and it is the mode that answers in their place — here, through the
 //!    same function, with its name on the grant (modo-sin-preguntas D1).
-//! 6. **Reading the project passes.** Knowing what is in it has no effect to
+//! 6. **A tool that only organises the agent's own work passes**
+//!    (herramientas-internas-del-agente D4). The adapter that pilots the agent
+//!    says which, and only one that travels with Meltemi is believed; the call
+//!    has to name no command, no place and no address, and everything nobody
+//!    can tell about it is a reason to ask. The user or the project can ask
+//!    for the question back.
+//! 7. **Reading the project passes.** Knowing what is in it has no effect to
 //!    approve, and asking about it spends the attention the next command needs.
 //!    Files that usually hold secrets ask, and so does everything where the user
 //!    said so.
-//! 7. **Otherwise a person decides.**
+//! 8. **Otherwise a person decides.**
 //!
 //! `full` is the only mode with an end of its own, and the only one that is
 //! not a posture a session can be built with: it is entered through
@@ -48,8 +54,9 @@ use std::sync::{Arc, RwLock};
 use serde_json::Value;
 
 use meltemi_proto::{
-    AutonomyMode, AutonomyUntil, FullTally, NoRuleReason, PermissionOption, PermissionPreview,
-    PermissionRule, PermissionRuleEffect, PermissionRuleScope,
+    AutonomyMode, AutonomyUntil, FullTally, InternalTools, NoRuleReason, PermissionOption,
+    PermissionOptionKind, PermissionPreview, PermissionRule, PermissionRuleEffect,
+    PermissionRuleScope,
 };
 
 use crate::offers::{self, Offers};
@@ -72,6 +79,8 @@ pub struct Governance {
     restorable: bool,
     /// Whether reading the project asks too.
     reads_ask: bool,
+    /// Whose word is taken about a tool that is the agent's own.
+    internals: Internals,
     live: RwLock<Live>,
 }
 
@@ -87,6 +96,25 @@ pub struct Posture {
     pub restorable: bool,
     /// Whether reading the project asks too, because the user wants it to.
     pub reads_ask: bool,
+    /// Whose word is taken about a tool that is the agent's own.
+    pub internals: Internals,
+}
+
+/// What a session does with a call its agent's adapter marks as internal
+/// (herramientas-internas-del-agente D2, D4).
+///
+/// The default takes nobody's word: a session that is not told who pilots it
+/// asks, as it did before the mark existed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Internals {
+    /// Whether the agent is piloted by an adapter that travels with Meltemi.
+    /// The mark is one fact added to a request by whoever wrote the request,
+    /// so it is worth what its writer is: an agent that speaks the protocol on
+    /// its own would be vouching for itself.
+    pub own_adapter: bool,
+    /// Whether these tools ask all the same, because the user's configuration
+    /// or the project's says so.
+    pub ask: bool,
 }
 
 #[derive(Debug)]
@@ -195,6 +223,10 @@ pub struct Described {
     pub preview: Option<PermissionPreview>,
     /// Whether it changes what an agent may do.
     pub governs: bool,
+    /// Whether it is a tool of the agent's own, on the word of an adapter this
+    /// session believes: it reached a person because the session asks about
+    /// everything, or because the user wants to be asked about these.
+    pub internal: bool,
     /// The rules that can be made from it.
     pub offers: Offers,
     /// The narrowest mode, other than the one in force, that would have granted
@@ -216,12 +248,20 @@ impl Governance {
 
     /// A flow with a posture of its own — deliberating, or writing the method's
     /// artifacts. No mode composes with it and no live rule reaches it.
+    ///
+    /// Its rules are its own and whose word it takes is not: a flow that
+    /// refuses everything refuses an internal tool with the rest, and one that
+    /// does not passes it on the same terms as any other session.
     #[must_use]
-    pub fn fixed(tree: SessionTree, rules: RuleSet) -> Arc<Self> {
+    pub fn fixed(tree: SessionTree, rules: RuleSet, internals: Internals) -> Arc<Self> {
         let project = tree.root().to_path_buf();
+        let posture = Posture {
+            internals,
+            ..Posture::default()
+        };
         Arc::new(Self {
             fixed: true,
-            ..Self::build(tree, &project, rules, Posture::default())
+            ..Self::build(tree, &project, rules, posture)
         })
     }
 
@@ -233,6 +273,7 @@ impl Governance {
             fixed: false,
             restorable: posture.restorable,
             reads_ask: posture.reads_ask,
+            internals: posture.internals,
             live: RwLock::new(Live {
                 rules,
                 session: Vec::new(),
@@ -298,11 +339,90 @@ impl Governance {
             Some(mode) if self.mode_grants(mode, &asked) => {
                 RuleDecision::Allow(granted_by(&format!("mode:{}", mode.as_str())))
             }
+            _ if self.passes_as_internal(&asked, &live.rules) => {
+                RuleDecision::Allow(granted_by(INTERNAL))
+            }
             _ if !self.reads_ask && reads_the_project(&asked) => {
                 RuleDecision::Allow(granted_by(PROJECT_READ))
             }
             _ => RuleDecision::Ask,
         }
+    }
+
+    /// Decides a request among the options its agent offered.
+    ///
+    /// A request with no way to refuse is the agent's question, and nothing
+    /// answers a question for a person. And the grant for an internal tool is
+    /// said for this once and no longer: where the agent offers no "allow
+    /// once", the only yes left would have it keep the permission for good, on
+    /// a grant nobody made. That one asks.
+    #[must_use]
+    pub fn decide_among(&self, facts: &RequestFacts, options: &[PermissionOption]) -> RuleDecision {
+        if !offers::can_be_refused(options) {
+            return RuleDecision::Ask;
+        }
+        match self.decide(facts) {
+            RuleDecision::Allow(by) if by == granted_by(INTERNAL) && !allows_once(options) => {
+                RuleDecision::Ask
+            }
+            decision => decision,
+        }
+    }
+
+    /// Whether a request is a tool of the agent's own, on the word of somebody
+    /// this session believes. Not whether it passes: `manual` and the user's
+    /// configuration may still ask about it, and a person who is asked is told
+    /// what it is.
+    ///
+    /// A person who wrote a `deny` under this tool's own name is not answered
+    /// for. A rule names a kind, and that one names none, so it refuses
+    /// nothing; but whoever wrote it did not want this tool, and the least
+    /// that follows is that they are asked.
+    fn is_internal(&self, asked: &Asked<'_>, written: &RuleSet) -> bool {
+        self.internals.own_adapter
+            && asked.only_organises()
+            && !refused_by_name(written, asked.facts)
+    }
+
+    /// What this session does with a tool its adapter marks as internal, and
+    /// why it asks when it does. Of the reasons to ask, the one given first is
+    /// what a file says, which holds in every mode and whoever pilots the
+    /// agent; then that nobody's word is taken; then the mode, which a person
+    /// changes where they stand.
+    ///
+    /// Before any of them: whether what governs the session refuses every
+    /// tool nobody classified, by a rule somebody wrote or because the flow
+    /// refuses everything. Then these tools are refused with the rest.
+    #[must_use]
+    pub fn internal_tools(&self) -> InternalTools {
+        let live = self.read();
+        let unclassified = RequestFacts {
+            tool: Some("other".into()),
+            ..RequestFacts::default()
+        };
+        let refused = live.rules.evaluate(&Asked::new(&unclassified, &self.tree));
+        let mode = live.granting();
+        if matches!(refused, RuleDecision::Deny(_)) {
+            InternalTools::Deny
+        } else if mode == Some(AutonomyMode::Full) {
+            // Whatever reaches that mode passes, these with the rest.
+            InternalTools::Pass
+        } else if self.internals.ask {
+            InternalTools::AskConfig
+        } else if !self.internals.own_adapter {
+            InternalTools::AskAgent
+        } else if mode == Some(AutonomyMode::Manual) {
+            InternalTools::AskManual
+        } else {
+            InternalTools::Pass
+        }
+    }
+
+    /// Whether a request passes for being a tool of the agent's own. Read after
+    /// the written deny, the sealed files, `manual`, the person's rules and
+    /// the mode's list, which is where [`Self::decide`] asks it.
+    fn passes_as_internal(&self, asked: &Asked<'_>, written: &RuleSet) -> bool {
+        !self.internals.ask && self.is_internal(asked, written)
     }
 
     /// What a person is shown about a request that came to them, and the rules
@@ -346,6 +466,11 @@ impl Governance {
             more_paths,
             preview: offers::preview_of(tool_call),
             governs: asked.touches_what_governs(),
+            // Said of what could have passed and did not. A question the agent
+            // asks is nobody's tool, whatever it carries.
+            internal: offers::can_be_refused(options)
+                && allows_once(options)
+                && self.is_internal(&asked, &self.read().rules),
             offers,
             granted_by,
         }
@@ -566,11 +691,49 @@ impl Governance {
     }
 }
 
+/// Whether the agent offers to be allowed this once.
+fn allows_once(options: &[PermissionOption]) -> bool {
+    options
+        .iter()
+        .any(|option| option.kind == PermissionOptionKind::AllowOnce)
+}
+
+/// Whether a written `deny` names, as its tool, the title of a call that
+/// carries the mark of an internal tool.
+fn refused_by_name(written: &RuleSet, facts: &RequestFacts) -> bool {
+    let title = facts
+        .internal
+        .as_ref()
+        .and_then(|internal| internal.title.as_deref());
+    title.is_some_and(|title| {
+        written.rules.iter().any(|rule| {
+            rule.effect == PermissionRuleEffect::Deny && rule.tool.as_deref() == Some(title)
+        })
+    })
+}
+
 /// What decided a read of the project, as the ledger names it.
 pub const PROJECT_READ: &str = "read:project";
 
 /// What decided a request `full` granted, as the ledger names it.
 pub const MODE_FULL: &str = "mode:full";
+
+/// What decided a tool of the agent's own, as the ledger names it
+/// (herramientas-internas-del-agente D4).
+pub const INTERNAL: &str = "internal";
+
+/// Whether a name is one the ledger writes in a rule's place to say what
+/// decided a request nobody was asked about: `internal`, and the forms
+/// `mode:<name>` and `read:<what>`.
+///
+/// No rule of a person's goes by one of them. The log tells the two apart by
+/// that name alone, so a rule written under it would be logged, and read on
+/// every surface, as the daemon's own grant: it is refused where rules are
+/// loaded, and a call whose title reads like one is not named by it.
+#[must_use]
+pub fn is_provenance(name: &str) -> bool {
+    name == INTERNAL || name.starts_with("mode:") || name.starts_with("read:")
+}
 
 /// Whether a decision was `full`'s.
 #[must_use]
@@ -584,7 +747,8 @@ fn reads_the_project(asked: &Asked<'_>) -> bool {
     asked.only_reads() && asked.contained() && !asked.any(|place| place.secret)
 }
 
-/// The provenance of a decision no rule made: the mode, or the project's reads.
+/// The provenance of a decision no rule made: the mode, a tool of the agent's
+/// own, or the project's reads.
 ///
 /// A decision has to say what decided it, and "the mode" is a different answer
 /// from "a rule you wrote". Without this the ledger would attribute to the user
@@ -612,6 +776,7 @@ mod tests {
             path: paths.first().cloned(),
             more_paths: paths.iter().skip(1).cloned().collect(),
             mentions: vec![],
+            internal: None,
         }
     }
 
@@ -644,6 +809,7 @@ mod tests {
         rules: Vec<PermissionRule>,
         restorable: bool,
         reads_ask: bool,
+        internals: Internals,
     }
 
     impl Bench {
@@ -653,6 +819,7 @@ mod tests {
                 rules: Vec::new(),
                 restorable: true,
                 reads_ask: false,
+                internals: Internals::default(),
             }
         }
 
@@ -692,6 +859,7 @@ mod tests {
                     mode,
                     restorable: self.restorable,
                     reads_ask: self.reads_ask,
+                    internals: self.internals,
                 },
             )
         }
@@ -1025,7 +1193,7 @@ mod tests {
     fn a_flow_with_a_posture_of_its_own_refuses_full() {
         let scratch = Scratch::new("governance-fixed-full");
         let tree = SessionTree::new(&scratch.repo(), None);
-        let deliberating = Governance::fixed(tree, RuleSet::deny_all());
+        let deliberating = Governance::fixed(tree, RuleSet::deny_all(), Internals::default());
         assert_eq!(deliberating.enter_full(AutonomyUntil::Session), None);
         assert_eq!(deliberating.mode(), None);
         assert!(matches!(
@@ -1414,7 +1582,7 @@ mod tests {
     fn a_fixed_posture_composes_with_no_mode() {
         let scratch = Scratch::new("governance-fixed");
         let tree = SessionTree::new(&scratch.repo(), None);
-        let deliberating = Governance::fixed(tree, RuleSet::deny_all());
+        let deliberating = Governance::fixed(tree, RuleSet::deny_all(), Internals::default());
         assert_eq!(deliberating.mode(), None);
         assert_eq!(
             deliberating
@@ -1563,6 +1731,7 @@ mod review {
             path: Some(path.into()),
             more_paths: vec![],
             mentions: vec![],
+            internal: None,
         }
     }
 
@@ -1573,6 +1742,7 @@ mod review {
             path: paths.first().cloned(),
             more_paths: paths.iter().skip(1).cloned().collect(),
             mentions: vec![],
+            internal: None,
         }
     }
 
@@ -1592,7 +1762,7 @@ mod review {
             Posture {
                 mode: None,
                 restorable: true,
-                reads_ask: false,
+                ..Posture::default()
             },
         );
         governance
@@ -1932,6 +2102,7 @@ mod review {
             path: None,
             more_paths: vec![],
             mentions: vec![],
+            internal: None,
         };
         assert!(matches!(
             governance.decide(&run("git push origin main; echo done")),

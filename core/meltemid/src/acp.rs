@@ -48,7 +48,6 @@ use meltemi_proto::{
 use crate::config::WaitPolicy;
 use crate::governance::Governance;
 use crate::lever_options::{self, AnnouncedLevers, Asked};
-use crate::offers::can_be_refused;
 use crate::pending::{NewRequest, PendingQueue, Resolution, allow_outcome};
 use crate::permissions::{RequestFacts, RuleDecision};
 use crate::rpc::Peer;
@@ -1498,11 +1497,7 @@ async fn passthrough_permission(
     // where there is no deny, so the answer has to come from a person
     // (preguntas-del-agente).
     let resolution = loop {
-        let decision = if can_be_refused(&options) {
-            state.governance.decide(&facts)
-        } else {
-            RuleDecision::Ask
-        };
+        let decision = state.governance.decide_among(&facts, &options);
         let resolution = match decision {
             RuleDecision::Allow(rule) => Resolution {
                 outcome: allow_outcome(&options),

@@ -77,8 +77,13 @@ pub struct SessionRow {
     /// The catalog id the agent resolved to, when the daemon recorded one
     /// (multiproyecto-suscripciones D5).
     pub agent_id: Option<String>,
-    /// The launch profile — the subscription — by name only, never its env.
+    /// The launch profile — the configuration the session runs with — by its
+    /// identifier only, never its env.
     pub profile: Option<String>,
+    /// The name that configuration goes by today, as the daemon resolved it
+    /// when listing; `None` when it no longer exists or the daemon does not
+    /// say (flota-en-arbol design D10).
+    pub profile_label: Option<String>,
     /// What the session is about, when the daemon could derive it from the
     /// instruction that opened it (titulo-de-sesion D6).
     pub title: Option<String>,
@@ -143,6 +148,16 @@ impl SessionRow {
     }
 }
 
+impl SessionRow {
+    /// The configuration the session runs with, as it is shown: its name, and
+    /// its identifier when the name is not known. `None` for a session that
+    /// runs with its agent's default.
+    #[must_use]
+    pub fn configuration(&self) -> Option<&str> {
+        self.profile_label.as_deref().or(self.profile.as_deref())
+    }
+}
+
 impl From<SessionInfo> for SessionRow {
     fn from(s: SessionInfo) -> Self {
         Self {
@@ -152,6 +167,7 @@ impl From<SessionInfo> for SessionRow {
             project_root: s.project_root,
             resumable: s.resumable,
             agent_id: s.agent_id,
+            profile_label: s.profile_label,
             profile: s.profile,
             title: s.title,
             mode: s.mode,
@@ -232,6 +248,12 @@ pub struct FleetRow {
     pub binary_path: Option<String>,
     pub configured: bool,
     pub custom: bool,
+    /// Whether the row is a launch profile — a configuration of an agent — and
+    /// not an agent of the catalog.
+    pub profile: bool,
+    /// For a launch profile, which file declares it; `None` when the daemon
+    /// does not say (flota-en-arbol design D8).
+    pub origin: Option<meltemi_proto::FleetProfileOrigin>,
     /// For a launch profile, the underlying agent it runs (flota-multiproveedor
     /// D4 parity); `None` for registry/custom rows.
     pub underlying_agent: Option<String>,
@@ -249,6 +271,8 @@ impl From<FleetAgent> for FleetRow {
             binary_path: a.binary_path,
             configured: a.configured,
             custom: a.source == FleetAgentSource::Custom,
+            profile: a.source == FleetAgentSource::Profile,
+            origin: a.origin,
             underlying_agent: a.underlying_agent,
             install_state: a.install_state,
             layers: a.layers,
@@ -256,6 +280,20 @@ impl From<FleetAgent> for FleetRow {
             legal_note: a.legal_note,
         }
     }
+}
+
+/// What the daemon would make of a new configuration's name, asked while the
+/// name is being typed: the identifier it would derive and whether a folder
+/// left by an earlier configuration would be reused. Nothing was created.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkPreview {
+    /// The capture field as it stood when this was asked: an answer is shown
+    /// only while the field still says this.
+    pub input: String,
+    /// The identifier; `None` when the daemon refused, which a name half
+    /// typed is no reason to announce.
+    pub id: Option<String>,
+    pub reuses_folder: bool,
 }
 
 /// The fleet catalog as last reported by the daemon.
@@ -352,6 +390,9 @@ pub enum Update {
     Sessions(Vec<SessionRow>),
     /// The fleet catalog was (re)queried.
     Fleet(FleetSnapshot),
+    /// The identifier a name being typed would get (`subscription/link` with
+    /// `dryRun`).
+    LinkPreview(LinkPreview),
     /// The effective harness was (re)read.
     Harness(HarnessSnapshot),
     /// Who the user is on their own mesh, as the mesh's client answered it.
@@ -455,6 +496,8 @@ pub struct LiveData {
     pub projects: Vec<ProjectRow>,
     /// The fleet catalog; `None` until the first `fleet/list` answer arrives.
     pub fleet: Option<FleetSnapshot>,
+    /// The last answer about the identifier of a name being typed.
+    pub link_preview: Option<LinkPreview>,
     /// The effective harness; `None` until it is asked for. It is asked for,
     /// never polled: reading four scopes off disk is not chrome.
     pub harness: Option<HarnessSnapshot>,
@@ -539,6 +582,7 @@ impl LiveData {
             sessions: Vec::new(),
             projects: Vec::new(),
             fleet: None,
+            link_preview: None,
             harness: None,
             identity: None,
             machines: None,
@@ -757,6 +801,7 @@ impl LiveData {
                 self.autonomy_changed(session_id, &change);
             }
             Update::Fleet(snapshot) => self.fleet = Some(snapshot),
+            Update::LinkPreview(preview) => self.link_preview = Some(preview),
             Update::Harness(snapshot) => self.harness = Some(snapshot),
             Update::Identity(answer) => self.identity = Some(answer),
             Update::Machines(snapshot) => self.machines = Some(snapshot),
@@ -1009,6 +1054,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }
     }
@@ -1454,6 +1500,8 @@ mod tests {
                 binary_path: Some("/bin/one".into()),
                 configured: false,
                 custom: false,
+                profile: false,
+                origin: None,
                 underlying_agent: None,
                 install_state: None,
                 layers: Vec::new(),

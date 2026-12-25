@@ -118,6 +118,14 @@ pub struct ResolvedAgent {
     /// that declares nothing and for a literal `agent.command`: what those
     /// take is whatever the agent announces, never what a name suggests.
     pub levers: Option<Vec<SessionLever>>,
+    /// Whether what this resolution launches is one of Meltemi's own adapters,
+    /// the only kind whose word about a tool a session takes
+    /// (herramientas-internas-del-agente D2): an id the registry compiled into
+    /// the daemon declares bundled, run from the very file beside the daemon.
+    /// `false` for everything else: an entry a configuration's registry calls
+    /// bundled, a program of the same name found elsewhere, a custom entry,
+    /// and a literal `agent.command` whatever id is configured beside it.
+    pub own_adapter: bool,
 }
 
 impl ResolvedAgent {
@@ -177,6 +185,7 @@ pub fn resolve_fleet_agent(
     //     overlay the auth-context env (`${VAR}` resolved; never a secret).
     if let Some(profile) = config.fleet_profiles.iter().find(|p| p.name == name) {
         let launch = resolve_id_launch(&catalog, &profile.agent, path_var, bundled_dir)?;
+        let own_adapter = is_own(&launch, &profile.agent, bundled_dir);
         let overlay: Vec<(String, String)> = profile
             .env
             .iter()
@@ -201,6 +210,7 @@ pub fn resolve_fleet_agent(
             model: profile.model.clone(),
             effort: profile.effort.clone(),
             levers: declared_levers(&catalog, &profile.agent),
+            own_adapter,
         });
     }
 
@@ -208,6 +218,7 @@ pub fn resolve_fleet_agent(
     if catalog.entries.iter().any(|e| e.id == name) {
         let launch = resolve_id_launch(&catalog, name, path_var, bundled_dir)?;
         return Ok(ResolvedAgent {
+            own_adapter: is_own(&launch, name, bundled_dir),
             launch,
             env: launch_env(&catalog, Some(name), &[], &user_has),
             source: FleetResolutionSource::Catalog,
@@ -222,6 +233,7 @@ pub fn resolve_fleet_agent(
     // (c) A free label — the project-configured agent.
     let launch = resolve_launch(config, path_var, bundled_dir)?;
     Ok(ResolvedAgent {
+        own_adapter: configured_is_own(config, &launch, bundled_dir),
         launch,
         env: configured_env(config, &catalog, &user_has),
         source: FleetResolutionSource::Configured,
@@ -252,18 +264,22 @@ pub fn resolve_session_agent(
             "the agent name is empty; name a launch profile or a catalog id, or omit it",
         )),
         Some(name) => resolve_fleet_agent(config, name, path_var, bundled_dir),
-        None => Ok(ResolvedAgent {
-            launch: resolve_launch(config, path_var, bundled_dir)?,
-            env: configured_env(config, &build_catalog(config), &user_has),
-            source: meltemi_proto::FleetResolutionSource::Configured,
-            profile: None,
-            // The configured agent names an id unless the project pins a bare
-            // argv, same as the fallback arm of `resolve_fleet_agent`.
-            agent_id: config.agent_id.clone(),
-            model: None,
-            effort: None,
-            levers: configured_levers(config, &build_catalog(config)),
-        }),
+        None => {
+            let launch = resolve_launch(config, path_var, bundled_dir)?;
+            Ok(ResolvedAgent {
+                own_adapter: configured_is_own(config, &launch, bundled_dir),
+                launch,
+                env: configured_env(config, &build_catalog(config), &user_has),
+                source: meltemi_proto::FleetResolutionSource::Configured,
+                profile: None,
+                // The configured agent names an id unless the project pins a bare
+                // argv, same as the fallback arm of `resolve_fleet_agent`.
+                agent_id: config.agent_id.clone(),
+                model: None,
+                effort: None,
+                levers: configured_levers(config, &build_catalog(config)),
+            })
+        }
     }
 }
 
@@ -337,6 +353,25 @@ fn configured_levers(
         return None;
     }
     declared_levers(catalog, config.agent_id.as_deref()?)
+}
+
+/// Whether what a resolution launches is one of Meltemi's own adapters
+/// ([`crate::fleet::is_own_adapter`]): the id as the registry compiled into the
+/// daemon knows it, and the very file beside the daemon.
+fn is_own(launch: &Launch, agent_id: &str, bundled_dir: Option<&Path>) -> bool {
+    matches!(launch, Launch::Acp { argv, .. }
+        if crate::fleet::is_own_adapter(agent_id, argv, bundled_dir))
+}
+
+/// The same for the project-configured agent, unless the project pins a
+/// literal `agent.command`. That command is what runs, whatever id is
+/// configured beside it, and nobody has said anything about it.
+fn configured_is_own(config: &Config, launch: &Launch, bundled_dir: Option<&Path>) -> bool {
+    config.agent_command.is_none()
+        && config
+            .agent_id
+            .as_deref()
+            .is_some_and(|id| is_own(launch, id, bundled_dir))
 }
 
 /// How a lever a session asked for reaches its agent
@@ -799,6 +834,7 @@ mod tests {
             source: meltemi_proto::FleetResolutionSource::Profile,
             profile: Some("work".into()),
             agent_id: Some("codex".into()),
+            own_adapter: false,
             model: Some("profile-model".into()),
             effort: Some("low".into()),
             levers: None,
@@ -1063,11 +1099,10 @@ mod tests {
             &dir,
             "ghost",
             vec![crate::config::FleetProfile {
-                model: None,
-                effort: None,
                 name: "work".into(),
                 agent: "ghost".into(),
                 env: vec![],
+                ..Default::default()
             }],
         );
         let path_var = std::env::join_paths([dir.clone()]).unwrap();
@@ -1086,11 +1121,10 @@ mod tests {
             &dir,
             "real",
             vec![crate::config::FleetProfile {
-                model: None,
-                effort: None,
                 name: "work".into(),
                 agent: "real".into(),
                 env: vec![("MELTEMI_MOCK_MARKER".into(), "work".into())],
+                ..Default::default()
             }],
         );
         let path_var = std::env::join_paths([dir.clone()]).unwrap();
@@ -1140,11 +1174,10 @@ mod tests {
             agent_id: Some("opencode".into()),
             fleet_registry: Some(snapshot),
             fleet_profiles: vec![crate::config::FleetProfile {
-                model: None,
-                effort: None,
                 name: "local".into(),
                 agent: "opencode".into(),
                 env: vec![],
+                ..Default::default()
             }],
             ..Config::default()
         };
@@ -1206,11 +1239,10 @@ mod tests {
         let (registry, first, second) = launch_env_registry(&dir);
         let path_var = std::env::join_paths([&dir]).unwrap();
         let profile = crate::config::FleetProfile {
-            model: None,
-            effort: None,
             name: "work".into(),
             agent: "env-agent".into(),
             env: vec![(second.clone(), "profile".into())],
+            ..Default::default()
         };
         let config = Config {
             agent_id: Some("env-agent".into()),
@@ -1284,6 +1316,143 @@ mod tests {
         // Naming the id itself is not the literal command: it is that entry.
         let by_id = resolve_fleet_agent(&config, "env-agent", &path_var, None).unwrap();
         assert_eq!(by_id.env.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: Un agente no se declara interno a sí mismo
+    // Scenario: Un catálogo nombrado por un archivo no hace propio a nadie
+    #[test]
+    fn only_the_adapter_beside_the_daemon_under_an_id_the_daemon_ships_is_own() {
+        let dir = temp("own-adapter");
+        // The folder the daemon lives in, with the adapters it ships.
+        let shipped = dir.join("beside-the-daemon");
+        std::fs::create_dir_all(&shipped).unwrap();
+        fake_binary(&shipped, "meltemi-claude-acp");
+        fake_binary(&shipped, "meltemi-codex-acp");
+        // And a folder of the user's PATH, with a program of the same name.
+        let elsewhere = dir.join("on-path");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        fake_binary(&elsewhere, "meltemi-claude-acp");
+        let other = fake_binary(&elsewhere, "other-agent");
+        let nothing = std::ffi::OsString::new();
+        let shadowed = std::env::join_paths([&elsewhere]).unwrap();
+
+        let profile = |name: &str, agent: &str| crate::config::FleetProfile {
+            name: name.into(),
+            agent: agent.into(),
+            env: vec![],
+            model: None,
+            effort: None,
+            ..Default::default()
+        };
+        let base = Config {
+            fleet_profiles: vec![profile("work", "claude-code"), profile("other", "opencode")],
+            ..Config::default()
+        };
+        let own = |config: &Config, name: Option<&str>, path_var: &OsStr| {
+            resolve_session_agent(config, name, path_var, Some(&shipped))
+                .map(|resolved| resolved.own_adapter)
+                .ok()
+        };
+
+        // The two ids the daemon ships, run from the file beside it, however a
+        // session comes to them: configured, named, through a profile, or by a
+        // label that falls back to what is configured.
+        for id in ["claude-code", "codex-cli"] {
+            let config = Config {
+                agent_id: Some(id.into()),
+                ..base.clone()
+            };
+            assert_eq!(own(&config, None, &nothing), Some(true), "{id}");
+            assert_eq!(own(&config, Some(id), &nothing), Some(true), "{id}");
+            assert_eq!(own(&config, Some("a-free-label"), &nothing), Some(true));
+        }
+        let claude = Config {
+            agent_id: Some("claude-code".into()),
+            ..base.clone()
+        };
+        assert_eq!(own(&claude, Some("work"), &nothing), Some(true));
+
+        // The same id, with a program of that name found first on PATH: what
+        // runs is not the file beside the daemon, and its word is not taken.
+        assert_eq!(own(&claude, None, &shadowed), Some(false));
+        assert_eq!(own(&claude, Some("claude-code"), &shadowed), Some(false));
+        assert_eq!(own(&claude, Some("work"), &shadowed), Some(false));
+        // Nor with no folder of the daemon's to compare with.
+        assert_eq!(
+            resolve_session_agent(&claude, None, &shadowed, None)
+                .map(|resolved| resolved.own_adapter)
+                .ok(),
+            Some(false)
+        );
+
+        // A registry a configuration names can call anything bundled. It is
+        // not the one compiled into the daemon, so nobody is own for it: not
+        // an id of its own, and not a shipped id it points at another program.
+        let registry = dir.join("registry.toml");
+        std::fs::write(
+            &registry,
+            "version=\"v\"\n\
+             [[agents]]\nid=\"any-agent\"\nname=\"Any\"\nlevel=1\nbin=\"other-agent\"\nbundled=true\n\
+             [[agents]]\nid=\"claude-code\"\nname=\"Claude\"\nlevel=1\nbin=\"other-agent\"\nbundled=true\n",
+        )
+        .unwrap();
+        for id in ["any-agent", "claude-code"] {
+            let named = Config {
+                agent_id: Some(id.into()),
+                fleet_registry: Some(registry.clone()),
+                ..base.clone()
+            };
+            assert_eq!(own(&named, None, &shadowed), Some(false), "{id}");
+            assert_eq!(own(&named, Some(id), &shadowed), Some(false), "{id}");
+        }
+
+        // A command somebody pinned wins the launch, and what the entry beside
+        // it says of its own adapter says nothing about that command: not even
+        // when the command is the adapter's own file.
+        let its_own_file = fake_binary(&shipped, "meltemi-claude-acp");
+        for pinned in [other.clone(), its_own_file] {
+            let beside = Config {
+                agent_command: Some(vec![pinned.display().to_string()]),
+                ..claude.clone()
+            };
+            assert_eq!(own(&beside, None, &nothing), Some(false));
+            assert_eq!(own(&beside, Some("a-free-label"), &nothing), Some(false));
+            // Naming the id itself is not the pinned command: it is that entry.
+            assert_eq!(own(&beside, Some("claude-code"), &nothing), Some(true));
+        }
+
+        // A custom entry that takes the id takes its place in the catalog, and
+        // not its word; nor does the shipped adapter run with other arguments.
+        for command in [
+            vec![other.display().to_string()],
+            vec![
+                shipped.join("meltemi-claude-acp").display().to_string(),
+                "--another-way".to_string(),
+            ],
+        ] {
+            let replaced = Config {
+                fleet_custom: vec![crate::config::CustomAgent {
+                    id: "claude-code".into(),
+                    name: "Not that one".into(),
+                    command,
+                }],
+                ..claude.clone()
+            };
+            assert_eq!(own(&replaced, None, &nothing), Some(false));
+            assert_eq!(own(&replaced, Some("claude-code"), &nothing), Some(false));
+            assert_eq!(own(&replaced, Some("work"), &nothing), Some(false));
+        }
+
+        // An id the daemon ships without calling it bundled is nobody's.
+        fake_binary(&elsewhere, "opencode");
+        let opencode = Config {
+            agent_id: Some("opencode".into()),
+            ..base
+        };
+        if let Some(is_own) = own(&opencode, None, &shadowed) {
+            assert!(!is_own);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

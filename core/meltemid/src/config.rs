@@ -47,14 +47,37 @@ pub struct CustomAgent {
     pub command: Vec<String>,
 }
 
+/// Which file declares a launch profile (flota-en-arbol design D8). It decides
+/// what a surface may do to it: only a profile of the managed store is renamed
+/// or removed from one; the others are changed in the file that holds them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ProfileOrigin {
+    /// The daemon-owned store, written by `subscription/link`.
+    Managed,
+    /// The user's own `config.toml`, written by hand.
+    #[default]
+    User,
+    /// A project's `.meltemi/config.toml`, which travels with the repository.
+    Project,
+}
+
 /// A launch profile (`[[fleet.profile]]`, flota-multiproveedor): a catalog
 /// agent run under a selected authentication context. The `env` overlay
 /// redirects which account the official binary authenticates as (e.g.
 /// `HOME`/`XDG_CONFIG_HOME`) — Meltemi never reads the credential itself (§2).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FleetProfile {
-    /// Profile name, selectable per session.
+    /// Profile name, selectable per session. It is the identifier: session
+    /// records cite it and it names the directory the provider's CLI signed in
+    /// to, so it never changes once a profile exists.
     pub name: String,
+    /// The free name a person gave it (`label`, flota-en-arbol design D4).
+    /// Shown, never used as a path; absent means the profile is called by its
+    /// identifier, which is what every profile written before this key is.
+    pub label: Option<String>,
+    /// The file that declares it. A later file overriding an earlier one by
+    /// name takes the profile, and its origin, whole.
+    pub origin: ProfileOrigin,
     /// The catalog id of the underlying agent to launch.
     pub agent: String,
     /// Environment overlay applied to the binary's subprocess (`${VAR}`
@@ -69,6 +92,15 @@ pub struct FleetProfile {
     pub model: Option<String>,
     /// The effort this profile runs by default, on the same terms.
     pub effort: Option<String>,
+}
+
+impl FleetProfile {
+    /// The name a surface shows: the free name, or the identifier when the
+    /// profile declares none.
+    #[must_use]
+    pub fn display_name(&self) -> &str {
+        self.label.as_deref().unwrap_or(&self.name)
+    }
 }
 
 /// One MCP server the user declared once, to inject into compatible agents
@@ -138,6 +170,9 @@ pub struct Config {
     /// `[permissions] project-reads = "ask"`: reading and searching inside the
     /// project ask too (permisos-sin-ruido D4).
     pub project_reads_ask: bool,
+    /// `[permissions] internal-tools = "ask"`: a tool that only organises the
+    /// agent's own work asks too (herramientas-internas-del-agente D4).
+    pub internal_tools_ask: bool,
     /// Diagnostics for invalid `[permissions]` values (default kept).
     pub permission_diagnostics: Vec<String>,
     /// `[sessions] idle-timeout`: seconds a session waits for its next
@@ -292,6 +327,58 @@ struct RawConfig {
     sessions: RawSessions,
     #[serde(default)]
     identity: RawIdentity,
+    /// The switch of the agent's internal tools, as [`internal_tools_in`] read
+    /// it from the file. Apart from the typed reading on purpose: whatever it
+    /// holds, it must not take the rest of the file with it.
+    #[serde(skip)]
+    internal_tools: Vec<InternalToolsSwitch>,
+}
+
+/// One place where a file sets the switch of the agent's internal tools, or
+/// means to.
+#[derive(Debug)]
+struct InternalToolsSwitch {
+    /// The table and the key, as written.
+    written: String,
+    /// What it holds, of whatever type.
+    value: toml::Value,
+    /// Whether it is not the setting's own spelling: `internal-tool`,
+    /// `internalTools`, or the right key under `[permission]`.
+    misnamed: bool,
+}
+
+/// Every place of a configuration file that sets the switch of the agent's
+/// internal tools: `internal-tools` under `[permissions]`, `internal_tools` as
+/// its alias, and the spellings that are plainly meant for it. Those are read
+/// too, because this is the one switch that takes a grant back: a key nobody
+/// reads would leave the grant on for somebody who wrote that they do not want
+/// it.
+fn internal_tools_in(file: &toml::Table) -> Vec<InternalToolsSwitch> {
+    let bare = |name: &str| -> String {
+        name.chars()
+            .filter(|c| !matches!(c, '-' | '_'))
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let mut found = Vec::new();
+    for table in ["permissions", "permission"] {
+        let Some(toml::Value::Table(settings)) = file.get(table) else {
+            continue;
+        };
+        for (key, value) in settings {
+            if !matches!(bare(key).as_str(), "internaltools" | "internaltool") {
+                continue;
+            }
+            let own = table == "permissions"
+                && matches!(key.as_str(), "internal-tools" | "internal_tools");
+            found.push(InternalToolsSwitch {
+                written: format!("[{table}] {key}"),
+                value: value.clone(),
+                misnamed: !own,
+            });
+        }
+    }
+    found
 }
 
 impl RawConfig {
@@ -341,7 +428,7 @@ struct RawPermissions {
     #[serde(default, rename = "no-client-grace")]
     no_client_grace: Option<i64>,
     /// `"allow"` (the default) or `"ask"`.
-    #[serde(default, rename = "project-reads")]
+    #[serde(default, rename = "project-reads", alias = "project_reads")]
     project_reads: Option<String>,
 }
 
@@ -422,6 +509,9 @@ struct RawFleet {
 #[derive(Debug, Deserialize)]
 struct RawFleetProfile {
     name: String,
+    /// The free name shown for the profile; the identifier stays `name`.
+    #[serde(default)]
+    label: Option<String>,
     agent: String,
     #[serde(default)]
     env: std::collections::BTreeMap<String, String>,
@@ -513,7 +603,7 @@ impl Config {
         // before the user's config means the merge-by-name below lets anything
         // written by hand win over a homonymous link.
         if let Some(raw) = read_config_file(&crate::subscriptions::store_path(config_dir)) {
-            config.apply(raw);
+            config.apply_from(raw, ProfileOrigin::Managed);
         }
         if let Some(raw) = read_config_file(&config_dir.join("config.toml")) {
             config.apply_identity(raw.identity_ref());
@@ -534,7 +624,7 @@ impl Config {
                         .to_string(),
                 );
             }
-            config.apply(raw);
+            config.apply_from(raw, ProfileOrigin::Project);
         }
         config.apply_env();
         config
@@ -593,7 +683,14 @@ impl Config {
         });
     }
 
+    /// Applies a file the user wrote by hand: their own `config.toml`.
     fn apply(&mut self, raw: RawConfig) {
+        self.apply_from(raw, ProfileOrigin::User);
+    }
+
+    /// Applies one file over what is already loaded. `origin` says which file
+    /// it is, for the launch profiles it declares.
+    fn apply_from(&mut self, raw: RawConfig, origin: ProfileOrigin) {
         if let Some(spec) = raw.permissions.wait
             && let Some(policy) = parse_wait(spec, "wait", &mut self.permission_diagnostics)
         {
@@ -615,6 +712,34 @@ impl Config {
                 "permissions.project-reads `{other}` is not recognized; use \"allow\" or \"ask\" \
                  (default kept)"
             )),
+        }
+        // The one switch that takes a grant back fails closed: whoever does not
+        // want this grant takes it back, on their machine or for everybody who
+        // opens the project, and no file gives it to somebody who asked to be
+        // asked. Only the grant's own word, `"allow"`, leaves it on. `"ask"`
+        // in any case asks; so does every other value, a text or not, and it
+        // is said: somebody who wrote `false`, `"never"` or `"deny"` there did
+        // not mean to keep the grant.
+        for switch in &raw.internal_tools {
+            let said = switch.value.as_str();
+            if switch.misnamed {
+                self.permission_diagnostics.push(format!(
+                    "`{}` is not a setting; write `internal-tools` under `[permissions]`. It was \
+                     read as that setting meanwhile",
+                    switch.written
+                ));
+            } else if !said.is_some_and(|said| said == "allow" || said.eq_ignore_ascii_case("ask"))
+            {
+                self.permission_diagnostics.push(format!(
+                    "permissions.internal-tools `{}` is not recognized; use \"allow\" or \"ask\". \
+                     It was read as \"ask\": only \"allow\" keeps the agent's internal tools \
+                     from asking",
+                    switch.value
+                ));
+            }
+            if said != Some("allow") {
+                self.internal_tools_ask = true;
+            }
         }
         if let Some(grace) = raw.permissions.no_client_grace {
             if grace >= 0 {
@@ -744,8 +869,25 @@ impl Config {
             if refused {
                 continue;
             }
+            // A free name the store would refuse is dropped and said, never
+            // repaired: the profile keeps resolving under its identifier.
+            let label = match raw.label.as_deref().map(crate::subscriptions::clean_label) {
+                Some(Ok(label)) => Some(label),
+                Some(Err(_)) => {
+                    self.fleet_diagnostics.push(format!(
+                        "fleet profile `{}` declares a `label` that is empty, longer than {} \
+                         characters or holds a control character; it is shown by its name instead",
+                        raw.name,
+                        crate::subscriptions::LABEL_MAX_CHARS
+                    ));
+                    None
+                }
+                None => None,
+            };
             let profile = FleetProfile {
                 name: raw.name,
+                label,
+                origin,
                 agent: raw.agent,
                 env: raw.env.into_iter().collect(),
                 // An empty string is not a choice: it would travel to the agent
@@ -835,8 +977,13 @@ pub fn looks_like_plaintext_secret(value: &str) -> bool {
 
 fn read_config_file(path: &Path) -> Option<RawConfig> {
     let contents = std::fs::read_to_string(path).ok()?;
-    match toml::from_str(&contents) {
-        Ok(raw) => Some(raw),
+    match toml::from_str::<RawConfig>(&contents) {
+        Ok(mut raw) => {
+            if let Ok(file) = contents.parse::<toml::Table>() {
+                raw.internal_tools = internal_tools_in(&file);
+            }
+            Some(raw)
+        }
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "ignoring invalid config file");
             None
@@ -975,6 +1122,96 @@ env = { PROVIDER_CONTEXT_DIR = 'C:/ctx/manual' }
         assert_eq!(work.len(), 1, "merged by name, not appended");
         assert_eq!(work[0].agent, "provider-b", "the hand-written profile wins");
         assert_eq!(work[0].env[0].1, "C:/ctx/manual");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_hand_written_profile_may_declare_its_free_name() {
+        // Scenario: Un cliente anterior sigue vinculando con el identificador
+        // (the reading half: a profile without `label` is called by its name).
+        let mut config = Config::default();
+        config.apply(
+            toml::from_str(
+                "[[fleet.profile]]\nname = \"team-b\"\nlabel = \"Equipo \\\"B\\\" 🚀\"\nagent = \"provider-a\"\n\n\
+                 [[fleet.profile]]\nname = \"plain\"\nagent = \"provider-a\"\n\n\
+                 [[fleet.profile]]\nname = \"broken\"\nlabel = \"two\\nlines\"\nagent = \"provider-a\"\n",
+            )
+            .unwrap(),
+        );
+        let by_name = |name: &str| {
+            config
+                .fleet_profiles
+                .iter()
+                .find(|p| p.name == name)
+                .unwrap_or_else(|| panic!("{name} is kept"))
+        };
+        assert_eq!(by_name("team-b").display_name(), "Equipo \"B\" 🚀");
+        assert_eq!(by_name("plain").label, None);
+        assert_eq!(by_name("plain").display_name(), "plain");
+        // A line break is refused as a name, and the profile is not lost for it.
+        assert_eq!(by_name("broken").display_name(), "broken");
+        assert!(
+            config
+                .fleet_diagnostics
+                .iter()
+                .any(|d| d.contains("`broken`") && d.contains("label")),
+            "{:?}",
+            config.fleet_diagnostics
+        );
+    }
+
+    #[test]
+    fn each_profile_remembers_the_file_that_declares_it() {
+        // Scenario: La que declara un proyecto no se confunde con la del usuario
+        let dir = std::env::temp_dir().join(format!("meltemi-cfg-origin-{}", std::process::id()));
+        let project = dir.join("repo");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(project.join(".meltemi")).unwrap();
+        std::fs::write(
+            crate::subscriptions::store_path(&dir),
+            "[[fleet.profile]]\nname = \"linked\"\nagent = \"provider-a\"\n\n\
+             [[fleet.profile]]\nname = \"shadowed\"\nagent = \"provider-a\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("config.toml"),
+            "[[fleet.profile]]\nname = \"mine\"\nagent = \"provider-a\"\n\n\
+             [[fleet.profile]]\nname = \"shadowed\"\nagent = \"provider-b\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".meltemi").join("config.toml"),
+            "[[fleet.profile]]\nname = \"team\"\nlabel = \"Equipo B\"\nagent = \"provider-a\"\n",
+        )
+        .unwrap();
+
+        let origin_of = |config: &Config, name: &str| {
+            config
+                .fleet_profiles
+                .iter()
+                .find(|p| p.name == name)
+                .map(|p| p.origin)
+        };
+        let with_project = Config::load(&dir, Some(&project));
+        assert_eq!(
+            origin_of(&with_project, "linked"),
+            Some(ProfileOrigin::Managed)
+        );
+        assert_eq!(origin_of(&with_project, "mine"), Some(ProfileOrigin::User));
+        assert_eq!(
+            origin_of(&with_project, "team"),
+            Some(ProfileOrigin::Project)
+        );
+        // The hand-written homonym wins whole: it is the user's now.
+        assert_eq!(
+            origin_of(&with_project, "shadowed"),
+            Some(ProfileOrigin::User)
+        );
+
+        // Without the project its profile is simply not there.
+        let without = Config::load(&dir, None);
+        assert_eq!(origin_of(&without, "team"), None);
+        assert_eq!(origin_of(&without, "linked"), Some(ProfileOrigin::Managed));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1250,6 +1487,157 @@ mod espera_humana_tests {
         let mut both = parse("[permissions]\nproject-reads = \"ask\"\n");
         both.apply(toml::from_str("[permissions]\nproject-reads = \"allow\"\n").expect("parses"));
         assert!(both.project_reads_ask);
+    }
+
+    /// The configuration as the daemon loads it for a project: the user's file
+    /// and the project's, each as it is on disk.
+    fn loaded(user: &str, project: &str) -> Config {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "meltemi-cfg-both-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let (home, root) = (dir.join("home"), dir.join("project"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(root.join(".meltemi")).unwrap();
+        std::fs::write(home.join("config.toml"), user).unwrap();
+        std::fs::write(root.join(".meltemi").join("config.toml"), project).unwrap();
+        let config = Config::load(&home, Some(&root));
+        std::fs::remove_dir_all(&dir).ok();
+        config
+    }
+
+    #[test]
+    fn the_agents_internal_tools_can_be_made_to_ask_and_not_to_stop_asking() {
+        // Scenario: Pedir que las internas pregunten devuelve la pregunta
+        const ASK: &str = "[permissions]\ninternal-tools = \"ask\"\n";
+        const ALLOW: &str = "[permissions]\ninternal-tools = \"allow\"\n";
+        // Nobody asks: it does not.
+        for (user, project) in [("", ""), (ALLOW, ""), ("", ALLOW), (ALLOW, ALLOW)] {
+            let config = loaded(user, project);
+            assert!(!config.internal_tools_ask, "{user:?} {project:?}");
+            assert!(config.permission_diagnostics.is_empty());
+        }
+        // The user's file asks, whatever the project's says: a project's
+        // configuration arrives with the repository, and it does not undo what
+        // the user decided for their machine.
+        for project in ["", ALLOW] {
+            assert!(loaded(ASK, project).internal_tools_ask, "{project:?}");
+        }
+        // The project's file asks, for everybody who opens it.
+        for user in ["", ALLOW] {
+            assert!(loaded(user, ASK).internal_tools_ask, "{user:?}");
+        }
+        assert!(loaded(ASK, ASK).internal_tools_ask);
+
+        // It is its own switch: the one for reads says nothing of it.
+        let reads = parse("[permissions]\nproject-reads = \"ask\"\n");
+        assert!(reads.project_reads_ask && !reads.internal_tools_ask);
+        assert!(!parse(ASK).project_reads_ask);
+    }
+
+    #[test]
+    fn the_switch_of_internal_tools_fails_closed() {
+        // Scenario: Pedir que las internas pregunten devuelve la pregunta
+        // Scenario: Solo allow deja la concesión puesta
+        //
+        // It is the one switch that takes a grant back, so only the grant's
+        // own word leaves the grant on. Everything else asks, in either file.
+        let written = |value: &str| format!("[permissions]\ninternal-tools = {value}\n");
+        // `ask`, however it is cased: asked, and nothing to say about it.
+        for value in ["\"ask\"", "\"Ask\"", "\"ASK\""] {
+            for (user, project) in [
+                (written(value), String::new()),
+                (String::new(), written(value)),
+            ] {
+                let config = loaded(&user, &project);
+                assert!(config.internal_tools_ask, "{value}");
+                assert!(config.permission_diagnostics.is_empty(), "{value}");
+            }
+        }
+        // Any other value, a text or not: asked, and said.
+        for value in [
+            "\"never\"",
+            "\"deny\"",
+            "\"prompt\"",
+            "\"manual\"",
+            "\"ask \"",
+            "\"\"",
+            "\"true\"",
+            "\"Allow\"",
+            "\"ALLOW\"",
+            "\"allow \"",
+            "false",
+            "true",
+            "0",
+            "1",
+            "[\"allow\"]",
+            "{ value = \"allow\" }",
+        ] {
+            for (user, project) in [
+                (written(value), String::new()),
+                (String::new(), written(value)),
+            ] {
+                let config = loaded(&user, &project);
+                assert!(config.internal_tools_ask, "{value}");
+                assert_eq!(config.permission_diagnostics.len(), 1, "{value}");
+                assert!(
+                    config.permission_diagnostics[0].contains("internal-tools"),
+                    "{value}: {:?}",
+                    config.permission_diagnostics
+                );
+            }
+        }
+        // A value that is not a text does not take the rest of the file with
+        // it: the user's other request to be asked is still read.
+        let config = loaded(
+            "[permissions]\nproject-reads = \"ask\"\ninternal-tools = false\nwait = 45\n",
+            "",
+        );
+        assert!(config.project_reads_ask && config.internal_tools_ask);
+        assert_eq!(config.interactive_wait(), WaitPolicy::Bounded(45));
+
+        // The key with an underscore is the same setting, and asks in silence.
+        let alias = loaded("[permissions]\ninternal_tools = \"ask\"\n", "");
+        assert!(alias.internal_tools_ask && alias.permission_diagnostics.is_empty());
+        assert!(!loaded("[permissions]\ninternal_tools = \"allow\"\n", "").internal_tools_ask);
+        // A spelling that is plainly meant for it is read as it, and said.
+        for text in [
+            "[permissions]\ninternal-tool = \"ask\"\n",
+            "[permissions]\ninternalTools = \"ask\"\n",
+            "[permission]\ninternal-tools = \"ask\"\n",
+            "[permission]\ninternal_tools = \"never\"\n",
+        ] {
+            for (user, project) in [(text, ""), ("", text)] {
+                let config = loaded(user, project);
+                assert!(config.internal_tools_ask, "{text}");
+                assert_eq!(config.permission_diagnostics.len(), 1, "{text}");
+                assert!(
+                    config.permission_diagnostics[0].contains("is not a setting"),
+                    "{text}: {:?}",
+                    config.permission_diagnostics
+                );
+            }
+        }
+        // Misnamed and saying `allow`: said, and it does not ask for more than
+        // was written.
+        let misnamed = loaded("[permission]\ninternal-tools = \"allow\"\n", "");
+        assert!(!misnamed.internal_tools_ask);
+        assert_eq!(misnamed.permission_diagnostics.len(), 1);
+
+        // No file takes the question back from another, whatever it holds.
+        const ASK: &str = "[permissions]\ninternal-tools = \"ask\"\n";
+        for other in [written("\"allow\""), written("false"), String::new()] {
+            assert!(loaded(ASK, &other).internal_tools_ask, "{other}");
+            assert!(loaded(&other, ASK).internal_tools_ask, "{other}");
+        }
+        // The switch for reads keeps reading an unknown value as before, and
+        // takes the same underscore.
+        let reads = loaded("[permissions]\nproject_reads = \"ask\"\n", "");
+        assert!(reads.project_reads_ask);
+        let odd = loaded("[permissions]\nproject-reads = \"never\"\n", "");
+        assert!(!odd.project_reads_ask && odd.permission_diagnostics.len() == 1);
     }
 
     #[test]

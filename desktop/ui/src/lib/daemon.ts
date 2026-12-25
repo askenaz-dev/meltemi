@@ -55,6 +55,12 @@ export interface DaemonError {
   remedy: string | null;
   /** Present when the refusal was about resolving an agent. */
   candidates?: AgentCandidate[];
+  /**
+   * Why a configuration was refused (2005), as the daemon sent it: a stable
+   * reason and, when the reason is about one, the request field. A reason this
+   * build does not know is shown with `detail` (flota-en-arbol design D5).
+   */
+  subscriptionRefused?: { reason: string; field?: string };
 }
 
 export interface IncomingMessage {

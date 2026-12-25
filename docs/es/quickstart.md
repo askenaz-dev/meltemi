@@ -46,8 +46,8 @@ En **Ajustes → Apariencia** elige tema, idioma, tamaño del texto y densidad.
 **Cuenta Meltemi → Iniciar sesión** abre la página oficial para acceder con
 GitHub o Google. **Gestionar cuenta** permite revisar las sesiones web. La sesión
 se conserva en el navegador. Puedes trabajar en local sin cuenta. Para Claude
-Code y Codex, inicia sesión en el CLI oficial y gestiona los perfiles en
-**Flota → Configurar**.
+Code y Codex, inicia sesión en el CLI oficial y añade configuraciones a un agente en
+**Flota**.
 
 ## 2. Comprobar que funciona
 

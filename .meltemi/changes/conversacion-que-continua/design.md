@@ -395,9 +395,13 @@ código obligó a concretar o a apartarse.
   anota qué reglas pasaron de un tramo a otro y el daemon no lo informa. Las reglas de sesión en
   vigor se siguen viendo en el menú de autonomía del compositor.
 - La configuración ausente se reconoce por el rehúso del daemon, que la nombra; el contrato no le da
-  un código propio. «Abrir el registro» cambia la conversación a su lectura de registro hasta que
-  exista la pestaña «Registro» del panel. «Enviar sin informe» elige no enviar informe y cierra el
-  diálogo; el envío lo hace el control del compositor, que dice «Continuar con un informe».
+  un código propio. «Abrir el registro» abre la pestaña «Registro» del panel lateral de
+  `paneles-a-un-gesto`. El informe sigue en un diálogo: el panel llegó sin una pestaña «Informe», y
+  añadirla es una tarea propia. «Enviar sin informe» elige no enviar informe y cierra el diálogo; el
+  envío lo hace el control del compositor, que dice «Continuar con un informe».
+- El panel lateral se recuerda por conversación: un tramo que la continúa conserva el panel
+  abierto. Los participantes se listan en la pestaña «Tareas», cada uno como una conversación, con
+  su pausa.
 - El aviso «{título}: {agente} no arrancó» renueva el aviso que deja el final del tramo, que tiene
   la misma clave: no se apilan dos.
 - La cabecera dice «Empezó el …» con el inicio del primer tramo que lista `session/list`, y «desde

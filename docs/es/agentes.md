@@ -145,6 +145,16 @@ agente pida permiso a Meltemi. Lee las restricciones de la entrada y revisa la s
   vez por una llamada que ya permitiste. El adaptador contesta esa segunda pregunta con tu
   decisión cuando la llamada, la herramienta y sus argumentos son los mismos; si algo
   difiere, se te pregunta.
+- Herramientas internas: `ToolSearch` y `EnterPlanMode`, medidas con Claude Code 2.1.336. Solo
+  organizan el trabajo de la propia CLI, así que fuera de `manual` pasan sin preguntar y la
+  conversación lo dice. El adaptador declara interna una herramienta solo por su nombre exacto y
+  solo con los argumentos con que se midió: `ToolSearch` con un `query` de nombres de herramientas
+  o palabras sueltas y, como mucho, `max_results`; `EnterPlanMode` sin ninguno. Todo lo demás
+  pregunta como antes: una herramienta de un servidor MCP, se llame como se llame; `ExitPlanMode`,
+  que presenta un plan para aprobar; `Agent`, `Skill` y `AskUserQuestion`; y cualquier herramienta
+  que añada una versión posterior de la CLI. El adaptador sigue relevando cada llamada al proxy de
+  permisos y no contesta ninguna por su cuenta. Consulta
+  [cuánto decide una sesión por su cuenta](sesion-libre.md).
 - Controles por sesión mediante argumento de inicio: `model` y `effort`. Puedes elegir uno o ambos al abrir Claude Code.
 
 ### codex-cli — Codex CLI
@@ -219,15 +229,16 @@ componen las dos cosas aún no se ha medido con una sesión real.
 
 ## Trabajar con varios agentes en el escritorio
 
-Abre una conversación y pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta
-con instrucciones, historial y permisos propios. Coordina las ediciones sobre los mismos
-archivos. El selector permite volver a cada conversación, también a las que están en pausa. Cada
+Abre una conversación, abre **Sesión** en [su panel](sesion-libre.md#el-panel-de-la-sesión) y
+pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta con instrucciones, historial y
+permisos propios. Coordina las ediciones sobre los mismos archivos. La pestaña **Tareas** lista
+los agentes del trabajo, también los que están en pausa, y abre cada conversación. Cada
 participante es una conversación, la hayas retomado las veces que sea: el escritorio guarda
 juntos sus identificadores en el estado de la interfaz, y un grupo guardado con el
 identificador de un tramo anterior abre su conversación. **Pausar** cierra el proceso del
 agente elegido; la conversación queda y se retoma al escribir.
 
-**Cambiar perfil** abre otra conversación con los ajustes editables. Escribe el contexto
+**Cambiar configuración** abre otra conversación con los ajustes editables. Escribe el contexto
 que quieras compartir. Claude Code recibe modelo y esfuerzo al arrancar (comprobado con
 2.1.336). Con Codex, entre turnos puedes elegir los modelos y niveles de esfuerzo que
 devuelva el CLI. La elección rige desde el próximo turno y puede afectar a la caché y al
@@ -255,8 +266,8 @@ hechas para la conversación siguen rigiendo mientras el daemon siga vivo.
 ## Modelo y esfuerzo por sesión
 
 Una sesión puede pedir un modelo y un esfuerzo: con `--model` y `--effort` en `meltemi session`,
-los controles de modelo y esfuerzo del compositor de escritorio, o `model` y `effort` en un
-perfil de inicio. Meltemi no mantiene un catálogo de modelos (constitución §5): los nombres
+los controles de modelo y esfuerzo del compositor de escritorio, o `model` y `effort` en una
+configuración escrita a mano. Meltemi no mantiene un catálogo de modelos (constitución §5): los nombres
 son los del proveedor y cada uno llega al agente por la vía que éste admite.
 
 1. **Un argumento de inicio que declara su entrada.** El campo `levers` del catálogo enumera
@@ -285,7 +296,7 @@ son los del proveedor y cada uno llega al agente por la vía que éste admite.
 Cancelar mientras se establece un control termina la sesión sin enviar un prompt. El historial
 enumera lo que gobernó la sesión, y un control rechazado nunca figura como el modelo con el
 que se ejecutó. `propose`, `explore`, `plan`, `constitution`, `dispatch` e `implement` aplican
-los controles de un perfil del mismo modo, antes de crear nada.
+los controles de una configuración del mismo modo, antes de crear nada.
 
 La categoría es la clave de forma deliberada: ACP la presenta como dato de interfaz, pero
 ningún otro dato permite distinguir «el modelo» sin adivinar por identificador o por valor.
@@ -354,10 +365,13 @@ Si un agente que instalaste aparece como no detectado:
 ## Lead Agent
 
 En el compositor del IDE, abre un proyecto Git y selecciona **Lead Agent**.
-Elige un perfil de Claude Code para coordinar y nombra los perfiles de Claude
-Code o Codex que deban trabajar. El compositor lista los coordinadores activos.
-La sesión muestra las preguntas, los permisos pendientes y las sesiones de
-los trabajadores. En la TUI, usa las flechas izquierda y derecha para elegir
+Elige una configuración de Claude Code para coordinar y nombra las configuraciones
+de Claude Code o Codex que deban trabajar. El compositor lista los coordinadores activos.
+La pestaña **Tareas** del panel de la sesión muestra las preguntas, los permisos
+pendientes y cada trabajador con su estado, su agente, su rama y su resultado.
+Abre la sesión de cada uno y permite detener a un trabajador, o al coordinador
+con su equipo. La cabecera de la sesión cuenta lo que sigue en marcha y lleva a
+la pestaña. En la TUI, usa las flechas izquierda y derecha para elegir
 un trabajador y Enter para abrirlo.
 
 En la configuración de usuario, `[lead]` admite
@@ -378,71 +392,105 @@ el código de salida ante un fallo.
 Usa `meltemi lead list`, `meltemi lead status <proyecto> <sesión>` o
 `meltemi lead stop <proyecto> <sesión>` desde la terminal.
 
-## Varias cuentas y suscripciones
+## Varias configuraciones de un agente
 
-### Mediante vinculación (recomendado)
+Una **configuración** es aquello con lo que una sesión ejecuta un agente: la carpeta donde
+su CLI inició sesión. Todo agente instalado tiene una que nadie creó, la **predeterminada**:
+la carpeta que su CLI usa cuando no se le indica otra. Añades otra para usar el mismo agente
+con otra cuenta: la del trabajo, una personal.
+
+La Flota las muestra como un árbol. Cada agente instalado es una fila y debajo van sus
+configuraciones, empezando por la predeterminada. Los agentes sin instalar se reúnen al
+final, plegados, cada uno con la forma de instalarlo. `meltemi fleet` y la vista Flota del
+shell interactivo dibujan el mismo árbol en texto.
+
+### Desde Meltemi (recomendado)
 
 Cuando el catálogo declara la **variable de contexto de autenticación** de una entrada,
-vincular una suscripción es una sola acción desde cualquier interfaz:
+añadir una configuración es una sola acción desde cualquier interfaz:
 
 ```
-meltemi link claude-code personal
+meltemi link claude-code Cuenta del trabajo
 ```
 
-También puedes usar **Flota → Añadir cuenta** en la fila del proveedor
-o el comando `link` del shell interactivo. La vinculación escribe un perfil de inicio cuyo
-entorno fija esa variable en un directorio nuevo y vacío dentro del directorio de datos de
-Meltemi, y responde con la **acción de inicio de sesión** que debes ejecutar una vez. El binario
-oficial del proveedor se autentica allí por su cuenta; Meltemi nunca ejecuta el inicio de
-sesión, nunca lee el directorio y nunca lo borra: desvincular lo deja allí, con su nombre.
+También puedes usar **Flota → Añadir configuración** en la fila del agente o el comando
+`link` del shell interactivo. El nombre es tuyo: admite mayúsculas, espacios y tildes. De él
+Meltemi deriva un **identificador** —minúsculas, cifras y guiones; aquí,
+`cuenta-del-trabajo`—, que nombra la carpeta y es lo que usan una sesión y un guion. Todas
+las interfaces lo muestran antes de crear nada: el escritorio bajo el campo del nombre, el
+shell en su campo de captura y el CLI con `--dry-run`. Con `--id` un guion fija el
+identificador.
+
+Al añadirla se escribe un perfil de inicio cuyo entorno fija esa variable en un directorio
+nuevo y vacío dentro del directorio de datos de Meltemi, y la respuesta trae el **comando
+para iniciar sesión**, que ejecutas una vez. El binario oficial del proveedor se autentica
+allí por sí mismo; Meltemi nunca ejecuta el inicio de sesión, nunca lee el directorio y nunca
+lo borra: quitar una configuración lo deja allí, con su nombre.
+
+Cambiar el nombre cambia el nombre y nada más:
+
+```
+meltemi rename cuenta-del-trabajo Cliente A
+```
+
+El identificador sigue siendo `cuenta-del-trabajo`, y la carpeta donde el CLI inició sesión
+no se mueve. Las sesiones guardan el identificador, así que las que ya corrieron muestran el
+nombre nuevo.
 
 Las variables son datos del catálogo, verificados con las CLI reales:
 
-| Entrada       | Variable            | Acción de inicio de sesión          | Verificación                                                                                             |
-| ------------- | ------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Entrada       | Variable            | Comando para iniciar sesión    | Verificación                                                                                             |
+| ------------- | ------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------- |
 | `claude-code` | `CLAUDE_CONFIG_DIR` | `claude auth login --claudeai` | 2026-08-08: un contexto vacío informa de que no hay sesión, mientras el predeterminado sigue autenticado |
-| `codex-cli`   | `CODEX_HOME`        | `codex login`                       | 2026-08-08, misma comprobación                                                                           |
+| `codex-cli`   | `CODEX_HOME`        | `codex login`                  | 2026-08-08, misma comprobación                                                                           |
 
-Los perfiles vinculados viven en `subscriptions.toml`, junto a tu `config.toml`. Se gestionan
-automáticamente y se cargan primero, por lo que un perfil escrito a mano con el mismo nombre
-**tiene prioridad**, y `unlink` se niega a modificar los escritos a mano. Si dos perfiles de
-un agente resuelven al mismo contexto, se informa explícitamente: es una suscripción con
-dos nombres.
+Las configuraciones creadas desde Meltemi viven en `subscriptions.toml`, junto a tu
+`config.toml`. Se gestionan automáticamente y se cargan primero, por lo que una escrita a
+mano con el mismo identificador **tiene prioridad**, y ni `rename` ni `unlink` tocan una
+escrita a mano: la Flota dice que está escrita a mano y nombra su archivo. Dos
+configuraciones de un agente no pueden llamarse igual, sin distinguir mayúsculas. Si dos
+resuelven al mismo contexto, se informa explícitamente: es una misma cuenta con dos nombres.
 
-### Mediante configuración manual
+### A mano
 
-**Flota → Añadir perfil** acepta la variable de directorio documentada por el
-proveedor. Selecciona ese contexto en una terminal e inicia sesión con su CLI.
+Cuando el catálogo no declara la variable de un agente, **Añadir configuración** pide la
+variable de directorio que documenta su proveedor. Meltemi crea un directorio de contexto y
+muestra el comando de shell para elegirlo. Inicia sesión desde esa terminal con el CLI del
+proveedor. Hace falta un proveedor que admita un directorio de autenticación aparte, y solo
+el escritorio pide la variable: desde una terminal, escribe tú la configuración.
 
-
-Los perfiles de inicio permiten ejecutar varias cuentas del mismo proveedor, como dos
-suscripciones de Claude, una laboral y otra personal, redirigiendo el **contexto de
-autenticación** del binario oficial. Meltemi nunca lee, guarda ni reenvía credenciales;
-el binario se autentica con el contexto que recibe.
+Una configuración también se puede escribir en un archivo, como perfil de inicio. Permite
+usar varias cuentas del mismo proveedor, como dos cuentas de Claude, una laboral y otra
+personal, redirigiendo el **contexto de autenticación** del binario oficial. Meltemi nunca
+lee, guarda ni reenvía credenciales; el binario se autentica con el contexto que recibe.
 
 En `.meltemi/config.toml`:
 
 ```toml
 [[fleet.profile]]
 name = "claude-personal"
+label = "Personal"
 agent = "claude-code"
 env = { CLAUDE_CONFIG_DIR = "${CLAUDE_PERSONAL_DIR}" }
 
 [[fleet.profile]]
 name = "claude-work"
+label = "Cuenta del trabajo"
 agent = "claude-code"
 env = { CLAUDE_CONFIG_DIR = "${CLAUDE_WORK_DIR}" }
 ```
 
-Antes de iniciar el daemon, establece `CLAUDE_PERSONAL_DIR` y `CLAUDE_WORK_DIR` con las rutas
-completas de los directorios separados de configuración del agente. Los valores aceptan
-referencias `${VAR}` que ocupen **todo el valor**, resueltas a partir del entorno del daemon
-al iniciar el agente. Una referencia incluida dentro de una ruta más larga no se expande.
-Se rechaza cualquier valor que parezca un secreto en texto plano.
+`name` es el identificador y `label`, que es opcional, el nombre que se muestra; sin él, la
+configuración se muestra con su identificador. Antes de iniciar el daemon, establece
+`CLAUDE_PERSONAL_DIR` y `CLAUDE_WORK_DIR` con las rutas completas de los directorios
+separados de configuración del agente. Los valores aceptan referencias `${VAR}` que ocupen
+**todo el valor**, resueltas a partir del entorno del daemon al iniciar el agente. Una
+referencia incluida dentro de una ruta más larga no se expande. Se rechaza cualquier valor
+que parezca un secreto en texto plano.
 
-Los perfiles aparecen como filas propias en la Flota, con origen `profile` y el agente que
-inician, y seleccionas uno por sesión. Así, un proyecto puede ejecutar `claude-personal` y
-`claude-work` al mismo tiempo en worktrees separados.
+Estas aparecen en la Flota bajo el agente que inician, marcadas como escritas a mano, y
+eliges una por sesión. Así, un proyecto puede ejecutar `claude-personal` y `claude-work` al
+mismo tiempo en worktrees separados.
 
 ## Declarar un agente que Meltemi no conoce
 

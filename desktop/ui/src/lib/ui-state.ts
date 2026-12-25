@@ -7,6 +7,7 @@ import { joinWork, type WorkGroups } from "./work-groups";
 import type { NoticeCorner } from "./notice-place";
 import { noticeSettings, type NoticeClass, type NoticeMedium } from "./notice-settings";
 import { setNoticeLife } from "./notices";
+import { panelOf, withPanel, type PanelMemory, type StoredPanel } from "./side-panel";
 import { invoke } from "@tauri-apps/api/core";
 import { get, writable, type Readable } from "svelte/store";
 
@@ -43,6 +44,11 @@ export interface UiState {
    * (primer-arranque-del-home design D3).
    */
   fleetGreeted: boolean;
+  /**
+   * What the person folded and unfolded in the fleet tree, by node. A node
+   * that is not here is shown as it is born (flota-en-arbol design D1).
+   */
+  fleetFolds: Record<string, boolean>;
   /** Whether anything is said outside the window. Absent means yes. It is the
       switch that existed before the medium did, and it is kept in step with it
       so that a state written by one version reads the same in another
@@ -61,6 +67,12 @@ export interface UiState {
       on; config.toml can still turn it off (actualizar-desde-el-cliente D5). */
   updatesEnabled: boolean;
   updateOnExit: boolean;
+  /** Width of a session's side panel in px; null means its default. One for
+      the whole application (paneles-a-un-gesto D1). */
+  sidePanelWidth: number | null;
+  /** What each conversation remembers of its side panel: its tabs, the one in
+      front and whether it shows. The fifty most recent, the latest first. */
+  sidePanels: StoredPanel[];
 }
 
 const EMPTY: UiState = {
@@ -80,6 +92,7 @@ const EMPTY: UiState = {
   navWidth: null,
   navOpenExpanded: false,
   fleetGreeted: false,
+  fleetFolds: {},
   noticesEnabled: true,
   noticeCorner: null,
   noticeLife: null,
@@ -87,6 +100,8 @@ const EMPTY: UiState = {
   noticeOff: [],
   updatesEnabled: true,
   updateOnExit: false,
+  sidePanelWidth: null,
+  sidePanels: [],
 };
 
 const store = writable<UiState>(EMPTY);
@@ -105,7 +120,9 @@ export async function loadUiState(): Promise<UiState> {
   state.workGroups ??= {};
   state.editorRecents ??= {};
   state.paletteUsage ??= {};
+  state.fleetFolds ??= {};
   state.noticeOff ??= [];
+  state.sidePanels ??= [];
   store.set(state);
   loaded = true;
   setNoticeLife(noticeSettings(state).life);
@@ -226,9 +243,35 @@ export function setUpdateOnExit(on: boolean): void {
   persist({ ...get(store), updateOnExit: on });
 }
 
+/** Remembers the side panel's width, on release and never mid-drag. */
+export function setSidePanelWidth(px: number | null): void {
+  persist({ ...get(store), sidePanelWidth: px });
+}
+
+/** Remembers what a conversation has in its side panel. */
+export function rememberPanel(sessionId: string, memory: PanelMemory): void {
+  const state = get(store);
+  persist({ ...state, sidePanels: withPanel(state.sidePanels, sessionId, memory) });
+}
+
+/** A conversation that continues in a new session takes its panel with it. */
+export function inheritPanel(from: string, to: string): void {
+  const state = get(store);
+  const kept = panelOf(state.sidePanels, from);
+  if (kept.tabs.length === 0 || state.sidePanels.some((panel) => panel.id === to)) return;
+  persist({ ...state, sidePanels: withPanel(state.sidePanels, to, kept) });
+}
+
 /** Marks the fleet acknowledgement as said, so it is never said twice. */
 export function markFleetGreeted(): void {
   persist({ ...get(store), fleetGreeted: true });
+}
+
+/** Remembers that the person folded or unfolded a node of the fleet tree. */
+export function setFleetFold(node: string, expanded: boolean): void {
+  const current = get(store);
+  if (current.fleetFolds[node] === expanded) return;
+  persist({ ...current, fleetFolds: { ...current.fleetFolds, [node]: expanded } });
 }
 
 /** Records a palette invocation: recency + count drive the frecency order. */

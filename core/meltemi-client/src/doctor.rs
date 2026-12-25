@@ -1096,6 +1096,8 @@ mod tests {
             auth_context_var: None,
             model: None,
             effort: None,
+            origin: None,
+            context_vars: Vec::new(),
         }
     }
 

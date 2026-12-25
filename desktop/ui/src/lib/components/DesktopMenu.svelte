@@ -4,17 +4,33 @@
   import { t } from "../i18n";
   import type { MessageKey } from "../messages";
   import type { IconName } from "../icons";
+  import { chordWords, offeredEntries } from "../side-panel";
   import Icon from "./Icon.svelte";
 
-  let { command, editor, dirty, blocked }: {
+  let { command, editor, dirty, blocked, panel = false }: {
     command: (action: string, origin: HTMLElement | null) => void;
     editor: boolean;
     dirty: boolean;
     blocked: boolean;
+    /** Whether a conversation is in front: only then is there a panel to open. */
+    panel?: boolean;
   } = $props();
 
+  const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+  /** What the side panel can show, as entries of this menu: the same list its
+      own "+" offers, with the same chords (paneles-a-un-gesto D2). */
+  const panelItems = $derived<Item[]>([
+    ["panel:toggle", "panel.toggle", chordWords($t("panel.chord.toggle"), mac)],
+    ...offeredEntries().map((entry): Item => [
+      "panel:" + entry.id,
+      entry.label,
+      entry.chordLabel ? chordWords($t(entry.chordLabel), mac) : "",
+      entry.icon,
+    ]),
+  ]);
+
   type Item = [string, MessageKey, string?, IconName?];
-  const groups: {title: MessageKey; items: Item[]}[] = [
+  const groups = $derived<{title: MessageKey; items: Item[]}[]>([
     {title:"desk.file", items:[
       ["new","desk.new","Ctrl+N","plus"], ["folder","projects.open","","project"],
       ["open","desk.open","Ctrl+P","editor"], ["save","desk.save","Ctrl+S","save"],
@@ -28,7 +44,8 @@
     {title:"desk.view", items:[
       ["palette","palette.open","Ctrl+K","search"], ["sessions","nav.sessions","1"],
       ["project","nav.project","2"], ["permissions","nav.permissions","3"],
-      ["fleet","nav.fleet","4"], ["analytics","nav.analytics","5"], ["editor","nav.editor"]
+      ["fleet","nav.fleet","4"], ["analytics","nav.analytics","5"], ["editor","nav.editor"],
+      ...panelItems
     ]},
     {title:"desk.session", items:[
       ["new","desk.new","Ctrl+N","plus"], ["propose","desk.propose"], ["explore","desk.explore"]
@@ -36,8 +53,8 @@
     {title:"desk.help", items:[
       ["guide","desk.keys","?"], ["updates","settings.updates","","refresh"], ["about","settings.tabs.about"]
     ]}
-  ];
-  const tools = [groups[0].items[0],groups[0].items[1],groups[0].items[3],...groups[1].items.slice(0,2)];
+  ]);
+  const tools = $derived([groups[0].items[0],groups[0].items[1],groups[0].items[3],...groups[1].items.slice(0,2)]);
   let bar: HTMLElement;
   let opened = $state(-1);
   let origin = $state<HTMLElement|null>(null);
@@ -46,6 +63,7 @@
     if (e.target instanceof HTMLElement && !bar?.contains(e.target)) origin = e.target;
   }
   function disabled(id: string) {
+    if (id.startsWith("panel:")) return !panel;
     if (id === "save") return !editor;
     if (id === "saveAll") return !dirty;
     if (["undo","redo","cut","paste","selectAll"].includes(id)) {

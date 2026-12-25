@@ -7,15 +7,26 @@
   let {
     label,
     onClose,
+    takeFocus = true,
     children,
-  }: { label: string; onClose: () => void; children: Snippet } = $props();
+  }: {
+    label: string;
+    onClose: () => void;
+    /**
+     * Whether the drawer takes the keyboard. It does, unless the view that
+     * opens it has just put the focus somewhere that matters more — the row
+     * of something the person has just created (flota-en-arbol).
+     */
+    takeFocus?: boolean;
+    children: Snippet;
+  } = $props();
 
   let panel: HTMLElement | null = $state(null);
 
   // Opening the drawer moves the focus into it, so a keyboard user is where the
   // detail is; Escape (below) returns them to the list.
   $effect(() => {
-    panel?.focus();
+    if (takeFocus) panel?.focus();
   });
 
 </script>

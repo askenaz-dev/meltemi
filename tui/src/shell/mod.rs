@@ -11,6 +11,7 @@ pub mod bell;
 pub mod buckets;
 pub mod changes;
 pub mod conn;
+pub mod fleet_tree;
 pub mod glyphs;
 pub mod keymap;
 pub mod live;
@@ -414,21 +415,45 @@ fn handle_action(
             let _ = commands.send(Command::IdentityLink { hostname });
         }
         // The Input overlay's raw `agent name`: parsed HERE so a malformed
-        // line becomes a visible notice instead of a guessed request.
+        // line becomes a visible notice instead of a guessed request. The
+        // first word is the agent and all the rest is the name, verbatim.
         Some(Effect::LinkSubscription(raw)) => {
-            let mut parts = raw.split_whitespace();
-            match (parts.next(), parts.next(), parts.next()) {
-                (Some(agent), Some(name), None) => {
+            live.link_preview = None;
+            match state::first_word_and_rest(&raw) {
+                Some((agent, label)) => {
                     let _ = commands.send(Command::LinkSubscription {
                         agent: agent.to_string(),
-                        name: name.to_string(),
+                        label: label.to_string(),
                     });
                 }
-                _ => live
+                None => live
                     .notices
                     .push(messages::text(messages::Msg::LinkBadInput, lang).to_string()),
             }
         }
+        // The field changed: ask what identifier its name would get. With no
+        // name yet there is nothing to ask, and what was answered is stale.
+        Some(Effect::PreviewLink(raw)) => match state::first_word_and_rest(&raw) {
+            Some((agent, label)) => {
+                let _ = commands.send(Command::PreviewLink {
+                    agent: agent.to_string(),
+                    label: label.to_string(),
+                    input: raw,
+                });
+            }
+            None => live.link_preview = None,
+        },
+        Some(Effect::RenameSubscription(raw)) => match state::first_word_and_rest(&raw) {
+            Some((id, label)) => {
+                let _ = commands.send(Command::RenameSubscription {
+                    id: id.to_string(),
+                    label: label.to_string(),
+                });
+            }
+            None => live
+                .notices
+                .push(messages::text(messages::Msg::RenameBadInput, lang).to_string()),
+        },
         Some(Effect::UnlinkSubscription(name)) => {
             let _ = commands.send(Command::UnlinkSubscription(name));
         }
@@ -739,6 +764,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         live
@@ -865,6 +891,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
 
@@ -912,6 +939,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
 
@@ -939,6 +967,7 @@ mod tests {
             resumable: true,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         direct_from_palette(&mut state, &mut live, &tx, "algo");
@@ -982,6 +1011,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         handle_action(&mut state, &mut live, Action::DrillIn, Lang::Es, &tx);
@@ -1084,6 +1114,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
         }]));
         live
