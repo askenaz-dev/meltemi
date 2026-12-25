@@ -11,7 +11,7 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -125,7 +125,7 @@ async fn conversations_are_listed_read_and_continued_from_any_shell() {
 
 // Scenario: continue sin instrucción no cambia nada
 // Scenario: continue retoma y dice que retomó
-async fn continue_without_and_with_an_instruction(endpoint: &str, root: &PathBuf) -> String {
+async fn continue_without_and_with_an_instruction(endpoint: &str, root: &Path) -> String {
     let root = root.to_str().unwrap();
     let id = opened(endpoint, root, "Escribe un saludo").await;
     let before = the_only_conversation(endpoint, root).await;
@@ -159,7 +159,7 @@ async fn continue_without_and_with_an_instruction(endpoint: &str, root: &PathBuf
 
 // Scenario: conversations lista una fila por conversación
 // Scenario: log con thread imprime el hilo entero
-async fn the_thread_and_the_list_say_one_conversation(endpoint: &str, root: &PathBuf, id: &str) {
+async fn the_thread_and_the_list_say_one_conversation(endpoint: &str, root: &Path, id: &str) {
     let root = root.to_str().unwrap();
     // Three stretches, one entry.
     let only = the_only_conversation(endpoint, root).await;
@@ -191,7 +191,7 @@ async fn the_thread_and_the_list_say_one_conversation(endpoint: &str, root: &Pat
 
 // Scenario: continue con informe dice que no es una reanudación
 // Scenario: El informe se imprime sin enviar
-async fn the_report_is_printed_and_sent_as_asked(endpoint: &str, root: &PathBuf) {
+async fn the_report_is_printed_and_sent_as_asked(endpoint: &str, root: &Path) {
     let root_text = root.to_str().unwrap();
     let id = opened(endpoint, root_text, "Diseña el compositor").await;
     let before = the_only_conversation(endpoint, root_text).await;

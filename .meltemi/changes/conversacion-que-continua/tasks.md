@@ -23,7 +23,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 - [x] 1.5 Escritorio y Android: la burbuja «no enviada» con «Reenviar» y «Editar»; la
   frase del fallo por clase y fase, con «Ver lo que dijo el agente»; la expresión
   regular solo para registros anteriores (D6, D7), con pruebas de módulo del plegado
-- [ ] 1.6 El día en la cabecera, en la pestaña sin título y en la TUI (Pantallas), con
+- [x] 1.6 El día en la cabecera, en la pestaña sin título y en la TUI (Pantallas), con
   pruebas del formato en los dos idiomas
 
 ## 2. La conversación en el contrato
@@ -65,7 +65,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 - [x] 4.3 Android (`Mobile.svelte`): lista e hilo por conversación, el campo en la
   pausa con su frase y `detach`, «Reenviar», controles de 48 px (D10, P5); prueba en
   `desktop/tests/scenarios_mobile.rs`
-- [ ] 4.4 TUI: fila por conversación con `‖`, `=` y «en pausa»; hilo con líneas de
+- [x] 4.4 TUI: fila por conversación con `‖`, `=` y «en pausa»; hilo con líneas de
   pausa; el pie dice qué hará `Enter`; teclas de detalle del fallo y de reenviar (D10)
 - [x] 4.5 CLI: `conversations`, `continue` con `--last` y `--mode`, `log --thread` y
   `watch --thread`; ayuda y referencia regeneradas
@@ -80,7 +80,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 - [x] 5.2 Escritorio: la frase del caso, la pestaña «Informe» editable —un diálogo
   hasta que exista el panel de `paneles-a-un-gesto`—, la carga rehusada con sus dos
   salidas y la configuración ausente (D5, D9)
-- [ ] 5.3 Android, TUI y CLI: el informe de solo lectura; `--report`, `--report-file`
+- [x] 5.3 Android, TUI y CLI: el informe de solo lectura; `--report`, `--report-file`
   y `--no-report`, con pruebas
 
 ## 6. Cierre

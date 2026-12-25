@@ -419,6 +419,22 @@ pub enum Update {
     /// and this coexist without either having to win (estado-en-vivo design
     /// D1).
     SessionState(meltemi_proto::SessionStateParams),
+    /// The pause of every row that stands for a conversation with no process,
+    /// by row id, as `conversation/list` declared it (conversacion-que-continua
+    /// D3). Sent with each refresh of the list, before the rows.
+    Pauses(HashMap<String, meltemi_proto::ConversationPause>),
+    /// A text to read in its own window: the hand-off report, or what the
+    /// agent said of a failure (conversacion-que-continua D7, D9).
+    Reading {
+        title: String,
+        body: String,
+    },
+    /// The instruction of the open conversation that did not go out and may be
+    /// sent again: nothing was sent after it (conversacion-que-continua D6).
+    Resendable {
+        session_id: String,
+        instruction: Option<String>,
+    },
 }
 
 /// How many notices the list remembers of this run (avisos-que-se-van D10).
@@ -501,6 +517,12 @@ pub struct LiveData {
     /// The spinner's frame and the instant the clocks count against, fixed by
     /// the event loop before each draw (senales-de-vida D5).
     pub pulse: Pulse,
+    /// The pause of each row whose conversation has no process, by row id.
+    pub pauses: HashMap<String, meltemi_proto::ConversationPause>,
+    /// What the reading window shows, when it is open: its title and its text.
+    pub reading: Option<(String, String)>,
+    /// The open conversation's instruction that did not go out, and whose.
+    pub resendable: Option<(String, String)>,
 }
 
 impl Default for LiveData {
@@ -546,6 +568,30 @@ impl LiveData {
             observed_live: None,
             governing: HashMap::new(),
             pulse: Pulse::default(),
+            pauses: HashMap::new(),
+            reading: None,
+            resendable: None,
+        }
+    }
+
+    /// The pause of a row that stands for a conversation with no process.
+    #[must_use]
+    pub fn pause_of(&self, row: &SessionRow) -> Option<&meltemi_proto::ConversationPause> {
+        if row.is_historical() {
+            self.pauses.get(&row.id)
+        } else {
+            None
+        }
+    }
+
+    /// Whether an instruction has anywhere to go: a live session takes it, a
+    /// paused conversation is continued by what the daemon declared, and one a
+    /// flow opened is continued from its flow (conversacion-que-continua D5).
+    #[must_use]
+    pub fn accepts(&self, row: &SessionRow) -> bool {
+        match self.pause_of(row) {
+            Some(pause) => pause.continuation != meltemi_proto::Continuation::None,
+            None => row.accepts_instruction(),
         }
     }
 
@@ -662,6 +708,12 @@ impl LiveData {
                 }
                 self.conn = conn;
             }
+            Update::Pauses(pauses) => self.pauses = pauses,
+            Update::Reading { title, body } => self.reading = Some((title, body)),
+            Update::Resendable {
+                session_id,
+                instruction,
+            } => self.resendable = instruction.map(|text| (session_id, text)),
             Update::Sessions(rows) => {
                 self.sessions = rows;
                 if self.selected >= self.sessions.len() {

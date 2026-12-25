@@ -309,6 +309,63 @@ fn handle_action(
         }
     }
 
+    // A paused conversation (conversacion-que-continua D10): Enter opens the
+    // field that continues it, over its thread; `i` reads its report, `d` what
+    // its agent said of the failure, and `r` sends again what did not go out.
+    if state.top_overlay().is_none() && state.view() == View::Sessions {
+        let paused = live.selected_session().and_then(|row| {
+            live.pause_of(row)
+                .cloned()
+                .map(|pause| (row.clone(), pause))
+        });
+        if let Some((row, pause)) = paused {
+            let drilled = matches!(state.drill(), Some(state::Drill::Session));
+            match action {
+                Action::DrillIn if live.accepts(&row) => {
+                    if !state.is_drilled() {
+                        let _ = state.reduce(Action::DrillIn);
+                        inspect_session(live, commands);
+                    }
+                    state.open_direct();
+                    return false;
+                }
+                Action::Local('i')
+                    if drilled && pause.continuation == meltemi_proto::Continuation::Handoff =>
+                {
+                    let _ = commands.send(Command::HandoffReport {
+                        conversation_id: row.id.clone(),
+                    });
+                    state.open_reading();
+                    return false;
+                }
+                Action::Local('d') if drilled && pause.cause.is_some() => {
+                    if let Some(cause) = &pause.cause {
+                        live.reading = Some((
+                            thread::failure_title(lang).to_string(),
+                            thread::cause_text(cause, lang),
+                        ));
+                        state.open_reading();
+                    }
+                    return false;
+                }
+                Action::Local('r') if drilled => {
+                    if let Some((_, instruction)) =
+                        live.resendable.clone().filter(|(id, _)| id == &row.id)
+                    {
+                        let _ = commands.send(Command::Direct {
+                            session_id: row.id.clone(),
+                            project_root: row.project_root.clone(),
+                            instruction,
+                            interrupt: false,
+                        });
+                    }
+                    return false;
+                }
+                _ => {}
+            }
+        }
+    }
+
     let was_fleet = state.view() == View::Fleet;
     let was_project = state.view() == View::Project;
     let was_drilled = state.is_drilled();
@@ -444,7 +501,7 @@ fn handle_action(
             // A session that ended and cannot be resumed has nowhere to put an
             // instruction. The field already said so; sending anyway would only
             // trade a stated fact for a round trip that fails.
-            Some(row) if !row.accepts_instruction() => live
+            Some(row) if !live.accepts(row) => live
                 .notices
                 .push(messages::text(messages::Msg::DirectNotResumable, lang).to_string()),
             // The instruction belongs to the session on screen. Whether it
@@ -647,6 +704,148 @@ mod tests {
     use super::*;
     use crate::shell::live::{SessionRow, Update};
     use meltemi_proto::SessionState;
+
+    /// One ended session standing for a conversation paused with `pause`.
+    fn paused(continuation: meltemi_proto::Continuation, failed: bool) -> LiveData {
+        let mut live = LiveData::new();
+        let mut pauses = std::collections::HashMap::new();
+        pauses.insert(
+            "s-1".to_string(),
+            meltemi_proto::ConversationPause {
+                reason: meltemi_proto::PauseReason::StartFailed,
+                since: "2026-12-24T07:00:05Z".into(),
+                failed,
+                phase: Some(meltemi_proto::FailurePhase::Handshake),
+                cause: failed.then(|| meltemi_proto::FailureCause {
+                    kind: Some("provider_handshake_failed".into()),
+                    layer: Some("cli".into()),
+                    detail: "El CLI no contestó en 60 segundos.".into(),
+                    remedy: Some("Comprueba que el CLI arranca a mano.".into()),
+                }),
+                continuation,
+                unsent: 1,
+            },
+        );
+        live.apply(Update::Pauses(pauses));
+        live.apply(Update::Sessions(vec![SessionRow {
+            started_at: String::new(),
+            ended_at: None,
+            mode: None,
+            model: None,
+            id: "s-1".into(),
+            agent: "mock".into(),
+            state: SessionState::Interrupted,
+            project_root: "/repo".into(),
+            resumable: false,
+            agent_id: None,
+            profile: None,
+            title: None,
+        }]));
+        live
+    }
+
+    // Scenario: Retomar desde el terminal sigue en la misma fila
+    #[test]
+    fn enter_on_a_paused_conversation_opens_the_field_that_continues_it_in_the_same_row() {
+        let (tx, mut rx) = unbounded_channel::<Command>();
+        let mut state = ShellState::new();
+        let mut live = paused(meltemi_proto::Continuation::Resume, false);
+        handle_action(&mut state, &mut live, Action::DrillIn, Lang::Es, &tx);
+        assert!(state.is_drilled(), "the thread is open under the field");
+        assert_eq!(
+            state.input_mode(),
+            keymap::InputMode::TextInput,
+            "Enter opened the field"
+        );
+        while rx.try_recv().is_ok() {}
+        for c in "Sigue".chars() {
+            handle_action(&mut state, &mut live, Action::InsertChar(c), Lang::Es, &tx);
+        }
+        handle_action(&mut state, &mut live, Action::Submit, Lang::Es, &tx);
+        match rx.try_recv() {
+            Ok(Command::Direct {
+                session_id,
+                instruction,
+                ..
+            }) => {
+                assert_eq!(session_id, "s-1");
+                assert_eq!(instruction, "Sigue");
+            }
+            other => panic!("expected a direct, got {other:?}"),
+        }
+        // The daemon opens the next stretch: the list still holds one row for
+        // the conversation, and it works.
+        let (rows, pauses) = thread::one_per_conversation(
+            vec![
+                meltemi_proto::SessionInfo {
+                    conversation_id: Some("s-1".into()),
+                    ..serde_json::from_value(serde_json::json!({
+                        "sessionId": "s-1", "agentCommand": ["mock"], "projectRoot": "/repo",
+                        "state": "interrupted", "level": 1, "startedAt": "2026-12-24T07:00:00Z",
+                        "resumable": false
+                    }))
+                    .unwrap()
+                },
+                meltemi_proto::SessionInfo {
+                    conversation_id: Some("s-1".into()),
+                    ..serde_json::from_value(serde_json::json!({
+                        "sessionId": "s-2", "agentCommand": ["mock"], "projectRoot": "/repo",
+                        "state": "active", "level": 1, "startedAt": "2026-12-24T08:00:00Z",
+                        "resumable": false
+                    }))
+                    .unwrap()
+                },
+            ],
+            &[],
+        );
+        assert_eq!(rows.len(), 1, "no second row appears");
+        assert_eq!(rows[0].session_id, "s-2");
+        assert!(pauses.is_empty(), "a working conversation has no pause");
+    }
+
+    // Scenario: El fallo se lee con palabras en el terminal
+    #[test]
+    fn the_detail_key_shows_what_the_agent_said_of_the_failure() {
+        let (tx, _rx) = unbounded_channel::<Command>();
+        let mut state = ShellState::new();
+        let mut live = paused(meltemi_proto::Continuation::Retry, true);
+        // Into the thread without the field: Esc leaves the field and the thread.
+        handle_action(&mut state, &mut live, Action::DrillIn, Lang::Es, &tx);
+        handle_action(&mut state, &mut live, Action::Back, Lang::Es, &tx);
+        assert!(state.is_drilled());
+        handle_action(&mut state, &mut live, Action::Local('d'), Lang::Es, &tx);
+        let (title, body) = live.reading.clone().expect("a window to read");
+        assert_eq!(title, "Lo que dijo el agente");
+        assert!(
+            body.contains("Texto del agente, sin traducir")
+                && body.contains("El CLI no contestó en 60 segundos.")
+                && body.contains("Comprueba que el CLI arranca a mano."),
+            "{body}"
+        );
+        assert!(matches!(state.top_overlay(), Some(state::Overlay::Reading)));
+    }
+
+    #[test]
+    fn the_report_key_asks_for_the_report_and_resend_sends_what_did_not_go_out() {
+        let (tx, mut rx) = unbounded_channel::<Command>();
+        let mut state = ShellState::new();
+        let mut live = paused(meltemi_proto::Continuation::Handoff, false);
+        handle_action(&mut state, &mut live, Action::DrillIn, Lang::Es, &tx);
+        handle_action(&mut state, &mut live, Action::Back, Lang::Es, &tx);
+        while rx.try_recv().is_ok() {}
+        handle_action(&mut state, &mut live, Action::Local('i'), Lang::Es, &tx);
+        assert!(
+            matches!(rx.try_recv(), Ok(Command::HandoffReport { conversation_id }) if conversation_id == "s-1"),
+            "the report is asked for, and read in its window"
+        );
+        handle_action(&mut state, &mut live, Action::Back, Lang::Es, &tx);
+        live.resendable = Some(("s-1".into(), "Arregla el build".into()));
+        handle_action(&mut state, &mut live, Action::Local('r'), Lang::Es, &tx);
+        assert!(
+            matches!(rx.try_recv(), Ok(Command::Direct { instruction, .. }) if instruction == "Arregla el build"),
+            "r sends again what did not go out, as it was written"
+        );
+    }
 
     // Scenario: Instrucción dirigida desde el drill-in
     #[test]

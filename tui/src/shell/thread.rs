@@ -7,9 +7,75 @@
 //! in Spanish and English, for the shell and for the scriptable CLI (which
 //! speaks English). Pure functions of what they are handed.
 
-use meltemi_proto::{Continuation, Continuity, FailurePhase, PauseReason};
+use std::collections::HashMap;
+
+use meltemi_proto::{
+    Continuation, Continuity, ConversationInfo, ConversationPause, FailurePhase, PauseReason,
+    SessionInfo,
+};
 
 use crate::shell::messages::Lang;
+
+/// One row per conversation (D2, D10): its live stretch, else the one the daemon
+/// names as current, else its latest; with the pause the daemon declared for a
+/// conversation with no process, by the id of the row that stands for it. A
+/// daemon that knows no conversations leaves one row per session.
+#[must_use]
+pub fn one_per_conversation(
+    sessions: Vec<SessionInfo>,
+    conversations: &[ConversationInfo],
+) -> (Vec<SessionInfo>, HashMap<String, ConversationPause>) {
+    let declared: HashMap<&str, &ConversationInfo> = conversations
+        .iter()
+        .map(|info| (info.conversation_id.as_str(), info))
+        .collect();
+    let conversation_of = |info: &SessionInfo| {
+        info.conversation_id
+            .clone()
+            .unwrap_or(info.session_id.clone())
+    };
+    let mut chosen: HashMap<String, usize> = HashMap::new();
+    for (index, info) in sessions.iter().enumerate() {
+        let conversation = conversation_of(info);
+        let current = declared
+            .get(conversation.as_str())
+            .map(|c| c.session_id.as_str());
+        let better = match chosen.get(&conversation) {
+            None => true,
+            Some(&held) => {
+                let held = &sessions[held];
+                let rank = |candidate: &SessionInfo| {
+                    (
+                        candidate.state.is_live(),
+                        Some(candidate.session_id.as_str()) == current,
+                        candidate.started_at.clone(),
+                    )
+                };
+                rank(info) > rank(held)
+            }
+        };
+        if better {
+            chosen.insert(conversation, index);
+        }
+    }
+    let keep: std::collections::HashSet<usize> = chosen.values().copied().collect();
+    let mut pauses = HashMap::new();
+    let rows = sessions
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| keep.contains(index))
+        .map(|(_, info)| {
+            if let Some(conversation) = declared.get(conversation_of(&info).as_str())
+                && let Some(pause) = &conversation.pause
+                && !info.state.is_live()
+            {
+                pauses.insert(info.session_id.clone(), pause.clone());
+            }
+            info
+        })
+        .collect();
+    (rows, pauses)
+}
 
 /// What writing into a paused conversation will do, before anything is sent.
 #[must_use]
@@ -234,6 +300,82 @@ fn lower_first(sentence: &str) -> String {
     })
 }
 
+/// The agent, when the line has no name for it.
+#[must_use]
+pub fn agent_word(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "El agente",
+        Lang::En => "The agent",
+    }
+}
+
+/// The title of the reading window of the hand-off report.
+#[must_use]
+pub fn report_title(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Informe",
+        Lang::En => "Report",
+    }
+}
+
+/// What the report is, said above it: read here, never edited (P5, D9).
+#[must_use]
+pub fn report_lead(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => {
+            "Lo compuso Meltemi con hechos del registro. Enter con un informe lo envía; Esc cierra."
+        }
+        Lang::En => {
+            "Meltemi composed it from facts of the record. Enter with a report sends it; Esc closes."
+        }
+    }
+}
+
+/// The title of the reading window of a failure.
+#[must_use]
+pub fn failure_title(lang: Lang) -> &'static str {
+    match lang {
+        Lang::Es => "Lo que dijo el agente",
+        Lang::En => "What the agent said",
+    }
+}
+
+/// What the footer says over a paused conversation, before anything is
+/// pressed: «Enter retoma · i informe · d detalle», with only the keys that
+/// do something here, and `r` while an instruction can be sent again.
+#[must_use]
+pub fn pause_hint(pause: &ConversationPause, resend: bool, lang: Lang) -> String {
+    let mut keys = vec![continuation_verb(pause.continuation, lang).to_string()];
+    if pause.continuation == Continuation::Handoff {
+        keys.push(pick(lang == Lang::Es, "i informe", "i report"));
+    }
+    if pause.failed && pause.cause.is_some() {
+        keys.push(pick(lang == Lang::Es, "d detalle", "d detail"));
+    }
+    if resend {
+        keys.push(pick(lang == Lang::Es, "r reenvía", "r sends again"));
+    }
+    keys.join(" · ")
+}
+
+/// The agent's text of a failure, whole and as it came, for its window.
+#[must_use]
+pub fn cause_text(cause: &meltemi_proto::FailureCause, lang: Lang) -> String {
+    let es = lang == Lang::Es;
+    let mut text = format!("{}\n", agent_text_heading(lang));
+    for (label, value) in [
+        (pick(es, "Clase", "Class"), cause.kind.as_deref()),
+        (pick(es, "Capa", "Layer"), cause.layer.as_deref()),
+        (pick(es, "Detalle", "Detail"), Some(cause.detail.as_str())),
+        (pick(es, "Remedio", "Remedy"), cause.remedy.as_deref()),
+    ] {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            text.push_str(&format!("\n{label}: {}", crate::approver::clean(value)));
+        }
+    }
+    text
+}
+
 /// The heading of the agent's own text, shown as it came.
 #[must_use]
 pub fn agent_text_heading(lang: Lang) -> &'static str {
@@ -318,18 +460,36 @@ fn civil(days: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+/// How a stretch continued a pause: when, how, and with what model and effort.
+#[derive(Debug, Clone, Copy)]
+pub struct Continued<'a> {
+    pub at: &'a str,
+    pub continuity: Option<Continuity>,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+}
+
+/// What the thread knows of one pause.
+#[derive(Debug, Clone, Copy)]
+pub struct PauseFacts<'a> {
+    pub since: &'a str,
+    pub reason: PauseReason,
+    pub lost_turn: bool,
+    pub idle_minutes: Option<i64>,
+    pub continued: Option<Continued<'a>>,
+}
+
 /// The pause line of the thread: since when, why, and how it continued.
 #[must_use]
-pub fn pause_line(
-    since: &str,
-    reason: PauseReason,
-    lost_turn: bool,
-    idle_minutes: Option<i64>,
-    continued: Option<(&str, Option<Continuity>, Option<&str>, Option<&str>)>,
-    now: i64,
-    unicode: bool,
-    lang: Lang,
-) -> String {
+pub fn pause_line(pause: &PauseFacts<'_>, now: i64, unicode: bool, lang: Lang) -> String {
+    let PauseFacts {
+        since,
+        reason,
+        lost_turn,
+        idle_minutes,
+        continued,
+    } = pause;
+    let (since, reason, lost_turn, idle_minutes) = (*since, *reason, *lost_turn, *idle_minutes);
     let failed = reason.is_failure() || lost_turn;
     let (glyph, _) = pause_mark(failed, unicode, lang);
     let when = day_time(since, now, lang).unwrap_or_else(|| since.to_string());
@@ -338,7 +498,13 @@ pub fn pause_line(
         Lang::En => format!("{glyph} Paused since {when}"),
     }];
     parts.push(reason_words(reason, lost_turn, idle_minutes, lang));
-    if let Some((at, continuity, model, effort)) = continued {
+    if let Some(Continued {
+        at,
+        continuity,
+        model,
+        effort,
+    }) = continued
+    {
         let when = day_time(at, now, lang).unwrap_or_else(|| at.to_string());
         let how = continuity_words(continuity.unwrap_or(Continuity::Resumed), lang);
         parts.push(format!("{how} {when}"));
@@ -444,16 +610,18 @@ mod tests {
     #[test]
     fn the_pause_line_says_since_when_why_and_how_it_continued() {
         let line = pause_line(
-            "2026-12-18T16:42:00Z",
-            PauseReason::IdleTimeout,
-            false,
-            Some(15),
-            Some((
-                "2026-12-19T09:10:00Z",
-                Some(Continuity::Resumed),
-                Some("opus"),
-                Some("alto"),
-            )),
+            &PauseFacts {
+                since: "2026-12-18T16:42:00Z",
+                reason: PauseReason::IdleTimeout,
+                lost_turn: false,
+                idle_minutes: Some(15),
+                continued: Some(Continued {
+                    at: "2026-12-19T09:10:00Z",
+                    continuity: Some(Continuity::Resumed),
+                    model: Some("opus"),
+                    effort: Some("alto"),
+                }),
+            },
             NOW,
             true,
             Lang::Es,
@@ -463,11 +631,13 @@ mod tests {
             "‖ En pausa desde 18 dic, 16:42 UTC · 15 min sin actividad · retomada 19 dic, 09:10 UTC · opus, esfuerzo alto"
         );
         let ascii = pause_line(
-            "2026-12-24T10:00:00Z",
-            PauseReason::User,
-            false,
-            None,
-            None,
+            &PauseFacts {
+                since: "2026-12-24T10:00:00Z",
+                reason: PauseReason::User,
+                lost_turn: false,
+                idle_minutes: None,
+                continued: None,
+            },
             NOW,
             false,
             Lang::En,

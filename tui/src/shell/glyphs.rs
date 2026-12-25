@@ -111,6 +111,17 @@ pub const ENDED: Glyph = Glyph {
     unicode: "✓",
     ascii: "x",
 };
+/// A conversation with no process: paused, never ended
+/// (conversacion-que-continua D3, P6).
+pub const PAUSED: Glyph = Glyph {
+    unicode: "‖",
+    ascii: "=",
+};
+/// A pause that is a failure wears the failure's row.
+pub const FAILED: Glyph = Glyph {
+    unicode: "▲",
+    ascii: "!",
+};
 
 /// Group header of a list grouped by project (multiproyecto-suscripciones D7).
 pub const GROUP: Glyph = Glyph {
@@ -131,7 +142,7 @@ pub const FULL: Glyph = Glyph {
 /// Every glyph in the table, for the twin-invariant test and audits.
 pub const ALL: &[Glyph] = &[
     FOCUS, SELECT, PERMISSION, OK, ABSENT, ERROR, PENDING, STARTING, ACTIVE, WAITING, IDLE, ENDED,
-    GROUP, FULL,
+    GROUP, FULL, PAUSED, FAILED,
 ];
 
 #[cfg(test)]

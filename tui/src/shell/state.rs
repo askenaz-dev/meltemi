@@ -123,6 +123,9 @@ pub enum Overlay {
     /// The list of notices: what this run said, the most recent first. Opening
     /// it is what makes them seen (avisos-que-se-van D10).
     Notices,
+    /// A text to read and nothing else: the hand-off report or what the agent
+    /// said of a failure (conversacion-que-continua D7, D9). Back closes it.
+    Reading,
 }
 
 /// One entry of the autonomy list.
@@ -325,6 +328,20 @@ impl ShellState {
         self.project_scope.as_deref()
     }
 
+    /// Opens the field that directs the open session: over a paused
+    /// conversation, Enter is what continues it (conversacion-que-continua D10).
+    pub fn open_direct(&mut self) {
+        self.overlays.push(Overlay::Input {
+            purpose: InputPurpose::DirectInstruction { relay: false },
+            input: String::new(),
+        });
+    }
+
+    /// Opens the window that reads a text: the report, or a failure's detail.
+    pub fn open_reading(&mut self) {
+        self.overlays.push(Overlay::Reading);
+    }
+
     /// Pushes the first-run onboarding overlay.
     pub fn show_onboarding(&mut self) {
         self.overlays.push(Overlay::Onboarding);
@@ -340,7 +357,7 @@ impl ShellState {
             // Help and onboarding are passive overlays: Back closes them.
             Some(Overlay::Autonomy { .. }) => self.reduce_autonomy(action),
             Some(Overlay::FullWarning { .. }) => self.reduce_full_warning(action),
-            Some(Overlay::Help | Overlay::Onboarding | Overlay::Notices) => {
+            Some(Overlay::Help | Overlay::Onboarding | Overlay::Notices | Overlay::Reading) => {
                 self.reduce_passive(action)
             }
             None => self.reduce_navigation(action),
