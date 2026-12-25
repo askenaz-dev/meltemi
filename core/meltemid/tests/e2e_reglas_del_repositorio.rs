@@ -922,3 +922,28 @@ async fn an_edit_of_the_file_in_a_live_session_grants_nothing_until_accepted() {
     assert_eq!(bench.decided(&session, 1).await[0]["decidedBy"], "rule");
     bench.end();
 }
+
+#[tokio::test]
+async fn the_waiting_entry_names_the_rule_that_would_have_granted_it() {
+    // Scenario: La cola nombra la regla que espera
+    let bench = Bench::new("named", NPM_TEST, None, false).await;
+    bench.run("autonomous", &["npm test"]).await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(
+        request["waitingRule"],
+        json!({
+            "effect": "allow",
+            "tool": "execute",
+            "commandPrefix": "npm test",
+            "scope": "project"
+        }),
+        "{request:#}"
+    );
+    bench.answer(&request, "reject").await;
+    // One no waiting rule would have granted names none.
+    bench.run("autonomous", &["make"]).await;
+    let other = bench.waiting(1).await.remove(0);
+    assert!(other.get("waitingRule").is_none(), "{other:#}");
+    bench.answer(&other, "reject").await;
+    bench.end();
+}

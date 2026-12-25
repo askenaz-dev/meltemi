@@ -2578,3 +2578,150 @@ mod acceptances {
         }
     }
 }
+
+/// The rule of the project that waits for acceptance and would have granted a
+/// request that reached a person (reglas-de-un-repositorio-ajeno D6).
+#[cfg(test)]
+mod waiting {
+    use super::*;
+    use crate::tree::tests::Scratch;
+
+    fn run(command: &str) -> RequestFacts {
+        RequestFacts {
+            tool: Some("execute".into()),
+            command: Some(command.into()),
+            ..RequestFacts::default()
+        }
+    }
+
+    fn project(effect: PermissionRuleEffect, command: Option<&str>) -> PermissionRule {
+        PermissionRule {
+            effect,
+            tool: Some("execute".into()),
+            command_prefix: command.map(Into::into),
+            exact: false,
+            path_prefix: None,
+            scope: PermissionRuleScope::Project,
+        }
+    }
+
+    fn session(
+        scratch: &Scratch,
+        rules: Vec<PermissionRule>,
+        waiting: Vec<PermissionRule>,
+        mode: Option<AutonomyMode>,
+    ) -> Arc<Governance> {
+        Governance::new(
+            SessionTree::new(&scratch.repo(), None),
+            &scratch.repo(),
+            RuleSet {
+                rules,
+                waiting,
+                ..RuleSet::default()
+            },
+            Posture {
+                mode,
+                ..Posture::default()
+            },
+        )
+    }
+
+    const YES_NO: fn() -> Vec<PermissionOption> = || {
+        vec![
+            PermissionOption {
+                option_id: "allow".into(),
+                name: "Allow".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            PermissionOption {
+                option_id: "reject".into(),
+                name: "Reject".into(),
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ]
+    };
+
+    #[test]
+    fn the_queue_names_the_rule_that_waits() {
+        // Scenario: La cola nombra la regla que espera
+        let scratch = Scratch::new("waiting-named");
+        let npm = project(PermissionRuleEffect::Allow, Some("npm test"));
+        let governance = session(
+            &scratch,
+            vec![],
+            vec![npm.clone()],
+            Some(AutonomyMode::Autonomous),
+        );
+        let asked = run("npm test -- cart");
+        assert_eq!(
+            governance.decide(&asked),
+            RuleDecision::Ask,
+            "it grants nothing"
+        );
+        let described = governance.describe(&asked, &Value::Null, &YES_NO());
+        assert_eq!(described.waiting_rule, Some(npm.clone()));
+        // A request it would not have granted names nothing.
+        let other = governance.describe(&run("rm -rf build"), &Value::Null, &YES_NO());
+        assert_eq!(other.waiting_rule, None);
+        // Nor in `manual`, where no rule is read.
+        let manual = session(
+            &scratch,
+            vec![],
+            vec![npm.clone()],
+            Some(AutonomyMode::Manual),
+        );
+        assert_eq!(
+            manual
+                .describe(&asked, &Value::Null, &YES_NO())
+                .waiting_rule,
+            None
+        );
+        // Nor where a written deny of the project's decides.
+        let denied = session(
+            &scratch,
+            vec![project(PermissionRuleEffect::Deny, Some("npm"))],
+            vec![npm.clone()],
+            None,
+        );
+        assert!(matches!(denied.decide(&asked), RuleDecision::Deny(_)));
+        // Once accepted it governs, and nothing waits to be named.
+        governance.add(&npm);
+        assert!(matches!(governance.decide(&asked), RuleDecision::Allow(_)));
+        assert!(governance.waiting().is_empty());
+        // Withdrawn, it waits and is named again.
+        governance.withdraw(&npm);
+        assert_eq!(governance.decide(&asked), RuleDecision::Ask);
+        assert_eq!(
+            governance
+                .describe(&asked, &Value::Null, &YES_NO())
+                .waiting_rule,
+            Some(npm)
+        );
+    }
+
+    #[test]
+    fn a_rule_that_waits_is_never_said_of_a_file_that_says_what_is_granted() {
+        let scratch = Scratch::new("waiting-sealed");
+        std::fs::create_dir_all(scratch.repo().join(".meltemi")).expect("its folder");
+        let everything = PermissionRule {
+            effect: PermissionRuleEffect::Allow,
+            tool: None,
+            command_prefix: None,
+            exact: false,
+            path_prefix: None,
+            scope: PermissionRuleScope::Project,
+        };
+        let governance = session(&scratch, vec![], vec![everything], None);
+        let rules = RequestFacts {
+            tool: Some("edit".into()),
+            path: Some(scratch.at(".meltemi/permissions.toml")),
+            ..RequestFacts::default()
+        };
+        let described = governance.describe(&rules, &Value::Null, &YES_NO());
+        assert_eq!(
+            described.waiting_rule, None,
+            "no rule opens it: {described:?}"
+        );
+        assert!(described.governs);
+    }
+}

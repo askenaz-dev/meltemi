@@ -35,7 +35,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
 
 ## 2. Las superficies
 
-- [ ] 2.1 La entrada de la cola lleva la regla sin aceptar que la habría
+- [x] 2.1 La entrada de la cola lleva la regla sin aceptar que la habría
   concedido (D6), con pruebas y caso de conformidad
 - [ ] 2.2 Escritorio: la sección del proyecto en Permisos, con las tres salidas,
   la confirmación de la regla amplia y el archivo que cambió (design, Pantallas),
