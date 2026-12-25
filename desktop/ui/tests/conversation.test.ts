@@ -251,8 +251,11 @@ test("La conversación dice la palanca rehusada", () => {
     false,
     "no prompt went out, so none is shown",
   );
-  const ended = items.find((item) => item.kind === "system" && item.type === "session_ended");
-  assert.ok(ended, "the ending is its own line, translated by the view");
+  // The ending is a pause, said by the view in words: nothing ends, the
+  // conversation pauses (conversacion-que-continua D3).
+  const ended = items.find((item) => item.kind === "pause");
+  assert.ok(ended && ended.kind === "pause" && ended.reason === "start_failed",
+    "the ending is its own line, a pause whose agent did not start");
   // Nothing is dropped: every event is accounted for exactly once.
   const accounted = items.flatMap((item) => item.eventIds).sort((a, b) => a - b);
   assert.equal(new Set(accounted).size, 3);
@@ -434,7 +437,7 @@ test("La apertura de la sesion ocupa una linea", () => {
   const items = fold(feed);
   assert.deepEqual(
     items.map((item) => item.kind),
-    ["facts", "system", "human", "agent", "system"],
+    ["facts", "system", "human", "agent", "failure"],
   );
   assert.equal(items[0].kind === "facts" && items[0].lines.length, 4);
   assert.deepEqual(items[3].kind === "agent" && items[3].parts, [{ kind: "text", text: "uno dos" }]);
@@ -450,7 +453,7 @@ test("Un error nunca se pliega", () => {
   ]);
   assert.deepEqual(
     items.map((item) => (item.kind === "system" ? item.type : item.kind)),
-    ["facts", "mcp_not_delivered", "error", "session_ended"],
+    ["facts", "mcp_not_delivered", "failure", "pause"],
   );
 });
 

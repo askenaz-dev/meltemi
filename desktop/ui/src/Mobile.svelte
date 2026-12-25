@@ -22,6 +22,9 @@
   import MobileAutonomy from "./lib/components/MobileAutonomy.svelte";
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
+  import PauseComposer from "./lib/components/PauseComposer.svelte";
+  import { stretches } from "./lib/conversation-store";
+  import { conversationIdOf, conversationOf, rowOf, shownState } from "./lib/conversations";
   import PermissionAsk from "./lib/components/PermissionAsk.svelte";
   import Notices from "./lib/components/Notices.svelte";
   import { NOTICE_LIVES, type NoticeTarget } from "./lib/notices";
@@ -46,6 +49,7 @@
     startIncomingRouter,
     viewedSession,
     isLive,
+    type ListedMode,
     type PermissionRule,
     type ReadStatus,
     type SessionInfo,
@@ -330,9 +334,11 @@
 
   let openedSessionId: string | null = $state(null);
   let lastOpenedSession: SessionInfo | undefined = $state.raw();
-  const currentSession = $derived(openedSessionId ? sessionsById.get(openedSessionId) : undefined);
+  // The phone holds a conversation, by its id: continuing it opens its next
+  // stretch and the same screen follows (conversacion-que-continua D10).
+  const currentSession = $derived(openedSessionId ? rowOf($allSessions, openedSessionId, $stretches) : undefined);
   const openedSession = $derived(currentSession ?? (
-    $sessionListStatus !== "ready" && lastOpenedSession?.sessionId === openedSessionId
+    $sessionListStatus !== "ready" && lastOpenedSession && conversationIdOf(lastOpenedSession) === openedSessionId
       ? lastOpenedSession : undefined
   ));
   $effect(() => {
@@ -346,13 +352,19 @@
       tray in sight and no other sign of it inside the app. */
   const waitingCount = $derived($pending.filter((item) => !item.expired).length);
   const sessionPermission = $derived($pendingStatus === "ready" &&
-    $pending.find((item) => item.sessionId === openedSessionId && !item.expired));
+    $pending.find((item) => item.sessionId === openedSession?.sessionId && !item.expired));
   let drafts: Record<string, string> = $state({});
   let sending = $state(false);
   /** Why the destination was refused, said beside its field. */
   let destinationError = $state("");
   /** Why an instruction could not be sent, said beside where it was written. */
   let directError = $state("");
+  /** The autonomy chosen for the next stretch of a paused conversation. */
+  let pauseMode: ListedMode | undefined = $state();
+  /** The report as it travels: `undefined` lets the daemon decide, "" sends none. */
+  let pauseReport: string | undefined = $state();
+  /** The instruction that did not go out and may be sent again, as the thread read it. */
+  let resendable: string | null = $state(null);
 
   // ---- the notices of the phone (avisos-que-se-van D10) ---------------------
   // The same region as the desktop's, at the top: below are the navigation and
@@ -383,7 +395,7 @@
   // The session on screen, said to the stores: the corner says nothing of what
   // its own conversation already shows.
   $effect(() => {
-    viewedSession.set(view === "sessions" ? openedSessionId : null);
+    viewedSession.set(view === "sessions" ? (openedSession?.sessionId ?? openedSessionId) : null);
   });
 
   // How long a notice lives is the one thing chosen here; the corner is not.
@@ -414,14 +426,14 @@
 
   async function openSession(sessionId: string) {
     sessionScroll = content?.scrollTop ?? 0;
-    openedSessionId = sessionId;
+    openedSessionId = conversationOf($stretches, sessionId);
     await tick();
     content?.scrollTo(0, 0);
     document.getElementById("mobile-session-title")?.focus({ preventScroll: true });
   }
 
   async function closeSession() {
-    const id = openedSessionId;
+    const id = openedSession?.sessionId ?? openedSessionId;
     openedSessionId = null;
     await tick();
     content?.scrollTo(0, sessionScroll);
@@ -551,14 +563,26 @@
    * written from here. The spec's line is between deciding and redacting, and
    * an instruction is on the deciding side.
    */
-  async function direct(sessionId: string) {
-    const text = drafts[sessionId]?.trim();
+  async function direct(sessionId: string, again?: string, handoff?: string) {
+    const text = again ?? drafts[sessionId]?.trim();
     if (!text || sending || !connected || $sessionListStatus !== "ready") return;
     sending = true;
     directError = "";
+    // A paused conversation is continued by the same verb, detached: the field
+    // is free as soon as the stretch exists (conversacion-que-continua D4, P5).
+    const paused = openedSession?.pause !== undefined && !isLive(openedSession.state);
+    const report = handoff ?? (paused ? pauseReport : undefined);
     try {
-      await request("session/direct", { sessionId, instruction: text });
-      delete drafts[sessionId];
+      await request("session/direct", {
+        sessionId,
+        instruction: text,
+        ...(paused ? { detach: true } : {}),
+        ...(paused && pauseMode !== undefined ? { mode: pauseMode } : {}),
+        ...(paused && report !== undefined ? { handoff: report } : {}),
+      });
+      if (again === undefined) delete drafts[sessionId];
+      pauseMode = undefined;
+      pauseReport = undefined;
       pushNotice($t("mobile.direct.sent"), "info");
     } catch (raw) {
       const e = raw as { message?: string };
@@ -727,7 +751,7 @@
             <button onclick={() => void closeSession()}>{$t("mobile.back.sessions")}</button>
           </div>
           <h1 id="mobile-session-title" tabindex="-1">{openedSession.title || openedSession.sessionId}</h1>
-          <StatusBadge state={openedSession.state} />
+          <StatusBadge state={shownState(openedSession)} />
           {#if openedSession.mode === "full"}
             <span class="unasked"><FullMark size={16} />{$t("mode.full")}</span>
           {/if}
@@ -745,10 +769,29 @@
           {#if isLive(openedSession.state)}
             <MobileAutonomy session={openedSession} who={agentNameOf(openedSession)} onError={failed} />
           {/if}
-          {#key openedSession.sessionId}
-            <MobileSessionLog session={openedSession} />
+          {#key conversationIdOf(openedSession)}
+            <MobileSessionLog session={openedSession} bind:resendable
+              onResend={(text) => void direct(openedSession?.sessionId ?? "", text)} />
           {/key}
-          {#if isLive(openedSession.state)}
+          {#if openedSession.pause && !isLive(openedSession.state)}
+            <!-- Below «Instruction for {agent}»: what sending will do, and the
+                 same ways out, read-only for the report (P5). -->
+            <PauseComposer session={openedSession} agent={agentNameOf(openedSession)} phone
+              bind:mode={pauseMode} bind:handoff={pauseReport}
+              canRetry={resendable !== null && !sending}
+              onRetry={() => resendable && void direct(openedSession?.sessionId ?? "", resendable)}
+              onContinueWithReport={(report) => {
+                const id = openedSession?.sessionId ?? "";
+                const text = drafts[id]?.trim() || resendable;
+                if (text) void direct(id, text, report);
+              }}
+              onSendWithout={() => {
+                const id = openedSession?.sessionId ?? "";
+                const text = drafts[id]?.trim() || resendable;
+                if (text) void direct(id, text, "");
+              }} />
+          {/if}
+          {#if isLive(openedSession.state) || (openedSession.pause && openedSession.pause.continuation !== "none")}
             {@const id = openedSession.sessionId}
             <label class="field">
               {$t("mobile.direct.target", { agent: agentLabelOf(openedSession) })}
@@ -772,7 +815,7 @@
             {#each orderedSessions as session (session.sessionId)}
               <li>
                 <span class="name">{session.title ?? session.sessionId}</span>
-                <StatusBadge state={session.state} />
+                <StatusBadge state={shownState(session)} />
                 {#if session.mode === "full"}
                   <span class="unasked"><FullMark size={16} />{$t("mode.full")}</span>
                 {/if}

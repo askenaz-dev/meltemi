@@ -503,7 +503,8 @@ fn companion_review_and_decision_regressions_have_browser_coverage() {
     }
     let activity = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
     let review = read("desktop/ui/src/lib/components/MobileReviewDiff.svelte");
-    assert!(activity.contains(r#"request<LogPage>("session/log""#));
+    // The thread of the conversation, every stretch (conversacion-que-continua D2).
+    assert!(activity.contains(r#"request<LogPage>("conversation/log""#));
     assert!(review.contains(r#">("worktree/diff", { projectRoot, change, task })"#));
     let matrix = read("docs/paridad-nucleo.md");
     assert!(matrix.contains("session/log") && matrix.contains("worktree/diff"));
@@ -648,7 +649,9 @@ fn the_companion_shows_the_notices_and_they_leave_by_themselves() {
     // The session on screen is said to the stores, and a notice that names one
     // opens it.
     assert!(
-        mobile.contains("viewedSession.set(view === \"sessions\" ? openedSessionId : null);"),
+        mobile.contains(
+            "viewedSession.set(view === \"sessions\" ? (openedSession?.sessionId ?? openedSessionId) : null);"
+        ),
         "the companion says which session is in view"
     );
     let go = mobile

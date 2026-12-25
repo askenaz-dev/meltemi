@@ -9,10 +9,12 @@
   With no tab in front the strip selects nothing and the listing is on screen.
 -->
 <script lang="ts">
-  import { t } from "../i18n";
+  import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
   import { allSessions } from "../stores";
-  import { clockTime } from "../time";
+  import { dayTime } from "../time";
+  import { stretches } from "../conversation-store";
+  import { rowOf, shownState } from "../conversations";
   import { agentLabelOf, projectName } from "../tree";
   import { NEW_SESSION_TAB, type SessionTab } from "../session-tabs";
   import { groupOf, type GroupState } from "../tab-groups";
@@ -50,9 +52,9 @@
   // Resolved against the FULL listing, not the project-scoped one: a tab holding
   // a session from another project must still render its agent and its state
   // rather than going blank after a project switch.
-  const infoOf = $derived((sessionId: string) =>
-    $allSessions.find((session) => session.sessionId === sessionId),
-  );
+  // A tab holds a conversation, named by any of its stretches
+  // (conversacion-que-continua D2).
+  const infoOf = $derived((sessionId: string) => rowOf($allSessions, sessionId, $stretches));
 
   /**
    * Whether the open tabs cross more than one project. Only then does a label
@@ -85,8 +87,8 @@
       // The state shows as a glyph inside the tab; its word travels here, so
       // compressing the mark costs the label nothing and the tab still says
       // what it means (design D6).
-      const state = info ? $t(("state." + info.state) as MessageKey) : undefined;
-      const named = info?.title || (info ? [agent, clockTime(info.startedAt)].join(" · ") : agent);
+      const state = info ? $t(("state." + shownState(info)) as MessageKey) : undefined;
+      const named = info?.title || (info ? [agent, dayTime(info.startedAt, $locale)].join(" · ") : agent);
       const scope =
         crossesProjects && info?.projectRoot ? projectName(info.projectRoot) : undefined;
       return {
@@ -146,7 +148,7 @@
   {#snippet mark(item)}
     {@const info = item.id === NEW_SESSION_TAB ? undefined : infoOf(item.id)}
     {#if info}
-      <StatusBadge state={info.state} compact />
+      <StatusBadge state={shownState(info)} compact />
     {/if}
     {#if info?.mode === "full"}<FullMark size={12} />{/if}
     {#if unreadOf(item.id) > 0}

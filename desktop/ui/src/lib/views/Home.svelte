@@ -9,10 +9,11 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
   import { get } from "svelte/store";
-  import { clockTime } from "../time";
+  import { dayTime } from "../time";
+  import { shownState } from "../conversations";
   import { scopeKey, membersOf } from "../work-groups";
   import { conn, request, type AgentCandidate, type DaemonError } from "../daemon";
-  import { t } from "../i18n";
+  import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
   import {
     activeProject,
@@ -87,6 +88,11 @@
   export function useFolder(next: string) {
     chooseAgent("");
     picked = next;
+  }
+  /** A new conversation that starts from what another one did (conversacion-que-continua D5). */
+  export function useText(next: string) {
+    text = next;
+    box?.focus();
   }
   export function setLaunchMode(next: Mode) {
     mode = next;
@@ -919,9 +925,9 @@
           >
             <Avatar id={agentLabelOf(session)} size={16} />
             <span class="recentName">
-              {session.title || [agentLabelOf(session),clockTime(session.startedAt)].join(" · ")}
+              {session.title || [agentLabelOf(session),dayTime(session.startedAt, $locale)].join(" · ")}
             </span>
-            <StatusBadge state={session.state} />
+            <StatusBadge state={shownState(session)} />
           </button>
         {/each}
       </div>

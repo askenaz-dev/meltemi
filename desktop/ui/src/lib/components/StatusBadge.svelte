@@ -3,7 +3,7 @@
   import { writable } from "svelte/store";
   import { t } from "../i18n";
   import type { MessageKey } from "../messages";
-  import type { SessionState } from "../stores";
+  import type { ShownState } from "../conversations";
 
   let {
     state,
@@ -16,17 +16,22 @@
      * prevents.
      */
     compact = false,
-  }: { state: SessionState; compact?: boolean } = $props();
+  }: { state: ShownState; compact?: boolean } = $props();
 
-  const glyphs: Record<SessionState, string> = {
+  // A conversation with no process is paused, never ended: `‖`, in the muted
+  // tone, and a failed pause wears the failure's row (conversacion-que-continua
+  // D3, P6). Both are said by the surface from `conversation/list`.
+  const glyphs: Record<ShownState, string> = {
     starting: "◌",
     active: "▸",
     waiting_permission: "●",
     waiting_instruction: "❯",
     ended: "■",
     interrupted: "▲",
+    paused: "‖",
+    failed: "▲",
   };
-  const tones: Record<SessionState, string> = {
+  const tones: Record<ShownState, string> = {
     starting: "info",
     active: "ok",
     waiting_permission: "warn",
@@ -36,6 +41,8 @@
     waiting_instruction: "accent",
     ended: "muted",
     interrupted: "danger",
+    paused: "muted",
+    failed: "danger",
   };
 
   // C state change: the glyph fades in when the state CHANGES, not when the
@@ -43,7 +50,7 @@
   // (senales-de-vida D1). A store rather than the `$state` rune, which a prop
   // named `state` would turn into a store read of its own.
   const changed = writable(false);
-  let seen: SessionState | null = null;
+  let seen: ShownState | null = null;
   $effect(() => {
     if (seen !== null && seen !== state) changed.set(true);
     seen = state;

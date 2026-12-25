@@ -11,7 +11,6 @@
     pending,
     refreshSessions,
     sessions,
-    type SessionState,
   } from "../stores";
   import type { ViewId } from "../registry";
   import Avatar from "../components/Avatar.svelte";
@@ -19,6 +18,7 @@
   import EmptyState from "../components/EmptyState.svelte";
   import Icon from "../components/Icon.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
+  import { shownState, type ShownState } from "../conversations";
 
   let {
     onOpen,
@@ -38,7 +38,7 @@
   let filterOpen = $state(false);
   let sortKey: SortKey = $state("started");
   let ascending = $state(false);
-  let stateFilter: SessionState | null = $state(null);
+  let stateFilter: ShownState | null = $state(null);
   let cancelTarget: string | null = $state(null);
   let filterInput: HTMLInputElement | undefined = $state();
   let tick = $state(0);
@@ -66,9 +66,11 @@
   });
 
   const counts = $derived.by(() => {
-    const map = new Map<SessionState, number>();
+    // A row is a conversation, and one with no process is paused or failed,
+    // never ended (conversacion-que-continua D3).
+    const map = new Map<ShownState, number>();
     for (const session of $sessions) {
-      map.set(session.state, (map.get(session.state) ?? 0) + 1);
+      map.set(shownState(session), (map.get(shownState(session)) ?? 0) + 1);
     }
     return map;
   });
@@ -80,7 +82,7 @@
     void tick;
     const needle = filter.trim().toLowerCase();
     let list = $sessions.filter((session) => {
-      if (stateFilter && session.state !== stateFilter) return false;
+      if (stateFilter && shownState(session) !== stateFilter) return false;
       if (!needle) return true;
       return (
         session.sessionId.toLowerCase().includes(needle) ||
@@ -96,7 +98,7 @@
       if (sortKey === "agent") {
         return direction * displayAgent(agentLabelOf(a)).localeCompare(displayAgent(agentLabelOf(b)));
       }
-      if (sortKey === "state") return direction * a.state.localeCompare(b.state);
+      if (sortKey === "state") return direction * shownState(a).localeCompare(shownState(b));
       return direction * a.startedAt.localeCompare(b.startedAt);
     });
     return list;
@@ -238,8 +240,8 @@
                 {/if}
               </td>
               <td>
-                <StatusBadge state={session.state} />
-                {#if session.resumable && !isLive(session.state)}
+                <StatusBadge state={shownState(session)} />
+                {#if session.resumable && !isLive(session.state) && !session.pause}
                   <span class="pill info">{$t("sessions.resumable")}</span>
                 {/if}
               </td>
@@ -272,7 +274,17 @@
                   >
                     {$t("sessions.cancelShort")}
                   </button>
-                {:else if session.resumable}
+                {:else if session.pause && session.pause.continuation !== "none"}
+                  <!-- Opens the conversation, where writing continues it: the
+                       word is the one its composer will use. -->
+                  <button class="ghost" onclick={() => onOpen(session.sessionId)}>
+                    {$t(session.pause.continuation === "handoff"
+                      ? "compose.handoff.button"
+                      : session.pause.continuation === "retry"
+                        ? "compose.retry.button"
+                        : "compose.resume.button")}
+                  </button>
+                {:else if session.resumable && !session.pause}
                   <button class="ghost" onclick={() => onOpen(session.sessionId)}>
                     {$t("sessions.resume")}
                   </button>

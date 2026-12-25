@@ -2,7 +2,12 @@
 <script lang="ts">
   import { get } from "svelte/store";
   import { conn, request } from "../daemon";
-  import { fold, type FoldEvent, type SystemLine } from "../conversation";
+  import { canResend, fold, type FoldEvent, type HumanTurn, type SystemLine } from "../conversation";
+  import { conversationIdOf } from "../conversations";
+  import { reasonKey } from "../pause-words";
+  import { agentNameOf } from "../tree";
+  import FailureNote from "./FailureNote.svelte";
+  import PauseLine from "./PauseLine.svelte";
   import { changeOf, changeWords, enters, leaves, type AutonomyChange } from "../full-mode";
   import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
@@ -12,7 +17,16 @@
   import Markdown from "./Markdown.svelte";
 
   const RECENT_LINES = 160;
-  let { session }: { session: SessionInfo } = $props();
+  let {
+    session,
+    resendable = $bindable(null),
+    onResend,
+  }: {
+    session: SessionInfo;
+    /** The instruction that did not go out and may be sent again. */
+    resendable?: string | null;
+    onResend?: (text: string) => void;
+  } = $props();
   let status: ReadStatus = $state("loading");
   let events: FoldEvent[] = $state([]);
   let restart = $state(0);
@@ -20,8 +34,17 @@
   // A phone shows what was said and done. A turn that so far only thought has
   // nothing of either, and a card with a name and no content is not news
   // (pulido-de-la-sesion D9).
-  const activity = $derived(fold(events).filter((item) =>
+  const thread = $derived(fold(events));
+  // The last instruction that did not go out, while nothing went out after it
+  // (conversacion-que-continua D6): the screen offers to send it again.
+  $effect(() => {
+    const last = [...thread].reverse().find((item): item is HumanTurn => item.kind === "human" && !!item.unsent);
+    resendable = last && canResend(thread, last) ? last.text : null;
+  });
+  const activity = $derived(thread.filter((item) =>
     item.kind === "human" || item.kind === "empty" ||
+    // Every pause of the thread, and every failure in words (D2, D7).
+    item.kind === "pause" || item.kind === "failure" ||
     (item.kind === "agent" && item.parts.some((part) =>
       part.kind === "tool" || (part.kind === "text" && part.text.trim() !== ""))) ||
     (item.kind === "system" && ["error", "session_ended"].includes(item.type)) ||
@@ -48,20 +71,23 @@
 
   $effect(() => {
     const connection = $conn;
-    const sessionId = session.sessionId;
+    // The whole conversation, every stretch, and the next one as it opens.
+    const sessionId = conversationIdOf(session);
     const projectRoot = session.projectRoot;
     void restart;
     if (connection.state !== "connected") return;
     let disposed = false;
     let tail: LogTail | undefined;
     const read = (offset: number, limit: number) =>
-      request<LogPage>("session/log", { sessionId, projectRoot, offset, limit });
+      request<LogPage>("conversation/log", { conversationId: sessionId, projectRoot, offset, limit });
     const removeListener = onSessionEvent((message) => {
-      if (message.sessionId === sessionId) tail?.ring();
+      const opened = message.event.payload as { conversationId?: string } | undefined;
+      if (message.sessionId === session.sessionId || message.sessionId === sessionId ||
+          opened?.conversationId === sessionId) tail?.ring();
     });
     status = "loading";
     void (async () => {
-      await request("session/watch", { sessionId, watch: true }).catch(() => {});
+      await request("conversation/watch", { conversationId: sessionId, watch: true }).catch(() => {});
       if (disposed) return;
       const offset = nextOffset ?? Math.max(0, (await read(0, 1)).total - RECENT_LINES);
       if (disposed) return;
@@ -93,7 +119,7 @@
       tail?.stop();
       removeListener();
       if (get(conn) === connection) {
-        void request("session/watch", { sessionId, watch: false }).catch(() => {});
+        void request("conversation/watch", { conversationId: sessionId, watch: false }).catch(() => {});
       }
     };
   });
@@ -118,6 +144,16 @@
       {#if item.kind === "human"}
         <h3>{$t("mobile.session.instruction")}</h3>
         <p>{item.text}</p>
+        {#if item.unsent}
+          <p class="unsent">{$t("unsent.label", { reason: $t(reasonKey(item.unsent.reason) as MessageKey) })}</p>
+          {#if onResend && canResend(thread, item)}
+            <button onclick={() => onResend?.(item.text)}>{$t("unsent.resend")}</button>
+          {/if}
+        {/if}
+      {:else if item.kind === "pause"}
+        <PauseLine {item} />
+      {:else if item.kind === "failure"}
+        <FailureNote failure={item.failure} agent={agentNameOf(session)} short />
       {:else if item.kind === "agent"}
         <h3>{$t("mobile.permissions.agent")}</h3>
         {#each item.parts as part}
@@ -154,5 +190,6 @@
   }
   article p { white-space: pre-wrap; }
   .np { color: var(--danger); }
+  .unsent { color: var(--warn); }
   button { min-height: var(--touch-min); }
 </style>

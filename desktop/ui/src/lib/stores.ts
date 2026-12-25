@@ -39,6 +39,8 @@ import { kindWord, type PermissionWord } from "./permission-words";
 import type { AutonomyUntil, Governing } from "./full-mode";
 import type { IdentityStatus } from "./identity";
 import type { MachineList, ProbeResult } from "./machines";
+import { conversations, readConversations, stretches } from "./conversation-store";
+import { onePerConversation, type ConversationPause } from "./conversations";
 export { isLive, LIVE_STATE } from "./session-state";
 import {
   isPermissionGranted,
@@ -96,6 +98,14 @@ export interface SessionInfo {
    * lane — and for sessions from before titles existed.
    */
   title?: string;
+  /** The conversation this session is a stretch of (conversacion-que-continua D2). */
+  conversationId?: string;
+  /** How it continues the stretch before it; absent for a first stretch. */
+  continuity?: "resumed" | "retried" | "handed_off";
+  /** Of a row: how many stretches its conversation has. */
+  stretches?: number;
+  /** Of a row: the pause of its conversation, when it has no process (D3). */
+  pause?: ConversationPause;
 }
 
 /** A known project (`project/list`): the registry, fed by real use. */
@@ -517,9 +527,16 @@ export function switchProject(root: string): void {
 export async function refreshSessions(): Promise<void> {
   const revision = ++sessionListRevision;
   try {
-    const result = await request<{ sessions: SessionInfo[] }>("session/list", {});
+    // One row per conversation: its current stretch, with its pause
+    // (conversacion-que-continua D2, D10).
+    const [result, threads] = await Promise.all([
+      request<{ sessions: SessionInfo[] }>("session/list", {}),
+      readConversations(),
+    ]);
     if (revision !== sessionListRevision) return;
-    const listed = keepUnchanged(get(allSessions), result.sessions);
+    stretches.set(result.sessions);
+    conversations.set(threads);
+    const listed = keepUnchanged(get(allSessions), onePerConversation(result.sessions, threads));
     allSessions.set(listed);
     const root = get(activeProject);
     sessions.set(root ? scopedTo(root, listed) : listed);

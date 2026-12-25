@@ -28,6 +28,8 @@
     viewedSession,
   } from "./lib/stores";
   import { loadUiState, setLastView, uiState } from "./lib/ui-state";
+  import { stretches } from "./lib/conversation-store";
+  import { conversationOf, rowOf } from "./lib/conversations";
   import { closeTray, openTray, outside, trayOpen, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
@@ -113,8 +115,11 @@
   const inSession = $derived(view === "sessions" && activeSession !== null);
 
   /** Open a session, or bring it to the front if it is already open. */
-  function openSessionTab(sessionId: string) {
+  function openSessionTab(named: string) {
     view = "sessions";
+    // A tab holds a conversation, whichever stretch named it: continuing one
+    // never opens a second tab (conversacion-que-continua D2).
+    const sessionId = conversationOf($stretches, named);
     const next = openTab(openSessions, sessionId);
     if ("full" in next && next.full) {
       // Refuses rather than evicting: a background tab can hold an unsent
@@ -164,7 +169,7 @@
   $effect(() => {
     viewedSession.set(
       showSessions && activeSession !== null && activeSession !== NEW_SESSION_TAB
-        ? activeSession
+        ? (rowOf($allSessions, activeSession, $stretches)?.sessionId ?? activeSession)
         : null,
     );
   });
@@ -223,7 +228,7 @@
       return [root, $t("nav.open.newSession")];
     }
     if (inSession && activeSession) {
-      const info = $allSessions.find(s => s.sessionId === activeSession);
+      const info = rowOf($allSessions, activeSession, $stretches);
       return [root, info?.title || info?.profile || info?.agentId || $t("sessions.detail.transcript")];
     }
     return [root];
@@ -458,7 +463,7 @@
    * a session can start from somewhere that never had a composer.
    */
   function adoptComposerTab(sessionId: string) {
-    const adopted = adoptTab(openSessions, activeSession, sessionId);
+    const adopted = adoptTab(openSessions, activeSession, conversationOf($stretches, sessionId));
     if (!adopted) {
       openSessionTab(sessionId);
       return;
@@ -856,6 +861,10 @@
                   active={showSessions && tab.sessionId === activeSession}
                   onOpenSession={(id) => openSessionTab(id)}
                   onActivity={() => (openSessions = markUnread(openSessions, tab.sessionId))}
+                  onNewConversation={(root, text) => {
+                    openComposer("free", root);
+                    void tick().then(() => composerView?.useText(text));
+                  }}
                 />
               </div>
             {/if}

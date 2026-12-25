@@ -20,7 +20,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   arranque fallido y de detener con dos encoladas
 - [x] 1.4 `error` con `phase` y `cause` (D7), con pruebas sobre el proveedor simulado
   para cada fase y con un agente sin causa estructurada
-- [ ] 1.5 Escritorio y Android: la burbuja «no enviada» con «Reenviar» y «Editar»; la
+- [x] 1.5 Escritorio y Android: la burbuja «no enviada» con «Reenviar» y «Editar»; la
   frase del fallo por clase y fase, con «Ver lo que dijo el agente»; la expresión
   regular solo para registros anteriores (D6, D7), con pruebas de módulo del plegado
 - [ ] 1.6 El día en la cabecera, en la pestaña sin título y en la TUI (Pantallas), con

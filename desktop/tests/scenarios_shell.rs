@@ -1102,7 +1102,7 @@ fn a_finished_session_stays_in_the_list_marked_as_finished() {
         .next()
         .expect("body");
     assert!(
-        rows.contains("if (stateFilter && session.state !== stateFilter) return false;"),
+        rows.contains("if (stateFilter && shownState(session) !== stateFilter) return false;"),
         "the only state comparison is the explicit filter"
     );
     assert!(
@@ -1110,7 +1110,7 @@ fn a_finished_session_stays_in_the_list_marked_as_finished() {
         "nothing drops a session for having finished: {rows}"
     );
     assert!(
-        view.contains("<StatusBadge state={session.state} />"),
+        view.contains("<StatusBadge state={shownState(session)} />"),
         "the row carries its own state mark"
     );
     let badge = read("desktop/ui/src/lib/components/StatusBadge.svelte");
@@ -1967,8 +1967,10 @@ fn a_background_tab_keeps_its_reading_its_draft_and_its_own_stream() {
     // Each panel owns its own subscription. Lifting it to the shell would make
     // two owners of a per-connection, idempotent watch set: one unwatch would
     // deafen the other, and the symptom is a transcript that simply stops.
+    // The subscription is the conversation's, so its next stretch is followed
+    // too (conversacion-que-continua D2).
     assert!(
-        detail.contains("session/watch"),
+        detail.contains("conversation/watch"),
         "the subscription stays with the session that needs it"
     );
     assert!(
@@ -2302,11 +2304,11 @@ fn the_listing_is_the_view_and_every_tab_states_its_condition_in_words() {
     // `the_tab_spends_its_width_on_the_label`), which is the icon rule the
     // design system states as label visible OR accessible.
     assert!(
-        tabs.contains("<StatusBadge state={info.state} compact />"),
+        tabs.contains("<StatusBadge state={shownState(info)} compact />"),
         "a tab states its session's condition with the shared badge"
     );
     assert!(
-        tabs.contains("state,") && tabs.contains("$t((\"state.\" + info.state)"),
+        tabs.contains("state,") && tabs.contains("$t((\"state.\" + shownState(info))"),
         "and the word it compressed is handed to the strip, not dropped"
     );
     assert!(
@@ -2317,7 +2319,7 @@ fn the_listing_is_the_view_and_every_tab_states_its_condition_in_words() {
     // Resolved against the FULL listing: a tab holding a session from another
     // project must not go blank after a project switch.
     assert!(
-        tabs.contains("$allSessions.find("),
+        tabs.contains("rowOf($allSessions,"),
         "a tab resolves its session against every session, not the scoped list"
     );
 }
@@ -3075,9 +3077,13 @@ fn a_waiting_session_keeps_its_composer_and_leaves_the_ring_dark() {
 
     // Alive means SEND, and `resumes` is the negation — so a waiting session is
     // never offered "Resume", which would relaunch a subprocess already running.
+    // A paused conversation is continued like one that resumes
+    // (conversacion-que-continua D5).
     assert!(
         detail.contains("const resumes = $derived(")
-            && detail.contains("!LIVE.includes(session.state) && session.resumable"),
+            && detail.contains(
+                "!LIVE.includes(session.state) && (session.pause !== undefined || session.resumable)"
+            ),
         "resuming is offered only where the session is NOT alive"
     );
 
@@ -4283,7 +4289,7 @@ fn a_tab_is_named_after_the_work_and_falls_back_when_it_cannot_be() {
     let tabs = read("desktop/ui/src/lib/components/SessionTabs.svelte");
     assert!(
         tabs.contains("info?.title ||")
-            && tabs.contains("clockTime(info.startedAt)")
+            && tabs.contains("dayTime(info.startedAt, $locale)")
             && !tabs.contains("tab.sessionId.slice("),
         "the tab uses a title or an agent and time, never a shortened ID"
     );
@@ -6629,7 +6635,7 @@ fn a_session_row_says_what_it_is_about_and_whether_it_is_open() {
     // Untitled rows carry the agent and the local start time.
     assert!(
         sidebar.contains("if (session.title) return session.title;")
-            && sidebar.contains("clockTime(session.startedAt)")
+            && sidebar.contains("dayTime(session.startedAt, $locale)")
             && !sidebar.contains("session.sessionId.slice("),
         "the row leads with the title, and says agent and time without one"
     );
@@ -6645,7 +6651,7 @@ fn a_session_row_says_what_it_is_about_and_whether_it_is_open() {
     );
     // Open in a tab is shape AND word, never colour alone.
     assert!(
-        sidebar.contains("openIds.has(session.sessionId)")
+        sidebar.contains("openIds.has(conversationIdOf(session))")
             && sidebar.contains("class=\"openMark\"")
             && sidebar.contains("nav.bucket.open"),
         "a session that holds a tab is marked with a shape and a word"
@@ -6957,9 +6963,11 @@ fn sending_walks_in_and_every_entry_point_arrives_at_the_composer() {
 
     let app = app();
     // One door, and every entry point goes through it.
+    // The thirteenth: a conversation whose configuration is gone continues in
+    // a new one (conversacion-que-continua D5).
     assert_eq!(
         app.matches("openComposer(").count(),
-        12,
+        13,
         "all launch paths share the composer, including File, folder and Fleet"
     );
     for entry in [
@@ -6995,8 +7003,9 @@ fn the_conversation_composer_states_what_the_daemon_answered() {
     );
     // A terminated but resumable session offers Resume in place of Send.
     assert!(
-        detail.contains("!LIVE.includes(session.state) && session.resumable")
-            && detail.contains("? $t(\"sessions.resume\")"),
+        detail.contains(
+            "!LIVE.includes(session.state) && (session.pause !== undefined || session.resumable)"
+        ) && detail.contains("? $t(\"sessions.resume\")"),
         "the button says resume when resuming is what would happen"
     );
     assert!(
@@ -7360,8 +7369,10 @@ fn the_transcript_is_read_once_and_only_grows() {
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     // One reader, and it is the only thing that asks for the log. What it does
     // with pages, bells and cuts runs in tests/log-tail.test.ts.
+    // The thread of the conversation, every stretch of it
+    // (conversacion-que-continua D2).
     assert_eq!(
-        detail.matches("\"session/log\"").count(),
+        detail.matches("\"conversation/log\"").count() + detail.matches("\"session/log\"").count(),
         1,
         "the log has one reader"
     );
@@ -7388,7 +7399,7 @@ fn the_transcript_is_read_once_and_only_grows() {
         .next()
         .expect("body");
     assert!(
-        watching.contains("session/watch") && watching.contains(".then(() => tail.pull())"),
+        watching.contains("conversation/watch") && watching.contains(".then(() => tail.pull())"),
         "interest comes before the read, so nothing falls between them: {watching}"
     );
     assert!(
@@ -7398,7 +7409,7 @@ fn the_transcript_is_read_once_and_only_grows() {
     );
     let stores = read("desktop/ui/src/lib/stores.ts");
     assert!(
-        stores.contains("keepUnchanged(get(allSessions), result.sessions)"),
+        stores.contains("keepUnchanged(get(allSessions), onePerConversation(result.sessions, threads))"),
         "and the list keeps the object of a session that did not change"
     );
 }
@@ -7461,7 +7472,7 @@ fn the_session_screen_keeps_its_measures() {
     assert!(
         header.contains(".row .clock { width: 10ch;")
             && !header.contains(".badge")
-            && detail.contains("<StatusBadge state={session.state}")
+            && detail.contains("<StatusBadge state={shownState(session)}")
             && detail.contains("class=\"participants\""),
         "the clock may collapse, while identity and status remain separate from participants"
     );
@@ -8560,4 +8571,163 @@ fn the_rules_that_are_pure_are_executed_where_they_live() {
             "missing browser assertion: {witness}"
         );
     }
+}
+
+// ---- conversacion-que-continua ----------------------------------------------
+
+// Scenario: Dos pausas, un hilo
+// Scenario: El separador de un informe dice que el agente empezó de nuevo
+// Scenario: El mensaje que no salió no queda encolado
+// Scenario: Lo antiguo no ofrece reenviar
+// Scenario: La frase sale de la clase registrada
+// Scenario: Un registro anterior sigue leyéndose
+// Scenario: Una conversación de otro día lleva su fecha
+// Scenario: Una conversación de hoy lleva solo la hora
+// Scenario: Una pestaña sin título de otro día lleva la fecha
+// Scenario: Una conversación sin proceso no se lee como terminada
+// Scenario: Un fallo se distingue de una pausa
+// Scenario: Una pestaña guardada con un tramo antiguo abre la conversación
+#[test]
+fn a_conversation_is_one_thread_and_its_rules_are_executed_where_they_live() {
+    // `npm test` runs these on every platform; here it is checked that each one
+    // is still there and still exercises the module the surface imports.
+    for (test, module, witness) in [
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "a conversation of three stretches reads as one thread with two separators",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "the separator of a hand-off says the agent started anew, in words of its own",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "an instruction the stretch never sent is said as not sent, with its reason",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "only an instruction nothing was sent after may be sent again",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/failure-words.ts",
+            "the sentence comes from the recorded class, never from the detail",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/failure-words.ts",
+            "a record from before the cause keeps its detail, and the expression picks only the sentence",
+        ),
+        (
+            "thread.test.ts",
+            "../src/lib/conversation.ts",
+            "a prompt that carries expanded references resolves its instruction, not a stale queued bubble",
+        ),
+        (
+            "day-time.test.ts",
+            "../src/lib/time.ts",
+            "an instant of another day says the day, the month and the time",
+        ),
+        (
+            "day-time.test.ts",
+            "../src/lib/time.ts",
+            "an instant of today says the time without repeating the day",
+        ),
+        (
+            "conversations.test.ts",
+            "../src/lib/conversations.ts",
+            "a row with no process says paused, never ended",
+        ),
+        (
+            "conversations.test.ts",
+            "../src/lib/conversations.ts",
+            "a failed pause says failed, with the failure's row",
+        ),
+        (
+            "conversations.test.ts",
+            "../src/lib/conversations.ts",
+            "a tab that names an old stretch opens the conversation",
+        ),
+    ] {
+        let source = read(&format!("desktop/ui/tests/{test}"));
+        assert!(
+            source.contains(module) && source.contains(witness),
+            "{test} no longer holds «{witness}»"
+        );
+    }
+
+    // The surface reads the thread by conversation and draws what the rules
+    // say: the separator, the failure in words, the badge of a pause.
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    for witness in [
+        "\"conversation/log\"",
+        "\"conversation/watch\"",
+        "<PauseLine {item} />",
+        "<FailureNote",
+        "$t(\"unsent.label\"",
+        "canResend(conversation, item)",
+        "dayTime(session.startedAt, $locale)",
+        "<StatusBadge state={shownState(session)} />",
+    ] {
+        assert!(detail.contains(witness), "the conversation lost {witness}");
+    }
+    let badge = read("desktop/ui/src/lib/components/StatusBadge.svelte");
+    assert!(
+        badge.contains("paused: \"‖\"") && badge.contains("paused: \"muted\""),
+        "a pause is `‖` in the muted tone, with its word"
+    );
+    assert!(
+        badge.contains("failed: \"▲\"") && badge.contains("failed: \"danger\""),
+        "a failed pause wears the failure's row"
+    );
+    let line = read("desktop/ui/src/lib/components/PauseLine.svelte");
+    assert!(
+        line.contains("role=\"separator\""),
+        "the separator is one, to a screen reader as well"
+    );
+    let tabs = read("desktop/ui/src/lib/components/SessionTabs.svelte");
+    assert!(
+        tabs.contains("rowOf($allSessions, sessionId, $stretches)"),
+        "a tab finds its conversation by any of its stretches"
+    );
+    let app = app();
+    assert!(
+        app.contains("const sessionId = conversationOf($stretches, named);"),
+        "a tab holds the conversation, whichever stretch named it"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    assert!(
+        !messages.contains("\"conv.closed\""),
+        "the sentence that said an agent had ended is gone"
+    );
+}
+
+// Scenario: Pausar dice lo que queda
+// Scenario: El texto del agente se despliega en su sitio
+#[test]
+fn pausing_says_what_stays_and_the_agents_text_is_one_gesture_away() {
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    assert!(
+        detail.contains("$t(\"pause.action\")")
+            && detail.contains("$t(\"pause.confirm\", { agent: agentNameOf(session) })"),
+        "the gesture is called pausing and its confirmation says what stays"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    assert!(
+        messages.contains("La conversación queda aquí y se retoma al escribir.")
+            && messages.contains("The conversation stays here and resumes when you write."),
+        "in both languages"
+    );
+    let note = read("desktop/ui/src/lib/components/FailureNote.svelte");
+    assert!(
+        note.contains("aria-expanded={open}")
+            && note.contains("translate=\"no\"")
+            && note.contains("$t(\"fail.agentText\")")
+            && note.contains("$t(\"fail.openLog\")"),
+        "the agent's text unfolds in place, untranslated, with the log a gesture away"
+    );
 }
