@@ -6,12 +6,16 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 
 ## 1. Medir y dejar de perder
 
-- [ ] 1.1 Medir antes de prometer, con el CLI real de Claude Code: cargar una
+- [x] 1.1 Medir antes de prometer, con el CLI real de Claude Code: cargar una
   conversación tras matar el proceso a mitad de turno, tras un turno fallido, tras
   reiniciar el daemon y tras mover la carpeta; qué modelo y esfuerzo rigen después y
   cuánto tarda. Qué anuncian sobre carga los demás agentes. Tabla con fecha en
   `docs/agentes.md`. Si la carga tras un corte falla, esos casos pasan a `handoff` y
-  el design se corrige antes de seguir (design D1, D5)
+  el design se corrige antes de seguir (design D1, D5). Medido el
+  2026-12-24 con Claude Code 2.1.336: la tabla está en
+  `docs/qa/2026-12-24-conversacion-medida.md` y no en `docs/agentes.md`. La carga
+  tras un corte funciona, pero el CLI vuelve con su modelo predeterminado: D8 manda
+  el modelo y el esfuerzo. Codex no se midió (CLI 0.77.0, el adaptador pide 0.156.1)
 - [x] 1.2 `agent_session_opened` en el contrato y en el log, la nota en el índice al
   abrir, y el índice reconstruido que lo conserva (D1); casos de conformidad y e2e de
   turno fallido, caída del daemon e índice borrado
