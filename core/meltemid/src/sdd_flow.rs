@@ -584,7 +584,10 @@ async fn run_turn(
             // after generated text would put words in the log that nobody
             // wrote (titulo-de-sesion design D2, amended).
             title: None,
-            stretch: crate::session_index::StretchFacts::first(&session_id),
+            // Under the rules this flow gives it, which nothing else can: it
+            // is continued from here and by no instruction
+            // (conversacion-que-continua D5).
+            stretch: crate::session_index::StretchFacts::first(&session_id).under_its_own_posture(),
         },
     );
 

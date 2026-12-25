@@ -573,6 +573,79 @@ async fn what_cannot_be_continued_is_refused_with_where_to_go() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Scenario: Una sesión de un flujo del método no se reintenta
+#[tokio::test]
+async fn a_session_of_a_flow_with_rules_of_its_own_is_continued_only_from_its_flow() {
+    // The agent loads its sessions and the project allows everything by rule:
+    // a stretch opened by an instruction would be granted whatever it asked.
+    let root = fixture("direct-posture", &["--load-session"]);
+    let daemon = Daemon::spawn("direct-posture").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+
+    // `explore` deliberates under rules of its own: nothing is written,
+    // whatever the project allows. The scripted agent asks to edit a file in
+    // every turn, and here it was denied.
+    let explored = client
+        .ok(
+            methods::SDD_EXPLORE,
+            json!({ "projectRoot": root, "topic": "how should this be shaped?" }),
+        )
+        .await;
+    assert_eq!(explored["phase"], "explored", "{explored:#}");
+    let sessions = client.sessions(&root).await;
+    assert_eq!(sessions.len(), 1, "{sessions:#?}");
+    let flow = sessions[0]["sessionId"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    let events = client.log(&root, &flow).await;
+    let decided = of_type(&events, "permission_decided");
+    assert!(
+        !decided.is_empty() && decided.iter().all(|e| e["payload"]["denied"] == true),
+        "the flow's own rules denied what the agent asked: {events:#?}"
+    );
+    assert!(
+        of_type(&events, "agent_session_opened")
+            .iter()
+            .any(|e| e["payload"]["supportsLoad"] == true),
+        "its agent announced that it loads its session: {events:#?}"
+    );
+
+    // What an instruction would do is said before anybody writes one: nothing.
+    // Its agent loads, and still it is not offered as something to resume.
+    let entry = client.conversation(&root, &flow).await;
+    assert_eq!(entry["pause"]["continuation"], "none", "{entry:#}");
+    assert_eq!(sessions[0]["resumable"], false, "{:#}", sessions[0]);
+
+    // An instruction opens no stretch of it, by any of the ways one is
+    // opened: plain, naming a mode, or with a report.
+    for extra in [
+        json!({}),
+        json!({ "mode": "autonomous" }),
+        json!({ "handoff": "" }),
+    ] {
+        let mut params = json!({
+            "sessionId": flow, "instruction": "now write it down", "projectRoot": root
+        });
+        for (key, value) in extra.as_object().expect("an object") {
+            params[key] = value.clone();
+        }
+        let refused = client
+            .call(methods::SESSION_DIRECT, params)
+            .await
+            .expect_err("it runs under rules only its flow gives it");
+        assert!(
+            format!("{refused:?}").contains("flow"),
+            "{extra}: the refusal says where it is continued from: {refused:?}"
+        );
+    }
+    assert_eq!(client.sessions(&root).await.len(), 1, "nothing was opened");
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // Scenario: Una configuración que ya no existe detiene la continuación
 #[tokio::test]
 async fn a_configuration_that_is_gone_stops_the_continuation_and_is_named() {

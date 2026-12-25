@@ -76,6 +76,16 @@ impl Conversation {
             .find_map(|stretch| stretch.stretch.opened_by)
     }
 
+    /// Whether a stretch of it ran under a posture of its own: the rules a
+    /// flow of the method gives the sessions it opens, which no instruction
+    /// can give the next one. Any stretch says it for the whole conversation.
+    #[must_use]
+    pub fn own_posture(&self) -> bool {
+        self.stretches
+            .iter()
+            .any(|stretch| stretch.stretch.own_posture)
+    }
+
     /// The last stretch that opened a session of the agent a continuation can
     /// go back to. A start that failed after it does not take its place: an
     /// attempt that fails does not degrade the conversation (design D5).
@@ -91,6 +101,12 @@ impl Conversation {
     /// daemon decides, from what it knows; no client chooses.
     #[must_use]
     pub fn continuation(&self) -> Continuation {
+        // A session that ran under rules only its flow gives is continued
+        // from its flow, whoever a record says opened it and whatever its
+        // agent can load.
+        if self.own_posture() {
+            return Continuation::None;
+        }
         let opened = self.last_opened();
         match self.opened_by() {
             Some(OpenedBy::Person) => match opened {
@@ -596,7 +612,9 @@ pub async fn continue_with(
     // an instruction alone would have done: after a load the agent refused,
     // both ways out are offered (design D5). A flow's session takes none.
     let asked_to_hand_off = params.handoff.is_some();
-    if asked_to_hand_off && conversation.opened_by() != Some(OpenedBy::Person) {
+    if asked_to_hand_off
+        && (conversation.opened_by() != Some(OpenedBy::Person) || conversation.own_posture())
+    {
         return Err(not_continued(&conversation, &params.session_id));
     }
     if params
@@ -643,6 +661,7 @@ pub async fn continue_with(
         crate::server::NextStretch {
             conversation_id: &conversation.id,
             opened_by: conversation.opened_by(),
+            own_posture: conversation.own_posture(),
             previous: last,
             continuity,
             load_session_id,
@@ -665,6 +684,9 @@ pub async fn continue_with(
 /// The refusal for a conversation an instruction does nothing to, saying
 /// where it is continued from.
 fn not_continued(conversation: &Conversation, named: &str) -> RpcError {
+    if conversation.own_posture() {
+        return own_posture(named);
+    }
     if conversation.opened_by() == Some(OpenedBy::Flow) {
         return RpcError::application(
             meltemi_proto::error_codes::SESSION_NOT_FOUND,
@@ -682,6 +704,21 @@ fn not_continued(conversation: &Conversation, named: &str) -> RpcError {
     crate::server::not_directable(
         named,
         format!("session `{named}` has ended and its agent does not support resuming"),
+    )
+}
+
+/// The refusal for a session that ran under a posture of its own: no
+/// instruction opens a stretch of it.
+pub(crate) fn own_posture(named: &str) -> RpcError {
+    RpcError::application(
+        meltemi_proto::error_codes::SESSION_NOT_FOUND,
+        "session not directable",
+        "session_not_found",
+        format!(
+            "session `{named}` was opened by a flow of the method that runs under rules of its \
+             own, which an instruction cannot give its next stretch: it is continued from its flow"
+        ),
+        Some("Run its flow again (`explore`, `plan`, `constitution`) to continue the work.".into()),
     )
 }
 
@@ -1345,6 +1382,66 @@ mod tests {
             stretch("y", "2026-08-16T09:00:00Z", Some("x")),
         ]);
         assert_eq!(circle.iter().map(|c| c.stretches.len()).sum::<usize>(), 2);
+    }
+
+    // Scenario: Una sesión de un flujo del método no se reintenta
+    #[test]
+    fn a_session_that_ran_under_a_posture_of_its_own_is_continued_by_no_instruction() {
+        // What makes a session resumable: its agent's session, and load.
+        let loads = |id: &str, started_at: &str, resumed_from: Option<&str>| {
+            let mut record = stretch(id, started_at, resumed_from);
+            record.agent_session_id = Some(format!("agent-{id}"));
+            record.supports_load = true;
+            record.ended_at = Some(started_at.to_string());
+            record
+        };
+        let of = |records: Vec<SessionRecord>| fold(records).remove(0);
+
+        // A flow's session whose agent loads is resumed, as it always was.
+        let mut flow = loads("flow", "2026-12-24T10:00:00Z", None);
+        flow.stretch = StretchFacts::first("flow");
+        assert_eq!(of(vec![flow.clone()]).continuation(), Continuation::Resume);
+        assert!(flow.resumable());
+
+        // One that ran under the rules its flow gave it is not: an
+        // instruction would open its next stretch under the project's rules.
+        let mut deliberated = flow.clone();
+        deliberated.stretch = StretchFacts::first("flow").under_its_own_posture();
+        let conversation = of(vec![deliberated.clone()]);
+        assert!(conversation.own_posture());
+        assert_eq!(conversation.continuation(), Continuation::None);
+        assert_eq!(conversation.pause().continuation, Continuation::None);
+        assert!(
+            !deliberated.resumable(),
+            "and it is not listed as resumable"
+        );
+
+        // Nor when its daemon died before it ended, which is when a record
+        // has no end: the mark is in the record that opened it.
+        let mut crashed = deliberated.clone();
+        crashed.ended_at = None;
+        assert_eq!(of(vec![crashed]).continuation(), Continuation::None);
+
+        // Nor when a record says a person opened it, before it or after it,
+        // or names a later stretch of it that says nothing of any posture.
+        let mut before = loads("before", "2026-12-23T10:00:00Z", None);
+        before.stretch = StretchFacts {
+            conversation_id: Some("flow".into()),
+            opened_by: Some(OpenedBy::Person),
+            ..StretchFacts::default()
+        };
+        let mut after = loads("after", "2026-12-25T10:00:00Z", Some("flow"));
+        after.stretch = before.stretch.clone();
+        for records in [
+            vec![before.clone(), deliberated.clone()],
+            vec![deliberated.clone(), after.clone()],
+            vec![before, deliberated, after],
+        ] {
+            let conversation = of(records);
+            assert_eq!(conversation.id, "flow");
+            assert!(conversation.own_posture(), "{conversation:#?}");
+            assert_eq!(conversation.continuation(), Continuation::None);
+        }
     }
 
     #[test]

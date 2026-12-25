@@ -2817,6 +2817,9 @@ pub(crate) struct NextStretch<'a> {
     pub conversation_id: &'a str,
     /// Who opened the conversation: a stretch does not change it.
     pub opened_by: Option<meltemi_proto::OpenedBy>,
+    /// Whether a stretch of the conversation ran under a posture of its own.
+    /// No stretch is opened of one that did.
+    pub own_posture: bool,
     /// The stretch it continues: the last of the conversation.
     pub previous: &'a crate::session_index::SessionRecord,
     /// How it continues it.
@@ -2853,6 +2856,7 @@ pub(crate) async fn open_stretch(
     let NextStretch {
         conversation_id,
         opened_by,
+        own_posture,
         previous: record,
         continuity,
         load_session_id,
@@ -2863,6 +2867,18 @@ pub(crate) async fn open_stretch(
         detach,
         opening,
     } = next;
+
+    // The stretch opened here is governed by the project's rules and a
+    // person's mode. A session that ran under rules of its own (a flow that
+    // deliberates and writes nothing, or writes only the method's artifacts)
+    // would lose them by being continued this way, and whatever the project
+    // allows would be allowed to it. Only its flow gives a session that
+    // posture, so it is refused here, before anything exists, however it was
+    // reached: resumed, retried or handed off, and whoever a record says
+    // opened it (conversacion-que-continua D5).
+    if own_posture || record.stretch.own_posture {
+        return Err(crate::conversation::own_posture(&record.session_id));
+    }
 
     let project_root = std::path::PathBuf::from(&record.project_root);
     let agent_command = record.agent_command.clone();
@@ -3940,6 +3956,105 @@ mod tests {
         assert_eq!(page_bounds(10, 50, 5), (10, 10));
         // A zero-length log pages to nothing.
         assert_eq!(page_bounds(0, 0, 200), (0, 0));
+    }
+
+    // Scenario: Una sesión de un flujo del método no se reintenta
+    #[tokio::test]
+    async fn no_stretch_is_opened_of_a_session_that_ran_under_a_posture_of_its_own() {
+        use crate::session_index::{SessionRecord, StretchFacts};
+
+        let dir = std::env::temp_dir().join(format!("meltemi-own-posture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).expect("a project");
+        let (shutdown, _rx) = mpsc::channel(1);
+        let state = DaemonState::new(dir.join("data"), dir.join("config"), shutdown);
+
+        // A client that is connected and answers nothing.
+        #[cfg(windows)]
+        let endpoint = format!(r"\\.\pipe\meltemid-own-posture-{}", std::process::id());
+        #[cfg(unix)]
+        let endpoint = dir.join("daemon.sock").display().to_string();
+        let mut listener = Listener::bind(&endpoint).await.expect("bind");
+        tokio::spawn(async move {
+            let _held = listener.accept().await;
+            std::future::pending::<()>().await;
+        });
+        let (peer, mut incoming) =
+            Peer::start(crate::transport::connect(&endpoint).await.expect("connect"));
+        tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+
+        // A session whose agent loads, and that would resume in every other
+        // respect.
+        let session = |facts: StretchFacts| SessionRecord {
+            session_id: "deliberated".into(),
+            // A command that cannot be launched: nothing here gets that far.
+            agent_command: vec!["no-such-agent-of-meltemi".into()],
+            project_root: repo.display().to_string(),
+            level: 1,
+            started_at: "2026-12-24T10:00:00Z".into(),
+            ended_at: Some("2026-12-24T10:05:00Z".into()),
+            final_status: None,
+            agent_session_id: Some("agent-1".into()),
+            supports_load: true,
+            resumed_from: None,
+            agent_id: None,
+            profile: None,
+            mode: None,
+            model: None,
+            effort: None,
+            source: None,
+            title: None,
+            stretch: facts,
+        };
+        let marked = session(StretchFacts::first("deliberated").under_its_own_posture());
+        let unmarked = session(StretchFacts::first("deliberated"));
+
+        // Said by the stretch it would continue, or by any other stretch of
+        // its conversation; resumed, retried or handed off, attached or not.
+        let ways = [
+            (
+                meltemi_proto::Continuity::Resumed,
+                Some("agent-1".to_string()),
+            ),
+            (meltemi_proto::Continuity::Retried, None),
+            (meltemi_proto::Continuity::HandedOff, None),
+        ];
+        for (previous, own_posture) in [(&marked, false), (&unmarked, true), (&marked, true)] {
+            for (continuity, load_session_id) in &ways {
+                for detach in [false, true] {
+                    let refused = open_stretch(
+                        &state,
+                        &peer,
+                        NextStretch {
+                            conversation_id: "deliberated",
+                            opened_by: Some(meltemi_proto::OpenedBy::Person),
+                            own_posture,
+                            previous,
+                            continuity: *continuity,
+                            load_session_id: load_session_id.clone(),
+                            instruction: "now write it down",
+                            levers: crate::conversation::Levers::default(),
+                            report: None,
+                            mode: None,
+                            detach,
+                            opening: state.sessions.opening("deliberated").await,
+                        },
+                    )
+                    .await
+                    .expect_err("it is continued from its flow");
+                    assert_eq!(refused.code, error_codes::SESSION_NOT_FOUND, "{refused:?}");
+                    assert!(
+                        format!("{refused:?}").contains("continued from its flow"),
+                        "{refused:?}"
+                    );
+                }
+            }
+        }
+        // Refused before anything existed: no session, no log, no record.
+        assert!(state.sessions.is_empty().await);
+        assert!(!dir.join("data").exists(), "nothing was written");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
