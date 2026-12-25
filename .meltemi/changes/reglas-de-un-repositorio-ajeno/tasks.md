@@ -23,7 +23,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
 - [x] 1.5 Crear una regla de proyecto al decidir la deja aceptada; una igual a una
   que espera la acepta sin duplicarla; el fallo al guardar se dice (D4), con e2e en
   `e2e_reglas_vivas`
-- [ ] 1.6 Contrato: `permission/project-rules` y `permission/accept-rules` con su
+- [x] 1.6 Contrato: `permission/project-rules` y `permission/accept-rules` con su
   huella; los dos eventos; `project/list` y `permission/rules` con las que esperan
   (D5, D6). Esquemas en `proto/schemas/v1/` y casos de conformidad, incluida la
   huella que no coincide

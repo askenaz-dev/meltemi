@@ -388,6 +388,48 @@
         },
         {
           "properties": {
+            "type": { "const": "permission_rules_accepted" },
+            "payload": {
+              "type": "object",
+              "required": ["rules", "file"],
+              "properties": {
+                "rules": {
+                  "type": "array",
+                  "items": { "type": "object" },
+                  "description": "The rules of the project a person accepted on this machine, which govern this session from then on (see permission.schema.json#/$defs/rule)."
+                },
+                "file": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The project's rules file they are written in."
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "type": { "const": "permission_rules_withdrawn" },
+            "payload": {
+              "type": "object",
+              "required": ["rules", "file"],
+              "properties": {
+                "rules": {
+                  "type": "array",
+                  "items": { "type": "object" },
+                  "description": "The rules of the project a person withdrew on this machine, which no longer govern this session (see permission.schema.json#/$defs/rule)."
+                },
+                "file": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The project's rules file they are written in."
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
             "type": { "const": "autonomy_changed" },
             "payload": {
               "type": "object",

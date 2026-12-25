@@ -196,7 +196,8 @@
         4005,
         4006,
         5000,
-        6000
+        6000,
+        7000
       ],
       "x-catalog": {
         "1000": {
@@ -290,6 +291,10 @@
         "6000": {
           "kind": "identity_unavailable",
           "description": "Identity could not be answered: no [identity] table in the user's configuration, no mesh client where it was named, or a client that is present and not signed in. detail names which of the three and remedy says what to do; a status answer with available:false carries the same reason without being an error."
+        },
+        "7000": {
+          "kind": "project_rules_changed",
+          "description": "permission/accept-rules came with a fingerprint that is not the one of what the project's rules file brings now: it changed after it was read. Nothing was accepted, left or withdrawn; remedy says to read the rules again with permission/project-rules."
         }
       }
     }

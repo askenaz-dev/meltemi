@@ -140,6 +140,15 @@ pub mod methods {
     /// Request (client -> daemon): take back a rule of a live session. Rules
     /// written in a file are edited in their file.
     pub const PERMISSION_FORGET: &str = "permission/forget";
+    /// Request (client -> daemon): what a project's own rules file brings and
+    /// where each rule stands on this machine — waiting, accepted or a
+    /// restriction — with the fingerprint of what was shown
+    /// (reglas-de-un-repositorio-ajeno D5).
+    pub const PERMISSION_PROJECT_RULES: &str = "permission/project-rules";
+    /// Request (client -> daemon): accept, leave or withdraw rules of a project
+    /// on this machine, with the fingerprint of what was shown. Refused when
+    /// the file changed since.
+    pub const PERMISSION_ACCEPT_RULES: &str = "permission/accept-rules";
     /// Request: plan and create the N×M worktree assignment for a set of
     /// tasks and agents (parallel batches, serialized overlaps, races).
     pub const WORKTREE_ASSIGN: &str = "worktree/assign";
@@ -318,6 +327,12 @@ pub mod error_codes {
     /// existing families is about a tool the user owns and Meltemi only reads
     /// (identidad-propia design D9).
     pub const IDENTITY_UNAVAILABLE: i64 = 6000;
+    /// `permission/accept-rules` came with the fingerprint of a listing that
+    /// is not what the project's rules file brings now: it changed after it was
+    /// read, and a person accepts what they saw. Nothing changed. A domain of
+    /// its own (7xxx: permission rules), because none of the others is about
+    /// what a person consents to (reglas-de-un-repositorio-ajeno D5).
+    pub const PROJECT_RULES_CHANGED: i64 = 7000;
 }
 
 /// Structured `error.data` payload: `{ kind, detail, remedy }` (D11).
@@ -1330,6 +1345,14 @@ pub struct ProjectInfo {
     pub active_sessions: u32,
     /// How many of them can be resumed.
     pub resumable_sessions: u32,
+    /// How many rules of the project's file wait for acceptance on this
+    /// machine (reglas-de-un-repositorio-ajeno D6). Zero for a project with no
+    /// rules file; a daemon before the field does not say it.
+    #[serde(default)]
+    pub rules_waiting: u32,
+    /// How many of those nobody saw yet.
+    #[serde(default)]
+    pub rules_new: u32,
 }
 
 /// Result of `project/list`, most recently seen first.
@@ -2701,6 +2724,11 @@ pub struct PendingPermission {
     /// the field does not say it, and that reads as no.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub internal: bool,
+    /// The rule of the project's file that would have granted it, had somebody
+    /// accepted it on this machine: an `allow` that waits and governs nothing
+    /// (reglas-de-un-repositorio-ajeno D6). Absent means none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_rule: Option<PermissionRule>,
 }
 
 /// Result of `permission/pending`: the current queue snapshot.
@@ -2806,6 +2834,124 @@ pub struct PermissionRulesResult {
     /// means that they pass.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub internal_tools: Option<InternalTools>,
+    /// The `allow` rules of the project's file that wait for acceptance on
+    /// this machine: they govern nothing here, and are never among `rules`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<ReachingRule>,
+}
+
+/// Params of `permission/project-rules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionProjectRulesParams {
+    /// The project's root, absolute.
+    pub project_root: String,
+}
+
+/// Where a rule of a project's file stands on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectRuleState {
+    /// An `allow` nobody accepted here: it governs nothing.
+    Waiting,
+    /// An `allow` a person accepted here: it governs.
+    Accepted,
+    /// A `deny`: it always governs.
+    Restriction,
+}
+
+/// One rule of a project's file, as it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRule {
+    /// Its place in the file, from 1.
+    pub number: u32,
+    /// The rule, as the file says it.
+    pub rule: PermissionRule,
+    pub state: ProjectRuleState,
+    /// An `allow` that names no command and no path.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub broad: bool,
+    /// It waits and nobody saw it yet.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
+    /// When it was accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_at: Option<String>,
+}
+
+/// An accepted rule the file no longer has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoneRule {
+    pub rule: PermissionRule,
+    pub accepted_at: String,
+}
+
+/// Result of `permission/project-rules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionProjectRulesResult {
+    /// The root, resolved when it resolves.
+    pub project_root: String,
+    /// The project's rules file.
+    pub file: String,
+    /// Whether the file is there.
+    pub exists: bool,
+    /// Every rule of the file, in its order.
+    pub rules: Vec<ProjectRule>,
+    /// The accepted rules it no longer has.
+    pub gone: Vec<GoneRule>,
+    /// What this answer showed, in its order: a change is made with it.
+    pub fingerprint: String,
+    /// How many rules wait.
+    pub waiting: u32,
+    /// How many of them nobody saw yet.
+    pub new: u32,
+    /// What could not be read.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<String>,
+}
+
+/// What a person does with rules of a project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectRulesAction {
+    /// They govern from now on.
+    Accept,
+    /// They were seen, keep waiting and are no longer new.
+    Leave,
+    /// They stop governing and wait again.
+    Withdraw,
+}
+
+/// Params of `permission/accept-rules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionAcceptRulesParams {
+    pub project_root: String,
+    /// The fingerprint of the listing that was shown.
+    pub fingerprint: String,
+    pub action: ProjectRulesAction,
+    /// The rules, as the listing gave them; none to accept or leave every rule
+    /// that waits.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rules: Vec<PermissionRule>,
+}
+
+/// Result of `permission/accept-rules`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionAcceptRulesResult {
+    /// The rules as they stand now.
+    pub listing: PermissionProjectRulesResult,
+    pub accepted: Vec<PermissionRule>,
+    pub left: Vec<PermissionRule>,
+    pub withdrawn: Vec<PermissionRule>,
+    /// The live sessions of the project it reached.
+    pub sessions: u32,
+    /// The requests that waited and were resolved by it.
+    pub resolved: u32,
 }
 
 /// Params of `permission/forget`.
@@ -2983,6 +3129,22 @@ pub enum SessionEventKind {
     PermissionRuleRemoved {
         /// The rule.
         rule: PermissionRule,
+    },
+    /// A person accepted rules of the project on this machine, and they govern
+    /// this session from now on (reglas-de-un-repositorio-ajeno D5).
+    PermissionRulesAccepted {
+        /// The rules, with the project's scope.
+        rules: Vec<PermissionRule>,
+        /// The project's rules file they are written in.
+        file: String,
+    },
+    /// A person withdrew rules of the project on this machine, and they no
+    /// longer govern this session.
+    PermissionRulesWithdrawn {
+        /// The rules, with the project's scope.
+        rules: Vec<PermissionRule>,
+        /// The project's rules file they are written in.
+        file: String,
     },
     /// How much this session decides on its own changed: a person changed it,
     /// or a stretch of `full` reached its end.

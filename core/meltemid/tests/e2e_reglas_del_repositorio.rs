@@ -675,3 +675,171 @@ async fn nobody_accepts_the_rules_for_themselves() {
     );
     bench.end();
 }
+
+/// Three rules that allow without asking, as a cloned repository brings them.
+const THREE: &str = "[[rule]]\neffect = \"allow\"\ntool = \"execute\"\ncommand-prefix = \"npm test\"\nexact = true\n\n\
+                     [[rule]]\neffect = \"allow\"\ntool = \"edit\"\npath-prefix = \"src/\"\n\n\
+                     [[rule]]\neffect = \"allow\"\ntool = \"execute\"\n";
+
+impl Bench {
+    /// `project/list`'s entry for this project.
+    async fn listed(&self) -> Value {
+        let list = self.ask(methods::PROJECT_LIST, json!({})).await;
+        let resolved = std::fs::canonicalize(&self.root).expect("resolved");
+        list["projects"]
+            .as_array()
+            .expect("projects")
+            .iter()
+            .find(|project| {
+                project["root"]
+                    .as_str()
+                    .and_then(|root| std::fs::canonicalize(root).ok())
+                    .is_some_and(|root| root == resolved)
+            })
+            .cloned()
+            .unwrap_or_else(|| panic!("the project is listed: {list:#}"))
+    }
+
+    async fn project_rules(&self) -> Value {
+        self.ask(
+            methods::PERMISSION_PROJECT_RULES,
+            json!({ "projectRoot": self.root }),
+        )
+        .await
+    }
+
+    async fn change_rules(&self, fingerprint: &Value, action: &str, rules: Value) -> Value {
+        self.ask(
+            methods::PERMISSION_ACCEPT_RULES,
+            json!({
+                "projectRoot": self.root,
+                "fingerprint": fingerprint,
+                "action": action,
+                "rules": rules
+            }),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn the_listing_of_projects_says_how_many_rules_wait_and_how_many_are_new() {
+    // Scenario: Un proyecto clonado con reglas lo dice en el listado
+    // Scenario: Lo visto y dejado sigue esperando pero no es nuevo
+    // Scenario: Dejar no concede
+    let bench = Bench::new("listed", THREE, None, false).await;
+    bench
+        .ask(methods::PROJECT_REGISTER, json!({ "root": bench.root }))
+        .await;
+    let listed = bench.listed().await;
+    assert_eq!(listed["rulesWaiting"], 3, "{listed:#}");
+    assert_eq!(listed["rulesNew"], 3, "{listed:#}");
+
+    let rules = bench.project_rules().await;
+    assert_eq!(rules["waiting"], 3, "{rules:#}");
+    assert_eq!(rules["rules"][2]["broad"], true, "{rules:#}");
+    assert!(
+        rules["fingerprint"]
+            .as_str()
+            .is_some_and(|print| print.len() == 16),
+        "{rules:#}"
+    );
+    let left = bench
+        .change_rules(&rules["fingerprint"], "leave", json!([]))
+        .await;
+    assert_eq!(left["left"].as_array().map(Vec::len), Some(3), "{left:#}");
+    assert_eq!(left["listing"]["waiting"], 3);
+    assert_eq!(left["listing"]["new"], 0);
+    let listed = bench.listed().await;
+    assert_eq!(listed["rulesWaiting"], 3, "{listed:#}");
+    assert_eq!(listed["rulesNew"], 0, "{listed:#}");
+    // Left without accepting, they grant nothing.
+    let session = bench.run("autonomous", &["npm test"]).await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(request["sessionId"], session.as_str());
+    bench.answer(&request, "reject").await;
+    // And a project with no rules file says zero.
+    std::fs::remove_file(bench.at(".meltemi/permissions.toml")).expect("no rules");
+    let listed = bench.listed().await;
+    assert_eq!(
+        (listed["rulesWaiting"].clone(), listed["rulesNew"].clone()),
+        (json!(0), json!(0))
+    );
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_file_that_changed_between_looking_and_accepting_is_not_accepted() {
+    // Scenario: El archivo que cambió entre mirar y aceptar no se acepta
+    let bench = Bench::new("changed", THREE, None, false).await;
+    let seen = bench.project_rules().await;
+    // A pull lands between looking and accepting.
+    bench.rules(&format!(
+        "{THREE}\n[[rule]]\neffect = \"allow\"\ntool = \"fetch\"\n"
+    ));
+    let refusal = bench
+        .peer
+        .request(
+            methods::PERMISSION_ACCEPT_RULES,
+            &json!({
+                "projectRoot": bench.root,
+                "fingerprint": seen["fingerprint"],
+                "action": "accept"
+            }),
+        )
+        .await
+        .expect_err("the file changed");
+    assert_eq!(refusal.code, 7000, "{refusal:?}");
+    let said = format!("{refusal:?}");
+    assert!(said.contains("project_rules_changed"), "{said}");
+    assert!(
+        said.contains("permission/project-rules"),
+        "it says to look again: {said}"
+    );
+    let now = bench.project_rules().await;
+    assert_eq!(now["waiting"], 4, "no rule was accepted: {now:#}");
+    assert_ne!(now["fingerprint"], seen["fingerprint"]);
+    // Reordering is also a change of what was shown, and so is refused.
+    let reordered = THREE.split("\n\n").collect::<Vec<_>>();
+    bench.rules(&format!(
+        "{}\n\n{}\n\n{}",
+        reordered[2], reordered[0], reordered[1]
+    ));
+    let refusal = bench
+        .peer
+        .request(
+            methods::PERMISSION_ACCEPT_RULES,
+            &json!({
+                "projectRoot": bench.root,
+                "fingerprint": now["fingerprint"],
+                "action": "accept",
+                "rules": [now["rules"][0]["rule"]]
+            }),
+        )
+        .await
+        .expect_err("the numbers moved");
+    assert_eq!(refusal.code, 7000, "{refusal:?}");
+    assert_eq!(bench.project_rules().await["waiting"], 3);
+    bench.end();
+}
+
+#[tokio::test]
+async fn what_governs_a_session_lists_what_waits_apart() {
+    let bench = Bench::new("apart", THREE, None, false).await;
+    let session = bench.run("autonomous", &["npm test"]).await;
+    let request = bench.waiting(1).await.remove(0);
+    let governing = bench
+        .ask(methods::PERMISSION_RULES, json!({ "sessionId": session }))
+        .await;
+    assert_eq!(governing["rules"], json!([]), "{governing:#}");
+    let waiting = governing["waiting"].as_array().expect("what waits");
+    assert_eq!(waiting.len(), 3, "{governing:#}");
+    assert!(
+        waiting[0]["file"]
+            .as_str()
+            .is_some_and(|file| file.ends_with("permissions.toml")),
+        "{governing:#}"
+    );
+    bench.answer(&request, "reject").await;
+    bench.end();
+}

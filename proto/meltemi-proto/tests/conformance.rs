@@ -375,6 +375,7 @@ fn permission_rules_and_queue_conform() {
     );
 
     let pending = PendingPermission {
+        waiting_rule: None,
         coordinator_session_id: None,
         request_id: "req-1".into(),
         session_id: "sess-1".into(),
@@ -426,6 +427,7 @@ fn permission_rules_and_queue_conform() {
             "permission",
             "pendingPermission",
             &PendingPermission {
+                waiting_rule: None,
                 command: Some("meltemi status".into()),
                 path: None,
                 preview: None,
@@ -443,6 +445,7 @@ fn permission_rules_and_queue_conform() {
         "permission",
         "pendingPermission",
         &PendingPermission {
+            waiting_rule: None,
             expires_in_seconds: Some(-4),
             expired: true,
             suggested_rule: None,
@@ -454,6 +457,7 @@ fn permission_rules_and_queue_conform() {
         "permission",
         "pendingPermission",
         &PendingPermission {
+            waiting_rule: None,
             expires_in_seconds: None,
             suggested_rule: None,
             ..pending.clone()
@@ -496,6 +500,7 @@ fn permission_rules_and_queue_conform() {
         "permission",
         "rulesResult",
         &PermissionRulesResult {
+            waiting: vec![],
             mode: None,
             until: None,
             returns_to: None,
@@ -679,6 +684,7 @@ fn what_governs_a_session_says_when_full_ends() {
         "permission",
         "rulesResult",
         &PermissionRulesResult {
+            waiting: vec![],
             mode: Some(AutonomyMode::Full),
             until: Some(AutonomyUntil::Turn),
             returns_to: Some(AutonomyMode::Semi),
@@ -707,6 +713,7 @@ fn what_governs_a_session_says_when_full_ends() {
 fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them() {
     // Scenario: Manual pregunta también por una herramienta interna
     let waiting = PendingPermission {
+        waiting_rule: None,
         request_id: "perm-1".into(),
         session_id: "sess-1".into(),
         tool: "other".into(),
@@ -741,6 +748,7 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
     // What is not one does not say so: the field is absent, never `false`, so
     // an entry of any other request is byte for byte what it was.
     let other = PendingPermission {
+        waiting_rule: None,
         internal: false,
         ..waiting.clone()
     };
@@ -795,6 +803,7 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
         (InternalTools::Deny, "deny"),
     ] {
         let governing = PermissionRulesResult {
+            waiting: vec![],
             mode: None,
             until: None,
             returns_to: None,
@@ -829,6 +838,7 @@ fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them
         "permission",
         "rulesResult",
         &serde_json::to_value(PermissionRulesResult {
+            waiting: vec![],
             internal_tools: Some(InternalTools::Unknown),
             ..later
         })
@@ -2071,6 +2081,8 @@ fn project_registry_conforms() {
         },
     );
     let project = ProjectInfo {
+        rules_new: 0,
+        rules_waiting: 0,
         project_key: "a1b2c3d4e5f60718".into(),
         root: "C:\\repos\\fixture".into(),
         exists: true,
@@ -3020,6 +3032,8 @@ fn project_list_conforms() {
         },
     );
     let project = ProjectInfo {
+        rules_new: 0,
+        rules_waiting: 0,
         project_key: "a1b2c3d4e5f60718".into(),
         root: "C:\\repos\\fixture".into(),
         exists: true,
@@ -3035,6 +3049,8 @@ fn project_list_conforms() {
         "project-list",
         "projectInfo",
         &ProjectInfo {
+            rules_new: 0,
+            rules_waiting: 0,
             active_sessions: 0,
             ..project.clone()
         },
@@ -3044,6 +3060,8 @@ fn project_list_conforms() {
         "project-list",
         "projectInfo",
         &ProjectInfo {
+            rules_new: 0,
+            rules_waiting: 0,
             exists: false,
             ..project.clone()
         },
@@ -4235,6 +4253,8 @@ fn error_codes_match_catalog() {
         // 6xxx opens a domain: identity and mesh. A list somebody has to edit is
         // the point — it is what made 2005's drift visible.
         error_codes::IDENTITY_UNAVAILABLE,
+        // 7xxx: what a person consents to about the rules a project brings.
+        error_codes::PROJECT_RULES_CHANGED,
     ];
     let mut sorted = constants.to_vec();
     sorted.sort_unstable();
@@ -4610,4 +4630,230 @@ fn change_land_conforms() {
             ..previewed
         },
     );
+}
+
+/// The rules a repository brings, and what a person does with them on this
+/// machine (reglas-de-un-repositorio-ajeno D5, D6).
+#[test]
+fn the_rules_a_project_brings_conform() {
+    let rule = |effect: PermissionRuleEffect, command: Option<&str>| PermissionRule {
+        effect,
+        tool: Some("execute".into()),
+        exact: false,
+        command_prefix: command.map(Into::into),
+        path_prefix: None,
+        scope: PermissionRuleScope::Project,
+    };
+    let npm = rule(PermissionRuleEffect::Allow, Some("npm test"));
+    let every = rule(PermissionRuleEffect::Allow, None);
+    let push = rule(PermissionRuleEffect::Deny, Some("git push"));
+    assert_conforms(
+        "permission",
+        "projectRulesParams",
+        &PermissionProjectRulesParams {
+            project_root: "C:\\repos\\scheduled".into(),
+        },
+    );
+    let listing = PermissionProjectRulesResult {
+        project_root: "C:\\repos\\scheduled".into(),
+        file: "C:\\repos\\scheduled\\.meltemi\\permissions.toml".into(),
+        exists: true,
+        rules: vec![
+            ProjectRule {
+                number: 1,
+                rule: npm.clone(),
+                state: ProjectRuleState::Waiting,
+                broad: false,
+                new: true,
+                accepted_at: None,
+            },
+            ProjectRule {
+                number: 2,
+                rule: every.clone(),
+                state: ProjectRuleState::Waiting,
+                broad: true,
+                new: false,
+                accepted_at: None,
+            },
+            ProjectRule {
+                number: 3,
+                rule: push.clone(),
+                state: ProjectRuleState::Restriction,
+                broad: false,
+                new: false,
+                accepted_at: None,
+            },
+            ProjectRule {
+                number: 4,
+                rule: rule(PermissionRuleEffect::Allow, Some("cargo test")),
+                state: ProjectRuleState::Accepted,
+                broad: false,
+                new: false,
+                accepted_at: Some(TS.into()),
+            },
+        ],
+        gone: vec![GoneRule {
+            rule: rule(PermissionRuleEffect::Allow, Some("make")),
+            accepted_at: TS.into(),
+        }],
+        fingerprint: "4f1c9a2e00c0ffee".into(),
+        waiting: 2,
+        new: 1,
+        diagnostics: vec!["rule #5: unknown effect `maybe`; skipped".into()],
+    };
+    assert_conforms("permission", "projectRulesResult", &listing);
+    let value = serde_json::to_value(&listing).unwrap();
+    assert_eq!(value["rules"][0]["state"], "waiting");
+    assert_eq!(value["rules"][1]["broad"], true);
+    assert!(value["rules"][0].get("broad").is_none(), "absent means no");
+    let empty = PermissionProjectRulesResult {
+        exists: false,
+        rules: vec![],
+        gone: vec![],
+        waiting: 0,
+        new: 0,
+        diagnostics: vec![],
+        ..listing.clone()
+    };
+    assert_conforms("permission", "projectRulesResult", &empty);
+    for action in [
+        ProjectRulesAction::Accept,
+        ProjectRulesAction::Leave,
+        ProjectRulesAction::Withdraw,
+    ] {
+        assert_conforms(
+            "permission",
+            "acceptRulesParams",
+            &PermissionAcceptRulesParams {
+                project_root: "C:\\repos\\scheduled".into(),
+                fingerprint: listing.fingerprint.clone(),
+                action,
+                rules: vec![npm.clone()],
+            },
+        );
+    }
+    assert_conforms(
+        "permission",
+        "acceptRulesParams",
+        &PermissionAcceptRulesParams {
+            project_root: "/repo".into(),
+            fingerprint: "0123456789abcdef".into(),
+            action: ProjectRulesAction::Accept,
+            rules: vec![],
+        },
+    );
+    assert_conforms(
+        "permission",
+        "acceptRulesResult",
+        &PermissionAcceptRulesResult {
+            listing: listing.clone(),
+            accepted: vec![npm.clone()],
+            left: vec![],
+            withdrawn: vec![],
+            sessions: 2,
+            resolved: 1,
+        },
+    );
+    // The fingerprint that no longer matches: refused with its own code, and
+    // the refusal carries what to do.
+    let changed = ErrorData {
+        kind: "project_rules_changed".into(),
+        detail: "the rules file says something else than the listing with that fingerprint".into(),
+        remedy: Some("Read the rules again with permission/project-rules.".into()),
+        candidates: None,
+        lever_refused: None,
+    };
+    assert_conforms("error", "errorData", &changed);
+    let catalog = schema_doc("error");
+    assert_eq!(
+        catalog["$defs"]["errorCode"]["x-catalog"]["7000"]["kind"],
+        "project_rules_changed"
+    );
+    assert_eq!(error_codes::PROJECT_RULES_CHANGED, 7000);
+    // What is not the contract is refused.
+    for bad in [
+        json!({ "projectRoot": "/r", "fingerprint": "x", "action": "trust" }),
+        json!({ "projectRoot": "/r", "action": "accept" }),
+        json!({ "projectRoot": "", "fingerprint": "x", "action": "accept" }),
+    ] {
+        assert_rejected("permission", "acceptRulesParams", &bad);
+    }
+    let mut wrong = serde_json::to_value(&listing).unwrap();
+    wrong["fingerprint"] = json!("4F1C");
+    assert_rejected("permission", "projectRulesResult", &wrong);
+    let mut wrong = serde_json::to_value(&listing).unwrap();
+    wrong["rules"][0]["state"] = json!("trusted");
+    assert_rejected("permission", "projectRulesResult", &wrong);
+
+    // The waiting entry names the rule that would have granted it.
+    let pending = PendingPermission {
+        request_id: "perm-1".into(),
+        session_id: "s-1".into(),
+        tool: "execute".into(),
+        summary: "npm test".into(),
+        options: vec![PermissionOption {
+            option_id: "allow".into(),
+            name: "Allow".into(),
+            kind: PermissionOptionKind::AllowOnce,
+        }],
+        command: Some("npm test".into()),
+        waiting_rule: Some(npm.clone()),
+        ..PendingPermission::default()
+    };
+    assert_conforms("permission", "pendingPermission", &pending);
+    assert_eq!(
+        serde_json::to_value(&pending).unwrap()["waitingRule"]["commandPrefix"],
+        "npm test"
+    );
+    // What governs a session, with what waits apart.
+    let governing = PermissionRulesResult {
+        mode: None,
+        until: None,
+        returns_to: None,
+        rules: vec![ReachingRule {
+            rule: push.clone(),
+            file: Some("/r/.meltemi/permissions.toml".into()),
+        }],
+        internal_tools: None,
+        waiting: vec![ReachingRule {
+            rule: npm.clone(),
+            file: Some("/r/.meltemi/permissions.toml".into()),
+        }],
+    };
+    assert_conforms("permission", "rulesResult", &governing);
+    // The listing of projects says how many wait.
+    let project = ProjectInfo {
+        project_key: "a1b2c3d4e5f60718".into(),
+        root: "/r".into(),
+        exists: true,
+        first_seen_at: TS.into(),
+        last_seen_at: TS.into(),
+        sessions_total: 0,
+        active_sessions: 0,
+        resumable_sessions: 0,
+        rules_waiting: 3,
+        rules_new: 3,
+    };
+    for file in ["project-list", "project-registry"] {
+        assert_conforms(file, "projectInfo", &project);
+    }
+    let read: ProjectInfo = serde_json::from_value(json!({
+        "projectKey": "k", "root": "/r", "exists": true, "firstSeenAt": TS,
+        "lastSeenAt": TS, "sessionsTotal": 0, "resumableSessions": 0
+    }))
+    .expect("a daemon before the fields");
+    assert_eq!((read.rules_waiting, read.rules_new), (0, 0));
+    // And the log of each live session reached says it.
+    for kind in [
+        SessionEventKind::PermissionRulesAccepted {
+            rules: vec![npm.clone()],
+            file: "/r/.meltemi/permissions.toml".into(),
+        },
+        SessionEventKind::PermissionRulesWithdrawn {
+            rules: vec![npm],
+            file: "/r/.meltemi/permissions.toml".into(),
+        },
+    ] {
+        assert_conforms("session-event", "sessionEvent", &event(kind));
+    }
 }

@@ -212,6 +212,10 @@
           "enum": ["manual", "semi", "autonomous"],
           "description": "The mode that would have granted this one and several the person already granted in this session. Offered, never applied on its own. Never `full`: that one is asked for by a person and is not proposed to them."
         },
+        "waitingRule": {
+          "$ref": "#/$defs/rule",
+          "description": "The rule of the project's file that would have granted it, had somebody accepted it on this machine: an allow that waits, and so governs nothing. Said only where accepting it would have spared the question. Absent means none, and so does a daemon from before the field."
+        },
         "internal": {
           "type": "boolean",
           "description": "Whether it is a tool of the agent's own, which only organises its work: it touches no file of the user's, runs no command and does not go out to the network. It waits because the session asks about everything, or because the user or the project wants to be asked about these. Said only on the word of an adapter of Meltemi's own that pilots the session, and only of a request that names no command and no path. Absent means no, and so does a daemon from before the field."
@@ -345,11 +349,141 @@
             }
           }
         },
+        "waiting": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["rule"],
+            "properties": {
+              "rule": { "$ref": "#/$defs/rule" },
+              "file": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The project's rules file."
+              }
+            }
+          },
+          "description": "The allow rules of the project's file that wait for acceptance on this machine. They govern nothing in the session and are never among `rules`. Absent when none waits, and from a daemon before the field."
+        },
         "internalTools": {
           "type": "string",
           "enum": ["pass", "ask_manual", "ask_config", "ask_agent", "deny"],
           "description": "What the session does with a tool its agent's adapter declares internal: it passes without asking; it asks because the session asks about everything; it asks because the user's configuration or the project's says so; it asks because no adapter of Meltemi's own pilots the agent; it is refused because what governs the session refuses every tool nobody classified. Absent from a daemon that does not know of them: absent never means that they pass. A client reads a value it does not know as unknown and shows nothing."
         }
+      }
+    },
+    "projectRulesParams": {
+      "type": "object",
+      "description": "Params of `permission/project-rules` (client -> daemon): what a project's own rules file brings and where each rule stands on this machine.",
+      "required": ["projectRoot"],
+      "properties": {
+        "projectRoot": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The project's root, absolute. A task worktree is governed by its project: ask for the project."
+        }
+      }
+    },
+    "projectRuleState": {
+      "type": "string",
+      "enum": ["waiting", "accepted", "restriction"],
+      "description": "waiting: an allow nobody accepted on this machine, which governs nothing; accepted: an allow a person accepted here, which governs; restriction: a deny, which always governs."
+    },
+    "projectRule": {
+      "type": "object",
+      "required": ["number", "rule", "state"],
+      "properties": {
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Its place in the file, from 1: what `projects accept` and `projects withdraw` take."
+        },
+        "rule": { "$ref": "#/$defs/rule" },
+        "state": { "$ref": "#/$defs/projectRuleState" },
+        "broad": {
+          "type": "boolean",
+          "description": "An allow that names no command and no path. Absent means no."
+        },
+        "new": {
+          "type": "boolean",
+          "description": "It waits and nobody saw it yet. Absent means no."
+        },
+        "acceptedAt": {
+          "type": "string",
+          "minLength": 1,
+          "description": "When it was accepted, RFC 3339. Present on an accepted rule."
+        }
+      }
+    },
+    "goneRule": {
+      "type": "object",
+      "description": "An accepted rule the file no longer has. It governs nothing, and is forgotten at the next accept or leave.",
+      "required": ["rule", "acceptedAt"],
+      "properties": {
+        "rule": { "$ref": "#/$defs/rule" },
+        "acceptedAt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "projectRulesResult": {
+      "type": "object",
+      "description": "Result of `permission/project-rules`. A rule is its five fields: effect, tool, command prefix, exact and path prefix; any difference is another rule.",
+      "required": ["projectRoot", "file", "exists", "rules", "gone", "fingerprint", "waiting", "new"],
+      "properties": {
+        "projectRoot": { "type": "string", "minLength": 1, "description": "The root, resolved when it resolves." },
+        "file": { "type": "string", "minLength": 1, "description": "The project's rules file, .meltemi/permissions.toml." },
+        "exists": { "type": "boolean", "description": "Whether the file is there." },
+        "rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/projectRule" },
+          "description": "Every rule of the file, in its order."
+        },
+        "gone": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/goneRule" }
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{16}$",
+          "description": "What this answer showed, in its order: the root, and every rule with its number, its state and its five fields, and what is gone. A change is made with it, and refused when the file says something else by then."
+        },
+        "waiting": { "type": "integer", "minimum": 0 },
+        "new": { "type": "integer", "minimum": 0 },
+        "diagnostics": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "What could not be read: entries of the file skipped, an acceptance of this machine that does not count. Absent when there is nothing to say."
+        }
+      }
+    },
+    "acceptRulesParams": {
+      "type": "object",
+      "description": "Params of `permission/accept-rules` (client -> daemon): accept, leave or withdraw rules of a project on this machine, with the fingerprint of what was shown. A rule accepted governs at once in the live sessions of the project and resolves what was waiting for it; one withdrawn stops governing from the next request.",
+      "required": ["projectRoot", "fingerprint", "action"],
+      "properties": {
+        "projectRoot": { "type": "string", "minLength": 1 },
+        "fingerprint": { "type": "string", "minLength": 1 },
+        "action": {
+          "type": "string",
+          "enum": ["accept", "leave", "withdraw"],
+          "description": "accept: they govern from now on; leave: they were seen, keep waiting and are no longer new; withdraw: they stop governing and wait again."
+        },
+        "rules": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/rule" },
+          "description": "The rules, as the listing gave them. Absent or empty to accept or leave every rule that waits; required to withdraw. A rule that is not in the state the action takes refuses the whole request."
+        }
+      }
+    },
+    "acceptRulesResult": {
+      "type": "object",
+      "required": ["listing", "accepted", "left", "withdrawn", "sessions", "resolved"],
+      "properties": {
+        "listing": { "$ref": "#/$defs/projectRulesResult", "description": "The rules as they stand now." },
+        "accepted": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+        "left": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+        "withdrawn": { "type": "array", "items": { "$ref": "#/$defs/rule" } },
+        "sessions": { "type": "integer", "minimum": 0, "description": "The live sessions of the project the change reached." },
+        "resolved": { "type": "integer", "minimum": 0, "description": "The requests that waited and were resolved by it." }
       }
     },
     "forgetParams": {

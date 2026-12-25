@@ -746,6 +746,7 @@ mod tests {
         // Scenario: full dice su alcance
         use meltemi_proto::{AutonomyMode, AutonomyUntil};
         let governing = |until, returns_to| PermissionRulesResult {
+            waiting: vec![],
             mode: Some(AutonomyMode::Full),
             until: Some(until),
             returns_to,
@@ -773,6 +774,7 @@ mod tests {
     fn the_rules_say_whether_the_agents_internal_tools_pass_or_ask_and_why() {
         use meltemi_proto::AutonomyMode;
         let governing = |mode, does| PermissionRulesResult {
+            waiting: vec![],
             mode,
             until: None,
             returns_to: None,
@@ -821,6 +823,7 @@ mod tests {
         );
         // With no rule at all the line is still there, under the first.
         let bare = PermissionRulesResult {
+            waiting: vec![],
             rules: vec![],
             ..passing.clone()
         };
@@ -894,6 +897,7 @@ mod tests {
     #[test]
     fn the_rules_are_numbered_and_say_where_they_are_written() {
         let read = PermissionRulesResult {
+            waiting: vec![],
             until: None,
             returns_to: None,
             mode: None,
@@ -916,6 +920,7 @@ mod tests {
         assert!(lines[2].starts_with("  2  allow") && lines[2].ends_with("permissions.toml"));
         assert!(lines[3].contains("meltemi forget"), "{said}");
         let none = PermissionRulesResult {
+            waiting: vec![],
             until: None,
             returns_to: None,
             mode: Some(meltemi_proto::AutonomyMode::Semi),

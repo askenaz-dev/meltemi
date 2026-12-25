@@ -437,6 +437,13 @@ pub const ENTRIES: &[Entry] = &[
         desc_en: "the rules that reach a session, and taking one back (meltemi rules, forget)",
     },
     Entry {
+        name: "project rules",
+        reserved: true,
+        methods: &[m::PERMISSION_PROJECT_RULES, m::PERMISSION_ACCEPT_RULES],
+        desc_es: "reglas del proyecto: las que trae su archivo y aceptarlas en este equipo",
+        desc_en: "the project's rules: what its file brings, and accepting them on this machine",
+    },
+    Entry {
         name: "harness",
         reserved: false,
         methods: &[m::HARNESS_EFFECTIVE],
