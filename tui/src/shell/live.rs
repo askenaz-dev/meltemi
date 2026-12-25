@@ -343,6 +343,25 @@ pub struct GateRow {
     pub artifact: String,
 }
 
+/// What became of the last thing done with a project's rules, said in the list
+/// in the reader's language (reglas-de-un-repositorio-ajeno).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RulesStatus {
+    /// It was done.
+    Done(meltemi_proto::ProjectRulesAction),
+    /// The file changed since the list was read: nothing was done, and the list
+    /// was read again.
+    Changed,
+    /// The key takes a rule that waits, and that one does not.
+    NotWaiting,
+    /// The key takes an accepted rule, and that one is not.
+    NotAccepted,
+    /// No rule waits.
+    NoneWaiting,
+    /// The daemon refused, in its words.
+    Failed(String),
+}
+
 /// An update pushed from the connection actor to the UI.
 #[derive(Debug, Clone)]
 pub enum Update {
@@ -361,6 +380,10 @@ pub enum Update {
     /// The diagnosis, composed in the client (meltemi-doctor).
     Doctor(meltemi_client::doctor::Report),
     WorktreeSetup(serde_json::Value),
+    /// The rules a project brings were (re)read (reglas-de-un-repositorio-ajeno).
+    ProjectRules(meltemi_proto::PermissionProjectRulesResult),
+    /// What became of the last thing done with them.
+    ProjectRulesStatus(RulesStatus),
     /// The known-project registry was (re)queried.
     Projects(Vec<ProjectRow>),
     /// The lanes of a race were (re)read for the board.
@@ -490,6 +513,10 @@ pub struct LiveData {
     pub lead_selected: usize,
     pub lead_return: Option<String>,
     pub worktree_setup: Option<serde_json::Value>,
+    /// The rules a project brings, as the daemon listed them last.
+    pub project_rules: Option<meltemi_proto::PermissionProjectRulesResult>,
+    /// What became of the last thing done with them, said in the list.
+    pub project_rules_status: Option<RulesStatus>,
     /// The live session the detail view is showing, when one is open. While
     /// set, transcript lines of any other session are dropped instead of
     /// interleaving two transcripts in one buffer.
@@ -543,6 +570,8 @@ impl LiveData {
             lead_selected: 0,
             lead_return: None,
             worktree_setup: None,
+            project_rules: None,
+            project_rules_status: None,
             observed_live: None,
             governing: HashMap::new(),
             pulse: Pulse::default(),
@@ -771,6 +800,8 @@ impl LiveData {
                 }
             }
             Update::WorktreeSetup(setup) => self.worktree_setup = Some(setup),
+            Update::ProjectRules(listing) => self.project_rules = Some(listing),
+            Update::ProjectRulesStatus(status) => self.project_rules_status = Some(status),
             Update::Notice(text) => {
                 self.notices.push(text);
                 // Bounded: the oldest leave, and the count never exceeds the list.

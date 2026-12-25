@@ -163,6 +163,29 @@ pub enum Msg {
     LinkTitle,
     LinkHint,
     LinkBadInput,
+    RulesTitle,
+    RulesHint,
+    RulesNone,
+    RulesNoneWaiting,
+    RulesLoading,
+    RulesWaitingWord,
+    RulesAcceptedWord,
+    RulesDenyWord,
+    RulesNew,
+    RulesBroad,
+    RulesGone,
+    RulesNote,
+    RulesConfirm,
+    RulesConfirmBroad,
+    RulesConfirmKeys,
+    RulesAccepted,
+    RulesLeft,
+    RulesWithdrawn,
+    RulesChanged,
+    RulesNotWaiting,
+    RulesNotAccepted,
+    TrayWaitingRule,
+    TrayWaitingRuleKey,
     DirectNoSession,
     DirectQueued,
     DirectResumed,
@@ -526,6 +549,73 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (Msg::DirectHint, Lang::En) => {
             "the text travels exactly as typed | Tab interrupts the turn - Enter sends"
         }
+        // reglas-de-un-repositorio-ajeno: the rules a repository brings.
+        (Msg::RulesTitle, Lang::Es) => "Reglas del proyecto",
+        (Msg::RulesTitle, Lang::En) => "Project rules",
+        (Msg::RulesHint, Lang::Es) => {
+            "Intro acepta la elegida · d la deja · r retira una aceptada · a acepta las que esperan · Esc cierra"
+        }
+        (Msg::RulesHint, Lang::En) => {
+            "Enter accepts the selected one · d leaves it · r withdraws an accepted one · a accepts all that wait · Esc closes"
+        }
+        (Msg::RulesNone, Lang::Es) => "el archivo de reglas del proyecto no trae ninguna",
+        (Msg::RulesNone, Lang::En) => "the project's rules file brings none",
+        (Msg::RulesNoneWaiting, Lang::Es) => "ninguna regla del proyecto espera tu aceptación",
+        (Msg::RulesNoneWaiting, Lang::En) => "no rule of the project waits for your acceptance",
+        (Msg::RulesLoading, Lang::Es) => "leyendo las reglas del proyecto…",
+        (Msg::RulesLoading, Lang::En) => "reading the project's rules…",
+        (Msg::RulesWaitingWord, Lang::Es) => "espera",
+        (Msg::RulesWaitingWord, Lang::En) => "waiting",
+        (Msg::RulesAcceptedWord, Lang::Es) => "aceptada",
+        (Msg::RulesAcceptedWord, Lang::En) => "accepted",
+        (Msg::RulesDenyWord, Lang::Es) => "deniega",
+        (Msg::RulesDenyWord, Lang::En) => "denies",
+        (Msg::RulesNew, Lang::Es) => "nueva",
+        (Msg::RulesNew, Lang::En) => "new",
+        (Msg::RulesBroad, Lang::Es) => "no nombra comando ni ruta",
+        (Msg::RulesBroad, Lang::En) => "names no command and no path",
+        (Msg::RulesGone, Lang::Es) => "ya no está en el archivo; se olvida al aceptar o dejar",
+        (Msg::RulesGone, Lang::En) => "no longer in the file; forgotten when you accept or leave",
+        (Msg::RulesNote, Lang::Es) => {
+            "Una regla aceptada del proyecto pesa más que tus reglas para todos los proyectos. Sin aceptarlas se trabaja igual: solo se pregunta más."
+        }
+        (Msg::RulesNote, Lang::En) => {
+            "An accepted rule of the project weighs more than your rules for every project. Without accepting them you work the same: you are only asked more."
+        }
+        (Msg::RulesConfirm, Lang::Es) => "¿Aceptar las {n} reglas que esperan, en este equipo?",
+        (Msg::RulesConfirm, Lang::En) => "Accept the {n} rules that wait, on this machine?",
+        (Msg::RulesConfirmBroad, Lang::Es) => "! una no nombra comando ni ruta: {rule}",
+        (Msg::RulesConfirmBroad, Lang::En) => "! one names no command and no path: {rule}",
+        (Msg::RulesConfirmKeys, Lang::Es) => "y acepta - Esc cancela",
+        (Msg::RulesConfirmKeys, Lang::En) => "y accepts - Esc cancels",
+        (Msg::RulesAccepted, Lang::Es) => "rigen las reglas aceptadas del proyecto",
+        (Msg::RulesAccepted, Lang::En) => "the accepted rules of the project now govern",
+        (Msg::RulesLeft, Lang::Es) => "las reglas siguen sin aceptar",
+        (Msg::RulesLeft, Lang::En) => "the rules stay unaccepted",
+        (Msg::RulesWithdrawn, Lang::Es) => "la regla ya no rige: la próxima petición pregunta",
+        (Msg::RulesWithdrawn, Lang::En) => "the rule no longer governs: the next request asks",
+        (Msg::RulesChanged, Lang::Es) => {
+            "Las reglas cambiaron mientras las mirabas. Míralas otra vez."
+        }
+        (Msg::RulesChanged, Lang::En) => {
+            "The rules changed while you were looking at them. Look at them again."
+        }
+        (Msg::RulesNotWaiting, Lang::Es) => {
+            "esa regla no espera: Intro y d son para las que esperan"
+        }
+        (Msg::RulesNotWaiting, Lang::En) => {
+            "that rule does not wait: Enter and d are for those that do"
+        }
+        (Msg::RulesNotAccepted, Lang::Es) => "esa regla no está aceptada: r retira las aceptadas",
+        (Msg::RulesNotAccepted, Lang::En) => "that rule is not accepted: r withdraws accepted ones",
+        (Msg::TrayWaitingRule, Lang::Es) => {
+            "Una regla de este proyecto lo permitiría. No rige porque no la has aceptado en este equipo."
+        }
+        (Msg::TrayWaitingRule, Lang::En) => {
+            "A rule of this project would allow it. It does not govern because you have not accepted it on this machine."
+        }
+        (Msg::TrayWaitingRuleKey, Lang::Es) => "g revisa las reglas del proyecto",
+        (Msg::TrayWaitingRuleKey, Lang::En) => "g reviews the project's rules",
         (Msg::DirectNoSession, Lang::Es) => {
             "ninguna sesión seleccionada: elige una en Sesiones y vuelve a dirigir"
         }
@@ -739,6 +829,29 @@ pub const ALL: &[Msg] = &[
     Msg::LinkTitle,
     Msg::LinkHint,
     Msg::LinkBadInput,
+    Msg::RulesTitle,
+    Msg::RulesHint,
+    Msg::RulesNone,
+    Msg::RulesNoneWaiting,
+    Msg::RulesLoading,
+    Msg::RulesWaitingWord,
+    Msg::RulesAcceptedWord,
+    Msg::RulesDenyWord,
+    Msg::RulesNew,
+    Msg::RulesBroad,
+    Msg::RulesGone,
+    Msg::RulesNote,
+    Msg::RulesConfirm,
+    Msg::RulesConfirmBroad,
+    Msg::RulesConfirmKeys,
+    Msg::RulesAccepted,
+    Msg::RulesLeft,
+    Msg::RulesWithdrawn,
+    Msg::RulesChanged,
+    Msg::RulesNotWaiting,
+    Msg::RulesNotAccepted,
+    Msg::TrayWaitingRule,
+    Msg::TrayWaitingRuleKey,
     Msg::DirectNoSession,
     Msg::DirectQueued,
     Msg::DirectResumed,

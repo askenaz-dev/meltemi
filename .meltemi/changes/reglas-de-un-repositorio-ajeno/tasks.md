@@ -44,7 +44,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   el aviso de reglas nuevas
 - [x] 2.4 Android: la frase en la petición de `Mobile.svelte`, sin acción de
   aceptar (D7); delta de `mobile-companion`
-- [ ] 2.5 TUI: `reglas del proyecto` en la paleta, sus teclas y la frase en la
+- [x] 2.5 TUI: `reglas del proyecto` en la paleta, sus teclas y la frase en la
   bandeja, con gemelo ASCII
 - [ ] 2.6 Pruebas de navegador de escritorio y Android sobre un daemon simulado:
   aceptar todas, una a una, dejar, y la huella que cambió

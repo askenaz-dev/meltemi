@@ -82,6 +82,19 @@ pub enum Command {
         action: String,
         fingerprint: Option<String>,
     },
+    /// Read the rules a project brings (`permission/project-rules`): of this
+    /// root, or of the project the shell works in.
+    ProjectRules {
+        root: Option<String>,
+    },
+    /// Accept, leave or withdraw rules of a project with the fingerprint of the
+    /// list that was on screen (`permission/accept-rules`).
+    ChangeProjectRules {
+        root: String,
+        fingerprint: String,
+        action: meltemi_proto::ProjectRulesAction,
+        rules: Vec<meltemi_proto::PermissionRule>,
+    },
     WatchLead(Option<(String, String)>),
     StopLead {
         session_id: String,
@@ -547,6 +560,24 @@ async fn serve_connection(
                             }
                         }
                     }
+                }
+                Some(Command::ProjectRules { root }) => {
+                    let root = root.or_else(|| scope.clone()).or_else(|| {
+                        std::env::current_dir()
+                            .ok()
+                            .map(|path| path.display().to_string())
+                    });
+                    if let Some(root) = root {
+                        read_project_rules(&peer, updates, &root).await;
+                    }
+                }
+                Some(Command::ChangeProjectRules {
+                    root,
+                    fingerprint,
+                    action,
+                    rules,
+                }) => {
+                    change_project_rules(&peer, updates, root, fingerprint, action, rules).await;
                 }
                 Some(Command::WatchLead(next)) => {
                     if let Some((id, _)) = observed.take() {
@@ -1294,6 +1325,75 @@ fn dispatch_notice(value: &serde_json::Value, agent: &str, lang: Lang) -> String
 }
 
 /// Regenerates the projected context and reports the result as a notice.
+/// Reads the rules a project brings and hands them to the list.
+async fn read_project_rules(peer: &Peer, updates: &UnboundedSender<Update>, root: &str) {
+    use crate::shell::live::RulesStatus;
+    let params = meltemi_proto::PermissionProjectRulesParams {
+        project_root: root.to_string(),
+    };
+    match peer
+        .request(methods::PERMISSION_PROJECT_RULES, &params)
+        .await
+    {
+        Ok(value) => match serde_json::from_value(value) {
+            Ok(listing) => {
+                let _ = updates.send(Update::ProjectRules(listing));
+            }
+            Err(error) => {
+                let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Failed(
+                    error.to_string(),
+                )));
+            }
+        },
+        Err(error) => {
+            let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Failed(
+                error.message,
+            )));
+        }
+    }
+}
+
+/// Accepts, leaves or withdraws rules of a project. When the file changed
+/// since the list was read nothing is done, and the list is read again.
+async fn change_project_rules(
+    peer: &Peer,
+    updates: &UnboundedSender<Update>,
+    root: String,
+    fingerprint: String,
+    action: meltemi_proto::ProjectRulesAction,
+    rules: Vec<meltemi_proto::PermissionRule>,
+) {
+    use crate::shell::live::RulesStatus;
+    let params = meltemi_proto::PermissionAcceptRulesParams {
+        project_root: root.clone(),
+        fingerprint,
+        action,
+        rules,
+    };
+    match peer
+        .request(methods::PERMISSION_ACCEPT_RULES, &params)
+        .await
+    {
+        Ok(value) => {
+            if let Ok(done) =
+                serde_json::from_value::<meltemi_proto::PermissionAcceptRulesResult>(value)
+            {
+                let _ = updates.send(Update::ProjectRules(done.listing));
+                let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Done(action)));
+            }
+        }
+        Err(error) if error.code == meltemi_proto::error_codes::PROJECT_RULES_CHANGED => {
+            let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Changed));
+            read_project_rules(peer, updates, &root).await;
+        }
+        Err(error) => {
+            let _ = updates.send(Update::ProjectRulesStatus(RulesStatus::Failed(
+                error.message,
+            )));
+        }
+    }
+}
+
 async fn project_context(peer: &Peer, updates: &UnboundedSender<Update>, scope: Option<&str>) {
     let root = match scope {
         Some(root) => root.to_string(),

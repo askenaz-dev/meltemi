@@ -1664,6 +1664,17 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
         } else {
             lines.push(Line::from(label));
         }
+        // On the daemon's word: a rule of the project nobody accepted on this
+        // machine would have granted it, and `g` goes to the rules
+        // (reglas-de-un-repositorio-ajeno D6).
+        if row.waiting_rule.is_some() {
+            lines.push(Line::from(format!(
+                "    {} {} · {}",
+                glyphs::RULE_WAITING.text(&ctx.present),
+                ctx.msg(Msg::TrayWaitingRule),
+                ctx.msg(Msg::TrayWaitingRuleKey)
+            )));
+        }
         if let Some(coordinator) = &row.coordinator_session_id {
             let session_label = |id: &str| {
                 live.sessions
@@ -2177,6 +2188,9 @@ fn render_overlay(
                     }
                 }
                 ConfirmAction::CreateRule => create_rule_prompt(live, ctx),
+                ConfirmAction::AcceptProjectRules => {
+                    crate::shell::rules_list::confirm_all(live.project_rules.as_ref(), ctx.lang)
+                }
             };
             (
                 if ctx.lang == Lang::Es {
@@ -2203,6 +2217,10 @@ fn render_overlay(
             ctx.msg(Msg::NoticesTitle).to_string(),
             notices_list(live, ctx),
         ),
+        Overlay::ProjectRules { selected } => (
+            ctx.msg(Msg::RulesTitle).to_string(),
+            project_rules_overlay(*selected, live, ctx),
+        ),
     };
 
     let (pct_w, pct_h) = match overlay {
@@ -2216,6 +2234,7 @@ fn render_overlay(
         // lines, which are the ones that say what Enter does.
         Overlay::Autonomy { .. } => (80, 70),
         Overlay::FullWarning { .. } => (92, 96),
+        Overlay::ProjectRules { .. } => (90, 80),
         _ => (60, 30),
     };
     let popup = centered(area, pct_w, pct_h);
@@ -2231,6 +2250,44 @@ fn render_overlay(
             .wrap(Wrap { trim: true }),
         popup,
     );
+}
+
+/// The rules a project brings, with what became of the last thing done with
+/// them first: that the file changed, above all, is read before the list.
+fn project_rules_overlay(selected: usize, live: &LiveData, ctx: &ShellCtx) -> String {
+    use crate::shell::live::RulesStatus;
+    use meltemi_proto::ProjectRulesAction;
+    let status = live
+        .project_rules_status
+        .as_ref()
+        .map(|status| match status {
+            RulesStatus::Done(ProjectRulesAction::Accept) => {
+                ctx.msg(Msg::RulesAccepted).to_string()
+            }
+            RulesStatus::Done(ProjectRulesAction::Leave) => ctx.msg(Msg::RulesLeft).to_string(),
+            RulesStatus::Done(ProjectRulesAction::Withdraw) => {
+                ctx.msg(Msg::RulesWithdrawn).to_string()
+            }
+            RulesStatus::Changed => format!(
+                "{} {}",
+                glyphs::RULE_BROAD.text(&ctx.present),
+                ctx.msg(Msg::RulesChanged)
+            ),
+            RulesStatus::NotWaiting => ctx.msg(Msg::RulesNotWaiting).to_string(),
+            RulesStatus::NotAccepted => ctx.msg(Msg::RulesNotAccepted).to_string(),
+            RulesStatus::NoneWaiting => ctx.msg(Msg::RulesNoneWaiting).to_string(),
+            RulesStatus::Failed(why) => crate::approver::clean(why),
+        });
+    let list = crate::shell::rules_list::overlay(
+        live.project_rules.as_ref(),
+        selected,
+        &ctx.present,
+        ctx.lang,
+    );
+    match status {
+        Some(status) => format!("{status}\n\n{list}"),
+        None => list,
+    }
 }
 
 /// The confirmation text for creating a rule from the selected request: names
@@ -4583,6 +4640,48 @@ mod tests {
             out.contains("waiting ◇ internal tool  other  ToolSearch  ["),
             "{out}"
         );
+    }
+
+    #[test]
+    fn the_tray_says_a_rule_of_the_project_waits_and_the_key_that_leads_to_it() {
+        // Scenario: La bandeja dice que una regla espera
+        let mut waits = pending("perm-1", "execute", false, false);
+        waits.summary = "npm test".into();
+        waits.waiting_rule = Some(meltemi_proto::PermissionRule {
+            effect: meltemi_proto::PermissionRuleEffect::Allow,
+            tool: Some("execute".into()),
+            command_prefix: Some("npm test".into()),
+            exact: false,
+            path_prefix: None,
+            scope: meltemi_proto::PermissionRuleScope::Project,
+        });
+        let mut other = pending("perm-2", "execute", false, false);
+        other.summary = "make".into();
+        let mut live = connected();
+        live.apply(Update::PermissionQueue(vec![waits, other]));
+        let out = draw(&permissions_view(), &live, &ctx(default_present()), 200, 30);
+        assert!(
+            out.contains("○ Una regla de este proyecto lo permitiría. No rige porque no la has aceptado en este equipo. · g revisa las reglas del proyecto"),
+            "{out}"
+        );
+        assert_eq!(
+            out.matches("Una regla de este proyecto").count(),
+            1,
+            "only where the daemon says so:\n{out}"
+        );
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = draw(&permissions_view(), &live, &english, 200, 30);
+        assert!(out.contains("g reviews the project's rules"), "{out}");
+        // The ASCII twin.
+        let ascii = Presentation::resolve(&PresentationEnv {
+            ascii_flag: true,
+            ..Default::default()
+        });
+        let out = draw(&permissions_view(), &live, &ctx(ascii), 200, 30);
+        assert!(out.contains("    o Una regla de este proyecto"), "{out}");
     }
 
     #[test]

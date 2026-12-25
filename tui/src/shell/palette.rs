@@ -438,7 +438,7 @@ pub const ENTRIES: &[Entry] = &[
     },
     Entry {
         name: "project rules",
-        reserved: true,
+        reserved: false,
         methods: &[m::PERMISSION_PROJECT_RULES, m::PERMISSION_ACCEPT_RULES],
         desc_es: "reglas del proyecto: las que trae su archivo y aceptarlas en este equipo",
         desc_en: "the project's rules: what its file brings, and accepting them on this machine",

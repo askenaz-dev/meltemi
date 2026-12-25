@@ -136,10 +136,53 @@ pub const INTERNAL: Glyph = Glyph {
     ascii: "<>",
 };
 
+/// A rule of a project's file that waits for acceptance on this machine and
+/// governs nothing (reglas-de-un-repositorio-ajeno, design "TUI"). Always with
+/// its word.
+pub const RULE_WAITING: Glyph = Glyph {
+    unicode: "○",
+    ascii: "o",
+};
+
+/// A rule of a project's file a person accepted on this machine.
+pub const RULE_ACCEPTED: Glyph = Glyph {
+    unicode: "✓",
+    ascii: "v",
+};
+
+/// A `deny` of a project's file: it governs always.
+pub const RULE_DENIES: Glyph = Glyph {
+    unicode: "✕",
+    ascii: "x",
+};
+
+/// A rule that names no command and no path. Always with its sentence.
+pub const RULE_BROAD: Glyph = Glyph {
+    unicode: "!",
+    ascii: "!",
+};
+
 /// Every glyph in the table, for the twin-invariant test and audits.
 pub const ALL: &[Glyph] = &[
-    FOCUS, SELECT, PERMISSION, OK, ABSENT, ERROR, PENDING, STARTING, ACTIVE, WAITING, IDLE, ENDED,
-    GROUP, FULL, INTERNAL,
+    FOCUS,
+    SELECT,
+    PERMISSION,
+    OK,
+    ABSENT,
+    ERROR,
+    PENDING,
+    STARTING,
+    ACTIVE,
+    WAITING,
+    IDLE,
+    ENDED,
+    GROUP,
+    FULL,
+    INTERNAL,
+    RULE_WAITING,
+    RULE_ACCEPTED,
+    RULE_DENIES,
+    RULE_BROAD,
 ];
 
 /// A text of the agent's, drawn without a symbol that is the surface's to
