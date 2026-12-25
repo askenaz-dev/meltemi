@@ -3448,12 +3448,14 @@ async fn handle_permission_decide(
         status,
         rule_saved: None,
         rule_file: None,
+        rule_accepted: None,
     };
     match making {
         Some(making) if status == meltemi_proto::PermissionDecideStatus::Applied => {
-            let (saved, file) = making.keep(state, &params.request_id).await;
-            result.rule_saved = Some(saved);
-            result.rule_file = file;
+            let kept = making.keep(state, &params.request_id).await;
+            result.rule_saved = Some(kept.saved);
+            result.rule_file = kept.file;
+            result.rule_accepted = kept.accepted;
         }
         // Somebody else decided first, and their decision made no rule.
         Some(making) => making.undo(),
@@ -3510,20 +3512,38 @@ impl Making {
     }
 
     /// Writes the rule where its scope says, records it, and resolves what was
-    /// waiting for it. Answers whether it was kept, and its file.
-    async fn keep(self, state: &Arc<DaemonState>, request_id: &str) -> (bool, Option<String>) {
-        let file = crate::permissions::file_of(
-            self.rule.scope,
-            &state.config_dir,
-            self.session.governance.project(),
-        );
-        let saved = file.as_ref().is_none_or(|file| {
-            crate::permissions::write_rule(file, &self.rule)
-                .inspect_err(|error| {
-                    tracing::warn!(%error, file = %file.display(), "a permission rule was not written");
-                })
-                .is_ok()
-        });
+    /// waiting for it. Answers whether it was kept, its file, and of a rule of
+    /// the project whether it was accepted on this machine.
+    ///
+    /// A rule of the project is the person's from the moment they make it, so
+    /// it is accepted in the same step (reglas-de-un-repositorio-ajeno D4). One
+    /// the file already has, waiting or not, is not written a second time.
+    async fn keep(self, state: &Arc<DaemonState>, request_id: &str) -> Kept {
+        let project = self.session.governance.project().to_path_buf();
+        let file = crate::permissions::file_of(self.rule.scope, &state.config_dir, &project);
+        let there = self.rule.scope == meltemi_proto::PermissionRuleScope::Project
+            && crate::permissions::project_rules(&project)
+                .rules
+                .iter()
+                .any(|known| crate::accepted_rules::same(known, &self.rule));
+        let saved = there
+            || file.as_ref().is_none_or(|file| {
+                crate::permissions::write_rule(file, &self.rule)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, file = %file.display(), "a permission rule was not written");
+                    })
+                    .is_ok()
+            });
+        // Accepted only once it is in the file: an acceptance of a rule the
+        // file does not have would accept it the day somebody wrote it there.
+        let accepted = (self.rule.scope == meltemi_proto::PermissionRuleScope::Project && saved)
+            .then(|| {
+                crate::accepted_rules::accept_created(&state.config_dir, &project, &self.rule)
+                    .inspect_err(|error| {
+                        tracing::warn!(%error, "a rule made from a decision was not accepted");
+                    })
+                    .is_ok()
+            });
         let file = file.map(|file| file.display().to_string());
         append(
             &self.session.log,
@@ -3538,8 +3558,21 @@ impl Making {
         for (session_id, session) in self.reached {
             state.pending.settle(&session_id, &session.governance).await;
         }
-        (saved, file)
+        Kept {
+            saved,
+            file,
+            accepted,
+        }
     }
+}
+
+/// What became of a rule made with a decision.
+struct Kept {
+    saved: bool,
+    file: Option<String>,
+    /// Of a rule of the project that was written: whether it was accepted on
+    /// this machine. `false` says the next session will ask for it.
+    accepted: Option<bool>,
 }
 
 /// What governs a live session, or the refusal that it is not one.

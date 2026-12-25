@@ -295,6 +295,10 @@
           "type": "string",
           "minLength": 1,
           "description": "The file the rule was written to, or could not be written to."
+        },
+        "ruleAccepted": {
+          "type": "boolean",
+          "description": "Of a rule of the project that was written: whether it was accepted on this machine in the same step. false says it governs the live sessions and the next session will ask for it. Absent for any other rule, and from a daemon before the field."
         }
       }
     },

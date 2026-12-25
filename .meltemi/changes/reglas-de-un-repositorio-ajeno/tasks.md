@@ -20,7 +20,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   pruebas de reordenar, cambiar un campo, mover el proyecto y un worktree de tarea
 - [x] 1.4 Esa carpeta no la concede ninguna regla ni modo, por ninguno de sus
   nombres (D3), con pruebas en las tres plataformas junto a las de `tree.rs`
-- [ ] 1.5 Crear una regla de proyecto al decidir la deja aceptada; una igual a una
+- [x] 1.5 Crear una regla de proyecto al decidir la deja aceptada; una igual a una
   que espera la acepta sin duplicarla; el fallo al guardar se dice (D4), con e2e en
   `e2e_reglas_vivas`
 - [ ] 1.6 Contrato: `permission/project-rules` y `permission/accept-rules` con su

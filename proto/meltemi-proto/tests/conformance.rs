@@ -552,6 +552,7 @@ fn permission_rules_and_queue_conform() {
                 status,
                 rule_saved: None,
                 rule_file: None,
+                rule_accepted: None,
             },
         );
     }
@@ -563,7 +564,24 @@ fn permission_rules_and_queue_conform() {
             status: PermissionDecideStatus::Applied,
             rule_saved: Some(false),
             rule_file: Some("/repo/.meltemi/permissions.toml".into()),
+            rule_accepted: None,
         },
+    );
+    // A rule of the project written and not accepted on this machine.
+    assert_conforms(
+        "permission",
+        "decideResult",
+        &PermissionDecideResult {
+            status: PermissionDecideStatus::Applied,
+            rule_saved: Some(true),
+            rule_file: Some("/repo/.meltemi/permissions.toml".into()),
+            rule_accepted: Some(false),
+        },
+    );
+    assert_rejected(
+        "permission",
+        "decideResult",
+        &json!({ "status": "applied", "ruleAccepted": "yes" }),
     );
 }
 

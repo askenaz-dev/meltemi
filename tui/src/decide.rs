@@ -183,6 +183,13 @@ pub fn made_line(rule: &PermissionRule, answer: &PermissionDecideResult) -> Stri
             "the rule governs the live sessions, but it could not be written to {}: {rule}",
             clean(file)
         ),
+        // Written, and not accepted on this machine: it governs now, and the
+        // next session asks for it (reglas-de-un-repositorio-ajeno D4).
+        (_, Some(file)) if answer.rule_accepted == Some(false) => format!(
+            "remembered: {rule} · written to {}, but not accepted on this machine: the next \
+             session will ask for it (meltemi projects accept)",
+            clean(file)
+        ),
         (_, Some(file)) => format!("remembered: {rule} · written to {}", clean(file)),
         _ => format!("remembered: {rule}"),
     }
@@ -717,6 +724,7 @@ mod tests {
             status: meltemi_proto::PermissionDecideStatus::Applied,
             rule_saved: Some(saved),
             rule_file: file.map(Into::into),
+            rule_accepted: None,
         };
         let project = rule(PermissionRuleScope::Project);
         assert!(made_line(&project, &answer(true, Some("p.toml"))).contains("written to p.toml"));
@@ -725,6 +733,12 @@ mod tests {
         );
         let session = made_line(&rule(PermissionRuleScope::Session), &answer(true, None));
         assert!(session.ends_with("until this session ends"), "{session}");
+        let unaccepted = PermissionDecideResult {
+            rule_accepted: Some(false),
+            ..answer(true, Some("p.toml"))
+        };
+        let said = made_line(&project, &unaccepted);
+        assert!(said.contains("not accepted on this machine"), "{said}");
     }
 
     #[test]

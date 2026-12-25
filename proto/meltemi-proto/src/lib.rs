@@ -2758,6 +2758,12 @@ pub struct PermissionDecideResult {
     /// The file the rule was written to, or could not be written to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule_file: Option<String>,
+    /// Of a rule of the project that was written: whether it was accepted on
+    /// this machine in the same step (reglas-de-un-repositorio-ajeno D4).
+    /// `false` says it governs the live sessions and the next session will ask
+    /// for it. Absent for any other rule, and from a daemon before the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_accepted: Option<bool>,
 }
 
 /// Params of `permission/rules`.

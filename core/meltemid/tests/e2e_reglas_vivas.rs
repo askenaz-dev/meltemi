@@ -28,6 +28,8 @@ use meltemid::transport::{Listener, connect};
 /// decided by id, as the desktop and the companion do.
 struct Bench {
     root: PathBuf,
+    /// The user's configuration of the daemon of this test.
+    config: PathBuf,
     peer: Peer,
     daemon: tokio::task::JoinHandle<()>,
 }
@@ -71,12 +73,19 @@ impl Bench {
             .to_string();
         let listener = Listener::bind(&endpoint).await.expect("bind");
         let (shutdown_tx, shutdown_rx) = mpsc::channel(1);
-        let state = DaemonState::for_test(&format!("live-{tag}"), shutdown_tx);
+        let state_tag = format!("live-{tag}");
+        let config = meltemid::test_state::base(&state_tag).join("config");
+        let state = DaemonState::for_test(&state_tag, shutdown_tx);
         let daemon = tokio::spawn(serve_until_shutdown(listener, state, shutdown_rx));
 
         let (peer, mut incoming) = Peer::start(connect(&endpoint).await.expect("connect"));
         tokio::spawn(async move { while incoming.recv().await.is_some() {} });
-        let bench = Self { root, peer, daemon };
+        let bench = Self {
+            root,
+            config,
+            peer,
+            daemon,
+        };
         bench
             .ask(
                 methods::INITIALIZE,
@@ -287,6 +296,7 @@ async fn a_rule_of_the_project_is_written_and_reaches_who_was_waiting() {
     // Scenario: Lo que esperaba y casa se resuelve
     // Scenario: La regla del terminal gobierna la siguiente sesión
     // Scenario: Un archivo de reglas editado a mitad de sesión no concede
+    // Scenario: La regla creada al decidir rige en la sesión siguiente
     let bench = Bench::new("project").await;
     let first = bench.start("notes/one.md").await;
     let second = bench.start("notes/one.md").await;
@@ -307,6 +317,10 @@ async fn a_rule_of_the_project_is_written_and_reaches_who_was_waiting() {
     assert_eq!(rule["pathPrefix"], "notes/one.md", "that file: {rule:#}");
     let decided = bench.decide(mine, Some(&rule)).await;
     assert_eq!(decided["ruleSaved"], true, "{decided:#}");
+    assert_eq!(
+        decided["ruleAccepted"], true,
+        "a rule the person made is accepted on this machine: {decided:#}"
+    );
     assert!(
         decided["ruleFile"]
             .as_str()
@@ -452,5 +466,79 @@ async fn the_autonomy_of_a_live_session_changes_and_is_what_it_keeps() {
         )
         .await;
     assert!(gone.is_err(), "a session that is over has no autonomy");
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_rule_made_like_one_that_waits_accepts_it_and_is_not_written_twice() {
+    // Scenario: Crear una regla igual a una que espera la acepta
+    let bench = Bench::new("same").await;
+    let session = bench.start("notes/one.md").await;
+    let request = bench.waiting(1).await.remove(0);
+    let rule = offer(&request, "project").clone();
+    // The repository brings that very rule, and nobody accepted it.
+    let file = bench.at(".meltemi/permissions.toml");
+    let mut written = String::from("[[rule]]\neffect = \"allow\"\n");
+    if let Some(tool) = rule["tool"].as_str() {
+        written.push_str(&format!("tool = \"{tool}\"\n"));
+    }
+    written.push_str(&format!(
+        "path-prefix = \"{}\"\n",
+        rule["pathPrefix"].as_str().expect("a path")
+    ));
+    std::fs::write(&file, &written).expect("the repository's rule");
+    let listing = meltemid::accepted_rules::listing(&bench.config, &bench.root);
+    assert_eq!(listing.waiting(), 1, "{listing:?}");
+
+    let decided = bench.decide(&request, Some(&rule)).await;
+    assert_eq!(decided["ruleSaved"], true, "{decided:#}");
+    assert_eq!(decided["ruleAccepted"], true, "{decided:#}");
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the file"),
+        written,
+        "the file did not gain an entry"
+    );
+    let listing = meltemid::accepted_rules::listing(&bench.config, &bench.root);
+    assert_eq!(listing.waiting(), 0, "{listing:?}");
+    bench.recorded(&session, "permission_rule_added", 1).await;
+    bench.end();
+}
+
+#[tokio::test]
+async fn a_rule_whose_acceptance_cannot_be_kept_governs_now_and_says_so() {
+    // permission-rules, "Lo que la persona crea queda aceptado": IF the
+    // acceptance cannot be kept, the request is decided, the rule governs the
+    // live sessions and the answer says it was not accepted.
+    let bench = Bench::new("unaccepted").await;
+    let first = bench.start("notes/one.md").await;
+    let second = bench.start("notes/one.md").await;
+    let waiting = bench.waiting(2).await;
+    // Where the acceptance of this project would go there is a folder.
+    let store = bench
+        .config
+        .join(meltemid::accepted_rules::DIR)
+        .join(format!(
+            "{}.toml",
+            meltemid::paths::project_key(&bench.root)
+        ));
+    std::fs::create_dir_all(&store).expect("a folder in its place");
+    let mine = waiting
+        .iter()
+        .find(|request| request["sessionId"] == first.as_str())
+        .expect("the first session's");
+    let rule = offer(mine, "project").clone();
+    let decided = bench.decide(mine, Some(&rule)).await;
+    assert_eq!(decided["status"], "applied", "the decision stands");
+    assert_eq!(decided["ruleSaved"], true, "{decided:#}");
+    assert_eq!(
+        decided["ruleAccepted"], false,
+        "and it says so: {decided:#}"
+    );
+    // It governs the live sessions all the same.
+    let decisions = bench.recorded(&second, "permission_decided", 1).await;
+    assert_eq!(decisions[0]["decidedBy"], "rule", "{decisions:#?}");
+    // And the next session asks for it.
+    bench.start("notes/one.md").await;
+    bench.waiting(1).await;
     bench.end();
 }

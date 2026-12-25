@@ -1884,6 +1884,7 @@ async fn decide_on(
                 json["rule"] = json!(rule);
                 json["ruleSaved"] = json!(answer.rule_saved);
                 json["ruleFile"] = json!(answer.rule_file);
+                json["ruleAccepted"] = json!(answer.rule_accepted);
             }
             Ok(Outcome { human, json })
         }
