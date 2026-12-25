@@ -47,6 +47,8 @@ archivo, su `SHA256SUMS` y, si está instalado `gh`, `attestation.sigstore.json`
 - **`meltemi update` y «Consultar ahora»** en Ajustes consultan siempre, porque lo pediste.
 - **«Más tarde»** guarda el aviso. La barra de estado deja a mano **Versión nueva** mientras
   haya una que aplicar, y el aviso no vuelve a abrirse solo hasta que se publique otra.
+- **Si no lo tocas**, el aviso se va al terminar su plazo como cualquier otro, y eso cuenta como
+  «Más tarde». Mientras una actualización corre, y hasta que leas su resultado, se queda.
 
 ## Preparar el instalador al salir
 

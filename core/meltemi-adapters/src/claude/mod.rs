@@ -22,6 +22,7 @@
 //!   protocol; it is not documented, so nothing here hangs off it (design D7).
 
 pub mod gate;
+pub mod internal;
 pub mod mapping;
 pub mod permission;
 pub mod rendezvous;

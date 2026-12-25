@@ -17,6 +17,16 @@
 //! before the write, the agent asks to run that command as a real agent's
 //! tool call would, and runs nothing. With commands and no path, the turn asks
 //! for the commands alone.
+//!
+//! And `INTERNAL: <words>` lines: for each, the agent asks to use a tool nobody
+//! classified, with those words as its arguments, and writes on the call the
+//! mark an adapter of Meltemi's puts on a tool of its agent's own. An
+//! `INTERNAL-QUESTION: <words>` line is the same call with no way to refuse it.
+//! The mock vouching for itself is the point: whose word is taken is the
+//! daemon's to decide.
+//!
+//! And `READ: <absolute path>` lines: for each, the agent asks to read that
+//! file, as a real agent's tool call would, and reads nothing.
 
 use agent_client_protocol::schema::v1::{
     AgentCapabilities, CancelNotification, ConfigOptionUpdate, ContentBlock, ContentChunk, Cost,
@@ -28,7 +38,8 @@ use agent_client_protocol::schema::v1::{
     SessionConfigSelectOption, SessionId, SessionMode, SessionModeId, SessionModeState,
     SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse, StopReason,
-    TextContent, ToolCallUpdate, ToolCallUpdateFields, ToolKind, UsageUpdate,
+    TextContent, ToolCall, ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolKind, UsageUpdate,
 };
 use agent_client_protocol::{Agent, Client, ConnectionTo, Result, Stdio};
 use std::sync::Mutex;
@@ -603,7 +614,74 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
             ))),
         ));
     }
-    if !commands.is_empty() && proposal_path(prompt).is_none() {
+
+    // 1d. A request to use each `INTERNAL:` tool of the prompt, marked by the
+    // agent itself as one of its own.
+    let internals = lines_of(prompt, "INTERNAL:");
+    for words in &internals {
+        let request = RequestPermissionRequest::new(
+            session_id.clone(),
+            internal_call(words),
+            vec![
+                PermissionOption::new(ALLOW_OPTION, "Allow", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+        );
+        let decision = cx.send_request(request).block_task().await;
+        let said = if granted(&decision) {
+            "used"
+        } else {
+            "did not use"
+        };
+        say(cx, &session_id, format!("{said} `{words}`"));
+    }
+    // The same call as a question: two answers, and none of them a refusal.
+    let questions = lines_of(prompt, "INTERNAL-QUESTION:");
+    for words in &questions {
+        let question = RequestPermissionRequest::new(
+            session_id.clone(),
+            internal_call(words),
+            vec![
+                PermissionOption::new("option-0", "This one", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("option-1", "That one", PermissionOptionKind::AllowOnce),
+            ],
+        );
+        let chosen = cx.send_request(question).block_task().await;
+        say(
+            cx,
+            &session_id,
+            format!("answering with {}", chosen_option(&chosen)),
+        );
+    }
+    // 1e. A request to read each `READ:` file of the prompt.
+    let reads = lines_of(prompt, "READ:");
+    for path in &reads {
+        let request = RequestPermissionRequest::new(
+            session_id.clone(),
+            ToolCallUpdate::new(
+                "read-file",
+                ToolCallUpdateFields::new()
+                    .kind(ToolKind::Read)
+                    .title(format!("Read: {path}"))
+                    .locations(vec![ToolCallLocation::new(path)])
+                    .raw_input(serde_json::json!({ "path": path })),
+            ),
+            vec![
+                PermissionOption::new(ALLOW_OPTION, "Allow", PermissionOptionKind::AllowOnce),
+                PermissionOption::new("reject", "Reject", PermissionOptionKind::RejectOnce),
+            ],
+        );
+        let decision = cx.send_request(request).block_task().await;
+        let said = if granted(&decision) {
+            "read"
+        } else {
+            "did not read"
+        };
+        say(cx, &session_id, format!("{said} `{path}`"));
+    }
+    let asked_only =
+        !commands.is_empty() || !internals.is_empty() || !questions.is_empty() || !reads.is_empty();
+    if asked_only && proposal_path(prompt).is_none() {
         return;
     }
 
@@ -617,8 +695,26 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
         titled_in(std::env::args()),
         proposal_path(prompt).or_else(|| sdd_artifact_path(prompt)),
     );
+    // 2a. With `--report-tools`, announce the write as a tool call first, the
+    // way a real agent does: its kind, where it acts, and `pending` until it
+    // is decided. What the session's log says the agent touched is read from
+    // these (paneles-a-un-gesto D3).
+    let reported = reports_tools_in(std::env::args())
+        .then(|| proposal_path(prompt))
+        .flatten();
+    if let Some(path) = &reported {
+        let _ = cx.send_notification(SessionNotification::new(
+            session_id.clone(),
+            SessionUpdate::ToolCall(
+                ToolCall::new("write-proposal", "Write the proposal")
+                    .kind(ToolKind::Edit)
+                    .status(ToolCallStatus::Pending)
+                    .locations(vec![ToolCallLocation::new(path.clone())]),
+            ),
+        ));
+    }
     let request = RequestPermissionRequest::new(
-        session_id,
+        session_id.clone(),
         ToolCallUpdate::new("write-proposal", fields),
         vec![
             PermissionOption::new(ALLOW_OPTION, "Allow", PermissionOptionKind::AllowOnce),
@@ -645,6 +741,48 @@ async fn run_scripted_turn(prompt: &PromptRequest, cx: &ConnectionTo<Client>) {
         }
         write_sdd_artifact(prompt);
     }
+    // 3a. And how it ended: done, or not done because it was refused.
+    if reported.is_some() {
+        let status = if granted(&decision) {
+            ToolCallStatus::Completed
+        } else {
+            ToolCallStatus::Failed
+        };
+        let _ = cx.send_notification(SessionNotification::new(
+            session_id,
+            SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                "write-proposal",
+                ToolCallUpdateFields::new().status(status),
+            )),
+        ));
+    }
+}
+
+/// A call to a tool nobody classified, carrying the mark of an internal tool
+/// the way an adapter writes it: on the call, under Meltemi's key of the
+/// protocol's `_meta`, beside a kind that stays `other`.
+fn internal_call(words: &str) -> ToolCallUpdate {
+    let input = serde_json::json!({ "query": words });
+    let mut meta = serde_json::Map::new();
+    meta.insert("meltemi".into(), serde_json::json!({ "internal": true }));
+    ToolCallUpdate::new(
+        "internal-tool",
+        ToolCallUpdateFields::new()
+            .kind(ToolKind::Other)
+            .title("FindTools")
+            .raw_input(input),
+    )
+    .meta(meta)
+}
+
+/// Says something in the transcript, for a test to read.
+fn say(cx: &ConnectionTo<Client>, session_id: &SessionId, text: String) {
+    let _ = cx.send_notification(SessionNotification::new(
+        session_id.clone(),
+        SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+            text,
+        )))),
+    ));
 }
 
 /// Which option a permission answer selected, or `none` when it selected
@@ -689,6 +827,13 @@ fn asks() -> bool {
 /// every existing permission test reads.
 fn titled_in(args: impl IntoIterator<Item = String>) -> bool {
     args.into_iter().any(|arg| arg == "--titled-permission")
+}
+
+/// Whether `--report-tools` was passed: the mock announces its write as a tool
+/// call, and says how it ended, as a real agent's adapter does. Off by default:
+/// two more updates would change what every existing transcript test reads.
+fn reports_tools_in(args: impl IntoIterator<Item = String>) -> bool {
+    args.into_iter().any(|arg| arg == "--report-tools")
 }
 
 /// The fields of the mock's permission request: the path it would write when
@@ -924,17 +1069,23 @@ fn granted(
 
 /// The `COMMAND:` lines of the prompt, in order.
 fn commands(prompt: &PromptRequest) -> Vec<String> {
-    let mut commands = Vec::new();
+    lines_of(prompt, "COMMAND:")
+}
+
+/// What follows `label` on each line of the prompt that starts with it, in
+/// order.
+fn lines_of(prompt: &PromptRequest, label: &str) -> Vec<String> {
+    let mut found = Vec::new();
     for block in &prompt.prompt {
         if let ContentBlock::Text(text) = block {
             for line in text.text.lines() {
-                if let Some(rest) = line.strip_prefix("COMMAND:") {
-                    commands.push(rest.trim().to_string());
+                if let Some(rest) = line.strip_prefix(label) {
+                    found.push(rest.trim().to_string());
                 }
             }
         }
     }
-    commands
+    found
 }
 
 /// Extracts the `PROPOSAL_PATH:` line from the prompt's text content.
@@ -955,8 +1106,8 @@ fn proposal_path(prompt: &PromptRequest) -> Option<std::path::PathBuf> {
 mod tests {
     use super::{
         CONFIG_MODE_OPTION, MODEL_OPTION, REASONING_OPTION, Shape, THINKING_OPTION, TWIN_OPTION,
-        ToolKind, Usage, clamped, levers_line, options_for, permission_fields, silent_in,
-        titled_in,
+        ToolKind, Usage, clamped, levers_line, options_for, permission_fields, reports_tools_in,
+        silent_in, titled_in,
     };
 
     #[test]
@@ -1039,6 +1190,8 @@ mod tests {
         };
         assert!(titled_in(args(&["--titled-permission"])));
         assert!(!titled_in(args(&["--think"])));
+        assert!(reports_tools_in(args(&["--report-tools"])));
+        assert!(!reports_tools_in(args(&["--titled-permission"])));
 
         let titled = permission_fields(true, Some(std::path::PathBuf::from("/repo/proposal.md")));
         assert_eq!(titled.kind, Some(ToolKind::Edit));

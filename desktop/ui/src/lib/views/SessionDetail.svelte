@@ -14,6 +14,7 @@
     isLive,
     LIVE_STATE,
     onSessionEvent,
+    askFocus,
     pending,
     pendingStatus,
     pushNotice,
@@ -863,6 +864,14 @@
   }
 
   let question: PermissionAsk | undefined = $state();
+  // A notice led here to answer: the focus lands on the question, the same
+  // place the up arrow reaches from an empty field. The notice only leads; the
+  // decision is taken here, with what is approved in sight (avisos-que-se-van D7).
+  $effect(() => {
+    if ($askFocus !== sessionId || !active || !question || permissionUnavailable) return;
+    askFocus.set(null);
+    question.focusFirst();
+  });
   /** Whether the free-text escape is open for the question on screen. */
   let freeText = $state(false);
   $effect(() => {
@@ -984,6 +993,8 @@
         <!-- Said on every call it granted, in the tone of the mode and with
              its word: the stretch is read off the conversation. -->
         <span class="byFull">{$t("conv.by.full")}</span>
+      {:else if unasked?.by === "internal"}
+        {$t("conv.by.internal", { who: session ? agentNameOf(session) : $t("conv.agent") })}
       {:else if unasked}
         {unasked.by === "read"
           ? $t("conv.by.read")

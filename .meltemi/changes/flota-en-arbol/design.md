@@ -373,6 +373,12 @@ cambia una decisión de arriba.
 
 - **La tecla de la Flota es `i`**, libre en todas las vistas. Con ningún agente
   instalado el grupo se muestra desplegado y la tecla no tiene nada que hacer.
+- **El pie la anuncia con la palabra de su línea**: «i desplegar» o «i plegar»,
+  antes de la salida. Al fusionar `avisos-que-se-van` el pie ganó «b avisos» y la
+  cuenta de los que nadie ha mirado, y «i sin instalar» ya no cabía en 80
+  columnas. Donde no caben los dos (80 columnas con avisos sin ver) el pie
+  conserva enteras la cuenta y la salida, y la línea del grupo sigue nombrando
+  la tecla. Donde la tecla no tiene nada que hacer, el pie no la anuncia.
 - **El remedio de un agente va justo bajo su línea**, antes de sus
   configuraciones.
 - **Las configuraciones se ordenan por nombre sin distinguir mayúsculas**; el

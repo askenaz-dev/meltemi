@@ -14,9 +14,10 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const SCENARIOS = {
   forge: "Passed account actions, reading preferences, keyboard navigation, profile selection, session start, history preview, revision-bound capture and adding a second agent.",
   permissions: "Passed scoped desktop review, mobile decision concurrency, transcript, drafts and diff navigation.",
-  decisions: "Passed what a request shows, the fixed order, the keys, always with its file, a rule that was lost, the autonomy and its rules, the offer, and the same on the phone.",
+  decisions: "Passed what a request shows, the fixed order, the keys, always with its file, a rule that was lost, the autonomy and its rules, the offer, an internal tool granted and one asked about, and the same on the phone.",
   polish: "Passed a still permission queue, no piled notices, no protocol in the conversation, the sending keys, the sidebar's width and the update notice.",
   fleet: "Passed the fleet as a tree: its roles and its one tab stop, the keys, what was folded, the panel of an agent with paths that break at their separators, a new configuration with its identifier and its refusals, its panel — renamed, removed, or pointing at its file — and the three empty states.",
+  notices: "Passed the notices that leave by themselves: an error gone at ten seconds and kept in the tray, twelve permissions as one notice, nothing over the composer or a question, the finished turn, the way to the question, the pause, and the settings with their rehearsal.",
   full: "Passed the mode that stops asking: a session started in it, its warning, Enter and the first half second, the reach, the signal in three places, each grant, the account, the way back, and the two steps on the phone.",
 };
 const scenario = process.argv[2] ?? "forge";
@@ -39,7 +40,7 @@ try {
   await server.listen();
   const { port } = server.httpServer.address();
   const browser = spawn(chrome, ["--headless", "--window-size=1280,840", "--disable-background-networking", "--no-first-run", "--disable-gpu",
-    "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=20000", "--dump-dom",
+    "--disable-dev-shm-usage", "--user-data-dir=" + userData, "--virtual-time-budget=180000", "--dump-dom",
     "http://127.0.0.1:" + port + "/forge-smoke"], { windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   let html = "";
   browser.stdout.on("data", (chunk) => { html += chunk; });

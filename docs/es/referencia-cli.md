@@ -120,6 +120,20 @@ SUBCOMMANDS:
                         summed per currency and never converted (`--all`
                         spans every project)
     changes             list changes (active and archived) with their state
+    changes <session> [--diff [path]]
+                        what changed in the folder of that session since its
+                        restore point, whoever changed it: one line per file
+                        with how it differs (A added, M modified, D deleted, R
+                        renamed) and its lines added and removed. `--diff`
+                        prints the diff of every file instead, or of the one
+                        named. It only reads: nothing in the folder, its index,
+                        its branches or its stash changes. What it is compared
+                        with goes to stderr, and so does what was not printed:
+                        a diff cut at the daemon's bound, a binary file, a file
+                        whose name says it holds secrets. A session with no
+                        restore point says so on stderr and lists the files its
+                        log says the agent touched (`?`), with no diff. Under
+                        `--json` the output is the daemon's answer
     show <change>       show a change: its artifacts and per-capability deltas
     workspace <change> [--branch <branch>|--unique]
                         the change's workshop: its own branch (the bare change
@@ -162,8 +176,9 @@ SUBCOMMANDS:
                         changes nothing and exits 17. Any other mode leaves it
                         at once, with what it granted
     rules <session>     what governs a live session: its autonomy — until when,
-                        when it is `full` — and every rule that reaches it,
-                        with its file
+                        when it is `full` — every rule that reaches it, with
+                        its file, and whether the agent's internal tools pass
+                        without asking or ask, and why
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -178,7 +193,8 @@ SUBCOMMANDS:
                         whether it was still running when answered
     permissions         the permission requests waiting for a decision: id,
                         session, tool, title, how long each has waited, when it
-                        expires, and the options its agent offered
+                        expires, the options its agent offered, and whether it
+                        is an internal tool of the agent
     approve <request> [--option <option-id>] [--remember session|project]
                         decide ONE waiting request with an option its agent
                         offered: its one-time approval when it offered exactly

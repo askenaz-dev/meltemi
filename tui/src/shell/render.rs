@@ -25,6 +25,8 @@ use crate::shell::present::Presentation;
 use crate::shell::pulse;
 use crate::shell::state::{AutonomyChoice, ConfirmAction, InputPurpose, Overlay, ShellState, View};
 
+mod changes;
+
 /// ASCII twin of the box-drawing border set, used when Unicode is off.
 const ASCII_BORDER: border::Set = border::Set {
     top_left: "+",
@@ -168,7 +170,7 @@ pub fn render(frame: &mut Frame, state: &ShellState, live: &LiveData, ctx: &Shel
         frame.render_widget(Paragraph::new(Line::styled(text, ctx.emphasis())), areas[1]);
     }
     render_body(frame, body, state, live, ctx);
-    render_footer(frame, footer, state, ctx);
+    render_footer(frame, footer, state, live, ctx);
 
     if let Some(overlay) = state.top_overlay() {
         render_overlay(frame, area, overlay, live, ctx);
@@ -193,7 +195,9 @@ fn alert_banner(live: &LiveData, ctx: &ShellCtx) -> Option<String> {
                 "permissions waiting"
             }
         )),
-        _ => live.notices.last().cloned(),
+        // A notice has a life: the line shows it for that long, and what left
+        // is in the list, counted in the footer (avisos-que-se-van D10).
+        _ => live.alert_notice().map(str::to_string),
     }
 }
 
@@ -314,18 +318,85 @@ fn render_header(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &ShellCtx)
     frame.render_widget(Paragraph::new(line), area);
 }
 
-fn render_footer(frame: &mut Frame, area: Rect, state: &ShellState, ctx: &ShellCtx) {
-    let hint = if state.input_mode() == crate::shell::keymap::InputMode::TextInput {
-        ctx.msg(Msg::HintExitField).to_string()
-    } else if state.view() == View::Fleet && !state.is_drilled() {
-        // The Fleet's own key is announced where every key is: in the footer
-        // (flota-en-arbol design D9).
-        ctx.msg(Msg::HintFleet)
-            .replace("{key}", &crate::shell::state::FLEET_UNFOLD_KEY.to_string())
+fn render_footer(
+    frame: &mut Frame,
+    area: Rect,
+    state: &ShellState,
+    live: &LiveData,
+    ctx: &ShellCtx,
+) {
+    frame.render_widget(
+        Paragraph::new(Line::from(footer_text(
+            state,
+            live,
+            ctx,
+            area.width as usize,
+        ))),
+        area,
+    );
+}
+
+/// The footer: the keys, how many notices nobody has looked at, and in the
+/// Fleet the key of its own. The count is what keeps a notice that left the
+/// alert line from leaving in silence.
+fn footer_text(state: &ShellState, live: &LiveData, ctx: &ShellCtx, width: usize) -> String {
+    if state.input_mode() == crate::shell::keymap::InputMode::TextInput {
+        return ctx.msg(Msg::HintExitField).to_string();
+    }
+    let mut keys = ctx.msg(Msg::HintKeys).to_string();
+    if live.notices_unseen > 0 {
+        let unseen = ctx
+            .msg(Msg::NoticesUnseen)
+            .replace("{n}", &live.notices_unseen.to_string());
+        // The count goes beside the key that opens the list it counts.
+        let key = ctx.msg(Msg::HintNotices);
+        keys = keys.replace(key, &format!("{key} ({unseen})"));
+    }
+    // The Fleet's own key is announced where every key is (flota-en-arbol
+    // design D9), before the way out, with the word the line it acts on says.
+    // Where the footer has no room for it, that line still names the key: a
+    // footer that is cut would lose the way out instead.
+    if let Some(own) = fleet_key_hint(state, live, ctx)
+        && let Some((before, way_out)) = keys.rsplit_once(" | ")
+    {
+        let with_own = format!("{before} | {own} | {way_out}");
+        if with_own.chars().count() <= width {
+            keys = with_own;
+        }
+    }
+    keys
+}
+
+/// The key that folds and unfolds what is not installed, with what it would do
+/// now. `None` outside the Fleet and where the key has nothing to do: no
+/// catalog yet, nothing absent, or nothing installed, which shows it all.
+fn fleet_key_hint(state: &ShellState, live: &LiveData, ctx: &ShellCtx) -> Option<String> {
+    if state.view() != View::Fleet || state.is_drilled() {
+        return None;
+    }
+    let tree = crate::shell::fleet_tree::build(&live.fleet.as_ref()?.rows);
+    if tree.absent.is_empty() || tree.installed() == 0 {
+        return None;
+    }
+    let word = ctx.msg(if state.fleet_absent_open() {
+        Msg::FleetFold
     } else {
-        ctx.msg(Msg::HintKeys).to_string()
-    };
-    frame.render_widget(Paragraph::new(Line::from(hint)), area);
+        Msg::FleetUnfold
+    });
+    Some(format!("{} {word}", crate::shell::state::FLEET_UNFOLD_KEY))
+}
+
+/// The list of notices, the most recent first.
+fn notices_list(live: &LiveData, ctx: &ShellCtx) -> String {
+    if live.notices.is_empty() {
+        return ctx.msg(Msg::NoticesEmpty).to_string();
+    }
+    let mut body = String::new();
+    for notice in live.notices.iter().rev() {
+        body.push_str(&format!("- {notice}\n"));
+    }
+    body.push_str(&format!("\n{}", ctx.msg(Msg::HintExitField)));
+    body
 }
 
 fn render_body(frame: &mut Frame, area: Rect, state: &ShellState, live: &LiveData, ctx: &ShellCtx) {
@@ -360,6 +431,11 @@ fn render_body(frame: &mut Frame, area: Rect, state: &ShellState, live: &LiveDat
     // matched before the view (tablero-de-carrera design D4).
     if matches!(state.drill(), Some(crate::shell::state::Drill::Race { .. })) {
         render_race_board(frame, inner, live, ctx);
+        return;
+    }
+    // What the open session changed is read the way the board is.
+    if matches!(state.drill(), Some(crate::shell::state::Drill::Changes)) {
+        changes::render(frame, inner, live, ctx);
         return;
     }
     match state.view() {
@@ -1554,24 +1630,28 @@ fn render_session_detail(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &S
     let historical = live
         .selected_session()
         .is_some_and(|row| row.is_historical());
+    // The key that opens what the session changed in its folder: said in the
+    // foot of a live session and of one that ended, because the changes of
+    // both can be read (paneles-a-un-gesto D3).
+    let changes_key = crate::shell::changes::word(crate::shell::changes::Word::Key, ctx.lang);
     let subtitle = if historical {
         let resumable = live.selected_session().is_some_and(|r| r.resumable);
         if ctx.lang == Lang::Es {
             if resumable {
-                "histórica — reanudable | Esc atrás".to_string()
+                format!("histórica — reanudable | {changes_key} | Esc atrás")
             } else {
-                "histórica — inspeccionable, no reanudable | Esc atrás".to_string()
+                format!("histórica — inspeccionable, no reanudable | {changes_key} | Esc atrás")
             }
         } else if resumable {
-            "historical — resumable | Esc back".to_string()
+            format!("historical — resumable | {changes_key} | Esc back")
         } else {
-            "historical — inspectable, not resumable | Esc back".to_string()
+            format!("historical — inspectable, not resumable | {changes_key} | Esc back")
         }
     } else {
         if ctx.lang == Lang::Es {
-            format!("[{follow}] m autonomía | x cancela | Esc atrás")
+            format!("[{follow}] m autonomía | {changes_key} | x cancela | Esc atrás")
         } else {
-            format!("[{follow}] m autonomy | x cancels | Esc back")
+            format!("[{follow}] m autonomy | {changes_key} | x cancels | Esc back")
         }
     };
 
@@ -1812,11 +1892,21 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
             row.expired,
             ctx.lang,
         );
+        // Said on the daemon's word and never on the request's own: a tool of
+        // the agent's that only organises its work. It goes before the kind
+        // and the title, which are the agent's to write, so that neither can
+        // put it there; and neither is drawn with the mark's symbol.
+        let mark = glyphs::INTERNAL.text(&ctx.present);
+        let internal = if row.internal {
+            format!(" {mark} {}", glyphs::internal_word(ctx.lang))
+        } else {
+            String::new()
+        };
         let label = format!(
-            "{marker} {} {word}  {}  {}  [{timing}]",
+            "{marker} {} {word}{internal}  {}  {}  [{timing}]",
             glyph.text(&ctx.present),
-            row.tool,
-            row.summary
+            glyphs::without(&row.tool, mark),
+            glyphs::without(&row.summary, mark)
         );
         if i == live.permission_selected {
             lines.push(Line::styled(label, ctx.emphasis()));
@@ -2377,10 +2467,15 @@ fn render_overlay(
             ctx.msg(Msg::OnboardingTitle).to_string(),
             ctx.msg(Msg::OnboardingBody).to_string(),
         ),
+        Overlay::Notices => (
+            ctx.msg(Msg::NoticesTitle).to_string(),
+            notices_list(live, ctx),
+        ),
     };
 
     let (pct_w, pct_h) = match overlay {
         Overlay::Onboarding => (72, 72),
+        Overlay::Notices => (84, 80),
         Overlay::Palette { .. } => (72, 90),
         Overlay::Help => (60, 50),
         Overlay::Input { .. } => (72, 40),
@@ -4635,11 +4730,54 @@ mod tests {
             !out.iter().any(|row| row.contains("install gemini-cli")),
             "nor its remedy"
         );
-        // The footer announces the key, in the Fleet and only there.
+        // The footer announces the key, in the Fleet and only there, with the
+        // word the line says and beside the keys every view has.
         let footer = out.last().unwrap();
-        assert!(footer.contains("i sin instalar"), "{footer}");
+        assert!(
+            footer.contains("| b avisos | i desplegar | q salir"),
+            "{footer}"
+        );
         let elsewhere = screen(&ShellState::new(), &live, &ctx(default_present()), 110, 30);
-        assert!(!elsewhere.last().unwrap().contains("sin instalar"));
+        assert!(!elsewhere.last().unwrap().contains("desplegar"));
+        // In eighty columns too, in both languages: nothing is cut.
+        for lang in [Lang::Es, Lang::En] {
+            let narrow = ShellCtx {
+                lang,
+                ..ctx(default_present())
+            };
+            let out = screen(&state, &live, &narrow, 80, 30);
+            let footer = out.last().unwrap();
+            let (own, way_out) = match lang {
+                Lang::Es => ("| i desplegar |", "q salir"),
+                Lang::En => ("| i unfold |", "q quit"),
+            };
+            assert!(
+                footer.contains(own) && footer.trim_end().ends_with(way_out),
+                "{footer}"
+            );
+        }
+        // A count of notices nobody looked at comes first: where the two do
+        // not fit, the footer keeps the count and the way out, whole, and the
+        // line of the group still names the key.
+        let mut noticed = tree_fleet();
+        noticed.apply(Update::Notice("instrucción encolada".into()));
+        noticed.clock(1_000);
+        noticed.clock(1_011);
+        let out = screen(&state, &noticed, &ctx(default_present()), 80, 30);
+        let footer = out.last().unwrap();
+        assert!(
+            footer.contains("b avisos (1 sin ver) | q salir") && !footer.contains("i desplegar"),
+            "{footer}"
+        );
+        assert!(row_with(&out, "sin instalar (8)").ends_with("[i] desplegar"));
+        let out = screen(&state, &noticed, &ctx(default_present()), 110, 30);
+        assert!(
+            out.last()
+                .unwrap()
+                .contains("b avisos (1 sin ver) | i desplegar | q salir"),
+            "{}",
+            out.last().unwrap()
+        );
 
         // The key unfolds: each with its state and its remedy.
         state.reduce(crate::shell::keymap::Action::Local('i'));
@@ -4675,7 +4813,13 @@ mod tests {
             line.contains("Gemini CLI") && line.ends_with("[i] unfold"),
             "{line}"
         );
-        assert!(out.last().unwrap().contains("i not installed"));
+        assert!(
+            out.last()
+                .unwrap()
+                .contains("| b notices | i unfold | q quit"),
+            "{}",
+            out.last().unwrap()
+        );
 
         // The key is the Fleet's own: in another view it does nothing.
         let mut other = ShellState::new();
@@ -4770,6 +4914,182 @@ mod tests {
                 .starts_with("o Gemini CLI")
         );
         assert!(row_with(&out, "agente de este proyecto").contains("> agente de este proyecto"));
+    }
+
+    /// The row a frame shows on its alert line: the second one.
+    fn alert_line(out: &str, width: usize) -> String {
+        out.chars().skip(width).take(width).collect()
+    }
+
+    // Scenario: El aviso deja la línea de alerta
+    #[test]
+    fn a_notice_leaves_the_alert_line_when_its_life_ends() {
+        let mut live = connected();
+        live.apply(Update::Notice("instrucción encolada — s-1".into()));
+        // The loop fixes the instant of each frame; ten seconds is the default.
+        live.clock(1_000);
+        let shown = draw(&ShellState::new(), &live, &ctx(default_present()), 80, 24);
+        assert!(
+            alert_line(&shown, 80).contains("instrucción encolada"),
+            "the alert line shows the notice while its life lasts"
+        );
+        assert_eq!(live.alert_remaining(), Some(10));
+
+        live.clock(1_009);
+        let still = draw(&ShellState::new(), &live, &ctx(default_present()), 80, 24);
+        assert!(alert_line(&still, 80).contains("instrucción encolada"));
+        assert_eq!(
+            live.alert_remaining(),
+            Some(1),
+            "one more wake-up, a second away"
+        );
+
+        live.clock(1_010);
+        let gone = draw(&ShellState::new(), &live, &ctx(default_present()), 80, 24);
+        assert!(
+            !gone.contains("instrucción encolada"),
+            "ten seconds after it arrived the alert line no longer shows it"
+        );
+        assert_eq!(
+            live.alert_remaining(),
+            None,
+            "and the shell is at rest again"
+        );
+    }
+
+    // Scenario: La lista conserva lo que se fue
+    // Scenario: Vencimiento anunciado
+    #[test]
+    fn a_notice_that_left_the_alert_line_is_in_the_list_and_counted_in_the_footer() {
+        let mut live = connected();
+        live.apply(Update::Notice(
+            "permiso vencido: denegado por plazo (sesión s-1, operación execute)".into(),
+        ));
+        live.clock(1_000);
+        let labelled = draw(&ShellState::new(), &live, &ctx(default_present()), 80, 24);
+        assert!(
+            alert_line(&labelled, 80).contains("sesión s-1")
+                && alert_line(&labelled, 80).contains("operación execute"),
+            "the expiry is announced with its session and its operation"
+        );
+
+        live.clock(1_011);
+        let state = ShellState::new();
+        let after = draw(&state, &live, &ctx(default_present()), 80, 24);
+        assert!(!alert_line(&after, 80).contains("permiso vencido"));
+        // It was not discarded: the footer counts it as unseen, beside the key
+        // that opens the list.
+        let footer: String = after.chars().skip(80 * 23).collect();
+        assert!(
+            footer.contains("b avisos (1 sin ver)"),
+            "the footer counts what nobody has looked at: {footer}"
+        );
+
+        // Opening the list shows it and makes it seen.
+        let mut state = state;
+        let effect = state.reduce(crate::shell::keymap::Action::Local('b'));
+        assert_eq!(effect, Some(crate::shell::state::Effect::NoticesOpened));
+        live.see_notices();
+        let listed = draw(&state, &live, &ctx(default_present()), 80, 24);
+        assert!(
+            listed.contains("Avisos") && listed.contains("permiso vencido: denegado por plazo"),
+            "the list keeps what left the alert line"
+        );
+        let footer: String = listed.chars().skip(80 * 23).collect();
+        assert!(
+            !footer.contains("sin ver"),
+            "opening the list is seeing them: {footer}"
+        );
+    }
+
+    // Scenario: Bandeja vaciada por vencimientos en ausencia
+    #[test]
+    fn a_tray_emptied_by_expiries_reads_zero_and_keeps_what_expired() {
+        // Two requests wait while the person is in another view, Sessions.
+        let mut live = connected();
+        live.apply(Update::PermissionQueue(vec![
+            pending("r1", "execute", false, false),
+            pending("r2", "edit", false, false),
+        ]));
+        live.clock(1_000);
+        let elsewhere = ShellState::new();
+        let waiting = draw(&elsewhere, &live, &ctx(default_present()), 80, 24);
+        let header: String = waiting.chars().take(80).collect();
+        assert!(
+            header.contains("2 esperando"),
+            "the chrome counts what waits: {header}"
+        );
+
+        // Both expire: the daemon denies them, says so, and the queue it
+        // reports is empty.
+        for _ in 0..2 {
+            live.apply(Update::Notice("permiso vencido: denegado por plazo".into()));
+        }
+        live.apply(Update::PermissionQueue(Vec::new()));
+        live.clock(1_001);
+        let emptied = draw(&elsewhere, &live, &ctx(default_present()), 80, 24);
+        let header: String = emptied.chars().take(80).collect();
+        assert!(
+            header.contains("0 esperando"),
+            "the chrome counter reflects zero pending: {header}"
+        );
+        assert!(
+            alert_line(&emptied, 80).contains("permiso vencido: denegado por plazo"),
+            "the expiry is said in the view the person was in"
+        );
+
+        // The alert line lets go of it when its life ends. The expiries are
+        // kept: both in the list, counted in the footer until somebody looks.
+        live.clock(1_020);
+        let later = draw(&elsewhere, &live, &ctx(default_present()), 80, 24);
+        assert!(!alert_line(&later, 80).contains("permiso vencido"));
+        let footer: String = later.chars().skip(80 * 23).collect();
+        assert!(
+            footer.contains("b avisos (2 sin ver)"),
+            "the expiries that happened are kept and counted: {footer}"
+        );
+        assert_eq!(
+            live.notices
+                .iter()
+                .filter(|notice| notice.contains("permiso vencido"))
+                .count(),
+            2,
+            "neither expiry was discarded"
+        );
+        // And the tray, when the person comes to it, says them under its
+        // empty state.
+        let tray = draw(&permissions_view(), &live, &ctx(default_present()), 80, 24);
+        assert!(
+            tray.contains("sin permisos pendientes")
+                && tray.contains("permiso vencido: denegado por plazo"),
+            "the emptied tray keeps the notice of what expired"
+        );
+    }
+
+    #[test]
+    fn a_higher_signal_still_shows_before_a_notice() {
+        let mut live = connected();
+        live.apply(Update::Notice("instrucción encolada".into()));
+        live.apply(Update::Pending(2));
+        live.clock(1_000);
+        let out = draw(&ShellState::new(), &live, &ctx(default_present()), 80, 24);
+        let line = alert_line(&out, 80);
+        assert!(
+            line.contains("permisos esperando") && !line.contains("instrucción encolada"),
+            "what waits for a decision outranks a notice: {line}"
+        );
+    }
+
+    #[test]
+    fn the_list_of_notices_says_so_when_it_is_empty_and_speaks_english_too() {
+        let mut state = ShellState::new();
+        state.reduce(crate::shell::keymap::Action::Local('b'));
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = draw(&state, &connected(), &english, 80, 24);
+        assert!(out.contains("Notices") && out.contains("No notices."));
     }
 
     #[test]
@@ -4951,6 +5271,122 @@ mod tests {
             out.contains("cargo test") && out.contains(".meltemi/permissions.toml"),
             "the rule and its file are shown for confirmation:\n{out}"
         );
+    }
+
+    #[test]
+    fn the_tray_marks_an_internal_tool_beside_its_name() {
+        // Scenario: La bandeja marca la herramienta interna que espera
+        let waiting = |request_id: &str, summary: &str, internal: bool| {
+            let mut row = pending(request_id, "other", false, false);
+            row.summary = summary.into();
+            row.no_rule = Some(meltemi_proto::NoRuleReason::Manual);
+            row.internal = internal;
+            row
+        };
+        let mut live = connected();
+        live.apply(Update::PermissionQueue(vec![
+            waiting("perm-1", "ToolSearch", true),
+            // One the daemon says nothing of, whatever it calls itself.
+            waiting("perm-2", "internal", false),
+        ]));
+
+        let out = draw(&permissions_view(), &live, &ctx(default_present()), 110, 24);
+        assert!(
+            out.contains("esperando ◇ herramienta interna  other  ToolSearch  ["),
+            "beside its name and before it, with a symbol and a word:\n{out}"
+        );
+        assert!(
+            out.contains("esperando  other  internal  [")
+                && out.matches("herramienta interna").count() == 1,
+            "and only where the daemon says so:\n{out}"
+        );
+        assert!(
+            out.contains("sin regla: la sesión lo pregunta todo"),
+            "the selected one still says why no rule is offered:\n{out}"
+        );
+
+        // The ASCII twin, and the word still there.
+        let ascii = Presentation::resolve(&PresentationEnv {
+            ascii_flag: true,
+            ..Default::default()
+        });
+        let out = draw(&permissions_view(), &live, &ctx(ascii), 110, 24);
+        assert!(
+            out.contains("esperando <> herramienta interna  other  ToolSearch  ["),
+            "{out}"
+        );
+        assert!(!out.contains('◇'), "{out}");
+
+        // And in English.
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = draw(&permissions_view(), &live, &english, 110, 24);
+        assert!(
+            out.contains("waiting ◇ internal tool  other  ToolSearch  ["),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_title_cannot_write_the_trays_mark_for_itself() {
+        // Scenario: La bandeja marca la herramienta interna que espera
+        // Scenario: Un título no dibuja la marca de la bandeja
+        //
+        // The kind and the title are the agent's to write. The mark goes
+        // before both, where neither reaches, and neither is drawn with the
+        // mark's symbol: what a title writes of it is shown escaped.
+        let posing = |title: &str, tool: &str| {
+            let mut row = pending("perm-9", tool, false, false);
+            row.summary = title.into();
+            row
+        };
+        for (present, mark, shown) in [
+            (default_present(), "◇", "\\u{25c7}"),
+            (
+                Presentation::resolve(&PresentationEnv {
+                    ascii_flag: true,
+                    ..Default::default()
+                }),
+                "<>",
+                "\\u{3c}>",
+            ),
+        ] {
+            let mut genuine = pending("perm-1", "other", false, false);
+            genuine.summary = "ToolSearch".into();
+            genuine.internal = true;
+            let word = "herramienta interna";
+            for forged in [
+                posing(&format!("ToolSearch  {mark} {word}"), "other"),
+                posing("ToolSearch", &format!("{mark} {word}  other")),
+                posing(&format!("{mark} {word}  other  ToolSearch"), "x"),
+            ] {
+                let mut live = connected();
+                live.apply(Update::PermissionQueue(vec![forged.clone()]));
+                let out = draw(&permissions_view(), &live, &ctx(present), 130, 24);
+                assert!(
+                    !out.contains(&format!("esperando {mark} {word}")),
+                    "{} / {}: the mark was drawn where the daemon puts it:\n{out}",
+                    forged.tool,
+                    forged.summary
+                );
+                assert!(
+                    !out.contains(mark),
+                    "{} / {}: the symbol was drawn from the agent's own words:\n{out}",
+                    forged.tool,
+                    forged.summary
+                );
+                assert!(out.contains(shown), "it is shown escaped:\n{out}");
+            }
+            let mut live = connected();
+            live.apply(Update::PermissionQueue(vec![genuine]));
+            let out = draw(&permissions_view(), &live, &ctx(present), 130, 24);
+            assert!(
+                out.contains(&format!("esperando {mark} {word}  other  ToolSearch  [")),
+                "{out}"
+            );
+        }
     }
 
     #[test]

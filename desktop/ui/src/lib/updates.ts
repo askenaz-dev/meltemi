@@ -6,7 +6,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { get, writable } from "svelte/store";
 import { dirtyFiles, requestSaveAll } from "./editor/dirty";
+import { t } from "./i18n";
 import type { MessageKey } from "./messages";
+import { classOn, noticeSettings } from "./notice-settings";
+import { notify, pinNotice, withdrawNotice } from "./notices";
+import { uiState } from "./ui-state";
 import { opensCard } from "./update-rows";
 
 export type Piece = "core" | "desktop" | "diagramsCli";
@@ -83,6 +87,33 @@ export const noticeOpen = writable(false);
 export const flow = writable<Flow>({ step: "idle" });
 export const results = writable<UpdateResult[]>([]);
 
+/** The key of the one notice that says there are new versions. */
+export const UPDATE_NOTICE = "update";
+
+// The card is a notice like the others (avisos-que-se-van D8): it floats in
+// their region, lives what they live and, when its life ends with nobody
+// having touched it, it counts as "Later".
+noticeOpen.subscribe((open) => {
+  if (!open) {
+    withdrawNotice(UPDATE_NOTICE);
+    return;
+  }
+  notify({
+    kind: "update",
+    key: UPDATE_NOTICE,
+    text: get(t)("updates.notice.title"),
+    target: { type: "update" },
+    onExpire: () => void dismissNotice(),
+  });
+});
+
+// While an update runs, and while its result is still to be read, the card
+// stays: its clock comes back when there is nothing left to say.
+const keepCard = () =>
+  pinNotice(UPDATE_NOTICE, get(flow).step !== "idle" || get(results).length > 0);
+flow.subscribe(keepCard);
+results.subscribe(keepCard);
+
 /** Only a standalone GUI installer can be prepared on an opted-in exit. */
 export function installerChannel(row: UpdateRow | undefined): boolean {
   return row?.piece === "desktop" && (row.channel === "msi" || row.channel === "macApp");
@@ -118,7 +149,10 @@ export async function checkUpdates(force: boolean): Promise<void> {
   try {
     const view = await invoke<UpdatesView>("updates_check", { force });
     updates.set(view);
-    if (opensCard(force, view.notice)) noticeOpen.set(true);
+    // A person who switched this class off still finds the version in the
+    // status bar and in Settings: the card just does not open on its own.
+    const says = classOn(noticeSettings(get(uiState)), "update", "inside");
+    if (opensCard(force, view.notice) && says) noticeOpen.set(true);
     checkFailed.set(view.report.rows.some((row) => row.state === "unchecked" && row.reason));
   } catch {
     checkFailed.set(true);

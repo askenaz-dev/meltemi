@@ -95,6 +95,7 @@ the desktop composer, in the Android session view, with `m` in the interactive s
 | What the agent asks | Asks everything (`manual`) | Your rules (no mode) | Edits on its own (`semi`) | Autonomous (`autonomous`) | No questions (`full`) |
 |---|---|---|---|---|---|
 | Read or search in the project | asks | goes through | goes through | goes through | goes through |
+| A tool of the agent that only organises its own work | asks | goes through | goes through | goes through | goes through |
 | Edit in the project | asks | asks | goes through | goes through | goes through |
 | Delete or move in the project, with a restore point | asks | asks | asks | goes through | goes through |
 | A command, the network or an MCP tool **with** a rule of yours | asks | goes through | goes through | goes through | goes through |
@@ -118,6 +119,18 @@ the desktop composer, in the Android session view, with `m` in the interactive s
   when the agent names them, also with a pattern. A search over the tree can still pass through them. To be asked about
   every read, put `project-reads = "ask"` under `[permissions]` in your configuration or the
   project's; either one is enough.
+- **A tool that only organises the agent's own work** is one of the agent's internal tools: looking
+  up which tools it has, or entering the mode in which it plans and does not edit. It runs no
+  command and names no file, so it goes through, and the conversation says "not asked: an internal
+  tool of Claude Code". Which tools these are is a short closed list in Meltemi's own adapter,
+  [one per agent](agentes.md#claude-code--claude-code). A tool that is not on it asks like any
+  other, and so does one that is on it with arguments nobody measured, or with a word that names
+  something in your project's folder. It holds only when the adapter that travels with Meltemi
+  pilots the agent: no other agent's word about its own tools is taken. `manual` still asks, and
+  the question says that it is an internal tool. To be asked about these in every mode, put
+  `internal-tools = "ask"` under `[permissions]` in your configuration or the project's; either one
+  is enough, and only `"allow"` leaves them unasked. `meltemi rules <session>` says, as its last
+  line, what a session does with them and why.
 - A command can write anywhere, and Meltemi does not interpret the shell. That is why a command
   asks, needs a rule of its own, or runs under `full`.
 
@@ -209,6 +222,52 @@ Keys typed before a readable question, or pasted together, do not answer it. Exp
 decided requests are withdrawn. In a script or pipe, unresolved requests are denied rather than
 waiting for input. Configure explicit permission rules in the project's
 `.meltemi/permissions.toml` or your user configuration when unattended work needs them.
+
+## Notices
+
+Notices float in a corner of the desktop window, outside the view. One that arrives or leaves
+moves nothing, and none sits over the composer or over a question that waits. Each one leaves by
+itself. It says what it is with an icon and a word, and it never takes the focus from what you are
+writing.
+
+- **What raises one.** A session you are not looking at that waits for your decision, a turn that
+  finished, a session that ended or stopped on its own, a permission that timed out, a new
+  version, and the result of something you just did. The session in front raises none for its own
+  question or its own turn. However many permissions a session asks for, it has one notice, with
+  the count.
+- **How long it stays.** Ten seconds, or fifteen, or twenty, or until you close it. A confirmation
+  such as "Copied" always takes six. Resting the pointer or the focus on a notice stops every
+  clock, and leaving restarts them.
+- **Where it leads.** A notice that names a session opens it, on its question when one waits. No
+  notice allows or rejects a permission. That is decided where you can see what you approve.
+- **What left is kept.** The status bar has a tray, **Notices**, with the last fifty of this run.
+  A failure, a permission that was lost and something that still waits stay counted there as
+  unseen until you open the tray or the session they name. Open it with `b` or from the palette.
+  Closing the app empties it.
+- **With Meltemi behind another window.** A small window of Meltemi's own appears in the same
+  corner of the screen and lives as long. It does not take the focus from the application you are
+  using. Following it brings Meltemi to the front on the session that waits. It names the agent and
+  the project, never the session's title, the instruction or the answer. It closes when you come
+  back.
+
+Choose the corner, the life, what raises a notice and how Meltemi speaks outside its window in
+**Settings › Notices**. **Try a notice** shows one with what you chose. You can use the system's
+notification instead of Meltemi's window. Then your system decides the corner and the duration,
+and selecting the notification does not open the session. On Linux under Wayland an application
+cannot place a window of its own, so Meltemi uses the system's notification there.
+
+In the terminal UI a notice takes the alert line for ten seconds and then waits in a list. `b` or
+the palette's `notices` opens it, and the footer counts the ones you have not seen. To change that
+life, set it in seconds in your user `config.toml`. With `0` a notice stays on the line until you
+open the list:
+
+```toml
+[notices]
+life-seconds = 20
+```
+
+The Android companion shows the same notices at the top of the screen. You choose how long they
+stay in its settings.
 
 ## Continue with a change
 

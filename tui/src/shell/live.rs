@@ -406,6 +406,16 @@ pub enum Update {
     Projects(Vec<ProjectRow>),
     /// The lanes of a race were (re)read for the board.
     Race(RaceBoard),
+    /// What a session changed in its folder was (re)read, or could not be.
+    Changes {
+        session_id: String,
+        answer: Result<Box<meltemi_proto::SessionChangesResult>, String>,
+    },
+    /// The diff of one of those files was read.
+    ChangesDiff {
+        session_id: String,
+        diff: Box<meltemi_proto::SessionDiffResult>,
+    },
     /// The pending-permission queue snapshot (from `permission/pending` on
     /// connect, or a `permission/changed` broadcast). Drives the tray and the
     /// chrome counter, so it survives reconnection.
@@ -430,7 +440,8 @@ pub enum Update {
         session_id: String,
         lines: Vec<String>,
     },
-    /// A persistent, labeled notice (e.g. a permission expiry).
+    /// A labeled notice (e.g. a permission expiry). It is shown on the alert
+    /// line for its life and stays in the list, unseen until the list is opened.
     Notice(String),
     /// What the daemon answered when asked about a live session for the mode
     /// that stops asking: its reach, and what its warning says.
@@ -449,6 +460,13 @@ pub enum Update {
     /// and this coexist without either having to win (estado-en-vivo design
     /// D1).
     SessionState(meltemi_proto::SessionStateParams),
+}
+
+/// How many notices the list remembers of this run (avisos-que-se-van D10).
+pub const NOTICE_CAP: usize = 50;
+
+fn life_secs(life: u64) -> i64 {
+    i64::try_from(life).unwrap_or(i64::MAX)
 }
 
 /// The live snapshot the renderer reads. Mutated only by [`LiveData::apply`] and
@@ -477,6 +495,8 @@ pub struct LiveData {
     pub doctor: Option<meltemi_client::doctor::Report>,
     /// The race board currently open, when the shell is drilled into one.
     pub race: Option<RaceBoard>,
+    /// What the open session changed in its folder, once that view was opened.
+    pub changes: Option<crate::shell::changes::ChangesView>,
     pub selected: usize,
     /// The pending-permission queue (tray). The daemon owns it, so it survives
     /// reconnection.
@@ -493,7 +513,17 @@ pub struct LiveData {
     pub scroll: usize,
     /// Horizontal scroll offset (columns) for wide tables.
     pub h_scroll: usize,
+    /// What this run said, oldest first, and no more than [`NOTICE_CAP`]: the
+    /// list of notices. The alert line shows the newest for its life only.
     pub notices: Vec<String>,
+    /// How many of them arrived since the list was last opened.
+    pub notices_unseen: usize,
+    /// How long the alert line shows a notice, in seconds. Zero switches the
+    /// life off: it stays until the list is opened.
+    pub notice_life: u64,
+    /// When the newest notice arrived, in Unix seconds. `None` until the loop
+    /// stamps it with the instant of its first frame.
+    pub notice_at: Option<i64>,
     /// The fetched transcript of a historical session being inspected, and the
     /// session id it belongs to (so a stale fetch is ignored).
     pub session_log: Vec<String>,
@@ -536,6 +566,7 @@ impl LiveData {
             machines: None,
             doctor: None,
             race: None,
+            changes: None,
             selected: 0,
             permission_queue: Vec::new(),
             permission_selected: 0,
@@ -546,6 +577,9 @@ impl LiveData {
             scroll: 0,
             h_scroll: 0,
             notices: Vec::new(),
+            notices_unseen: 0,
+            notice_life: meltemi_client::notices::DEFAULT_LIFE_SECS,
+            notice_at: None,
             session_log: Vec::new(),
             session_log_for: None,
             lead: None,
@@ -728,6 +762,17 @@ impl LiveData {
                 board.selected = previous.min(board.lanes.len().saturating_sub(1));
                 self.race = Some(board);
             }
+            // An answer for a session the view no longer shows is dropped.
+            Update::Changes { session_id, answer } => {
+                if let Some(view) = self.changes.as_mut().filter(|v| v.session_id == session_id) {
+                    view.read(answer.map(|answer| *answer));
+                }
+            }
+            Update::ChangesDiff { session_id, diff } => {
+                if let Some(view) = self.changes.as_mut().filter(|v| v.session_id == session_id) {
+                    view.diffs.insert(diff.path.clone(), *diff);
+                }
+            }
             Update::Projects(rows) => self.projects = rows,
             Update::PermissionQueue(queue) => {
                 self.permission_queue = queue;
@@ -771,8 +816,67 @@ impl LiveData {
                 }
             }
             Update::WorktreeSetup(setup) => self.worktree_setup = Some(setup),
-            Update::Notice(text) => self.notices.push(text),
+            Update::Notice(text) => {
+                self.notices.push(text);
+                // Bounded: the oldest leave, and the count never exceeds the list.
+                if self.notices.len() > NOTICE_CAP {
+                    self.notices.remove(0);
+                }
+                self.notices_unseen = (self.notices_unseen + 1).min(self.notices.len());
+                // Stamped by the loop with the instant of the next frame: the
+                // instant this state holds is the one of the LAST frame, which
+                // on a shell at rest can be minutes old.
+                self.notice_at = None;
+            }
         }
+    }
+
+    /// Fixes the instant this frame counts against, and stamps with it a
+    /// notice that arrived since the last one. A function of what it is
+    /// handed, so a test fixes the clock instead of waiting for it.
+    pub fn clock(&mut self, now: i64) {
+        self.pulse.now = Some(now);
+        if self.notice_at.is_none() && !self.notices.is_empty() {
+            self.notice_at = Some(now);
+        }
+    }
+
+    /// The notice the alert line shows: the newest, while its life lasts and
+    /// nobody has opened the list. With the life switched off only opening the
+    /// list retires it.
+    #[must_use]
+    pub fn alert_notice(&self) -> Option<&str> {
+        let newest = self.notices.last()?;
+        if self.notices_unseen == 0 {
+            return None;
+        }
+        if self.notice_life == 0 {
+            return Some(newest);
+        }
+        match (self.notice_at, self.pulse.now) {
+            (Some(at), Some(now)) => (now - at < life_secs(self.notice_life)).then_some(newest),
+            // No frame has counted it yet: it has not had its life.
+            _ => Some(newest),
+        }
+    }
+
+    /// In how many seconds the alert line will retire its notice, when it shows
+    /// one that has a life: the one moment a shell at rest has to wake for.
+    #[must_use]
+    pub fn alert_remaining(&self) -> Option<u64> {
+        self.alert_notice()?;
+        if self.notice_life == 0 {
+            return None;
+        }
+        let (at, now) = (self.notice_at?, self.pulse.now?);
+        u64::try_from(at + life_secs(self.notice_life) - now)
+            .ok()
+            .map(|left| left.max(1))
+    }
+
+    /// The list of notices was opened: all of them are seen.
+    pub fn see_notices(&mut self) {
+        self.notices_unseen = 0;
     }
 
     /// Marks which historical session's log the detail view is showing, so the
@@ -1356,6 +1460,75 @@ mod tests {
         let snapshot = live.fleet.as_ref().expect("snapshot stored");
         assert_eq!(snapshot.registry_version, "fixture-1");
         assert_eq!(snapshot.rows.len(), 1);
+    }
+
+    // Scenario: La lista no crece sin tope
+    #[test]
+    fn the_list_of_notices_is_bounded_and_the_oldest_leave() {
+        let mut live = LiveData::new();
+        for n in 1..=NOTICE_CAP + 7 {
+            live.apply(Update::Notice(format!("aviso {n}")));
+        }
+        assert_eq!(live.notices.len(), NOTICE_CAP);
+        assert_eq!(live.notices.first().map(String::as_str), Some("aviso 8"));
+        assert_eq!(
+            live.notices.last().map(String::as_str),
+            Some(format!("aviso {}", NOTICE_CAP + 7).as_str())
+        );
+        // The count of unseen never exceeds what the list holds.
+        assert_eq!(live.notices_unseen, NOTICE_CAP);
+        live.see_notices();
+        assert_eq!(live.notices_unseen, 0);
+    }
+
+    #[test]
+    fn a_notice_gets_its_life_from_the_frame_that_first_shows_it() {
+        let mut live = LiveData::new();
+        // A shell at rest: the last frame was drawn long ago.
+        live.clock(500);
+        live.apply(Update::Notice("permiso vencido".into()));
+        // Its life starts at the next frame, not at that old instant.
+        live.clock(2_000);
+        assert_eq!(live.alert_notice(), Some("permiso vencido"));
+        live.clock(2_009);
+        assert_eq!(live.alert_notice(), Some("permiso vencido"));
+        live.clock(2_010);
+        assert_eq!(live.alert_notice(), None);
+
+        // Another one restarts the line, with a life of its own.
+        live.apply(Update::Notice("otro aviso".into()));
+        live.clock(2_011);
+        assert_eq!(live.alert_notice(), Some("otro aviso"));
+        assert_eq!(live.notices_unseen, 2, "both wait in the list, unseen");
+    }
+
+    #[test]
+    fn with_the_life_switched_off_a_notice_stays_until_the_list_is_opened() {
+        let mut live = LiveData::new();
+        live.notice_life = 0;
+        live.apply(Update::Notice("permiso vencido".into()));
+        live.clock(1_000);
+        live.clock(99_000);
+        assert_eq!(live.alert_notice(), Some("permiso vencido"));
+        assert_eq!(live.alert_remaining(), None, "no clock to wake for");
+        live.see_notices();
+        assert_eq!(
+            live.alert_notice(),
+            None,
+            "opening the list is what retires it"
+        );
+    }
+
+    #[test]
+    fn the_life_the_user_chose_is_the_life_of_the_alert_line() {
+        let mut live = LiveData::new();
+        live.notice_life = 20;
+        live.apply(Update::Notice("permiso vencido".into()));
+        live.clock(100);
+        live.clock(119);
+        assert_eq!(live.alert_notice(), Some("permiso vencido"));
+        live.clock(120);
+        assert_eq!(live.alert_notice(), None);
     }
 
     #[test]

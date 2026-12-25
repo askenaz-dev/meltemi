@@ -382,6 +382,8 @@ async fn dispatch_request(
         methods::HARNESS_EFFECTIVE => crate::harness::handle_harness_effective(params, state),
         methods::SESSION_LIST => handle_session_list(params, state).await,
         methods::SESSION_LOG => handle_session_log(params, state).await,
+        methods::SESSION_CHANGES => crate::session_changes::handle_changes(params, state).await,
+        methods::SESSION_DIFF => crate::session_changes::handle_diff(params, state).await,
         methods::SESSION_DIRECT => handle_session_direct(params, state, peer).await,
         methods::SESSION_SET_CONFIG_OPTION => handle_session_set_config_option(params, state).await,
         methods::SESSION_SET_AUTONOMY => handle_session_set_autonomy(params, state, peer).await,
@@ -1242,6 +1244,10 @@ pub(crate) async fn dispatch_worktree(
             mode,
             restorable,
             reads_ask: config.project_reads_ask,
+            internals: crate::governance::Internals {
+                own_adapter: resolved.own_adapter,
+                ask: config.internal_tools_ask,
+            },
         },
     );
 
@@ -2270,6 +2276,10 @@ async fn handle_sdd_implement(
                 crate::governance::Posture {
                     restorable,
                     reads_ask: config.project_reads_ask,
+                    internals: crate::governance::Internals {
+                        own_adapter: resolved.own_adapter,
+                        ask: config.internal_tools_ask,
+                    },
                     ..Default::default()
                 },
             ),
@@ -2829,7 +2839,14 @@ async fn resume_with_instruction(
     let owner = crate::worktrees::owning_project(&project_root);
     crate::projects::touch(&state.data_dir, owner.as_deref().unwrap_or(&project_root));
 
-    let config = crate::config::Config::load(&state.config_dir, Some(&project_root));
+    // A lane is configured by its project, as it was when it was dispatched and
+    // as its rules are read below: what the project asks to be asked about is
+    // in the project's file, which the lane's folder may not hold at all — it
+    // was never committed, or it was written after the lane was cut.
+    let config = crate::config::Config::load(
+        &state.config_dir,
+        Some(owner.as_deref().unwrap_or(&project_root)),
+    );
     let previous = crate::forge::marker(&state.data_dir, &project_key, &record.session_id);
     let forge = if previous.try_exists().map_err(RpcError::internal)? {
         crate::forge::Launch::new(
@@ -2850,12 +2867,18 @@ async fn resume_with_instruction(
     let mut env = Vec::new();
     let mut launch_model = None;
     let mut launch_effort = None;
+    // Whose adapter pilots it is read from the catalog again, and only for the
+    // command that is about to run: a record says what a session was started
+    // with, and it is a file.
+    let mut own_adapter = false;
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
+    let bundled_dir = crate::fleet::bundled_dir();
     if let Some(name) = record.profile.as_ref().or(record.agent_id.as_ref()) {
         let mut resolved = crate::levels::resolve_session_agent(
             &config,
             Some(name),
-            &std::env::var_os("PATH").unwrap_or_default(),
-            crate::fleet::bundled_dir().as_deref(),
+            &path_var,
+            bundled_dir.as_deref(),
         )?;
         if resolved.profile != record.profile
             || resolved.agent_id != record.agent_id
@@ -2865,6 +2888,26 @@ async fn resume_with_instruction(
                 "the original launch account or agent command is unavailable",
             ));
         }
+        // And it is asked the way the session first came to its agent. One
+        // that ran what the project configures carries that id in its record
+        // also when a command was pinned beside it, and looking the id up by
+        // name would find the entry and not the command.
+        own_adapter = match record.source {
+            Some(
+                meltemi_proto::FleetResolutionSource::Profile
+                | meltemi_proto::FleetResolutionSource::Catalog,
+            ) => resolved.own_adapter,
+            _ => crate::levels::resolve_session_agent(
+                &config,
+                None,
+                &path_var,
+                bundled_dir.as_deref(),
+            )
+            .is_ok_and(|configured| {
+                configured.own_adapter
+                    && matches!(&configured.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
+            }),
+        };
         // Do not inherit a newly edited profile default on an existing thread.
         // Native ACP agents restore their own options through session/load.
         resolved.model = record.model.clone();
@@ -2969,6 +3012,10 @@ async fn resume_with_instruction(
             // No restore point is taken for the continuation.
             restorable: false,
             reads_ask: config.project_reads_ask,
+            internals: crate::governance::Internals {
+                own_adapter,
+                ask: config.internal_tools_ask,
+            },
         },
     );
 
@@ -3801,6 +3848,9 @@ async fn handle_permission_rules(
                 rule,
             })
             .collect(),
+        // Said of every session, a flow with rules of its own included: that
+        // one lists no rule, and this is what it does with these tools.
+        internal_tools: Some(governance.internal_tools()),
     };
     Ok(serde_json::to_value(result).expect("PermissionRulesResult serializes"))
 }

@@ -52,6 +52,7 @@ pub const FLAGS: &[&str] = &[
     "--yes",
     "--id",
     "--dry-run",
+    "--diff",
 ];
 
 /// What `approve` and `deny` answer to more than one request id: one decision
@@ -173,6 +174,20 @@ SUBCOMMANDS:
                         summed per currency and never converted (`--all`
                         spans every project)
     changes             list changes (active and archived) with their state
+    changes <session> [--diff [path]]
+                        what changed in the folder of that session since its
+                        restore point, whoever changed it: one line per file
+                        with how it differs (A added, M modified, D deleted, R
+                        renamed) and its lines added and removed. `--diff`
+                        prints the diff of every file instead, or of the one
+                        named. It only reads: nothing in the folder, its index,
+                        its branches or its stash changes. What it is compared
+                        with goes to stderr, and so does what was not printed:
+                        a diff cut at the daemon's bound, a binary file, a file
+                        whose name says it holds secrets. A session with no
+                        restore point says so on stderr and lists the files its
+                        log says the agent touched (`?`), with no diff. Under
+                        `--json` the output is the daemon's answer
     show <change>       show a change: its artifacts and per-capability deltas
     workspace <change> [--branch <branch>|--unique]
                         the change's workshop: its own branch (the bare change
@@ -215,8 +230,9 @@ SUBCOMMANDS:
                         changes nothing and exits 17. Any other mode leaves it
                         at once, with what it granted
     rules <session>     what governs a live session: its autonomy — until when,
-                        when it is `full` — and every rule that reaches it,
-                        with its file
+                        when it is `full` — every rule that reaches it, with
+                        its file, and whether the agent's internal tools pass
+                        without asking or ask, and why
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -231,7 +247,8 @@ SUBCOMMANDS:
                         whether it was still running when answered
     permissions         the permission requests waiting for a decision: id,
                         session, tool, title, how long each has waited, when it
-                        expires, and the options its agent offered
+                        expires, the options its agent offered, and whether it
+                        is an internal tool of the agent
     approve <request> [--option <option-id>] [--remember session|project]
                         decide ONE waiting request with an option its agent
                         offered: its one-time approval when it offered exactly
@@ -501,6 +518,12 @@ pub enum Command {
     },
     /// List changes with aggregated state (`change/list`).
     Changes,
+    /// What a session changed in its folder since its restore point
+    /// (`session/changes`), or the diff of what it changed (`session/diff`).
+    SessionChanges {
+        session: String,
+        diff: Option<DiffOf>,
+    },
     /// Show a change: artifacts and per-capability deltas (`change/show`).
     Show { change: String },
     /// The change's workshop: its own branch and managed worktree
@@ -605,6 +628,15 @@ pub enum Command {
     Update { check: bool, yes: bool },
     /// A reserved subcommand recognized by the grammar but not yet implemented.
     Reserved(String),
+}
+
+/// Which diff `changes <session> --diff` prints.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DiffOf {
+    /// Of every file the session changed.
+    All,
+    /// Of this file, by its path in the session's folder.
+    One(String),
 }
 
 /// The resolved action for an invocation.
@@ -716,7 +748,8 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             | "--follow"
             | "--hostname"
             | "--id"
-            | "--dry-run" => {
+            | "--dry-run"
+            | "--diff" => {
                 positionals.push(arg.as_str());
             }
             "--check" => {
@@ -1528,8 +1561,36 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             ),
         },
         "usage" => parse_usage(rest),
-        "changes" if rest.is_empty() => Action::Run(Command::Changes),
-        "changes" => Action::Usage("`changes` takes no arguments".into()),
+        // Without a session it lists the method's changes, as it always did;
+        // with one, what that session changed in its folder
+        // (paneles-a-un-gesto D3). The session comes first, so that what
+        // follows `--diff` can only be a path.
+        "changes" => match rest {
+            [] => Action::Run(Command::Changes),
+            [session] if !session.starts_with('-') => Action::Run(Command::SessionChanges {
+                session: (*session).to_string(),
+                diff: None,
+            }),
+            [session, "--diff"] if !session.starts_with('-') => {
+                Action::Run(Command::SessionChanges {
+                    session: (*session).to_string(),
+                    diff: Some(DiffOf::All),
+                })
+            }
+            // A flag of the grammar where the path belongs is a flag written
+            // twice or out of place, not a file.
+            [session, "--diff", path] if !session.starts_with('-') && !FLAGS.contains(path) => {
+                Action::Run(Command::SessionChanges {
+                    session: (*session).to_string(),
+                    diff: Some(DiffOf::One((*path).to_string())),
+                })
+            }
+            _ => Action::Usage(
+                "`changes` lists the method's changes, or with a session what it changed in \
+                 its folder: meltemi changes [<session> [--diff [path]]]"
+                    .into(),
+            ),
+        },
         "show" => match rest {
             [change] => Action::Run(Command::Show {
                 change: (*change).to_string(),
@@ -2282,6 +2343,58 @@ mod tests {
         ));
     }
 
+    // Scenario: changes lista los archivos
+    // Scenario: changes --diff con ruta
+    #[test]
+    fn changes_with_a_session_reads_what_it_changed() {
+        let session = |diff| {
+            Action::Run(Command::SessionChanges {
+                session: "sess-1".into(),
+                diff,
+            })
+        };
+        assert_eq!(plan_of(&["changes", "sess-1"], false).action, session(None));
+        assert_eq!(
+            plan_of(&["changes", "sess-1", "--diff"], false).action,
+            session(Some(DiffOf::All))
+        );
+        assert_eq!(
+            plan_of(&["changes", "sess-1", "--diff", "src/a.rs"], false).action,
+            session(Some(DiffOf::One("src/a.rs".into())))
+        );
+        // A path that starts with a dash is written after `--`.
+        assert_eq!(
+            plan_of(&["changes", "sess-1", "--diff", "--", "-odd.txt"], false).action,
+            session(Some(DiffOf::One("-odd.txt".into())))
+        );
+        // The format is the global flag's, wherever it is written.
+        let json = plan_of(&["changes", "sess-1", "--json"], false);
+        assert_eq!(json.action, session(None));
+        assert_eq!(json.format, Format::Json);
+
+        // The session comes first; a path alone, a second path and a diff of
+        // nobody are not guessed at.
+        for refused in [
+            vec!["changes", "--diff"],
+            vec!["changes", "--diff", "sess-1"],
+            vec!["changes", "sess-1", "src/a.rs"],
+            vec!["changes", "sess-1", "--diff", "a.rs", "b.rs"],
+            vec!["changes", "sess-1", "--diff", "--diff"],
+        ] {
+            match plan_of(&refused, false).action {
+                Action::Usage(message) => {
+                    assert!(message.contains("meltemi changes"), "{message}");
+                }
+                other => panic!("`{refused:?}` must be a usage error, got {other:?}"),
+            }
+        }
+        // And the flag belongs to this verb: elsewhere it is a stray word.
+        assert!(matches!(
+            plan_of(&["log", "sess-1", "--diff"], false).action,
+            Action::Usage(_)
+        ));
+    }
+
     #[test]
     fn navigation_verbs_parse() {
         // Scenario: Subcomando operativo reconocido
@@ -2289,10 +2402,14 @@ mod tests {
             plan_of(&["changes"], false).action,
             Action::Run(Command::Changes)
         );
-        assert!(matches!(
+        // With a word after it, that word is a session (paneles-a-un-gesto).
+        assert_eq!(
             plan_of(&["changes", "x"], false).action,
-            Action::Usage(_)
-        ));
+            Action::Run(Command::SessionChanges {
+                session: "x".into(),
+                diff: None,
+            })
+        );
         assert_eq!(
             plan_of(&["show", "flota-multiproveedor"], false).action,
             Action::Run(Command::Show {
@@ -3379,6 +3496,9 @@ mod tests {
                 // the query that creates nothing. Neither grants anything.
                 "--id",
                 "--dry-run",
+                // `changes <session>` only: print the diff instead of the list.
+                // It reads, and grants nothing (paneles-a-un-gesto D3).
+                "--diff",
             ]
         );
         // Every listed flag is one the grammar knows: none is refused.

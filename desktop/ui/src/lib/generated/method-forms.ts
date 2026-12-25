@@ -165,6 +165,43 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       }
     ]
   },
+  "session/changes": {
+    "schema": "session-changes.schema.json",
+    "def": "changesParams",
+    "fields": [
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "sessionId",
+        "kind": "string",
+        "required": true
+      }
+    ]
+  },
+  "session/diff": {
+    "schema": "session-changes.schema.json",
+    "def": "diffParams",
+    "fields": [
+      {
+        "name": "projectRoot",
+        "kind": "string",
+        "required": false
+      },
+      {
+        "name": "sessionId",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "path",
+        "kind": "string",
+        "required": true
+      }
+    ]
+  },
   "session/watch": {
     "schema": "session-watch.schema.json",
     "def": "params",

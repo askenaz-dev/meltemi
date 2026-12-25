@@ -170,6 +170,9 @@ pub struct Config {
     /// `[permissions] project-reads = "ask"`: reading and searching inside the
     /// project ask too (permisos-sin-ruido D4).
     pub project_reads_ask: bool,
+    /// `[permissions] internal-tools = "ask"`: a tool that only organises the
+    /// agent's own work asks too (herramientas-internas-del-agente D4).
+    pub internal_tools_ask: bool,
     /// Diagnostics for invalid `[permissions]` values (default kept).
     pub permission_diagnostics: Vec<String>,
     /// `[sessions] idle-timeout`: seconds a session waits for its next
@@ -324,6 +327,58 @@ struct RawConfig {
     sessions: RawSessions,
     #[serde(default)]
     identity: RawIdentity,
+    /// The switch of the agent's internal tools, as [`internal_tools_in`] read
+    /// it from the file. Apart from the typed reading on purpose: whatever it
+    /// holds, it must not take the rest of the file with it.
+    #[serde(skip)]
+    internal_tools: Vec<InternalToolsSwitch>,
+}
+
+/// One place where a file sets the switch of the agent's internal tools, or
+/// means to.
+#[derive(Debug)]
+struct InternalToolsSwitch {
+    /// The table and the key, as written.
+    written: String,
+    /// What it holds, of whatever type.
+    value: toml::Value,
+    /// Whether it is not the setting's own spelling: `internal-tool`,
+    /// `internalTools`, or the right key under `[permission]`.
+    misnamed: bool,
+}
+
+/// Every place of a configuration file that sets the switch of the agent's
+/// internal tools: `internal-tools` under `[permissions]`, `internal_tools` as
+/// its alias, and the spellings that are plainly meant for it. Those are read
+/// too, because this is the one switch that takes a grant back: a key nobody
+/// reads would leave the grant on for somebody who wrote that they do not want
+/// it.
+fn internal_tools_in(file: &toml::Table) -> Vec<InternalToolsSwitch> {
+    let bare = |name: &str| -> String {
+        name.chars()
+            .filter(|c| !matches!(c, '-' | '_'))
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let mut found = Vec::new();
+    for table in ["permissions", "permission"] {
+        let Some(toml::Value::Table(settings)) = file.get(table) else {
+            continue;
+        };
+        for (key, value) in settings {
+            if !matches!(bare(key).as_str(), "internaltools" | "internaltool") {
+                continue;
+            }
+            let own = table == "permissions"
+                && matches!(key.as_str(), "internal-tools" | "internal_tools");
+            found.push(InternalToolsSwitch {
+                written: format!("[{table}] {key}"),
+                value: value.clone(),
+                misnamed: !own,
+            });
+        }
+    }
+    found
 }
 
 impl RawConfig {
@@ -373,7 +428,7 @@ struct RawPermissions {
     #[serde(default, rename = "no-client-grace")]
     no_client_grace: Option<i64>,
     /// `"allow"` (the default) or `"ask"`.
-    #[serde(default, rename = "project-reads")]
+    #[serde(default, rename = "project-reads", alias = "project_reads")]
     project_reads: Option<String>,
 }
 
@@ -658,6 +713,34 @@ impl Config {
                  (default kept)"
             )),
         }
+        // The one switch that takes a grant back fails closed: whoever does not
+        // want this grant takes it back, on their machine or for everybody who
+        // opens the project, and no file gives it to somebody who asked to be
+        // asked. Only the grant's own word, `"allow"`, leaves it on. `"ask"`
+        // in any case asks; so does every other value, a text or not, and it
+        // is said: somebody who wrote `false`, `"never"` or `"deny"` there did
+        // not mean to keep the grant.
+        for switch in &raw.internal_tools {
+            let said = switch.value.as_str();
+            if switch.misnamed {
+                self.permission_diagnostics.push(format!(
+                    "`{}` is not a setting; write `internal-tools` under `[permissions]`. It was \
+                     read as that setting meanwhile",
+                    switch.written
+                ));
+            } else if !said.is_some_and(|said| said == "allow" || said.eq_ignore_ascii_case("ask"))
+            {
+                self.permission_diagnostics.push(format!(
+                    "permissions.internal-tools `{}` is not recognized; use \"allow\" or \"ask\". \
+                     It was read as \"ask\": only \"allow\" keeps the agent's internal tools \
+                     from asking",
+                    switch.value
+                ));
+            }
+            if said != Some("allow") {
+                self.internal_tools_ask = true;
+            }
+        }
         if let Some(grace) = raw.permissions.no_client_grace {
             if grace >= 0 {
                 self.no_client_grace = Some(grace as u64);
@@ -894,8 +977,13 @@ pub fn looks_like_plaintext_secret(value: &str) -> bool {
 
 fn read_config_file(path: &Path) -> Option<RawConfig> {
     let contents = std::fs::read_to_string(path).ok()?;
-    match toml::from_str(&contents) {
-        Ok(raw) => Some(raw),
+    match toml::from_str::<RawConfig>(&contents) {
+        Ok(mut raw) => {
+            if let Ok(file) = contents.parse::<toml::Table>() {
+                raw.internal_tools = internal_tools_in(&file);
+            }
+            Some(raw)
+        }
         Err(e) => {
             tracing::warn!(path = %path.display(), error = %e, "ignoring invalid config file");
             None
@@ -1399,6 +1487,157 @@ mod espera_humana_tests {
         let mut both = parse("[permissions]\nproject-reads = \"ask\"\n");
         both.apply(toml::from_str("[permissions]\nproject-reads = \"allow\"\n").expect("parses"));
         assert!(both.project_reads_ask);
+    }
+
+    /// The configuration as the daemon loads it for a project: the user's file
+    /// and the project's, each as it is on disk.
+    fn loaded(user: &str, project: &str) -> Config {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "meltemi-cfg-both-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let (home, root) = (dir.join("home"), dir.join("project"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(root.join(".meltemi")).unwrap();
+        std::fs::write(home.join("config.toml"), user).unwrap();
+        std::fs::write(root.join(".meltemi").join("config.toml"), project).unwrap();
+        let config = Config::load(&home, Some(&root));
+        std::fs::remove_dir_all(&dir).ok();
+        config
+    }
+
+    #[test]
+    fn the_agents_internal_tools_can_be_made_to_ask_and_not_to_stop_asking() {
+        // Scenario: Pedir que las internas pregunten devuelve la pregunta
+        const ASK: &str = "[permissions]\ninternal-tools = \"ask\"\n";
+        const ALLOW: &str = "[permissions]\ninternal-tools = \"allow\"\n";
+        // Nobody asks: it does not.
+        for (user, project) in [("", ""), (ALLOW, ""), ("", ALLOW), (ALLOW, ALLOW)] {
+            let config = loaded(user, project);
+            assert!(!config.internal_tools_ask, "{user:?} {project:?}");
+            assert!(config.permission_diagnostics.is_empty());
+        }
+        // The user's file asks, whatever the project's says: a project's
+        // configuration arrives with the repository, and it does not undo what
+        // the user decided for their machine.
+        for project in ["", ALLOW] {
+            assert!(loaded(ASK, project).internal_tools_ask, "{project:?}");
+        }
+        // The project's file asks, for everybody who opens it.
+        for user in ["", ALLOW] {
+            assert!(loaded(user, ASK).internal_tools_ask, "{user:?}");
+        }
+        assert!(loaded(ASK, ASK).internal_tools_ask);
+
+        // It is its own switch: the one for reads says nothing of it.
+        let reads = parse("[permissions]\nproject-reads = \"ask\"\n");
+        assert!(reads.project_reads_ask && !reads.internal_tools_ask);
+        assert!(!parse(ASK).project_reads_ask);
+    }
+
+    #[test]
+    fn the_switch_of_internal_tools_fails_closed() {
+        // Scenario: Pedir que las internas pregunten devuelve la pregunta
+        // Scenario: Solo allow deja la concesión puesta
+        //
+        // It is the one switch that takes a grant back, so only the grant's
+        // own word leaves the grant on. Everything else asks, in either file.
+        let written = |value: &str| format!("[permissions]\ninternal-tools = {value}\n");
+        // `ask`, however it is cased: asked, and nothing to say about it.
+        for value in ["\"ask\"", "\"Ask\"", "\"ASK\""] {
+            for (user, project) in [
+                (written(value), String::new()),
+                (String::new(), written(value)),
+            ] {
+                let config = loaded(&user, &project);
+                assert!(config.internal_tools_ask, "{value}");
+                assert!(config.permission_diagnostics.is_empty(), "{value}");
+            }
+        }
+        // Any other value, a text or not: asked, and said.
+        for value in [
+            "\"never\"",
+            "\"deny\"",
+            "\"prompt\"",
+            "\"manual\"",
+            "\"ask \"",
+            "\"\"",
+            "\"true\"",
+            "\"Allow\"",
+            "\"ALLOW\"",
+            "\"allow \"",
+            "false",
+            "true",
+            "0",
+            "1",
+            "[\"allow\"]",
+            "{ value = \"allow\" }",
+        ] {
+            for (user, project) in [
+                (written(value), String::new()),
+                (String::new(), written(value)),
+            ] {
+                let config = loaded(&user, &project);
+                assert!(config.internal_tools_ask, "{value}");
+                assert_eq!(config.permission_diagnostics.len(), 1, "{value}");
+                assert!(
+                    config.permission_diagnostics[0].contains("internal-tools"),
+                    "{value}: {:?}",
+                    config.permission_diagnostics
+                );
+            }
+        }
+        // A value that is not a text does not take the rest of the file with
+        // it: the user's other request to be asked is still read.
+        let config = loaded(
+            "[permissions]\nproject-reads = \"ask\"\ninternal-tools = false\nwait = 45\n",
+            "",
+        );
+        assert!(config.project_reads_ask && config.internal_tools_ask);
+        assert_eq!(config.interactive_wait(), WaitPolicy::Bounded(45));
+
+        // The key with an underscore is the same setting, and asks in silence.
+        let alias = loaded("[permissions]\ninternal_tools = \"ask\"\n", "");
+        assert!(alias.internal_tools_ask && alias.permission_diagnostics.is_empty());
+        assert!(!loaded("[permissions]\ninternal_tools = \"allow\"\n", "").internal_tools_ask);
+        // A spelling that is plainly meant for it is read as it, and said.
+        for text in [
+            "[permissions]\ninternal-tool = \"ask\"\n",
+            "[permissions]\ninternalTools = \"ask\"\n",
+            "[permission]\ninternal-tools = \"ask\"\n",
+            "[permission]\ninternal_tools = \"never\"\n",
+        ] {
+            for (user, project) in [(text, ""), ("", text)] {
+                let config = loaded(user, project);
+                assert!(config.internal_tools_ask, "{text}");
+                assert_eq!(config.permission_diagnostics.len(), 1, "{text}");
+                assert!(
+                    config.permission_diagnostics[0].contains("is not a setting"),
+                    "{text}: {:?}",
+                    config.permission_diagnostics
+                );
+            }
+        }
+        // Misnamed and saying `allow`: said, and it does not ask for more than
+        // was written.
+        let misnamed = loaded("[permission]\ninternal-tools = \"allow\"\n", "");
+        assert!(!misnamed.internal_tools_ask);
+        assert_eq!(misnamed.permission_diagnostics.len(), 1);
+
+        // No file takes the question back from another, whatever it holds.
+        const ASK: &str = "[permissions]\ninternal-tools = \"ask\"\n";
+        for other in [written("\"allow\""), written("false"), String::new()] {
+            assert!(loaded(ASK, &other).internal_tools_ask, "{other}");
+            assert!(loaded(&other, ASK).internal_tools_ask, "{other}");
+        }
+        // The switch for reads keeps reading an unknown value as before, and
+        // takes the same underscore.
+        let reads = loaded("[permissions]\nproject_reads = \"ask\"\n", "");
+        assert!(reads.project_reads_ask);
+        let odd = loaded("[permissions]\nproject-reads = \"never\"\n", "");
+        assert!(!odd.project_reads_ask && odd.permission_diagnostics.len() == 1);
     }
 
     #[test]

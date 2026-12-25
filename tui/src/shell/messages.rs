@@ -144,6 +144,12 @@ pub enum Msg {
     RuleNotSaved,
     NoRuleToMake,
     HintKeys,
+    /// The list of notices, as the footer names its key.
+    HintNotices,
+    /// How many notices nobody has looked at. `{n}` is the count.
+    NoticesUnseen,
+    NoticesTitle,
+    NoticesEmpty,
     HintExitField,
     QuitConfirm,
     HelpTitle,
@@ -172,7 +178,6 @@ pub enum Msg {
     FleetOrphanPoints,
     FleetUnfold,
     FleetFold,
-    HintFleet,
     LinkId,
     LinkReuses,
     LinkCreated,
@@ -497,8 +502,20 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         }
         (Msg::NoRuleToMake, Lang::Es) => "no hay regla que crear para esta petición",
         (Msg::NoRuleToMake, Lang::En) => "there is no rule to make from this request",
-        (Msg::HintKeys, Lang::Es) => "1-4 vistas | : paleta | ? ayuda | a permisos | q salir",
-        (Msg::HintKeys, Lang::En) => "1-4 views | : palette | ? help | a permissions | q quit",
+        (Msg::HintKeys, Lang::Es) => {
+            "1-4 vistas | : paleta | ? ayuda | a permisos | b avisos | q salir"
+        }
+        (Msg::HintKeys, Lang::En) => {
+            "1-4 views | : palette | ? help | a permissions | b notices | q quit"
+        }
+        (Msg::HintNotices, Lang::Es) => "b avisos",
+        (Msg::HintNotices, Lang::En) => "b notices",
+        (Msg::NoticesUnseen, Lang::Es) => "{n} sin ver",
+        (Msg::NoticesUnseen, Lang::En) => "{n} unseen",
+        (Msg::NoticesTitle, Lang::Es) => "Avisos",
+        (Msg::NoticesTitle, Lang::En) => "Notices",
+        (Msg::NoticesEmpty, Lang::Es) => "No hay avisos.",
+        (Msg::NoticesEmpty, Lang::En) => "No notices.",
         (Msg::HintExitField, Lang::Es) => "Esc para salir",
         (Msg::HintExitField, Lang::En) => "Esc to exit",
         (Msg::QuitConfirm, Lang::Es) => "¿Salir de meltemi? Enter confirma - Esc cancela",
@@ -577,12 +594,6 @@ pub fn text(msg: Msg, lang: Lang) -> &'static str {
         (Msg::FleetUnfold, Lang::En) => "unfold",
         (Msg::FleetFold, Lang::Es) => "plegar",
         (Msg::FleetFold, Lang::En) => "fold",
-        (Msg::HintFleet, Lang::Es) => {
-            "1-4 vistas | : paleta | ? ayuda | a permisos | {key} sin instalar | q salir"
-        }
-        (Msg::HintFleet, Lang::En) => {
-            "1-4 views | : palette | ? help | a permissions | {key} not installed | q quit"
-        }
         (Msg::LinkId, Lang::Es) => "identificador: {id}",
         (Msg::LinkId, Lang::En) => "identifier: {id}",
         (Msg::LinkReuses, Lang::Es) => {
@@ -877,6 +888,10 @@ pub const ALL: &[Msg] = &[
     Msg::RuleNotSaved,
     Msg::NoRuleToMake,
     Msg::HintKeys,
+    Msg::HintNotices,
+    Msg::NoticesUnseen,
+    Msg::NoticesTitle,
+    Msg::NoticesEmpty,
     Msg::HintExitField,
     Msg::QuitConfirm,
     Msg::HelpTitle,
@@ -905,7 +920,6 @@ pub const ALL: &[Msg] = &[
     Msg::FleetOrphanPoints,
     Msg::FleetUnfold,
     Msg::FleetFold,
-    Msg::HintFleet,
     Msg::LinkId,
     Msg::LinkReuses,
     Msg::LinkCreated,

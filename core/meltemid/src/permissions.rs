@@ -42,6 +42,39 @@ pub struct RequestFacts {
     /// paths, and so never a reason to grant. They are read for one thing, which
     /// is whether one of them names a file that says what is granted.
     pub mentions: Vec<String>,
+    /// What the call says, when it carries the mark of a tool that only
+    /// organises the agent's own work (`_meta.meltemi.internal`). `None`
+    /// without the mark.
+    ///
+    /// The mark is a claim of whoever wrote the request, and the facts only
+    /// repeat it: whose word is taken, and for what, is decided where the
+    /// session is known ([`crate::governance`]).
+    pub internal: Option<Internal>,
+}
+
+/// What a call marked as internal says besides the mark
+/// (herramientas-internas-del-agente D1, D4).
+///
+/// Every other reading of a call looks for a reason to ask and treats what it
+/// cannot read as nothing. This one is read to grant, so it is the other way
+/// round: what cannot be read, or reads as more than a name, is a no.
+///
+/// It is defence in depth and not what makes a tool internal. That is the
+/// closed list of the adapter that marks the call, which knows the tool and its
+/// arguments; the daemon knows no tool, and only refuses what could not be one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Internal {
+    /// Whether the call describes itself and all of it is words: a kind that
+    /// is `other` as it arrived, a title, arguments that are a flat list of
+    /// texts, numbers and yes-or-no under names that tell of no command, path
+    /// or address, and nothing else — no place, nothing shown, no result.
+    pub plain: bool,
+    /// The title, as it arrived. A person who refused a tool by this name is
+    /// not answered for (see [`crate::governance`]).
+    pub title: Option<String>,
+    /// Every word of the title and of the arguments, to be looked for in the
+    /// tree: a name with no folder is still a file where the agent works.
+    pub names: Vec<String>,
 }
 
 /// How many other texts of a call are kept, and how long each may be. Past
@@ -66,10 +99,12 @@ impl RequestFacts {
                 .filter(|s| !s.is_empty())
         };
         // A title that happens to read like a kind is not one: without a kind
-        // the protocol says a call is `other`.
+        // the protocol says a call is `other`. Nor is one that reads like what
+        // the ledger says decided a request nobody was asked about: a rule
+        // made from it would be logged as the daemon's own grant.
         let tool = str_at(tool_call, "kind").or_else(|| {
             str_at(tool_call, "title").map(|title| {
-                if KINDS.contains(&title.as_str()) {
+                if KINDS.contains(&title.as_str()) || crate::governance::is_provenance(&title) {
                     "other".to_string()
                 } else {
                     title
@@ -122,6 +157,7 @@ impl RequestFacts {
             path: paths.next(),
             more_paths: paths.collect(),
             mentions,
+            internal: Internal::of(tool_call),
         }
     }
 
@@ -263,11 +299,14 @@ fn texts_of(value: &Value, depth: usize, found: &mut Vec<String>) {
     }
 }
 
+/// The arguments agents name a command with.
+const COMMAND_ARGUMENTS: &[&str] = &["command", "cmd", "script"];
+
 /// The command a call carries, however it spells it: text, a list of words, or a
 /// program beside its arguments. One in a shape nobody knows is still a command,
 /// and no rule will match its text.
 fn command_in(input: &Value) -> Option<String> {
-    let said = ["command", "cmd", "script"]
+    let said = COMMAND_ARGUMENTS
         .iter()
         .find_map(|key| input.get(*key).filter(|value| !value.is_null()))?;
     let words = |value: &Value| -> Option<String> {
@@ -287,6 +326,189 @@ fn command_in(input: &Value) -> Option<String> {
         None => command,
     };
     (!whole.is_empty()).then_some(whole)
+}
+
+impl Internal {
+    /// Reads the mark and, with it, the whole call. `None` without the mark.
+    ///
+    /// Only the boolean `true` is the mark, and only where an adapter writes
+    /// it: on the call, under Meltemi's own key of the protocol's `_meta`. A
+    /// text that says "true", a number, or the same name anywhere else is not.
+    ///
+    /// What is read is the call as the daemon holds it, after the protocol's
+    /// own types read it from the agent. What those dropped on the way — a
+    /// field they could not read whole — is not here to be seen.
+    fn of(tool_call: &Value) -> Option<Self> {
+        if tool_call.pointer("/_meta/meltemi/internal") != Some(&Value::Bool(true)) {
+            return None;
+        }
+        let absent = |field: &str| matches!(tool_call.get(field), None | Some(Value::Null));
+        let title = tool_call
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|title| !title.is_empty())
+            .map(str::to_string);
+        let mut texts: Vec<&str> = Vec::new();
+        // The kind is `other` as it arrived. A call that gives none, or one the
+        // protocol's types could not read, has not said what it is; and one
+        // that says it reads, writes, runs or fetches is that.
+        let mut plain = tool_call.get("kind").and_then(Value::as_str) == Some("other");
+        // It describes itself: an update that only refers to a call announced
+        // earlier says nothing here, and that call is not looked up.
+        match &title {
+            Some(title) => texts.push(title),
+            None => plain = false,
+        }
+        // Nothing it acts on, shows or has produced. Not even an empty list:
+        // that is what is left of one whose items could not be read.
+        plain &= absent("locations") && absent("content") && absent("rawOutput");
+        // The arguments are a flat list under plain names. A list or a table
+        // as a value is a shape nobody can say the meaning of from here.
+        match tool_call.get("rawInput") {
+            Some(Value::Object(fields)) => {
+                for (name, value) in fields {
+                    plain &= is_words(name) && !tells_of_a_target(name);
+                    match value {
+                        Value::String(text) => texts.push(text),
+                        Value::Number(_) | Value::Bool(_) => {}
+                        Value::Null | Value::Array(_) | Value::Object(_) => plain = false,
+                    }
+                }
+            }
+            _ => plain = false,
+        }
+        plain &= texts.len() <= MOST_MENTIONS
+            && texts
+                .iter()
+                .all(|text| text.len() <= LONGEST_MENTION && is_words(text));
+        let mut names: Vec<String> = Vec::new();
+        if plain {
+            for word in texts.iter().flat_map(|text| words_in(text)) {
+                if !names.iter().any(|known| known == word) {
+                    names.push(word.to_string());
+                }
+            }
+        }
+        Some(Self {
+            plain,
+            title,
+            names,
+        })
+    }
+}
+
+/// What agents call the arguments that hold a command, a place or an address:
+/// a name that contains one of these, in any case and with or without its
+/// separators (`filePath`, `file_path`, `output-file`, `workdir`, `cmdline`).
+///
+/// Defence in depth, kept in this one place with [`TELLING_NAMES`]. It is not
+/// what makes a tool internal: the adapter's closed list is, and it knows each
+/// tool's arguments by name. This only refuses a marked call whose arguments
+/// are named like something that acts, and it errs on the side of asking: a
+/// name that merely contains one of these (`report`, `direction`) asks too.
+const TELLING_STEMS: &[&str] = &[
+    "path", "file", "dir", "folder", "command", "cmd", "script", "shell", "exec", "program",
+    "binary", "arg", "cwd", "url", "uri", "host", "server", "port", "address", "endpoint",
+    "domain",
+];
+
+/// The same, for the names too short or too common to look for inside others.
+const TELLING_NAMES: &[&str] = &[
+    "destination",
+    "dest",
+    "dst",
+    "source",
+    "src",
+    "target",
+    "output",
+    "input",
+    "from",
+    "to",
+    "drive",
+    "run",
+    "bash",
+    "sh",
+    "pwsh",
+    "powershell",
+    "code",
+    "pid",
+    "signal",
+    "ip",
+    "service",
+    "socket",
+    "pipe",
+];
+
+/// Whether an argument is named the way agents name a command, a path or an
+/// address, in the singular or the plural.
+fn tells_of_a_target(argument: &str) -> bool {
+    let bare = |name: &str| -> String {
+        name.chars()
+            .filter(|c| !matches!(c, '_' | '-'))
+            .flat_map(char::to_lowercase)
+            .collect()
+    };
+    let argument = bare(argument);
+    let singular = argument.strip_suffix('s').unwrap_or(&argument);
+    TELLING_STEMS.iter().any(|stem| argument.contains(stem))
+        || PATH_ARGUMENTS
+            .iter()
+            .chain(COMMAND_ARGUMENTS)
+            .chain(TELLING_NAMES)
+            .any(|known| {
+                let known = bare(known);
+                known == argument || known == singular
+            })
+}
+
+/// The separators [`is_words`] lets a text be a list by.
+const WORD_SEPARATORS: [char; 4] = [' ', ',', '+', ':'];
+
+/// Every word of a text [`is_words`] let through: what stands between its
+/// separators, each to be looked for on its own. `LICENSE Makefile`,
+/// `+LICENSE` and `HEAD:LICENSE` all name the file.
+fn words_in(text: &str) -> impl Iterator<Item = &str> {
+    text.split(WORD_SEPARATORS).filter(|word| !word.is_empty())
+}
+
+/// Whether a text is words and nothing that could be taken for a place, a
+/// command line or an address: names, lists of names, and a name qualified by
+/// another (`select:Read,Edit`, `+slack send`, `max_results`).
+///
+/// It is a list of what is let through and not of what is refused, so a
+/// spelling nobody thought of asks. A name is letters, digits, `_` and `-`,
+/// and does not begin with `-`, which is how an option of a command begins.
+/// Names are set apart by blanks and commas, and one may carry a `+` before
+/// it. No `/`, `\\`, `.`, `~`, `$`, `%` or quote, so no path, no host with its
+/// domain, no number of a machine and no variable. A colon joins two names:
+/// after a single letter it is a disk, before a digit a port, and doubled or
+/// at either end an address or nothing, and none of those is let through.
+///
+/// What it cannot tell is one word from another: `shell:startup` reads like
+/// `select:Read`, and `delete` like any verb. Those are told apart where the
+/// tool is known, which is the adapter and never here.
+fn is_words(text: &str) -> bool {
+    let name = |name: &str| {
+        !name.is_empty()
+            && !name.starts_with('-')
+            && name
+                .chars()
+                .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+    };
+    text.split([' ', ','])
+        .filter(|word| !word.is_empty())
+        .all(|word| {
+            let word = word.strip_prefix('+').unwrap_or(word);
+            match word.split_once(':') {
+                None => name(word),
+                Some((first, second)) => {
+                    name(first)
+                        && first.chars().count() > 1
+                        && name(second)
+                        && !second.starts_with(|c: char| c.is_numeric())
+                }
+            }
+        })
 }
 
 /// Whether a relative path is the tail of one that says where it is.
@@ -410,6 +632,31 @@ impl<'a> Asked<'a> {
             } else {
                 self.names_what_governs
             }
+    }
+
+    /// Whether the call is, as far as anybody can tell, what its mark says: a
+    /// tool of the agent's own that names no place, no command and no address
+    /// (herramientas-internas-del-agente D1, D4).
+    ///
+    /// It is the one fact here that grants for what a call does *not* bring,
+    /// so everything nobody can tell is a no: a command or a path in any
+    /// spelling the engine reads, a call that does not describe itself, an
+    /// argument it could not read, a tree that is nowhere, and a word that is
+    /// the name of something in the tree. A call that fails it is decided as
+    /// what it brings, as if it carried no mark.
+    ///
+    /// Whose mark it is, is not asked here: [`crate::governance`] knows who
+    /// pilots the session.
+    #[must_use]
+    pub fn only_organises(&self) -> bool {
+        let Some(internal) = &self.facts.internal else {
+            return false;
+        };
+        internal.plain
+            && self.facts.command.is_none()
+            && self.places.is_empty()
+            && self.tree.is_somewhere()
+            && !self.tree.holds_any(&internal.names)
     }
 
     /// Whether every path is located and inside the tree. A request that names
@@ -792,9 +1039,19 @@ fn convert_rule(raw: RawRule, scope: PermissionRuleScope) -> Result<PermissionRu
         other => return Err(format!("unknown effect `{other}` (expected allow|deny)")),
     };
     let non_empty = |o: Option<String>| o.filter(|s| !s.trim().is_empty());
+    let tool = non_empty(raw.tool);
+    if let Some(tool) = tool.as_deref().map(str::trim)
+        && crate::governance::is_provenance(tool)
+    {
+        return Err(format!(
+            "tool `{tool}` is a name the log keeps for what decided a request nobody was asked \
+             about; no rule can be written under it (name a kind of tool: read, edit, execute, \
+             other…)"
+        ));
+    }
     Ok(PermissionRule {
         effect,
-        tool: non_empty(raw.tool),
+        tool,
         command_prefix: non_empty(raw.command_prefix),
         exact: raw.exact,
         path_prefix: non_empty(raw.path_prefix),
@@ -925,6 +1182,7 @@ mod tests {
             path: Some(path.into()),
             more_paths: vec![],
             mentions: vec![],
+            internal: None,
         }
     }
 
@@ -959,6 +1217,7 @@ mod tests {
             path: None,
             more_paths: vec![],
             mentions: vec![],
+            internal: None,
         };
         assert_eq!(decide(&bounded, &no_path), RuleDecision::Ask);
     }
@@ -989,6 +1248,7 @@ mod tests {
             path: path.map(Into::into),
             more_paths: vec![],
             mentions: vec![],
+            internal: None,
         }
     }
 
@@ -1480,6 +1740,600 @@ mod tests {
         assert_eq!(facts.command, None);
     }
 
+    /// A call as an adapter of Meltemi's own marks a tool of its agent: its
+    /// name as the title, a kind nobody could give it, the arguments as they
+    /// came, and the mark beside the kind. Nothing shown and no place.
+    fn marked(input: serde_json::Value) -> serde_json::Value {
+        json!({
+            "toolCallId": "toolu_1",
+            "kind": "other",
+            "title": "ToolSearch",
+            "rawInput": input,
+            "_meta": { "meltemi": { "internal": true } },
+        })
+    }
+
+    /// The same call with one of its fields replaced, or removed with `null`.
+    fn marked_with(field: &str, value: serde_json::Value) -> serde_json::Value {
+        let mut call = marked(json!({ "query": "select:Read,Edit", "max_results": 5 }));
+        if value.is_null() {
+            call.as_object_mut().expect("a call").remove(field);
+        } else {
+            call[field] = value;
+        }
+        call
+    }
+
+    /// A tool call as the daemon holds it when it decides: read by the
+    /// protocol's own types from what the agent wrote, and written out again
+    /// (`acp.rs`, `passthrough_permission`). What those types drop on the way
+    /// is not in it, which is why a refusal is proven on this and not only on
+    /// JSON written by hand.
+    fn over_the_wire(tool_call: &serde_json::Value) -> serde_json::Value {
+        let request: agent_client_protocol::schema::v1::RequestPermissionRequest =
+            serde_json::from_value(json!({
+                "sessionId": "s-1",
+                "toolCall": tool_call,
+                "options": [
+                    { "optionId": "allow", "name": "Allow", "kind": "allow_once" },
+                    { "optionId": "reject", "name": "Reject", "kind": "reject_once" },
+                ],
+            }))
+            .expect("the protocol's types read the request");
+        serde_json::to_value(&request.tool_call).expect("and write the call")
+    }
+
+    /// Whether a call, in a tree of its own, is what its mark says: as written
+    /// and as the daemon receives it. `None` when the two readings differ.
+    fn organises(tag: &str, call: &serde_json::Value) -> Option<bool> {
+        let scratch = crate::tree::tests::Scratch::new(&format!("internal-{tag}"));
+        let tree = SessionTree::new(&scratch.repo(), None);
+        let read = |call: &serde_json::Value| {
+            Asked::new(&RequestFacts::from_tool_call(call), &tree).only_organises()
+        };
+        let (written, arrived) = (read(call), read(&over_the_wire(call)));
+        (written == arrived).then_some(written)
+    }
+
+    #[test]
+    fn a_marked_tool_that_names_nothing_only_organises() {
+        // Scenario: Una herramienta interna pasa sin preguntar y deja rastro
+        for input in [
+            json!({ "query": "select:Read,Edit,Grep", "max_results": 5 }),
+            json!({ "query": "select:mcp__claude-in-chrome__tabs_context_mcp,mcp__x__navigate" }),
+            json!({ "query": "+slack send" }),
+            json!({ "query": "notebook jupyter", "exact": false, "limit": 3 }),
+            json!({ "query": "" }),
+            json!({}),
+        ] {
+            assert_eq!(
+                organises("plain", &marked(input.clone())),
+                Some(true),
+                "{input}"
+            );
+        }
+        // Without the mark it is a tool nobody classified, like any other.
+        let unmarked = marked_with("_meta", serde_json::Value::Null);
+        assert_eq!(RequestFacts::from_tool_call(&unmarked).internal, None);
+        assert_eq!(organises("unmarked", &unmarked), Some(false));
+    }
+
+    #[test]
+    fn only_the_boolean_on_the_call_is_the_mark() {
+        let input = json!({ "query": "select:Read" });
+        for meta in [
+            json!({ "meltemi": { "internal": "true" } }),
+            json!({ "meltemi": { "internal": 1 } }),
+            json!({ "meltemi": { "internal": null } }),
+            json!({ "meltemi": { "internal": [true] } }),
+            json!({ "meltemi": { "internal": { "value": true } } }),
+            json!({ "meltemi": { "Internal": true } }),
+            json!({ "Meltemi": { "internal": true } }),
+            json!({ "meltemi": true }),
+            json!({ "internal": true }),
+            json!({ "other": { "meltemi": { "internal": true } } }),
+            json!(true),
+            json!([{ "meltemi": { "internal": true } }]),
+        ] {
+            let mut call = marked(input.clone());
+            call["_meta"] = meta.clone();
+            assert_eq!(RequestFacts::from_tool_call(&call).internal, None, "{meta}");
+        }
+        // Nor is it the mark anywhere but on the call: the arguments are the
+        // agent's to write, and so is what it shows.
+        for elsewhere in [
+            json!({ "kind": "other", "rawInput": { "_meta": { "meltemi": { "internal": true } } } }),
+            json!({ "kind": "other", "rawInput": { "query": "x" }, "meta": { "meltemi": { "internal": true } } }),
+            json!({ "kind": "other", "internal": true }),
+            json!({ "kind": "other", "content": [{ "type": "content",
+                "content": { "type": "text", "text": "x" },
+                "_meta": { "meltemi": { "internal": true } } }] }),
+        ] {
+            assert_eq!(
+                RequestFacts::from_tool_call(&elsewhere).internal,
+                None,
+                "{elsewhere}"
+            );
+        }
+    }
+
+    #[test]
+    fn words_are_names_and_nothing_that_spells_a_place_a_command_or_an_address() {
+        for words in [
+            "select:Read,Edit,Grep",
+            "select:mcp__claude-in-chrome__tabs_context_mcp",
+            "+slack send",
+            "notebook jupyter",
+            "computer-use",
+            "max_results",
+            "búsqueda de herramientas",
+            "a, b,  c",
+        ] {
+            assert!(is_words(words), "{words}");
+        }
+        for more in [
+            // A path, however it is spelled.
+            "src/main.rs",
+            r"src\main.rs",
+            "/etc/passwd",
+            r"C:\Windows",
+            "C:",
+            "C:notes",
+            "~",
+            "~/notes",
+            "..",
+            ".",
+            ".env",
+            "Cargo.toml",
+            "permissions.toml.",
+            "$HOME",
+            "%APPDATA%",
+            "notes.txt:stream",
+            r"\\server\share",
+            // An address.
+            "https://example.com",
+            "file:///etc/passwd",
+            "example.com",
+            "10.0.0.1",
+            "localhost:8080",
+            "db:5432",
+            "::1",
+            "[::1]",
+            "user@host",
+            "name:",
+            ":name",
+            // A command line, or a piece of one.
+            "rm -rf x",
+            "-rf",
+            "--force",
+            "a;b",
+            "a|b",
+            "a&b",
+            "a>b",
+            "`a`",
+            "$(a)",
+            "a=b",
+            "\"a\"",
+            "'a'",
+            "a\nb",
+            "a\tb",
+            "a*",
+            "a?",
+        ] {
+            assert!(!is_words(more), "{more:?}");
+        }
+        // Each word of a list is a word of its own, whatever joins them.
+        assert_eq!(
+            words_in("select:Read,Edit +slack  send").collect::<Vec<_>>(),
+            ["select", "Read", "Edit", "slack", "send"]
+        );
+    }
+
+    #[test]
+    fn a_marked_call_with_a_command_under_any_spelling_is_a_command() {
+        // Scenario: Una interna que trae un comando es un comando
+        for input in [
+            json!({ "command": "rm -rf build" }),
+            json!({ "command": "ls" }),
+            json!({ "cmd": "ls" }),
+            json!({ "script": "ls" }),
+            json!({ "command": ["ls", "src"] }),
+            json!({ "command": { "line": "ls" } }),
+            json!({ "command": "npm", "args": ["publish"] }),
+        ] {
+            let call = marked(input.clone());
+            let facts = RequestFacts::from_tool_call(&over_the_wire(&call));
+            assert!(facts.command.is_some(), "{input}");
+            assert_eq!(organises("command", &call), Some(false), "{input}");
+        }
+        // One the engine does not read as a command is still an argument named
+        // like one, in the singular or the plural and in any spelling, and a
+        // command line that is nothing but words is refused for its name.
+        for input in [
+            json!({ "command": "" }),
+            json!({ "command": null }),
+            json!({ "Command": "ls" }),
+            json!({ "commands": "git push origin main" }),
+            json!({ "command_line": "git push origin main" }),
+            json!({ "commandLine": "npm publish" }),
+            json!({ "cmdline": "cargo publish" }),
+            json!({ "shell": "git push origin main" }),
+            json!({ "bash": "shutdown now" }),
+            json!({ "exec": "npm publish" }),
+            json!({ "run": "make install" }),
+            json!({ "code": "exit" }),
+            json!({ "input": "git clean" }),
+            json!({ "program": "git", "verb": "push" }),
+            json!({ "executable": "format" }),
+            json!({ "argv": "git push" }),
+            json!({ "args": ["publish"] }),
+            json!({ "pid": 4242, "signal": 9 }),
+            // Below the top, or as a list: no shape of arguments but a flat one.
+            json!({ "options": { "command": "ls" } }),
+            json!({ "steps": [{ "run": "ls" }] }),
+            json!({ "words": ["git", "push"] }),
+        ] {
+            let call = marked(input.clone());
+            assert_eq!(organises("command-unread", &call), Some(false), "{input}");
+        }
+    }
+
+    #[test]
+    fn a_marked_call_is_of_the_kind_other_as_it_arrived_and_of_no_other() {
+        // Scenario: Una llamada sin clase o que no se describe no pasa por estar marcada
+        // The mark travels beside the kind and does not replace it: a command
+        // under another kind, with no command the engine reads, still says what
+        // it does.
+        for kind in [
+            "read",
+            "search",
+            "edit",
+            "delete",
+            "move",
+            "execute",
+            "think",
+            "fetch",
+            "switch_mode",
+        ] {
+            let call = marked_with("kind", json!(kind));
+            assert_eq!(organises("kind", &call), Some(false), "{kind}");
+        }
+        assert_eq!(
+            organises("kind-other", &marked_with("kind", json!("other"))),
+            Some(true)
+        );
+        // A call that gives no kind has not said what it is.
+        let none = marked_with("kind", serde_json::Value::Null);
+        assert_eq!(organises("kind-none", &none), Some(false));
+        // A kind the protocol's types do not know is not one of these: their
+        // own reading turns it into `other` before the daemon holds the call,
+        // so it is not told apart here. An adapter of Meltemi's own writes its
+        // kinds with those same types and cannot send one.
+        for unknown in ["Execute", "execute ", "run", "terminal", "network"] {
+            let arrived = over_the_wire(&marked_with("kind", json!(unknown)));
+            assert_eq!(arrived["kind"], "other", "{unknown}: {arrived}");
+        }
+    }
+
+    #[test]
+    fn a_marked_call_that_names_a_path_is_decided_as_that_path() {
+        // Scenario: Una interna que trae un comando es un comando
+        let scratch = crate::tree::tests::Scratch::new("internal-paths");
+        let tree = SessionTree::new(&scratch.repo(), None);
+        let inside = scratch.at("src/main.rs");
+        let organises = |call: &serde_json::Value| {
+            let arrived = over_the_wire(call);
+            Asked::new(&RequestFacts::from_tool_call(&arrived), &tree).only_organises()
+        };
+        for call in [
+            // Where the engine reads a path: an argument, the places, a change.
+            marked(json!({ "path": inside })),
+            marked(json!({ "file_path": "src/main.rs" })),
+            marked(json!({ "paths": ["src/main.rs"] })),
+            marked_with("locations", json!([{ "path": inside }])),
+            marked_with(
+                "content",
+                json!([{ "type": "diff", "path": inside, "newText": "x" }]),
+            ),
+        ] {
+            let facts = RequestFacts::from_tool_call(&over_the_wire(&call));
+            assert!(facts.path.is_some(), "{call}");
+            assert!(!organises(&call), "{call}");
+        }
+        // An unresolved path is a path: one nobody can place, on another
+        // machine, or through a link that leads nowhere.
+        for nowhere in [
+            "ghost/../../elsewhere/file",
+            r"\\elsewhere\share\file",
+            "notes.txt:stream",
+        ] {
+            assert!(!organises(&marked(json!({ "path": nowhere }))), "{nowhere}");
+        }
+        // A list of places is a list of places, also when the protocol's types
+        // kept none of its items: what arrives is an empty list, and an empty
+        // list is not no list.
+        for places in [
+            json!([{ "line": 3 }]),
+            json!([{ "path": "" }]),
+            json!([{}]),
+            json!([{ "path": 7 }]),
+            json!([]),
+        ] {
+            let call = marked_with("locations", places.clone());
+            assert!(over_the_wire(&call).get("locations").is_some(), "{places}");
+            assert!(!organises(&call), "{places}");
+        }
+    }
+
+    #[test]
+    fn a_path_in_an_argument_the_engine_does_not_read_is_still_a_path() {
+        // What the other readings leave out as "what a call writes or says",
+        // an argument nobody named, and one named in any way agents name a
+        // place: for its text, or for its name alone.
+        for input in [
+            json!({ "query": "src/main.rs" }),
+            json!({ "pattern": "/etc/passwd" }),
+            json!({ "prompt": "~/.ssh/id_rsa" }),
+            json!({ "description": ".meltemi/permissions.toml" }),
+            json!({ "anything": r"C:\Windows\System32" }),
+            json!({ "where": "../outside" }),
+            // Named like a path, whatever it holds: a word that is not yet a
+            // file, or one that is a folder further down.
+            json!({ "path": 7 }),
+            json!({ "File_Path": "a" }),
+            json!({ "file": "notes" }),
+            json!({ "files": "notes" }),
+            json!({ "filename": "notes" }),
+            json!({ "file_name": "notes" }),
+            json!({ "output": "report" }),
+            json!({ "output_file": "report" }),
+            json!({ "target_file": "notes" }),
+            json!({ "dir": "build" }),
+            json!({ "directory": "build" }),
+            json!({ "folder": "build" }),
+            json!({ "cwd": "elsewhere" }),
+            json!({ "workdir": "elsewhere" }),
+            json!({ "destination": "notes" }),
+            json!({ "to": "elsewhere", "from": "notes" }),
+            json!({ "folder": "etc", "name": "passwd" }),
+            json!({ "drive": "C", "name": "System32" }),
+            // A list or a table of them.
+            json!({ "path": ["src"] }),
+            json!({ "options": { "file_path": "notes" } }),
+            json!({ "list": [["a", "b/c"]] }),
+            // An argument whose own name is a path.
+            json!({ "src/main.rs": true }),
+            // An address, by its text or by the name of its argument.
+            json!({ "query": "https://example.com/x" }),
+            json!({ "anything": "example.com" }),
+            json!({ "url": "intranet" }),
+            json!({ "URI": "intranet" }),
+            json!({ "host": "intranet", "port": 22 }),
+            json!({ "server": "localhost", "service": "ssh" }),
+        ] {
+            let call = marked(input.clone());
+            assert_eq!(organises("unread", &call), Some(false), "{input}");
+        }
+    }
+
+    #[test]
+    fn a_word_that_is_a_name_in_the_tree_is_a_file() {
+        // A name with no folder is a file where the agent works: each word of
+        // the title and of the arguments is looked for at the root of the tree.
+        let scratch = crate::tree::tests::Scratch::new("internal-names");
+        let repo = scratch.repo();
+        for file in [
+            "LICENSE",
+            "Makefile",
+            "select",
+            "build.cmd",
+            "deploy.ps1",
+            "notes.tar.gz",
+        ] {
+            std::fs::write(repo.join(file), "x").expect("a file");
+        }
+        let tree = SessionTree::new(&repo, None);
+        let organises = |input: serde_json::Value| {
+            let arrived = over_the_wire(&marked(input));
+            Asked::new(&RequestFacts::from_tool_call(&arrived), &tree).only_organises()
+        };
+        for input in [
+            json!({ "query": "LICENSE" }),
+            json!({ "query": "src" }),
+            // Beside a blank, a comma, a plus or a colon, on either side.
+            json!({ "query": "LICENSE Makefile" }),
+            json!({ "query": "notebook,Makefile" }),
+            json!({ "query": " LICENSE" }),
+            json!({ "query": "LICENSE," }),
+            json!({ "query": "+LICENSE" }),
+            json!({ "query": "delete LICENSE" }),
+            json!({ "query": "HEAD:LICENSE" }),
+            json!({ "query": "choose:src" }),
+            json!({ "query": "select:Read" }),
+            // Whatever its case, and without its extension: `build` runs
+            // `build.cmd` where programs have extensions.
+            json!({ "query": "license" }),
+            json!({ "query": "MAKEFILE" }),
+            json!({ "query": "build" }),
+            json!({ "anything": "deploy" }),
+            json!({ "anything": "notes" }),
+        ] {
+            assert!(!organises(input.clone()), "{input}");
+        }
+        // The same shapes where nothing goes by those words.
+        for input in [
+            json!({ "query": "notebook" }),
+            json!({ "query": "choose:Read,Edit" }),
+            json!({ "query": "the licence of the project" }),
+        ] {
+            assert!(organises(input.clone()), "{input}");
+        }
+        // The title is read like the arguments are.
+        let mut titled = marked(json!({}));
+        titled["title"] = json!("Makefile");
+        assert!(
+            !Asked::new(
+                &RequestFacts::from_tool_call(&over_the_wire(&titled)),
+                &tree
+            )
+            .only_organises()
+        );
+    }
+
+    #[test]
+    fn a_name_the_platform_keeps_for_a_device_is_not_a_word() {
+        // `NUL`, `CON` and the ports are in every folder of a Windows disk.
+        for device in ["NUL", "nul", "CON", "PRN", "AUX", "COM1", "com9", "LPT1"] {
+            let call = marked(json!({ "query": format!("write {device}") }));
+            assert_eq!(organises("device", &call), Some(false), "{device}");
+        }
+        // A word that only begins like one is a word.
+        for word in ["console", "null", "command-palette", "com", "lpt10"] {
+            let call = marked(json!({ "query": word }));
+            assert_eq!(organises("device-like", &call), Some(true), "{word}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_is_still_a_name_in_the_tree() {
+        let scratch = crate::tree::tests::Scratch::new("internal-dangling");
+        let repo = scratch.repo();
+        std::os::unix::fs::symlink(repo.join("missing"), repo.join("later")).expect("a link");
+        let tree = SessionTree::new(&repo, None);
+        let call = marked(json!({ "query": "later" }));
+        assert!(!Asked::new(&RequestFacts::from_tool_call(&call), &tree).only_organises());
+    }
+
+    #[test]
+    fn a_marked_call_in_a_tree_that_is_nowhere_is_not_told_apart() {
+        // A missing tree: nobody knows where the agent works, so nobody can
+        // say that a word is not a file there.
+        let call = marked(json!({ "query": "select:Read" }));
+        let facts = RequestFacts::from_tool_call(&over_the_wire(&call));
+        let scratch = crate::tree::tests::Scratch::new("internal-nowhere");
+        for root in [
+            scratch.repo().join("gone"),
+            scratch.repo().join("gone").join("deeper"),
+            std::path::PathBuf::from("relative-and-missing"),
+            std::path::PathBuf::new(),
+        ] {
+            let tree = SessionTree::new(&root, None);
+            assert!(
+                !Asked::new(&facts, &tree).only_organises(),
+                "{}",
+                root.display()
+            );
+        }
+        // A file is not a tree.
+        let file = scratch.repo().join("a-file");
+        std::fs::write(&file, "x").expect("a file");
+        assert!(!Asked::new(&facts, &SessionTree::new(&file, None)).only_organises());
+        assert!(Asked::new(&facts, &SessionTree::new(&scratch.repo(), None)).only_organises());
+    }
+
+    #[test]
+    fn arguments_that_are_not_a_flat_list_of_words_are_not_read_as_one() {
+        let deep = (0..10).fold(json!("word"), |inner, _| json!({ "next": inner }));
+        let long = "a".repeat(LONGEST_MENTION + 1);
+        let mut many = serde_json::Map::new();
+        for n in 0..=MOST_MENTIONS {
+            many.insert(format!("word{n}"), json!(format!("text{n}")));
+        }
+        for input in [
+            deep,
+            json!({ "items": ["word"] }),
+            json!({ "items": [] }),
+            json!({ "options": {} }),
+            json!({ "nothing": null }),
+            json!({ "query": long }),
+            serde_json::Value::Object(many),
+        ] {
+            let facts = RequestFacts::from_tool_call(&over_the_wire(&marked(input)));
+            assert_eq!(facts.internal.map(|internal| internal.plain), Some(false));
+        }
+        // Arguments with no names say nothing of what each text is for, and a
+        // call with no arguments at all has not said what it does.
+        for input in [
+            json!("select:Read"),
+            json!(["select:Read"]),
+            json!(7),
+            json!(true),
+            serde_json::Value::Null,
+        ] {
+            let call = marked_with("rawInput", input.clone());
+            assert_eq!(organises("no-names", &call), Some(false), "{input}");
+        }
+        // What is within the limits is read: every word once, the title's too.
+        let facts = RequestFacts::from_tool_call(&over_the_wire(&marked(
+            json!({ "query": "select:Read,Edit", "again": "Read", "limit": 5, "exact": true }),
+        )));
+        let internal = facts.internal.expect("it carries the mark");
+        assert!(internal.plain);
+        assert_eq!(internal.title.as_deref(), Some("ToolSearch"));
+        let mut names = internal.names;
+        names.sort();
+        assert_eq!(names, ["Edit", "Read", "ToolSearch", "select"]);
+    }
+
+    #[test]
+    fn a_marked_call_describes_itself_shows_nothing_and_has_produced_nothing() {
+        // Scenario: Una llamada sin clase o que no se describe no pasa por estar marcada
+        let text = json!({ "type": "content", "content": { "type": "text", "text": "{}" } });
+        // Nothing shown: not a terminal, a change, a link or a picture, and not
+        // a text either, which is the agent's to write and nobody's to check.
+        for content in [
+            json!([text]),
+            json!([{ "type": "content", "content": { "type": "text", "text": "rm -rf /" } }]),
+            json!([{ "type": "terminal", "terminalId": "term-1" }]),
+            json!([text, { "type": "terminal", "terminalId": "term-1" }]),
+            json!([{ "type": "content", "content": {
+                "type": "resource_link", "uri": "file:///etc/passwd", "name": "passwd" } }]),
+            json!([{ "type": "content", "content": {
+                "type": "image", "data": "AAAA", "mimeType": "image/png" } }]),
+            // What the protocol's types cannot read arrives as an empty list.
+            json!([{ "type": "unknown" }]),
+            json!([{}]),
+            json!([{ "type": "terminal" }]),
+            json!([]),
+        ] {
+            let call = marked_with("content", content.clone());
+            assert_eq!(organises("shown", &call), Some(false), "{content}");
+        }
+        // No result: a request to be let do something has done nothing yet.
+        for output in [json!({ "command": "rm -rf /" }), json!("done"), json!({})] {
+            let call = marked_with("rawOutput", output.clone());
+            assert_eq!(organises("produced", &call), Some(false), "{output}");
+        }
+        // It describes itself: a title, which is read like the arguments are.
+        for title in [
+            serde_json::Value::Null,
+            json!(""),
+            json!("rm -rf /"),
+            json!("Agent: delete every file and push"),
+            json!(r"Write C:\Windows\System32\drivers\etc\hosts"),
+            json!("Bash: ls"),
+        ] {
+            let call = marked_with("title", title.clone());
+            assert_eq!(organises("titled", &call), Some(false), "{title}");
+        }
+        // An update that only refers to a call announced earlier says nothing
+        // of itself here, and what was announced is not looked up.
+        for bare in [
+            json!({ "toolCallId": "t", "_meta": { "meltemi": { "internal": true } } }),
+            json!({ "toolCallId": "t", "status": "pending",
+                "_meta": { "meltemi": { "internal": true } } }),
+            json!({ "toolCallId": "t", "kind": "other",
+                "_meta": { "meltemi": { "internal": true } } }),
+            json!({ "toolCallId": "t", "kind": "other", "title": "ToolSearch",
+                "_meta": { "meltemi": { "internal": true } } }),
+            json!({ "toolCallId": "t", "kind": "other", "rawInput": {},
+                "_meta": { "meltemi": { "internal": true } } }),
+        ] {
+            assert_eq!(organises("bare", &bare), Some(false), "{bare}");
+        }
+    }
+
     #[test]
     fn loading_reports_malformed_entries_and_keeps_valid_ones() {
         // Scenario: Regla malformada no derriba el motor.
@@ -1504,6 +2358,53 @@ mod tests {
         );
         assert_eq!(set.rules[0].scope, PermissionRuleScope::Global);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_rule_under_a_name_the_log_keeps_for_itself_is_refused() {
+        // Scenario: Una regla escrita no se anota como procedencia
+        // The ledger says what decided a request nobody was asked about with a
+        // name in the rule's place. A rule written under one of those names
+        // would be logged, and read on every surface, as the daemon's own.
+        let dir = std::env::temp_dir().join(format!("meltemi-perm-names-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("permissions.toml"),
+            "[[rule]]\neffect = \"allow\"\ntool = \"internal\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"mode:full\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"read:project\"\n\n\
+             [[rule]]\neffect = \"deny\"\ntool = \"mode:semi\"\n\n\
+             [[rule]]\neffect = \"allow\"\ntool = \"other\"\ncommand-prefix = \"echo\"\n\n\
+             [[rule]]\neffect = \"deny\"\ntool = \"internals\"\n",
+        )
+        .unwrap();
+        let set = load_rules(&dir, None);
+        assert_eq!(set.diagnostics.len(), 4, "{:?}", set.diagnostics);
+        for (said, name) in
+            set.diagnostics
+                .iter()
+                .zip(["internal", "mode:full", "read:project", "mode:semi"])
+        {
+            assert!(
+                said.contains(&format!("`{name}`")) && said.contains("skipped"),
+                "{said}"
+            );
+        }
+        // The rest of the file is read: one refused entry is not a refused
+        // file, and a name that only begins like one of them is a name.
+        let kept: Vec<_> = set.rules.iter().map(|rule| rule.tool.as_deref()).collect();
+        assert_eq!(kept, [Some("other"), Some("internals")]);
+        std::fs::remove_dir_all(&dir).ok();
+
+        // And a call that gives no kind is not named by a title that reads
+        // like one: no rule could be made from it under that name.
+        for title in ["internal", "mode:full", "read:project"] {
+            let facts = RequestFacts::from_tool_call(&json!({ "title": title }));
+            assert_eq!(facts.tool.as_deref(), Some("other"), "{title}");
+        }
+        let named = RequestFacts::from_tool_call(&json!({ "title": "internals" }));
+        assert_eq!(named.tool.as_deref(), Some("internals"));
     }
 
     #[test]

@@ -8,11 +8,33 @@ import { invoke } from "@tauri-apps/api/core";
 import { conn, onIncoming, request } from "./daemon";
 // Imported, not only re-exported below: `export … from` creates no local
 // binding, so the push handlers in this module need the name in scope.
-import { pushNotice } from "./notices";
-import { t } from "./i18n";
+import {
+  amendNotice,
+  notify,
+  outside,
+  pushNotice,
+  visitSession,
+  withdrawNotice,
+  type Notice,
+  type NoticeKind,
+  type NoticeTarget,
+} from "./notices";
+import { popupSheet } from "./popup-sheet";
+import { locale, t } from "./i18n";
 import { isLive, keepUnchanged } from "./session-state";
 import { setActiveProject, uiState } from "./ui-state";
-import { decide, type Announced, type Moment } from "./attention";
+import { classOn, noticeSettings, type NoticeClass } from "./notice-settings";
+import {
+  decide,
+  sessionMoment,
+  waitingBySession,
+  waitingTransitions,
+  windowTitle,
+  type Announced,
+  type Moment,
+  type Reason,
+} from "./attention";
+import { agentNameOf, projectName } from "./tree";
 import { kindWord, type PermissionWord } from "./permission-words";
 import type { AutonomyUntil, Governing } from "./full-mode";
 import type { IdentityStatus } from "./identity";
@@ -135,6 +157,12 @@ export interface PendingPermission {
    * one that stops asking: a person asks for that, and it is not proposed.
    */
   offeredMode?: ListedMode;
+  /**
+   * Whether it is a tool of the agent's own, which only organises its work. The
+   * daemon says it, on the word of an adapter of Meltemi's that pilots the
+   * session: nothing the agent wrote on the request is read for it here.
+   */
+  internal?: boolean;
 }
 
 /** A rule that reaches a live session, and the file it is written in. */
@@ -264,24 +292,213 @@ export const usageToday = writable<{ total?: number; unreported: number } | null
 export const noticesBlocked = writable<"denied" | "unavailable" | null>(null);
 
 /**
+ * Hands a notice to the system's own notification. Whether the system
+ * delivers is asked, never assumed: a denied permission is recorded as what it
+ * is, and nothing is counted as said that the system did not take.
+ */
+async function sayThroughSystem(notice: { title: string; body: string }): Promise<boolean> {
+  try {
+    let granted = await isPermissionGranted();
+    // Asked at the first real moment, never at startup: asking before there
+    // is anything to say is the fastest way to be refused.
+    if (!granted) granted = (await requestPermission()) === "granted";
+    if (!granted) {
+      noticesBlocked.set("denied");
+      return false;
+    }
+    noticesBlocked.set(null);
+    sendNotification({ title: notice.title, body: notice.body });
+    return true;
+  } catch {
+    // No notification service at all (a Linux box without DBus, say). The
+    // attention request still stands; the surface declares the silence.
+    noticesBlocked.set("unavailable");
+    return false;
+  }
+}
+
+/**
+ * Asks the system whether it would deliver, without asking the person for
+ * anything: for the settings, which say the block with its remedy. Not granted
+ * and never asked is not a block; that question comes with the first notice.
+ */
+export async function readNoticesBlocked(): Promise<void> {
+  try {
+    if (await isPermissionGranted()) noticesBlocked.set(null);
+    else if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      noticesBlocked.set("denied");
+    }
+  } catch {
+    noticesBlocked.set("unavailable");
+  }
+}
+
+/**
+ * Whether the app cannot place a popup of its own on this system —Wayland, for
+ * one— and so uses the system's notification instead. Settings says it, with
+ * what that changes: there the system decides the corner and the duration.
+ */
+export const popupUnplaceable = writable(false);
+let popupAsked: Promise<boolean> | null = null;
+
+/** Asks the host, once, whether it can place the popup. */
+function canPopup(): Promise<boolean> {
+  popupAsked ??= invoke<boolean>("notice_popup_supported")
+    .catch(() => false)
+    .then((can) => {
+      popupUnplaceable.set(!can);
+      return can;
+    });
+  return popupAsked;
+}
+
+/** Asks whether the popup can be placed, for the settings to say when it cannot. */
+export async function readPopupPlaceable(): Promise<void> {
+  await canPopup();
+}
+
+/** What is said outside the window, as the popup's board keeps it. */
+interface Outside {
+  kind: NoticeKind;
+  key: string;
+  title: string;
+  body: string;
+  count?: number;
+  target?: NoticeTarget;
+}
+
+/**
+ * Says something outside the window by the way the person chose: the app's own
+ * popup, the system's notification, or nothing. Where the app cannot place a
+ * window of its own, the system's notification is the way out (avisos-que-se-van
+ * D6). Answers whether something was handed over, and never pretends it was.
+ */
+async function sayOutside(said: Outside): Promise<boolean> {
+  const { medium } = noticeSettings(get(uiState));
+  if (medium === "none") return false;
+  if (medium === "popup" && (await canPopup())) {
+    outside.notify({
+      kind: said.kind,
+      key: said.key,
+      text: said.title,
+      detail: said.body,
+      count: said.count,
+      target: said.target,
+    });
+    return true;
+  }
+  return sayThroughSystem(said);
+}
+
+/**
+ * Says a notice outside the window by the way the person chose, whether or not
+ * the window is in front: the rehearsal of the settings. Answers whether
+ * something was handed over.
+ */
+export async function rehearseOutside(notice: { title: string; body: string }): Promise<boolean> {
+  return sayOutside({ kind: "waiting", key: "sample", ...notice });
+}
+
+/** The class a moment is said as, outside the window. */
+const KIND_OF: Record<Reason, NoticeKind> = {
+  permission: "waiting",
+  gate: "waiting",
+  expired: "expired",
+  turn: "turn",
+  session: "failed",
+};
+
+/**
+ * Hands the popup what it has to show, or hides it when nothing is left. The
+ * popup is a mirror: the notices and their clocks stay in this webview.
+ */
+function mirrorOutside(live: readonly Notice[]): void {
+  if (live.length === 0) {
+    void invoke("notice_popup_hide").catch(() => {});
+    return;
+  }
+  const say = get(t);
+  const state = get(uiState);
+  const sheet = popupSheet(
+    live,
+    {
+      app: say("window.title"),
+      label: say("notices.title"),
+      close: say("notices.dismiss"),
+      go: (kind) =>
+        say(kind === "waiting" ? "notices.go.answer" : kind === "turn" ? "notices.go.open" : "notices.go.see"),
+      more: (count) => say("notices.more", { n: count }),
+    },
+    { lang: get(locale), theme: state.theme ?? "system" },
+  );
+  void invoke("notice_popup_show", { corner: noticeSettings(state).corner, sheet }).catch(() => {});
+}
+
+/**
+ * The session the person is looking at, when one is in front. The shell says
+ * it; what a session in view asks is already in its composer, so the corner
+ * says nothing about it (avisos-que-se-van D5).
+ */
+export const viewedSession = writable<string | null>(null);
+
+/**
+ * The session whose question should take the focus, because a notice led
+ * there to answer it. Said once, and taken by that session's view when it has
+ * the question on screen (avisos-que-se-van D7).
+ */
+export const askFocus = writable<string | null>(null);
+
+/** How long a session's view has to show its question before the lead is dropped. */
+const ASK_FOCUS_MS = 2000;
+
+/**
+ * Leads to a session's question. If the session shows none in a moment —it was
+ * answered meanwhile— the lead is dropped, so a later question never takes the
+ * focus from whoever is writing.
+ */
+export function leadToQuestion(sessionId: string): void {
+  askFocus.set(sessionId);
+  setTimeout(() => askFocus.update((at) => (at === sessionId ? null : at)), ASK_FOCUS_MS);
+}
+
+/** What a notice calls a session: its title, or who works in it. */
+function sessionName(owner: SessionInfo | undefined, sessionId: string): string {
+  return owner?.title || (owner ? agentNameOf(owner) : "") || sessionId || "?";
+}
+
+/** Who and where, for a notice's second line: the agent and the project. */
+function sessionWhere(owner: SessionInfo | undefined): string[] {
+  return owner ? [agentNameOf(owner), projectName(owner.projectRoot)] : [];
+}
+
+/**
  * Set by the incoming router once it is running: announcing needs the surface's
  * message catalogue, which only the router is handed. Until then a gate found
  * at startup does not ring — the router seeds within milliseconds, and ringing
  * without words would be worse than ringing late.
  */
-let announceGate: (change: string) => void = () => {};
+let announceGate: (gate: ChangeInfo | undefined) => void = () => {};
+
+/** The switch of Settings each moment answers to (avisos-que-se-van D5). */
+const CLASS_OF: Record<Reason, NoticeClass> = {
+  permission: "waiting",
+  gate: "waiting",
+  expired: "waiting",
+  turn: "turn",
+  session: "failed",
+};
 
 // Notices live in their own pure module so their policy is driven by an
 // executed test; re-exported here because every view already imports them from
 // the stores.
 export {
   NOTICE_TTL_MS,
-  dismissAllNotices,
   dismissNotice,
-  holdNotice,
+  holdNotices,
   notices,
+  notify,
   pushNotice,
-  releaseNotice,
+  releaseNotices,
   type Notice,
 } from "./notices";
 
@@ -405,9 +622,9 @@ export async function refreshChanges(): Promise<void> {
     });
     if (revision !== changeListRevision || root !== get(activeProject)) return;
     changes.set(result.changes);
-    // A gate waiting is one of the three moments a person is needed.
-    const gate = gateWaiting(result.changes);
-    if (gate) announceGate(gate.name);
+    // A gate waiting is one of the moments a person is needed, and one that
+    // stopped waiting takes its notice back.
+    announceGate(gateWaiting(result.changes));
   } catch {
     // A project that cannot answer leaves the bar without a change segment,
     // never with a wrong one.
@@ -679,6 +896,7 @@ export function startIncomingRouter(
   translate: (
     key:
       | "permissions.timeout.notice"
+      | "permissions.timeout.detail"
       | "permissions.timeout.unknownTool"
       | PermissionWord
       | "window.title"
@@ -688,53 +906,199 @@ export function startIncomingRouter(
 ): Promise<() => void> {
   // The last moment announced, so a repaint cannot ring twice.
   let announced: Announced | null = null;
+  // The announcer composes its key from the reason; the router's signature is
+  // narrowed to the keys IT uses, so widen here and nowhere else.
+  const words = (key: string, vars?: Record<string, string>) =>
+    (translate as (k: string, v: Record<string, string>) => string)(key, vars ?? {});
+  /** Everything that waits for a decision, in every session. */
+  const waitingTotal = () => get(pending).filter((item) => !item.expired).length;
 
   /**
-   * Claims attention AND says what happened: the flash is seen if you come
-   * back, the notice is seen even if you do not (avisos-de-escritorio D1).
-   * Whether the OS actually delivers is asked, never assumed — a denied
-   * permission leaves the flash doing its job and says so rather than
-   * pretending it notified (D1, "nunca finge que avisó").
+   * Claims the taskbar and says in the window title how much waits. The flash
+   * is seen if you come back; it follows its own rule, whatever the notices do.
+   */
+  const attention = () => {
+    const total = waitingTotal();
+    void invoke("request_attention", {
+      pending: total,
+      title: windowTitle(total, words),
+    }).catch(() => {});
+  };
+
+  /**
+   * Says what happened outside the window, by the way the person chose and
+   * only if they chose to hear that class (avisos-de-escritorio D1,
+   * avisos-que-se-van D5, D6). Whether the OS actually delivers is asked,
+   * never assumed — a denied permission leaves the flash doing its job and
+   * says so rather than pretending it notified ("nunca finge que avisó").
    */
   const announce = async (moment: Moment) => {
     const focused = document.hasFocus();
     const plan = decide(moment, {
       focused,
       last: announced,
-      enabled: get(uiState).noticesEnabled !== false,
-      // The announcer composes its key from the reason; the router's
-      // signature is narrowed to the keys IT uses, so widen here and
-      // nowhere else.
-      translate: (key, vars) =>
-        (translate as (k: string, v: Record<string, string>) => string)(key, vars ?? {}),
+      enabled: classOn(noticeSettings(get(uiState)), CLASS_OF[moment.reason], "outside"),
+      pending: waitingTotal(),
+      translate: words,
     });
-    void invoke("request_attention", {
-      pending: moment.count,
-      title: plan.title,
-    }).catch(() => {});
+    attention();
     if (!plan.notice) return;
-    announced = { reason: moment.reason, count: moment.count, subject: moment.subject };
-    try {
-      let granted = await isPermissionGranted();
-      // Asked at the first real moment, never at startup: asking before there
-      // is anything to say is the fastest way to be refused.
-      if (!granted) granted = (await requestPermission()) === "granted";
-      if (!granted) {
-        noticesBlocked.set("denied");
-        return;
-      }
-      noticesBlocked.set(null);
-      sendNotification({ title: plan.notice.title, body: plan.notice.body });
-    } catch {
-      // No notification service at all (a Linux box without DBus, say). The
-      // attention request still stands; the surface declares the silence.
-      noticesBlocked.set("unavailable");
-    }
+    announced = {
+      reason: moment.reason,
+      count: moment.count,
+      subject: moment.subject,
+      sessionId: moment.sessionId,
+    };
+    // One notice per session and class outside too, renewed with its count.
+    await sayOutside({
+      kind: KIND_OF[moment.reason],
+      key: `${moment.reason}:${moment.sessionId ?? moment.subject ?? ""}`,
+      title: plan.notice.title,
+      body: plan.notice.body,
+      count: moment.count,
+      target: moment.sessionId
+        ? { type: "session", sessionId: moment.sessionId, ask: moment.reason === "permission" }
+        : moment.reason === "gate" && moment.subject
+          ? { type: "gate", change: moment.subject }
+          : undefined,
+    });
   };
-  const attention = (count: number) => void announce({ reason: "permission", count });
-  announceGate = (change: string) =>
-    void announce({ reason: "gate", count: 1, subject: change });
-  return onIncoming((message) => {
+
+  // A gate that starts waiting is said once, inside and outside; one that
+  // stopped waiting takes its notice back.
+  let gateBefore: string | null = null;
+  announceGate = (gate) => {
+    const name = gate?.name ?? null;
+    if (name === gateBefore) return;
+    if (gateBefore) withdrawNotice(`gate:${gateBefore}`);
+    gateBefore = name;
+    if (!gate) return;
+    const root = get(activeProject);
+    notify({
+      kind: "waiting",
+      key: `gate:${gate.name}`,
+      text: get(t)("notices.gate.text", { change: gate.name }),
+      detail: root ? projectName(root) : undefined,
+      target: { type: "gate", change: gate.name, artifact: gate.gateArtifact },
+    });
+    void announce({ reason: "gate", count: 1, subject: gate.name });
+  };
+
+  /** How many wait, in words. */
+  const countWord = (count: number) =>
+    get(t)(count === 1 ? "notices.waiting.one" : "notices.waiting.many", { n: count });
+  const ownerOf = (sessionId: string) => get(allSessions).find((s) => s.sessionId === sessionId);
+
+  // Inside the window: one notice for each session that asks and is not in
+  // view, renewed with its count, and none for the one in front. Decided from
+  // the transition of the queue, so reading the same queue again says nothing.
+  let waitingBefore: ReadonlyMap<string, number> = new Map();
+  const raiseWaiting = (sessionId: string, count: number, owner?: SessionInfo) => {
+    notify({
+      kind: "waiting",
+      text: get(t)("notices.waiting.text", { session: sessionName(owner, sessionId) }),
+      detail: [...sessionWhere(owner), countWord(count)].join(" · "),
+      count,
+      target: { type: "session", sessionId, ask: true },
+    });
+  };
+  const syncWaiting = () => {
+    // A queue that is being read again is not a queue that emptied.
+    if (get(pendingStatus) !== "ready") return;
+    const now = waitingBySession(get(pending));
+    const change = waitingTransitions(waitingBefore, now, get(viewedSession));
+    // Outside the window every session counts, the one in front too: whoever
+    // is away is not looking at any of them. What travels is who waits, where
+    // and how many — never the session's title, which is made of the
+    // instruction (design D6).
+    const outside = waitingTransitions(waitingBefore, now, null).raise;
+    waitingBefore = now;
+    for (const { sessionId, count } of outside) {
+      const owner = ownerOf(sessionId);
+      void announce({
+        reason: "permission",
+        count,
+        sessionId,
+        who: owner && agentNameOf(owner),
+        subject: [...(owner ? [projectName(owner.projectRoot)] : []), countWord(count)].join(" · "),
+      });
+    }
+    for (const { sessionId, count } of change.raise) {
+      const owner = ownerOf(sessionId);
+      if (owner) {
+        raiseWaiting(sessionId, count, owner);
+        continue;
+      }
+      // A session the list has not named yet: the notice waits for its title
+      // rather than showing an identifier nobody recognises.
+      void refreshSessions()
+        .catch(() => {})
+        .then(() => {
+          const still = waitingBefore.get(sessionId);
+          if (!still || sessionId === get(viewedSession)) return;
+          raiseWaiting(sessionId, still, ownerOf(sessionId));
+        });
+    }
+    for (const { sessionId, count } of change.amend) {
+      amendNotice(`waiting:${sessionId}`, {
+        count,
+        detail: [...sessionWhere(ownerOf(sessionId)), countWord(count)].join(" · "),
+      });
+    }
+    for (const sessionId of change.withdraw) withdrawNotice(`waiting:${sessionId}`);
+    attention();
+  };
+
+  /**
+   * A session's state changed: what that means for a person, said once. A turn
+   * that finished is "I am done, your move"; a session that left life did it
+   * by itself. Neither is said in the corner for the session in front, where
+   * the conversation already shows it (design D5).
+   */
+  const sayWhatHappened = (session: SessionInfo, what: ReturnType<typeof sessionMoment>) => {
+    const sessionId = session.sessionId;
+    // A turn that starts again takes back the notice that it had finished.
+    if (session.state === "active") withdrawNotice(`turn:${sessionId}`);
+    if (!what) return;
+    const say = get(t);
+    const cls = what === "turn" ? "turn" : "failed";
+    const named = { session: sessionName(session, sessionId) };
+    if (sessionId !== get(viewedSession) && classOn(noticeSettings(get(uiState)), cls, "inside")) {
+      notify({
+        kind: cls,
+        text:
+          what === "turn"
+            ? say("notices.turn.text", named)
+            : what === "ended"
+              ? say("notices.ended.text", named)
+              : say("notices.interrupted.text", named),
+        // An end by the session's own door is news; one nobody closed is a failure.
+        tone: what === "ended" ? "info" : undefined,
+        detail: sessionWhere(session).join(" · "),
+        target: { type: "session", sessionId },
+      });
+    }
+    void announce({
+      reason: what === "turn" ? "turn" : "session",
+      count: 1,
+      sessionId,
+      who: agentNameOf(session),
+      subject: projectName(session.projectRoot),
+    });
+  };
+
+  const watching = [
+    pending.subscribe(syncWaiting),
+    pendingStatus.subscribe(syncWaiting),
+    // Looking at a session is seeing what the corner and the tray say of it.
+    viewedSession.subscribe((sessionId) => {
+      if (sessionId) visitSession(sessionId);
+    }),
+    // What is live outside the window is what the popup shows.
+    outside.notices.subscribe(mirrorOutside),
+  ];
+
+  const unlisten = onIncoming((message) => {
     const params = (message.params ?? {}) as Record<string, unknown>;
     switch (message.method) {
       case "session/state": {
@@ -770,6 +1134,7 @@ export function startIncomingRouter(
         allSessions.set(patched);
         const root = get(activeProject);
         sessions.set(root ? scopedTo(root, patched) : patched);
+        sayWhatHappened(patched[at], sessionMoment(known[at].state, state));
         return;
       }
       case "permission/changed": {
@@ -780,7 +1145,7 @@ export function startIncomingRouter(
           pending.set(queue);
           pendingStatus.set("ready");
         }
-        attention(queue.length);
+        attention();
         return;
       }
       case "permission/request": {
@@ -789,7 +1154,7 @@ export function startIncomingRouter(
         // the surface: a request is something waiting, and it waits in the
         // conversation, the tray and the counter (pulido-de-la-sesion D3).
         void refreshPending()
-          .then(() => attention(get(pending).length))
+          .then(() => attention())
           .catch(() => {});
         return;
       }
@@ -809,15 +1174,25 @@ export function startIncomingRouter(
             ? params.toolCallId
             : translate("permissions.timeout.unknownTool", {}));
         const owner = get(allSessions).find((s) => s.sessionId === sessionId);
-        pushNotice(
-          translate("permissions.timeout.notice", {
+        // What was lost is said in every case, the session in view or not, and
+        // it stays unseen in the tray until somebody looks (design D4, D5).
+        notify({
+          kind: "expired",
+          text: translate("permissions.timeout.notice", {
             session: owner?.title || sessionId || "?",
-            tool,
           }),
-          "warn",
-        );
+          detail: translate("permissions.timeout.detail", { tool }),
+          target: sessionId ? { type: "session", sessionId } : undefined,
+        });
+        void announce({
+          reason: "expired",
+          count: 1,
+          sessionId: sessionId || undefined,
+          who: owner && agentNameOf(owner),
+          subject: owner ? projectName(owner.projectRoot) : undefined,
+        });
         void refreshPending()
-          .then(() => attention(get(pending).length))
+          .then(() => attention())
           .catch(() => {});
         return;
       }
@@ -829,14 +1204,17 @@ export function startIncomingRouter(
         // The list is what says how autonomous a session is, and another client
         // may have changed it.
         if (event.event?.type === "autonomy_changed") void refreshSessions().catch(() => {});
-        if (event.event?.type === "session_ended") {
-          void refreshUsage().catch(() => {});
-          void announce({ reason: "session", count: 1 });
-        }
+        // That it ended is said from its state, which every session affirms;
+        // this event only reaches the sessions this connection watches.
+        if (event.event?.type === "session_ended") void refreshUsage().catch(() => {});
         return;
       }
       default:
         return;
     }
+  });
+  return unlisten.then((stop) => () => {
+    stop();
+    for (const unsubscribe of watching) unsubscribe();
   });
 }

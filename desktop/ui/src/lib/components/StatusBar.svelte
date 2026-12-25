@@ -23,12 +23,16 @@
   import { applicable, oneVersion } from "../update-rows";
   import { noticeOpen, updates } from "../updates";
   import type { ViewId } from "../registry";
+  import type { NoticeTarget } from "../notices";
   import Icon from "./Icon.svelte";
+  import NoticeTray from "./NoticeTray.svelte";
 
-  let { onNavigate, onGate, onOpenSession }: {
+  let { onNavigate, onGate, onOpenSession, onNotice }: {
     onGate?: (name: string, artifact?: string) => void;
     onNavigate?: (view: ViewId) => void;
     onOpenSession?: (sessionId: string) => void;
+    /** Goes to what a notice of the tray names. */
+    onNotice?: (target: NoticeTarget) => void;
   } = $props();
 
   // The sessions that run with no questions, said for as long as there is one.
@@ -143,6 +147,9 @@
         {$t("status.permissions", { n: $pending.length })}
       </button>
     {/if}
+    <!-- What happened, as the permission segment says what waits: the notices
+         that left the corner stay here, counted while nobody has looked. -->
+    <NoticeTray onGo={(target) => onNotice?.(target)} />
   </span>
 </footer>
 
@@ -158,6 +165,8 @@
     color: var(--text-muted);
     white-space: nowrap;
     container-type: inline-size;
+    /* The tray of notices opens over this bar's own corner. */
+    position: relative;
   }
   /* Connection and pending decisions keep their width; the rest shortens
      before anything can push the bar past its own edge. */

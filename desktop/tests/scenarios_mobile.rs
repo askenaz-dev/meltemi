@@ -693,3 +693,161 @@ fn the_companion_names_the_configuration_and_manages_none() {
         );
     }
 }
+
+// Scenario: La petición del teléfono explica la herramienta interna
+// Scenario: Una razón del agente no se lee como la procedencia
+#[test]
+fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
+    // The request is the desktop's own component, so its title and what the
+    // tool does not touch are the same text, read from the same catalogue.
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    assert!(mobile.contains("<PermissionAsk"));
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(
+        ask.contains("const internal = $derived(isInternal(item));")
+            && ask.contains("$t(\"ask.internal.what\")"),
+        "what it is and what it does not touch, where the daemon says it is one"
+    );
+    // The words are executed by `npm test`.
+    assert!(
+        read("desktop/ui/tests/internal-tools.test.ts")
+            .contains("the question says that it is an internal tool and what it does not touch")
+    );
+
+    // In the session's activity, a tool that passed for being internal says
+    // so: no request for it ever reached the phone, which
+    // `e2e_herramientas_internas` asserts on the daemon.
+    let log = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
+    assert!(
+        log.contains(
+            "decidedWithoutAsking(tool.permission?.decided?.rule ?? null)?.by === \"internal\""
+        ) && log.contains("$t(\"conv.by.internal\", { who })"),
+        "the phone's activity names the provenance in words"
+    );
+    // The line is an element of the daemon's own, with a mark no text can
+    // draw, and the agent's reason is said as a reason: neither the title nor
+    // the reason, which are the agent's to write, can read as it.
+    let line = log
+        .split("<p class=\"by\" data-provenance=\"internal\">")
+        .nth(1)
+        .and_then(|rest| rest.split("</p>").next())
+        .expect("the daemon's line");
+    assert!(
+        line.contains("<Icon name=")
+            && !line.contains("part.reason")
+            && !line.contains("part.title"),
+        "{line}"
+    );
+    assert!(
+        log.contains("${$t(\"conv.tool.failed\")}: ${part.reason}"),
+        "a reason is said after the surface's own word for what failed"
+    );
+    assert!(
+        mobile.contains(
+            "<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)} />"
+        ),
+        "with the name of the agent that pilots the session"
+    );
+
+    // And driven on the real companion, at a phone's width, over a fake
+    // daemon (`npm run test:decisions-ui`).
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "The phone did not say why an internal tool passed: ",
+        "The phone's line could be written by an agent: ",
+        "A reason the agent wrote read as the daemon's line: ",
+        "The phone did not show the internal tool that waits",
+        "The phone did not explain the internal tool: ",
+        "The phone offered more than once or no: ",
+        "A target under 48 px on the internal tool: ",
+        "The internal tool widened the phone to ",
+        "The phone did not allow the internal tool once",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// Scenario: El vencimiento se ve en el teléfono
+// Scenario: El aviso se va solo en el teléfono
+// Scenario: El aviso no tapa dónde se escribe
+// Scenario: Tocar el aviso abre la sesión
+#[test]
+fn the_companion_shows_the_notices_and_they_leave_by_themselves() {
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    // The same region as the desktop's, at the top, with touch targets and no
+    // tray to open: below it are the navigation and where one writes.
+    assert!(
+        mobile.contains(
+            "<Notices corner=\"top\" touch hasTray={false} frame={noticeFrame} avoid=\"textarea, input, .ask\""
+        ),
+        "the companion mounts the region of the notices at the top"
+    );
+    // The line that said things and never left is gone, with every write to it.
+    assert!(
+        !mobile.contains("class=\"said\"") && !mobile.contains("said = "),
+        "nothing is said in a line that stays any more"
+    );
+    // The session on screen is said to the stores, and a notice that names one
+    // opens it.
+    assert!(
+        mobile.contains("viewedSession.set(view === \"sessions\" ? openedSessionId : null);"),
+        "the companion says which session is in view"
+    );
+    let go = mobile
+        .split("function goToNotice(target: NoticeTarget) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }").next())
+        .expect("where a notice leads on the phone");
+    assert!(
+        go.contains("void openSession(target.sessionId);"),
+        "a notice that names a session opens it: {go}"
+    );
+    // Its life is chosen in the companion's own settings; the corner is not.
+    assert!(
+        mobile.contains("{#each NOTICE_LIVES as seconds (seconds)}")
+            && mobile.contains("onclick={() => chooseLife(seconds)}")
+            && !mobile.contains("setNoticeCorner"),
+        "the companion offers how long a notice lives, and no corner"
+    );
+    // Touch targets come from the same token every control of the phone uses.
+    let region = read("desktop/ui/src/lib/components/Notices.svelte");
+    let touch = region
+        .split(".touch .close,")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .expect("the touch rule of the region");
+    assert!(
+        touch.contains("min-width: var(--touch-min);")
+            && touch.contains("min-height: var(--touch-min);"),
+        "the controls of a notice are touch targets: {touch}"
+    );
+    // No system notice comes with this change: the companion has no plugin to
+    // send one, and gains none.
+    let manifest = read("mobile/Cargo.toml");
+    assert!(
+        !manifest.contains("tauri-plugin-notification"),
+        "the companion sends no system notices"
+    );
+
+    // Measured on the real companion over a fake channel.
+    let browser = read("desktop/ui/tests/mobile-browser.mjs");
+    for witness in [
+        "An expired permission was not said on the phone.",
+        "A confirmation stayed on the phone.",
+        "A notice left under the finger that held it.",
+        "A notice stayed on the phone past its life.",
+        "The life chosen on the phone did not rule.",
+        "A notice covered where one writes.",
+        "A notice covered the navigation.",
+        "The control of a notice is not a touch target.",
+        "Tapping a notice did not open its session.",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}

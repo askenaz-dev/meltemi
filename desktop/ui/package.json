@@ -17,6 +17,7 @@
     "test:polish-ui": "node scripts/forge-browser-smoke.mjs polish",
     "test:full-ui": "node scripts/forge-browser-smoke.mjs full",
     "test:fleet-ui": "node scripts/forge-browser-smoke.mjs fleet",
+    "test:notices-ui": "node scripts/forge-browser-smoke.mjs notices",
     "gen:forms": "node scripts/gen-method-forms.mjs",
     "check:forms": "node scripts/gen-method-forms.mjs --check",
     "test": "node --test \"tests/*.test.ts\""

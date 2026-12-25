@@ -350,6 +350,57 @@ pub fn bundled_dir() -> Option<PathBuf> {
     exe.parent().map(Path::to_path_buf)
 }
 
+/// Whether a launch is one of Meltemi's own adapters: the only pilot whose
+/// word about a tool a session takes (herramientas-internas-del-agente D2).
+///
+/// Two things have to hold, and both. The agent's id is one the registry
+/// COMPILED INTO THIS DAEMON declares bundled: never one that a registry named
+/// by a configuration file declares, because that file arrives with whoever
+/// wrote it, a cloned repository included. And what is about to run is exactly
+/// what that entry launches from the daemon's own directory: that very file,
+/// with its arguments. A program of the same name found first on `PATH`, or
+/// anywhere else, is somebody else's file, and a registry that pins another
+/// command still pins it and makes nobody "own".
+#[must_use]
+pub fn is_own_adapter(agent_id: &str, argv: &[String], bundled_dir: Option<&Path>) -> bool {
+    let Some(dir) = bundled_dir else {
+        return false;
+    };
+    let embedded =
+        parse_registry(EMBEDDED_REGISTRY).expect("embedded fleet registry is valid (unit-tested)");
+    let Some(entry) = embedded
+        .agents
+        .iter()
+        .find(|agent| agent.id == agent_id && agent.bundled)
+    else {
+        return false;
+    };
+    let (name, arguments) = match entry.level {
+        1 => (entry.bin.as_deref(), &entry.acp_args),
+        2 => (entry.adapter.as_deref(), &entry.adapter_args),
+        _ => return false,
+    };
+    let Some(shipped) = name
+        .filter(|name| !name.contains(['/', '\\']))
+        .and_then(|name| probe(&dir.join(name)))
+    else {
+        return false;
+    };
+    let Some((program, rest)) = argv.split_first() else {
+        return false;
+    };
+    rest == arguments.as_slice() && is_the_same_file(&shipped, Path::new(program))
+}
+
+/// Whether two paths are one file, whatever each is spelled like. One that
+/// cannot be resolved is nobody's.
+fn is_the_same_file(one: &Path, other: &Path) -> bool {
+    match (std::fs::canonicalize(one), std::fs::canonicalize(other)) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
+}
+
 /// Resolves a catalog binary and says WHERE it came from. Precedence: the
 /// user's `PATH` by name, the entry's declared candidate paths (`~/` expands to
 /// the home directory), and finally — only when `bundled_dir` is given, which

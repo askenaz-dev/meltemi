@@ -125,6 +125,28 @@ pub fn configured(config_dir: &Path) -> Option<String> {
     (!command.is_empty()).then_some(command)
 }
 
+/// How long the terminal shows a notice when the user says nothing, in seconds.
+pub const DEFAULT_LIFE_SECS: u64 = 10;
+
+/// How long a notice stays on the terminal's alert line before it retires to
+/// the list, in seconds (avisos-que-se-van design D10).
+///
+/// `[notices] life-seconds` in the **user's** `config.toml`, beside
+/// `on-waiting` and under the same boundary: a preference about this person's
+/// screen is never read from a repository. Zero switches the life off, and a
+/// notice then stays until its list is opened. Absent, negative or not a number
+/// all mean the default, never "no life": a typo must not pin every notice.
+#[must_use]
+pub fn life_seconds(config_dir: &Path) -> u64 {
+    let read = || -> Option<u64> {
+        let raw = std::fs::read_to_string(config_dir.join("config.toml")).ok()?;
+        let parsed: toml::Table = raw.parse().ok()?;
+        let seconds = parsed.get("notices")?.get("life-seconds")?.as_integer()?;
+        u64::try_from(seconds).ok()
+    };
+    read().unwrap_or(DEFAULT_LIFE_SECS)
+}
+
 /// This machine's name, for the notice.
 ///
 /// No dependency for this, by the task's own rule, so it is a layered fallback
@@ -368,6 +390,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("a temp directory");
         dir
+    }
+
+    #[test]
+    fn the_life_of_a_notice_is_read_from_the_user_and_defaults_to_ten_seconds() {
+        let dir = temp_dir("life");
+        // Nothing written: ten seconds.
+        assert_eq!(life_seconds(&dir), DEFAULT_LIFE_SECS);
+
+        let write = |body: &str| {
+            std::fs::write(dir.join("config.toml"), body).expect("write the config");
+        };
+        write("[notices]\nlife-seconds = 20\n");
+        assert_eq!(life_seconds(&dir), 20);
+        // Zero is a choice: the notice stays until its list is opened.
+        write("[notices]\nlife-seconds = 0\n");
+        assert_eq!(life_seconds(&dir), 0);
+        // What nobody could have meant is the default, never "no life".
+        for wrong in [
+            "[notices]\nlife-seconds = -5\n",
+            "[notices]\nlife-seconds = \"soon\"\n",
+            "[notices]\non-waiting = \"curl example\"\n",
+            "not toml at all = = =",
+        ] {
+            write(wrong);
+            assert_eq!(life_seconds(&dir), DEFAULT_LIFE_SECS, "{wrong}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn a_notice() -> Notice {

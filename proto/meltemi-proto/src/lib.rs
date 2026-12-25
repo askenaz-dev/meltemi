@@ -45,6 +45,11 @@ pub mod methods {
     pub const SESSION_LIST: &str = "session/list";
     /// Request: read a session's JSONL log, paginated by line range.
     pub const SESSION_LOG: &str = "session/log";
+    /// Request: what changed in the folder a session works in since its restore
+    /// point. It only reads (paneles-a-un-gesto D3).
+    pub const SESSION_CHANGES: &str = "session/changes";
+    /// Request: the diff of one of those files from the same point, bounded.
+    pub const SESSION_DIFF: &str = "session/diff";
     /// Request: the repository tree honoring gitignore, with sizes.
     pub const REPO_MAP: &str = "repo/map";
     /// Request: create/edit the project constitution with a final gate.
@@ -918,6 +923,165 @@ pub struct SessionLogResult {
     pub offset: u32,
     /// The raw JSONL lines in `[offset, offset + lines.len())`.
     pub lines: Vec<String>,
+}
+
+/// Params of `session/changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionChangesParams {
+    /// The project the session belongs to, or its lane. Without it the session
+    /// is looked up in every project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+    /// The session whose folder to compare.
+    pub session_id: String,
+}
+
+/// Why a session's folder cannot be compared against anything.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoPointReason {
+    /// The folder is not a git repository.
+    NotAGitRepo,
+    /// It is one with nothing committed.
+    NoHistory,
+    /// The session has no restore point on record.
+    NotTaken,
+    /// The point was taken and its ref no longer resolves.
+    Gone,
+    /// The folder the session ran in no longer exists.
+    TreeGone,
+}
+
+/// What a session's folder is compared against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangesPointKind {
+    /// The snapshot the daemon took before the session's first turn.
+    Checkpoint,
+    /// The revision a lane was cut from: what `worktree/diff` compares against.
+    LaneBase,
+}
+
+/// The point a session's changes are counted from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesPoint {
+    pub kind: ChangesPointKind,
+    /// The commit compared against.
+    pub rev: String,
+    /// The technical ref of a checkpoint. Absent for a lane's base.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    /// When the checkpoint was taken. Absent for a lane's base, which is a
+    /// revision and not a snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub taken_at: Option<String>,
+    /// The session that took the checkpoint: this one, or the earlier stretch
+    /// of the conversation it continues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+/// How a file differs from the point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChangeKind {
+    Added,
+    Modified,
+    Deleted,
+    /// Moved with its content intact. A file moved and edited is one deleted
+    /// and one added.
+    Renamed,
+    /// The only kind of an answer with no point: the log says the agent wrote
+    /// to the file, and nothing says how it differs.
+    Touched,
+}
+
+/// One file of `session/changes`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFile {
+    /// Relative to the session's folder, with `/`. Only a `touched` file
+    /// outside that folder is absolute.
+    pub path: String,
+    pub kind: ChangeKind,
+    /// Where a renamed file was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub old_path: Option<String>,
+    /// Lines added. Absent when they were not counted: a binary file, one past
+    /// the counting bound, or a touched one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub added: Option<u32>,
+    /// Lines removed, on the same terms.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+    /// Whether the file's name says it usually holds secrets. `session/diff`
+    /// does not send the content of such a file.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+}
+
+/// Result of `session/changes`: every file that changed in the session's
+/// folder since its point, whoever changed it — or, with no point, why there
+/// is none and the files the log says the agent wrote to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionChangesResult {
+    pub session_id: String,
+    /// The folder that was compared: the one the session works in.
+    pub tree: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub point: Option<ChangesPoint>,
+    /// Present exactly when `point` is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_point: Option<NoPointReason>,
+    /// The files, by path, cut at the daemon's bound.
+    pub files: Vec<ChangedFile>,
+    /// How many files changed in all: more than `files` holds when it was cut.
+    pub total: u32,
+    /// Lines added over every file that was counted.
+    pub added: u64,
+    /// Lines removed, on the same terms.
+    pub removed: u64,
+    /// Whether `files` was cut.
+    pub truncated: bool,
+}
+
+/// Params of `session/diff`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDiffParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_root: Option<String>,
+    pub session_id: String,
+    /// A `path` of `session/changes`: relative to the session's folder.
+    pub path: String,
+}
+
+/// Result of `session/diff`. Never an error for a file that cannot be shown:
+/// the reason is a field, and the diff is empty.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDiffResult {
+    pub session_id: String,
+    pub path: String,
+    /// The unified diff of the file from the point, without control
+    /// characters. Empty when the file did not change, is binary, is withheld,
+    /// or there is no point.
+    pub diff: String,
+    /// Whether the diff was cut, at its end or inside a line.
+    pub truncated: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub binary: bool,
+    /// Whether the content was withheld because the file's name says it
+    /// usually holds secrets.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secret: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_point: Option<NoPointReason>,
 }
 
 /// Params of `fleet/list`.
@@ -2612,6 +2776,47 @@ pub enum NoRuleReason {
     Manual,
 }
 
+/// What a session does with a tool its agent's adapter declares internal, and
+/// why it asks when it does (herramientas-internas-del-agente D4). A stable
+/// identifier the surfaces put in words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InternalTools {
+    /// They pass without asking.
+    Pass,
+    /// They ask: the session asks about everything.
+    AskManual,
+    /// They ask: the user's configuration or the project's says so
+    /// (`[permissions] internal-tools = "ask"`).
+    AskConfig,
+    /// They ask: no adapter of Meltemi's own pilots the agent, and nobody
+    /// else's word about a tool is taken.
+    AskAgent,
+    /// They are refused: what governs the session refuses every tool nobody
+    /// classified — a rule somebody wrote, or a flow that refuses everything.
+    Deny,
+    /// Something this client does not know yet. A later daemon may give a
+    /// reason of its own; it is read as this and shown as nothing, instead of
+    /// making the whole answer unreadable. A daemon never writes it.
+    #[serde(other)]
+    Unknown,
+}
+
+impl InternalTools {
+    /// The stable wire name.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pass => "pass",
+            Self::AskManual => "ask_manual",
+            Self::AskConfig => "ask_config",
+            Self::AskAgent => "ask_agent",
+            Self::Deny => "deny",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
 /// One pending permission request as seen in a queue snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2668,6 +2873,18 @@ pub struct PendingPermission {
     /// granted in this session, offered and never applied on its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offered_mode: Option<AutonomyMode>,
+    /// Whether it is a tool of the agent's own, which only organises its work:
+    /// it touches no file of the user's, runs no command and does not go out to
+    /// the network (herramientas-internas-del-agente D4). It waits because the
+    /// session asks about everything, or because the user or the project wants
+    /// to be asked about these.
+    ///
+    /// The daemon says it only on the word of an adapter of Meltemi's own that
+    /// pilots the session, and only of a request that names no command and no
+    /// path: never of an agent that says it of itself. A daemon from before
+    /// the field does not say it, and that reads as no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub internal: bool,
 }
 
 /// Result of `permission/pending`: the current queue snapshot.
@@ -2762,6 +2979,11 @@ pub struct PermissionRulesResult {
     pub returns_to: Option<AutonomyMode>,
     /// The rules: the session's first, then the project's, then the user's.
     pub rules: Vec<ReachingRule>,
+    /// What the session does with the agent's internal tools. Absent from a
+    /// daemon that does not know of them: there they ask, and absent never
+    /// means that they pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub internal_tools: Option<InternalTools>,
 }
 
 /// Params of `permission/forget`.

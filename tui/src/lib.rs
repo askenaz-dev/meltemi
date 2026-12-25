@@ -10,6 +10,7 @@
 //! process boundary.
 
 pub mod approver;
+pub mod changes;
 pub mod cli;
 pub mod decide;
 pub mod exit;
@@ -180,6 +181,17 @@ pub async fn dispatch_with(
         Action::Run(Command::Log { session }) => {
             let result = follow::log(&session, endpoint, format, out).await;
             close_stream(result, format, out, err)
+        }
+        // What a session changed is written here for the same reason: what it
+        // prints goes to stdout, and what it says about it to stderr.
+        Action::Run(Command::SessionChanges { session, diff }) => {
+            match changes::run(&session, diff.as_ref(), endpoint, format, out, err).await {
+                Ok(()) => ExitCode::Success.code(),
+                Err(error) => {
+                    let _ = render_error(&error, format, out, err);
+                    error.exit.code()
+                }
+            }
         }
         // Following state is a stream like the other two, so it is dispatched
         // here for the same reason: the records are written to the process's own

@@ -1542,8 +1542,8 @@ fn notices_are_bounded_with_history_and_the_banner_is_actionable() {
         "the notice list is bounded"
     );
     assert!(
-        notices.contains("history") || notices.contains("notices.more"),
-        "the overflow collapses into a history rather than vanishing"
+        notices.contains("notices.more") && notices.contains("onclick={openTray}"),
+        "the overflow collapses into a counter that opens the tray, where it is read whole"
     );
     let app = app();
     assert!(
@@ -1561,6 +1561,72 @@ fn notices_are_bounded_with_history_and_the_banner_is_actionable() {
         copy.contains("endpoint") && copy.contains("detail"),
         "the copied text carries the endpoint and the detail: {copy}"
     );
+}
+
+// Scenario: El banner de conexión no caduca
+#[test]
+fn the_connection_banner_has_no_life_and_stays_while_the_daemon_is_unreachable() {
+    // The banner is the state of the application, not a notice: it is drawn
+    // from the connection and from nothing else, so it lasts what that lasts.
+    let app = app();
+    let banner = app
+        .split("<!-- Signal 1: the daemon being unreachable outranks everything. -->")
+        .nth(1)
+        .and_then(|rest| rest.split("<TopBar").next())
+        .expect("the banner of the daemon")
+        .trim();
+    assert!(
+        banner.starts_with("{#if $conn.state === \"unreachable\"}") && banner.ends_with("{/if}"),
+        "the banner is there exactly while the daemon is unreachable: {banner}"
+    );
+    // Nothing on it closes it: its two controls retry and copy.
+    assert_eq!(
+        banner.matches("<button").count(),
+        2,
+        "the banner offers to retry and to copy, and nothing else: {banner}"
+    );
+    assert!(
+        banner.contains("banner.retryNow")
+            && banner.contains("banner.copyDiagnostics")
+            && !banner.contains("notices.dismiss")
+            && !banner.contains("name=\"close\""),
+        "the banner has no control that puts it away: {banner}"
+    );
+    // It never goes through the module that gives a notice its life.
+    assert_eq!(
+        app.matches("banner.daemonDown").count(),
+        1,
+        "that the daemon is down is said by the banner alone"
+    );
+    for module in [
+        "desktop/ui/src/lib/notices.ts",
+        "desktop/ui/src/lib/stores.ts",
+    ] {
+        assert!(
+            !read(module).contains("banner.daemonDown"),
+            "{module} turns the banner into a notice"
+        );
+    }
+    // And the state it reads has no clock: only the bridge's report changes it.
+    let daemon = read("desktop/ui/src/lib/daemon.ts");
+    assert!(
+        daemon.contains("export const conn: Readable<ConnState> = readonly(connStore);")
+            && !daemon.contains("setTimeout"),
+        "the connection's state is what the bridge last said, for as long as it says it"
+    );
+    // Measured on the real shell, past the longest life a notice can have.
+    let browser = read("desktop/ui/tests/notices-browser.mjs");
+    for witness in [
+        "The daemon going away raised no banner",
+        "The connection banner can be closed like a notice",
+        "The connection banner left while the daemon was still unreachable",
+        "The banner stayed after the daemon came back",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }
 
 // ---- the spec editor and the diff review ------------------------------------
@@ -1830,10 +1896,11 @@ fn several_sessions_stay_open_as_tabs_and_none_replaces_another() {
     // reaches it through `adoptComposerTab` when there is no composer tab to
     // turn into the session (sesiones-en-la-barra design D4). And the status
     // bar, whose segment for a session that runs with no questions leads to
-    // that session (modo-sin-preguntas D7).
+    // that session (modo-sin-preguntas D7). And a notice, from the corner or
+    // from its tray, which leads to the session it names (avisos-que-se-van D7).
     assert_eq!(
         app.matches("openSessionTab(").count(),
-        7,
+        8,
         "every way into a session goes through one door"
     );
     for door in [
@@ -2370,6 +2437,8 @@ fn the_active_tab_joins_its_panel_instead_of_wearing_an_accent() {
 // Scenario: El permiso se pide cuando hay algo que decir
 // Scenario: Sin permiso, se dice y no se finge
 // Scenario: El aviso se puede apagar
+// Scenario: Un turno que termina pide atención
+// Scenario: Una clase apagada no avisa
 #[test]
 fn the_surface_claims_attention_and_says_what_happened() {
     // The rules are executed by `attention.test.ts`; this pins the cases and
@@ -2383,6 +2452,10 @@ fn the_surface_claims_attention_and_says_what_happened() {
         "a burst becomes one moment with a count",
         "switched off, nothing is raised",
         "no turn text ever leaves the window",
+        "a turn that finishes is raised when the window is behind, naming who finished",
+        "a turn finished when a session that worked comes to wait for the next instruction",
+        "a session that starts waiting, or says again where it stands, finished nothing",
+        "each session has its own moment outside the window too",
     ] {
         assert!(cases.contains(case), "the executed case is missing: {case}");
     }
@@ -2392,8 +2465,10 @@ fn the_surface_claims_attention_and_says_what_happened() {
     // shape, which is stronger than a promise not to pass prose.
     let module = read("desktop/ui/src/lib/attention.ts");
     assert!(
-        module.contains("export type Reason = \"permission\" | \"gate\" | \"session\""),
-        "the three moments are the module's whole vocabulary"
+        module.contains(
+            "export type Reason = \"permission\" | \"gate\" | \"session\" | \"turn\" | \"expired\";"
+        ),
+        "the moments a person is needed are the module's whole vocabulary"
     );
     assert!(
         !module.contains("prompt") && !module.contains("transcript"),
@@ -2401,14 +2476,45 @@ fn the_surface_claims_attention_and_says_what_happened() {
     );
 
     let stores = read("desktop/ui/src/lib/stores.ts");
-    // All three moments route through it.
+    // Every moment routes through it: what waits, a gate, a turn that
+    // finished or a session that left life, and a permission that was lost.
     for moment in [
         "reason: \"permission\"",
         "reason: \"gate\"",
-        "reason: \"session\"",
+        "reason: what === \"turn\" ? \"turn\" : \"session\"",
+        "reason: \"expired\"",
     ] {
         assert!(stores.contains(moment), "the surface announces {moment}");
     }
+    // A finished turn and an ended session are read from the state every
+    // session affirms, on its transition and nowhere else.
+    assert!(
+        stores.contains("sayWhatHappened(patched[at], sessionMoment(known[at].state, state));"),
+        "what a change of state means is decided from the transition"
+    );
+    // Each class answers to its own switch, and what waits keeps saying it
+    // when another class is off.
+    assert!(
+        stores.contains(
+            "enabled: classOn(noticeSettings(get(uiState)), CLASS_OF[moment.reason], \"outside\"),"
+        ),
+        "a class the person switched off says nothing outside"
+    );
+    // What travels outside is who and where, never the session's title.
+    let outside = stores
+        .split("const outside = waitingTransitions(waitingBefore, now, null).raise;")
+        .nth(1)
+        .and_then(|rest| {
+            rest.split("for (const { sessionId, count } of change.raise)")
+                .next()
+        })
+        .expect("what is said outside about a queue that grew");
+    assert!(
+        outside.contains("who: owner && agentNameOf(owner),")
+            && !outside.contains("title")
+            && !outside.contains("sessionName("),
+        "outside the window a session is named by its agent and its project: {outside}"
+    );
     // Asked at the first real moment, not at startup.
     assert!(
         stores.contains("if (!granted) granted = (await requestPermission())"),
@@ -2436,11 +2542,21 @@ fn the_surface_claims_attention_and_says_what_happened() {
         denied.contains("return"),
         "a denied permission stops before sending: {denied}"
     );
-    // And the switch is persisted, so turning it off stays off.
+    // And the choice is persisted, so turning it off stays off: "nothing" is
+    // one of the media, and the switch older files carry is kept in step. With
+    // no medium no class says anything outside, which `classOn` decides.
     let ui = read("desktop/ui/src/lib/ui-state.ts");
     assert!(
-        ui.contains("noticesEnabled: boolean") && ui.contains("setNoticesEnabled"),
+        ui.contains("noticesEnabled: boolean")
+            && ui.contains(
+                "persist({ ...get(store), noticeMedium: medium, noticesEnabled: medium !== \"none\" });"
+            ),
         "the notices can be turned off and stay off"
+    );
+    let chosen = read("desktop/ui/src/lib/notice-settings.ts");
+    assert!(
+        chosen.contains("if (where === \"outside\" && settings.medium === \"none\") return false;"),
+        "and the surface asks the choice, not a default"
     );
 }
 
@@ -4371,32 +4487,43 @@ fn the_fleet_says_declared_and_verified_in_words() {
     }
 }
 
-// Scenario: La confirmación se retira sola
-// Scenario: El error se queda hasta que alguien lo retira
+// Scenario: El error también se va
+// Scenario: La vida se elige
+// Scenario: Quien lo necesita quita el límite
 // Scenario: Nada desaparece bajo la mano que iba a leerlo
 #[test]
-fn a_notice_expires_only_when_letting_it_go_is_safe() {
+fn every_notice_has_a_life_and_the_person_chooses_it() {
     // The policy is executed by `desktop/ui/tests/notices.test.ts`; this pins
     // that the cases exist there and that the surface routes through it.
     let tests = read("desktop/ui/tests/notices.test.ts");
     for case in [
-        "an informational notice retires on its own, and can be retired sooner",
-        "a warning or an error has no clock at all",
-        "holding a transient notice stops its clock, and leaving restarts it",
+        "an error leaves the corner when its life is over, like any other notice",
+        "a notice that confirms nothing lasts the life the person chose",
+        "the life rules from the next notice on",
+        "with the life switched off a notice stays until the person closes it",
+        "a confirmation keeps its short, fixed term whatever the life",
+        "a hand on one notice stops the clock of every visible one, and leaving restarts them",
+        "the class and the session are what make two notices the same one",
     ] {
         assert!(tests.contains(case), "the executed case is missing: {case}");
     }
 
     let module = read("desktop/ui/src/lib/notices.ts");
-    // Only the informational tone gets a clock — asserted at both call sites,
-    // because a clock minted on release would be just as wrong as one minted on
-    // push, and the bug would only show after a hover.
-    assert_eq!(
-        module
-            .matches("if (tone === \"info\") schedule(id);")
-            .count(),
-        2,
-        "the tone gate guards both the push and the release"
+    // One place says how long each class lasts: the confirmation's fixed term
+    // and the life the person chose for everything else. No class is left
+    // without a clock, which is what the rule this replaced did to an error.
+    assert!(
+        module.contains("return kind === \"info\" ? NOTICE_TTL_MS : lifeSeconds * 1000;"),
+        "the class decides between the fixed term and the chosen life"
+    );
+    assert!(
+        module.contains("export const NOTICE_LIVES = [10, 15, 20, 0] as const;")
+            && module.contains("export const DEFAULT_LIFE_S = 10;"),
+        "ten, fifteen or twenty seconds, or until closed; ten when nothing was chosen"
+    );
+    assert!(
+        module.contains("if (held || life === 0) return;"),
+        "a held region and a life switched off are the two cases with no clock"
     );
     assert!(
         module.contains("clearTimeout") && module.contains("timers.delete(id)"),
@@ -4411,12 +4538,399 @@ fn a_notice_expires_only_when_letting_it_go_is_safe() {
         !component.contains("setTimeout"),
         "no notice clock lives in a component that unmounts"
     );
+    // One hand on the region holds every notice of it: the handlers are the
+    // region's, not each card's, and the pointer and the focus both count.
+    let region = component
+        .split("class=\"notices\"")
+        .nth(1)
+        .and_then(|rest| rest.split("{#each shown as notice").next())
+        .expect("the region opens before its notices");
+    for handler in [
+        "onpointerenter=",
+        "onpointerleave=",
+        "onfocusin=",
+        "onfocusout=",
+    ] {
+        assert!(region.contains(handler), "the region listens to {handler}");
+    }
     assert!(
-        component.contains("onmouseenter={() => holdNotice(notice.id)}")
-            && component.contains("onmouseleave={() => releaseNotice(notice.id, notice.tone)}")
-            && component.contains("onfocusin=")
-            && component.contains("onfocusout="),
-        "pointer AND focus hold the notice open: a keyboard reader is a reader"
+        component.contains("if (want) holdNotices();")
+            && component.contains("else releaseNotices();"),
+        "pointer AND focus hold every notice open: a keyboard reader is a reader"
+    );
+}
+
+// Scenario: Un aviso no mueve la vista
+// Scenario: Abajo a la derecha no tapa el compositor
+// Scenario: El cuarto aviso se cuenta
+// Scenario: El aviso no quita el foco
+#[test]
+fn the_notices_float_in_a_corner_and_cover_nothing_one_writes_in() {
+    let component = read("desktop/ui/src/lib/components/Notices.svelte");
+    let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/Notices.svelte"));
+    let region = block(&css[css.find(".notices {").expect("the region is styled")..]);
+    assert!(
+        region.contains("position: fixed") && region.contains("right:"),
+        "the region floats over a corner, outside the document's flow: {region}"
+    );
+    assert!(
+        region.contains("width: min(360px, calc(100vw - 2 * var(--sp-4)))"),
+        "360 px at most, and never wider than the window leaves: {region}"
+    );
+    assert!(
+        css.contains("@media (max-width: 600px)"),
+        "a narrow window gives it the width there is"
+    );
+    // Mounted outside the shell, so it takes no height from the column.
+    let app = app();
+    let shell = app
+        .split("<div class=\"shell\">")
+        .nth(1)
+        .and_then(|rest| rest.split("<Notices ").next())
+        .expect("the shell comes before the notices");
+    assert!(
+        shell.contains("<StatusBar") && !main_region(&app).contains("<Notices"),
+        "the notices are mounted after the shell, never inside the column or the view"
+    );
+    assert_eq!(app.matches("<Notices ").count(), 1, "and only once");
+
+    // Where it sits is a rule, executed by `notice-place.test.ts`; the
+    // component measures the composer and the questions and obeys.
+    let place = read("desktop/ui/tests/notice-place.test.ts");
+    for case in [
+        "in the bottom corner the region ends above the composer, never over it",
+        "a view with no composer anchors the region to the status bar",
+        "in the top corner the region hangs under the top bar and stops at what it would cover",
+        "a question listed in the view is stepped over, and the nearest free room is taken",
+        "with no room left the region is not shown at all",
+    ] {
+        assert!(place.contains(case), "the executed case is missing: {case}");
+    }
+    assert!(
+        component.contains("avoid = \".composer, .ask\"")
+            && component.contains("placeRegion(corner, frame(), found.bands, GAP)"),
+        "what it never covers is the composer and a question that waits"
+    );
+
+    // Three at most; the rest is a count that opens the tray.
+    let module = read("desktop/ui/src/lib/notices.ts");
+    assert!(module.contains("export const VISIBLE_NOTICES = 3;"));
+    assert!(
+        component.contains("ordered.slice(0, VISIBLE_NOTICES)")
+            && component.contains("<button class=\"more\" onclick={openTray}>"),
+        "the fourth notice is counted in a control that opens the tray"
+    );
+
+    // It never takes the focus: nothing in it asks for it.
+    assert!(
+        !component.contains(".focus(") && !component.contains("autofocus"),
+        "a notice arrives without touching the focus"
+    );
+    // Its consequence is said with an icon and a word, and a failure or
+    // something lost interrupts a screen reader.
+    assert!(
+        component.contains("aria-live=\"polite\"")
+            && component.contains("role={ALERT.has(notice.kind) ? \"alert\" : undefined}")
+            && component.contains("$t((\"notices.kind.\" + notice.kind) as MessageKey)")
+            && component.contains("<Icon name={NOTICE_ICON[notice.kind]}"),
+        "the class is an icon and a word, never the colour alone"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for kind in [
+        "waiting", "turn", "failed", "expired", "update", "info", "warn", "danger",
+    ] {
+        assert_eq!(
+            messages
+                .matches(&format!("\"notices.kind.{kind}\""))
+                .count(),
+            2,
+            "both languages say the class `{kind}` in a word"
+        );
+    }
+}
+
+// Scenario: Cambiar la esquina rige en el siguiente aviso
+// Scenario: El bloqueo del sistema se dice
+#[test]
+fn the_notices_are_configured_and_rehearsed_in_settings() {
+    // What a state file means, old or new, is executed by `notice-settings.test.ts`.
+    let cases = read("desktop/ui/tests/notice-settings.test.ts");
+    for case in [
+        "nothing chosen is the bottom right corner, ten seconds, Meltemi's popup and every class on",
+        "what was chosen is what is read back, as the state file keeps it",
+        "a state written before these fields existed keeps what its only switch said",
+        "a class switched off says nothing, and the others keep saying it",
+        "that something waits cannot be switched off inside the window, only outside",
+        "with no medium nothing is said outside, whatever the classes say",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+
+    let settings = read("desktop/ui/src/lib/views/Settings.svelte");
+    assert!(
+        settings.contains(
+            "{ id: \"settings-notices\", label: $t(\"settings.tabs.notices\"), icon: \"bell\" }"
+        ),
+        "the notices have a destination of their own in Settings"
+    );
+    // Where, how long, by which way and which ones: each offers its values and
+    // writes the one chosen.
+    for (values, setter) in [
+        (
+            "{#each NOTICE_CORNERS as corner (corner)}",
+            "onclick={() => setNoticeCorner(corner)}",
+        ),
+        (
+            "{#each NOTICE_LIVES as seconds (seconds)}",
+            "onclick={() => setNoticeLifeChoice(seconds)}",
+        ),
+        (
+            "{#each NOTICE_MEDIA as medium (medium)}",
+            "onclick={() => setNoticeMedium(medium)}",
+        ),
+        (
+            "{#each NOTICE_CLASSES as cls (cls)}",
+            "setNoticeOff(toggledOff(noticeChoice.off, cls, event.currentTarget.checked))",
+        ),
+    ] {
+        assert!(
+            settings.contains(values) && settings.contains(setter),
+            "settings offers {values} and writes the choice"
+        );
+    }
+    // The rehearsal goes through the same module as a real notice, so it shows
+    // what was chosen: the corner the shell reads and the life the module holds.
+    assert!(
+        settings.contains("notify({ kind: \"waiting\", key: \"sample\", text, detail });")
+            && settings.contains("void rehearseOutside({ title: text, body: detail });"),
+        "the test notice is a notice like any other, inside and outside"
+    );
+    let app = app();
+    assert!(
+        app.contains("corner={noticeSettings($uiState).corner}"),
+        "the corner in force is the one just chosen"
+    );
+    let ui = read("desktop/ui/src/lib/ui-state.ts");
+    assert_eq!(
+        ui.matches("setNoticeLife(noticeSettings(").count(),
+        2,
+        "the life chosen reaches the module when it is read and when it is changed"
+    );
+
+    // The system's block is read when the person comes to look, and said with
+    // its remedy.
+    assert!(
+        settings.contains("if (category === \"settings-notices\") void readNoticesBlocked();")
+            && settings.contains("{#if $noticesBlocked}")
+            && settings.contains("{$t(BLOCKED_WORD[$noticesBlocked])}"),
+        "settings says that the system is blocking the notifications"
+    );
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    for remedy in [
+        "Actívalas en Configuración › Notificaciones, o usa la ventana de Meltemi.",
+        "Turn them on in Settings › Notifications, or use Meltemi's own window.",
+    ] {
+        assert!(
+            messages.contains(remedy),
+            "the block is said with its remedy: {remedy}"
+        );
+    }
+}
+
+#[test]
+fn every_notice_says_its_class_and_a_form_keeps_its_error_beside_its_field() {
+    // A notice pushed with no class would take the default, and the default
+    // is a guess about its consequence: each site says which one it is.
+    let mut stack = vec![repo_root().join("desktop/ui/src")];
+    let mut sites = 0;
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).expect("read src").flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !(name.ends_with(".svelte") || name.ends_with(".ts")) || name == "notices.ts" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            for (at, _) in text.match_indices("pushNotice(") {
+                let call = block_of_call(&text[at + "pushNotice".len()..]);
+                let class = call
+                    .trim()
+                    .trim_end_matches(',')
+                    .trim_end()
+                    .rsplit(',')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                assert!(
+                    matches!(class, "\"info\"" | "\"warn\"" | "\"danger\""),
+                    "{}: a notice is pushed without saying its class: pushNotice({call})",
+                    path.display()
+                );
+                sites += 1;
+            }
+        }
+    }
+    assert!(sites > 40, "the sites were found: {sites}");
+
+    // What keeps a form from being sent is said beside its field, not in a
+    // corner that leaves in ten seconds (avisos-que-se-van D5).
+    let home = read("desktop/ui/src/lib/views/Home.svelte");
+    assert!(
+        home.contains("launchError = $t(\"session.new.noProject\");")
+            && !home.contains("pushNotice($t(\"session.new.noProject\")"),
+        "an instruction with no project says so beside the composer"
+    );
+    // The fleet's forms are the dialog that adds a configuration and the one
+    // that renames it (flota-en-arbol): a refusal is read into the form and
+    // said beside the field it is about, and the dialog pushes no notice.
+    let dialog = read("desktop/ui/src/lib/components/FleetConfigDialog.svelte");
+    assert!(
+        dialog.contains("await show(readRefusal(raw));")
+            && dialog.contains("<p class=\"error\" id=\"fleet-new-name-error\">")
+            && dialog.contains("<p class=\"error\" role=\"alert\">")
+            && !dialog.contains("pushNotice("),
+        "a configuration that was refused says so beside its form"
+    );
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    assert!(
+        fleet.contains("renameRefusal = readRefusal(raw);")
+            && fleet.contains("<p class=\"error\" id=\"fleet-rename-error\">"),
+        "a name that was refused says so beside its field"
+    );
+    let review = read("desktop/ui/src/lib/views/Review.svelte");
+    for (state, markup) in [
+        (
+            "assignError = `${$t(\"common.error\")}: ${e?.message ?? String(raw)}`;",
+            "{#if assignError}<p class=\"fieldError\" role=\"alert\">{assignError}</p>{/if}",
+        ),
+        (
+            "actionError = `${e?.message ?? String(raw)}${detail}${remedy}`;",
+            "{#if actionError}<p class=\"fieldError\" role=\"alert\">{actionError}</p>{/if}",
+        ),
+    ] {
+        assert!(
+            review.contains(state) && review.contains(markup),
+            "the review keeps a form's error beside it: {markup}"
+        );
+    }
+}
+
+/// The arguments of a call whose opening parenthesis starts `text`.
+fn block_of_call(text: &str) -> &str {
+    let mut depth = 0usize;
+    for (at, ch) in text.char_indices() {
+        match ch {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &text[1..at];
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("a call that never closes");
+}
+
+// Scenario: El aviso que se fue sigue en la bandeja
+// Scenario: Abrir la bandeja lo da por visto
+// Scenario: Desde la bandeja se va a lo que nombra
+// Scenario: Vaciar no borra lo que nadie vio
+#[test]
+fn what_left_the_corner_waits_in_the_tray_of_the_status_bar() {
+    // What is seen and what is not is executed by `notice-tray.test.ts`.
+    let tests = read("desktop/ui/tests/notice-tray.test.ts");
+    for case in [
+        "an error that left the corner is listed unseen, and the status bar counts it",
+        "what waits, what was lost and what failed stay unseen; the rest is seen by leaving",
+        "closing a notice is a look, and so is going where it leads",
+        "opening the tray leaves the count of unseen at zero",
+        "emptying the seen ones keeps what arrived since the tray was closed",
+        "the tray lists the run, the most recent first, and no more than its cap",
+        "over the cap, what was seen goes before what nobody saw",
+    ] {
+        assert!(tests.contains(case), "the executed case is missing: {case}");
+    }
+    let module = read("desktop/ui/src/lib/notices.ts");
+    assert!(
+        module.contains("export const TRAY_CAP = 50;"),
+        "the tray remembers the last fifty of the run"
+    );
+    // In the client's memory and nowhere else: marks kept by the daemon are
+    // another change's.
+    assert!(
+        !module.contains("invoke(") && !module.contains("localStorage"),
+        "the tray is not written anywhere"
+    );
+
+    // The status bar carries it, with the count of what nobody has looked at.
+    let bar = read("desktop/ui/src/lib/components/StatusBar.svelte");
+    assert!(
+        bar.contains("<NoticeTray onGo={(target) => onNotice?.(target)} />"),
+        "the status bar offers the tray"
+    );
+    let tray = read("desktop/ui/src/lib/components/NoticeTray.svelte");
+    assert!(
+        tray.contains("{#if $unseenCount > 0}<span class=\"count\">{$unseenCount}</span>{/if}")
+            && tray.contains("$t(\"notices.bell\", { n: $unseenCount })"),
+        "the count is a number beside a word, and it is said to a screen reader"
+    );
+    assert!(
+        tray.contains("aria-haspopup=\"dialog\"") && tray.contains("aria-expanded={$trayOpen}"),
+        "the control says what it opens and whether it is open"
+    );
+    // Each row: its class in an icon and a word, its words, its hour and, when
+    // it names something, the way there.
+    for part in [
+        "<Icon name={NOTICE_ICON[notice.kind]}",
+        "$t((\"notices.kind.\" + notice.kind) as MessageKey)",
+        "relativeTime(iso(notice), $locale)",
+        "{#if notice.target}",
+        "onclick={() => go(notice)}",
+        "onclick={clearSeen}",
+    ] {
+        assert!(tray.contains(part), "a row of the tray carries `{part}`");
+    }
+    // Going from the tray is the same way as going from the corner.
+    let app = app();
+    assert!(
+        app.contains("onNotice={goToNotice}")
+            && app.contains("<Notices frame={noticeFrame} onGo={goToNotice}"),
+        "the tray and the corner lead through one function"
+    );
+    let go = app
+        .split("function goToNotice(target: NoticeTarget) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n  }").next())
+        .expect("the way to what a notice names");
+    assert!(
+        go.contains("openSessionTab(target.sessionId)"),
+        "a notice that names a session opens it: {go}"
+    );
+    // It has a key and an entry in the palette, and it owns its Escape.
+    assert!(
+        app.contains("if (event.key === \"b\") {"),
+        "the tray has a key"
+    );
+    let palette = read("desktop/ui/src/lib/components/Palette.svelte");
+    assert!(
+        palette.contains("else if (target.kind === \"notices\") openTray();"),
+        "and an entry in the palette"
+    );
+    assert!(
+        tray.contains("event.key !== \"Escape\"") && tray.contains("event.stopPropagation();"),
+        "Escape closes the tray and nothing behind it"
+    );
+    let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/NoticeTray.svelte"));
+    let panel = block(&css[css.find(".tray {").expect("the tray is styled")..]);
+    assert!(
+        panel.contains("overflow-y: auto") && panel.contains("overflow-x: hidden"),
+        "the tray scrolls only down: {panel}"
     );
 }
 
@@ -7076,18 +7590,28 @@ fn an_agents_message_is_drawn_from_data_and_never_from_html() {
 // Scenario: El aviso no mueve la vista
 // Scenario: El aviso no tapa dónde se escribe ni se decide
 // Scenario: El aviso dice qué y cómo
+// Scenario: Irse solo cuenta como más tarde
 #[test]
-fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
+fn the_update_notice_is_a_notice_and_names_each_piece_with_both_versions() {
     let notice = read("desktop/ui/src/lib/components/UpdateNotice.svelte");
     let css = stylesheet(&repo_root().join("desktop/ui/src/lib/components/UpdateNotice.svelte"));
-    let card = block(&css[css.find(".updateNotice {").expect("the notice is styled")..]);
+    // It has no place of its own any more: the region of the notices, which
+    // floats outside the flow and never sits over the composer, places it.
     assert!(
-        card.contains("position: fixed"),
-        "the notice is a card over the corner, outside the document's flow: {card}"
+        !css.contains("position:") && !css.contains("z-index"),
+        "the card takes its place from the region of the notices: {css}"
     );
+    let region = read("desktop/ui/src/lib/components/Notices.svelte");
     assert!(
-        card.contains("top:") && !card.contains("bottom:"),
-        "and not over the corner where one writes and decides: {card}"
+        region.contains("{#if notice.kind === \"update\" && update}")
+            && region.contains("{@render update()}"),
+        "the region draws the notice of a new version among the others"
+    );
+    let app = read("desktop/ui/src/App.svelte");
+    assert!(
+        app.contains("{#snippet updateCard()}<UpdateNotice />{/snippet}")
+            && app.contains("update={updateCard}"),
+        "and the shell hands it the card"
     );
     assert!(
         read("desktop/ui/tests/polish-browser.mjs")
@@ -7101,16 +7625,48 @@ fn the_update_notice_floats_and_names_each_piece_with_both_versions() {
         notice.contains("installed: row.installed") && notice.contains("latest: row.latest"),
         "each line says the installed version and the new one"
     );
-    let app = read("desktop/ui/src/App.svelte");
-    let shell = app
-        .split("<div class=\"shell\">")
-        .nth(1)
-        .and_then(|rest| rest.split("<UpdateNotice />").next())
-        .expect("the shell comes before the notice");
+    // What an update asks before it runs does not live in a card that leaves.
     assert!(
-        !shell.contains("<UpdateNotice"),
-        "the notice is mounted outside the shell, so it never joins its layout"
+        !notice.contains("ConfirmDialog") && app.contains("<UpdateFlow />"),
+        "the questions of an update are mounted by the shell, apart from the card"
     );
+
+    // Its life ending with nobody having touched it is "Later": the same call
+    // as the button, so the same versions do not open it again.
+    let module = read("desktop/ui/src/lib/updates.ts");
+    assert!(
+        module.contains("kind: \"update\",")
+            && module.contains("onExpire: () => void dismissNotice(),"),
+        "the card is raised as a notice whose clock ends in Later"
+    );
+    assert!(
+        module.contains(
+            "pinNotice(UPDATE_NOTICE, get(flow).step !== \"idle\" || get(results).length > 0);"
+        ),
+        "and it stays while an update runs or its result is still to be read"
+    );
+    let executed = read("desktop/ui/tests/notices.test.ts");
+    for case in [
+        "the clock tells whoever raised the notice that it left on its own",
+        "a notice that something still running keeps stays, and gets its clock back afterwards",
+    ] {
+        assert!(
+            executed.contains(case),
+            "the executed case is missing: {case}"
+        );
+    }
+    let browser = read("desktop/ui/tests/polish-browser.mjs");
+    for witness in [
+        "The update card kept a place of its own",
+        "The update card stayed past its life",
+        "Leaving on its own did not count as Later",
+        "The version that left on its own was lost",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }
 
 // Scenario: Ajustes consulta cuando se le pide
@@ -7214,29 +7770,394 @@ fn an_ending_session_is_read_once_more() {
     );
 }
 
+// Scenario: Un aviso no mueve la vista
+// Scenario: El error también se va
+// Scenario: El aviso que se fue sigue en la bandeja
+// Scenario: Doce permisos fuera de la vista son un aviso
+// Scenario: Abajo a la derecha no tapa el compositor
+// Scenario: El aviso no quita el foco
+// Scenario: Un turno que termina fuera de la vista avisa
+// Scenario: Un turno que termina a la vista no avisa
+// Scenario: Ir a responder deja el foco en la pregunta
+// Scenario: Cambiar la esquina rige en el siguiente aviso
+#[test]
+fn the_notices_are_driven_on_the_real_shell() {
+    // `npm run test:notices-ui` drives the real desktop over a fake daemon and
+    // measures what a reading of the sources cannot: where a notice sits, what
+    // it moves, where the focus is and when it leaves. Here it is checked that
+    // the scenario is still offered and that each witness is still there.
+    let package = read("desktop/ui/package.json");
+    assert!(
+        package.contains("\"test:notices-ui\": \"node scripts/forge-browser-smoke.mjs notices\""),
+        "the scenario of the notices can be run"
+    );
+    let browser = read("desktop/ui/tests/notices-browser.mjs");
+    for witness in [
+        // an error leaves at ten seconds and waits in the tray
+        "A failed action raised no notice",
+        "A notice moved the view",
+        "A notice that left moved the view",
+        "A notice took the focus from who was writing",
+        "The notice covered the composer",
+        "The notices take room from the view",
+        "The error left before its ten seconds",
+        "The error stayed past its ten seconds",
+        "The status bar did not count the error nobody saw",
+        "The tray did not keep the error as unseen",
+        "Opening the tray did not leave the count at zero",
+        "A confirmation outlived its six seconds",
+        // twelve permissions out of view are one notice
+        "Twelve permissions out of view piled",
+        "The notice did not carry its count",
+        "A notice offered to decide a permission",
+        "A permission of the session in view left a notice",
+        "The notice covered the composer that grew",
+        "The notice covered the options of a permission that waits",
+        // the finished turn, the counter and the ways to what a notice names
+        "A turn that finished out of view left no notice",
+        "A turn that finished in view left a notice",
+        "The fourth notice was not counted",
+        "The tray did not open the session a notice names",
+        "Going to answer did not leave the focus on the question",
+        "Following a notice decided a permission",
+        // the pause and the settings
+        "A notice left under the pointer that held it",
+        "Leaving the notice resumed its clock instead of restarting it",
+        "The test notice did not appear in the corner just chosen",
+        "The popup was not handed the test notice in the chosen corner",
+        "A life of twenty seconds ended at ten",
+        "A notice left although its life was switched off",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// Scenario: La ventana emergente no roba el foco
+// Scenario: Se cierra sola
+// Scenario: Pulsarla trae la sesión
+// Scenario: Doce permisos, una ventana
+#[test]
+fn the_popup_outside_the_window_keeps_the_focus_where_it_was_and_leads_to_the_session() {
+    // What the popup shows and for how long is executed by `popup-sheet.test.ts`,
+    // over the same board of notices the window uses for its own corner.
+    let cases = read("desktop/ui/tests/popup-sheet.test.ts");
+    for case in [
+        "twelve permissions of one session are one card of the popup, with its count",
+        "the popup shows three notices at most and counts the rest",
+        "a card of the popup lasts what a notice lasts, and a hand on it stops the clock",
+        "the sheet carries words and never a way to decide",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+    let module = read("desktop/ui/src/lib/notices.ts");
+    assert!(
+        module.contains("export const outside: NoticeBoard = createBoard();"),
+        "the popup has a board of its own, made like the one inside the window"
+    );
+
+    // The window: created unfocused and unfocusable, always on top and out of
+    // the taskbar, and never shown before its page measured what it shows.
+    // That those four words keep the focus where it was is measured in
+    // `docs/research/ventana-emergente-de-avisos.md`.
+    let host = read("desktop/src/popup.rs");
+    let build = host
+        .split("fn build(app: &tauri::AppHandle)")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("how the popup is created");
+    for word in [
+        ".focused(false)",
+        ".focusable(false)",
+        ".always_on_top(true)",
+        ".skip_taskbar(true)",
+        ".decorations(false)",
+        ".visible(false)",
+    ] {
+        assert!(
+            build.contains(word),
+            "the popup is created with `{word}`: {build}"
+        );
+    }
+    assert!(
+        host.contains("pub async fn notice_popup_show("),
+        "the popup is created from an asynchronous command: a synchronous one deadlocks on Windows"
+    );
+    let research = read("docs/research/ventana-emergente-de-avisos.md");
+    assert!(
+        research.contains("¿Toma el foco al mostrarse? | **No**")
+            && research.contains("¿Y al ocultarse y volver a mostrarse con otro tamaño? | **No**"),
+        "the measurement the popup rests on is written down"
+    );
+
+    // One popup for every notice: the main webview mirrors its board to it,
+    // and hides it when the last one left. The clocks never leave the webview.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(
+        stores.contains("outside.notices.subscribe(mirrorOutside),"),
+        "what is live outside the window is what the popup shows"
+    );
+    let mirror = stores
+        .split("function mirrorOutside(live: readonly Notice[]): void {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("the mirror of the popup");
+    assert!(
+        mirror.contains("void invoke(\"notice_popup_hide\")")
+            && mirror.contains("void invoke(\"notice_popup_show\", { corner: noticeSettings(state).corner, sheet })"),
+        "the popup is shown in the chosen corner and hidden when nothing is left: {mirror}"
+    );
+    assert!(
+        !host.contains("sleep") && !host.contains("Duration"),
+        "the host keeps no clock of its own"
+    );
+    // The pointer on the popup stops the same clocks, and a notice closed
+    // there leaves the same board.
+    let app = app();
+    for wiring in [
+        "listen<boolean>(\"notice:hold\", (event) => {",
+        "if (event.payload) outside.holdNotices();",
+        "else outside.releaseNotices();",
+        "listen<number>(\"notice:dismiss\", (event) => outside.dismissNotice(event.payload)),",
+    ] {
+        assert!(
+            app.contains(wiring),
+            "the shell listens to the popup: {wiring}"
+        );
+    }
+
+    // Following it brings the app to the front, minimized or not, and the
+    // shell opens what the notice names: the question, when one waits.
+    let front = host
+        .split("pub fn front(app: &tauri::AppHandle) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("how the app comes to the front");
+    let unminimize = front
+        .find("main.unminimize()")
+        .expect("it leaves the taskbar");
+    let focus = front.find("main.set_focus()").expect("it takes the focus");
+    assert!(
+        unminimize < focus && front.contains("main.show()"),
+        "a minimized window is restored before it is given the focus: {front}"
+    );
+    let activate = host
+        .split("pub fn notice_popup_activate(app: tauri::AppHandle, id: u64) {")
+        .nth(1)
+        .and_then(|rest| rest.split("\n}").next())
+        .expect("what following a notice of the popup does");
+    assert!(
+        activate.contains("front(&app);")
+            && activate.contains("app.emit_to(\"main\", \"notice:go\", id)"),
+        "the popup hands the notice back to the shell and decides nothing: {activate}"
+    );
+    let followed = app
+        .split("listen<number>(\"notice:go\", (event) => {")
+        .nth(1)
+        .and_then(|rest| rest.split("}),").next())
+        .expect("what the shell does with a followed notice");
+    assert!(
+        followed.contains("if (followed?.target) goToNotice(followed.target);"),
+        "a followed notice leads where a notice of the corner leads: {followed}"
+    );
+    assert!(
+        stores.contains("? { type: \"session\", sessionId: moment.sessionId, ask: moment.reason === \"permission\" }"),
+        "and one about a permission leads to its question"
+    );
+
+    // The main window coming back closes the popup, from both sides.
+    assert!(
+        app.contains("outside.reset();")
+            && read("desktop/src/lib.rs")
+                .contains("tauri::WindowEvent::Focused(true) => popup::hide(&closer),"),
+        "the popup closes when the main window has the focus again"
+    );
+    // The popup's page has no words of its own and no way to decide.
+    let page = read("desktop/ui/src/Popup.svelte");
+    for absent in [
+        "$t(",
+        "decidePending",
+        "PermissionAsk",
+        "permission/decide",
+        "daemon_request",
+    ] {
+        assert!(
+            !page.contains(absent),
+            "the popup's page reaches for `{absent}`"
+        );
+    }
+}
+
+// Scenario: Ir a responder deja el foco en la pregunta
+// Scenario: El aviso no decide
+#[test]
+fn a_notice_leads_to_the_question_and_never_decides() {
+    // The notice of a session that waits says so in its target, and the shell
+    // follows it to the question.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(
+        stores.contains("target: { type: \"session\", sessionId, ask: true },"),
+        "a notice of something that waits leads to its question"
+    );
+    let app = app();
+    assert!(
+        app.contains("if (target.ask) leadToQuestion(target.sessionId);"),
+        "activating it opens the session on its question"
+    );
+    // The session's own view takes the lead when it has the question on
+    // screen, and puts the focus where the up arrow would.
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    let lead = detail
+        .split(
+            "if ($askFocus !== sessionId || !active || !question || permissionUnavailable) return;",
+        )
+        .nth(1)
+        .and_then(|rest| rest.split("});").next())
+        .expect("the session's view takes the lead");
+    assert!(
+        lead.contains("askFocus.set(null);") && lead.contains("question.focusFirst();"),
+        "the focus lands on the question, once: {lead}"
+    );
+    // A lead nobody took is dropped: a later question must not take the focus
+    // from whoever is writing.
+    assert!(
+        stores.contains("askFocus.update((at) => (at === sessionId ? null : at))"),
+        "the lead does not outlive the moment it was given in"
+    );
+
+    // Neither the corner nor the tray can decide a permission: they have no
+    // way to, and nothing in them knows how.
+    for surface in [
+        "desktop/ui/src/lib/components/Notices.svelte",
+        "desktop/ui/src/lib/components/NoticeTray.svelte",
+    ] {
+        let source = read(surface);
+        for decider in [
+            "decidePending",
+            "onDecide",
+            "PermissionAsk",
+            "permission/decide",
+            "permissions.option.",
+        ] {
+            assert!(
+                !source.contains(decider),
+                "{surface} offers to decide a permission: {decider}"
+            );
+        }
+    }
+}
+
+// Scenario: Un turno que termina fuera de la vista avisa
+// Scenario: Un turno que termina a la vista no avisa
+#[test]
+fn a_turn_that_finishes_out_of_view_leaves_a_notice_that_leads_to_its_session() {
+    let cases = read("desktop/ui/tests/attention.test.ts");
+    for case in [
+        "a turn finished when a session that worked comes to wait for the next instruction",
+        "a session that starts waiting, or says again where it stands, finished nothing",
+        "a session that leaves life by itself is said once, by the door it left through",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    let said = stores
+        .split("const sayWhatHappened = (")
+        .nth(1)
+        .and_then(|rest| rest.split("const watching = [").next())
+        .expect("what a change of state says");
+    // Never for the session in front, and only if the person kept the class on.
+    assert!(
+        said.contains(
+            "if (sessionId !== get(viewedSession) && classOn(noticeSettings(get(uiState)), cls, \"inside\")) {"
+        ),
+        "the session in view gets no notice for its own turn: {said}"
+    );
+    assert!(
+        said.contains("say(\"notices.turn.text\", named)")
+            && said.contains("target: { type: \"session\", sessionId },"),
+        "the notice names the session and leads to it: {said}"
+    );
+    // A turn that starts again takes the notice back.
+    assert!(
+        said.contains("if (session.state === \"active\") withdrawNotice(`turn:${sessionId}`);"),
+        "a notice that stopped being true is not left in the corner: {said}"
+    );
+}
+
 // Scenario: Doce permisos no apilan nada
+// Scenario: Doce permisos fuera de la vista son un aviso
 // Scenario: El vencimiento nombra la sesión
 #[test]
-fn a_permission_leaves_no_notice_unless_it_is_lost() {
+fn a_permission_leaves_one_notice_per_session_out_of_view_and_none_in_view() {
+    // The rule is a function of how the queue changed, executed by
+    // `attention.test.ts` through the same notices module the surface uses.
+    let cases = read("desktop/ui/tests/attention.test.ts");
+    for case in [
+        "twelve permissions of a session that is not in view are one notice, with its count",
+        "a session in view gets no notice for what it asks: the question is in its composer",
+        "the same queue read twice raises nothing, and a count that goes down is not news",
+        "a request that expired waits for nobody",
+    ] {
+        assert!(cases.contains(case), "the executed case is missing: {case}");
+    }
+
     let stores = read("desktop/ui/src/lib/stores.ts");
+    // The arrival itself still says nothing: it calls the person, and the
+    // corner follows the queue, not each push.
     let arrival = stores
         .split("case \"permission/request\": {")
         .nth(1)
         .and_then(|rest| rest.split("case \"permission/timeout\"").next())
         .expect("the arrival of a request");
     assert!(
-        !arrival.contains("pushNotice(") && arrival.contains("attention("),
+        !arrival.contains("pushNotice(")
+            && !arrival.contains("notify(")
+            && arrival.contains("attention("),
         "a request calls the person and piles nothing: {arrival}"
     );
+    assert!(
+        stores.contains("waitingTransitions(waitingBefore, now, get(viewedSession))"),
+        "the corner follows the transitions of the queue, and knows which session is in view"
+    );
+    assert!(
+        stores.contains("kind: \"waiting\"")
+            && stores.contains("target: { type: \"session\", sessionId, ask: true }")
+            && stores.contains("withdrawNotice(`waiting:${sessionId}`)"),
+        "one notice per session, which leads to its question and leaves when nothing waits"
+    );
+    assert!(
+        stores.contains("if (get(pendingStatus) !== \"ready\") return;"),
+        "a queue being read again is not a queue that emptied"
+    );
+    // The shell is what knows which session is in front.
+    let app = app();
+    assert!(
+        app.contains("viewedSession.set(")
+            && app.contains(
+                "showSessions && activeSession !== null && activeSession !== NEW_SESSION_TAB"
+            ),
+        "the shell says which session is in view"
+    );
+    assert!(
+        stores.contains("if (sessionId) visitSession(sessionId);"),
+        "and looking at a session is seeing what the corner said of it"
+    );
+
     let timeout = stores
         .split("case \"permission/timeout\": {")
         .nth(1)
         .and_then(|rest| rest.split("case \"session/event\"").next())
         .expect("a request that timed out");
     assert!(
-        timeout.contains("pushNotice(")
+        timeout.contains("kind: \"expired\"")
             && timeout.contains("session: owner?.title || sessionId || \"?\""),
         "what was lost is said, by the session's title: {timeout}"
+    );
+    assert!(
+        timeout.contains("target: sessionId ? { type: \"session\", sessionId } : undefined"),
+        "and it leads to the session it names: {timeout}"
     );
     for view in ["SessionDetail", "Permissions"] {
         let source = read(&format!("desktop/ui/src/lib/views/{view}.svelte"));
@@ -7360,7 +8281,7 @@ fn an_open_app_keeps_asking_the_host() {
     // Only opens: the card may be open because the person asked for it back.
     let module = read("desktop/ui/src/lib/updates.ts");
     assert!(
-        module.contains("if (opensCard(force, view.notice)) noticeOpen.set(true);"),
+        module.contains("if (opensCard(force, view.notice) && says) noticeOpen.set(true);"),
         "an answer opens the card or leaves it as it was"
     );
 }
@@ -7761,4 +8682,141 @@ fn what_hangs_from_an_agent_has_one_name_in_every_view() {
     }
     assert_eq!(value(&es, "fleet.projectAgent"), "Agente de este proyecto");
     assert_eq!(value(&es, "fleet.howToInstall"), "Cómo instalarlo");
+}
+// Scenario: Una herramienta interna concedida dice por qué no se preguntó
+// Scenario: Pregunta todo explica la herramienta interna
+// Scenario: El menú de autonomía nombra las herramientas internas
+#[test]
+fn what_is_an_internal_tool_is_said_in_the_row_the_menu_and_the_question() {
+    // `npm test` executes the words in both languages on every platform; here
+    // it is checked that each case is still there and still reads what the
+    // surface imports.
+    let words = read("desktop/ui/tests/internal-tools.test.ts");
+    for needed in [
+        "../src/lib/event-words.ts",
+        "../src/lib/messages.ts",
+        "../src/lib/permission-ask.ts",
+        "the row of an internal tool says that nobody was asked, and whose tool it is",
+        "the autonomy menu says in which modes the internal tools pass",
+        "the question says that it is an internal tool and what it does not touch",
+    ] {
+        assert!(words.contains(needed), "internal-tools.test.ts: {needed}");
+    }
+    let asks = read("desktop/ui/tests/permission-ask.test.ts");
+    for case in [
+        "an internal tool is announced as one only on the daemon's word",
+        "a request that brings more than words is never told that it touches nothing",
+    ] {
+        assert!(asks.contains(case), "{case}");
+    }
+
+    // The provenance is read by its exact name and said with the agent's, in
+    // the catalogue's words: the identifier is never what is drawn.
+    assert!(
+        read("desktop/ui/src/lib/event-words.ts")
+            .contains("if (rule?.tool === \"internal\") return { by: \"internal\" };"),
+        "the log's name for it is matched whole"
+    );
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    let said = detail
+        .split("{:else if unasked?.by === \"internal\"}")
+        .nth(1)
+        .and_then(|rest| rest.split("{:else").next())
+        .expect("the row's branch for an internal tool");
+    assert!(
+        said.contains("$t(\"conv.by.internal\", { who: session ? agentNameOf(session)"),
+        "with the name of the agent that pilots the session: {said}"
+    );
+    assert!(
+        !said.contains("unasked.by}") && !said.contains("decided.rule.tool"),
+        "and never the identifier: {said}"
+    );
+
+    // The question: a title of its own and what the tool does not touch, only
+    // where the daemon says that the request is one. No rule is offered because
+    // the daemon offers none, which `e2e_herramientas_internas` asserts.
+    let logic = read("desktop/ui/src/lib/permission-ask.ts");
+    assert!(
+        logic.contains("if (isInternal(item)) return \"ask.internal\";")
+            && logic.contains("item.internal === true"),
+        "the title follows the daemon's word and nothing the request calls itself"
+    );
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    let explained = ask
+        .split("{#if internal}")
+        .nth(1)
+        .and_then(|rest| rest.split("{/if}").next())
+        .expect("the explanation");
+    assert!(
+        explained.contains("$t(\"ask.internal.what\")"),
+        "{explained}"
+    );
+    // The composer, the tray and the phone draw that one component.
+    for view in [
+        "desktop/ui/src/lib/views/SessionDetail.svelte",
+        "desktop/ui/src/lib/views/Permissions.svelte",
+        "desktop/ui/src/Mobile.svelte",
+    ] {
+        assert!(read(view).contains("<PermissionAsk"), "{view}");
+    }
+
+    // Both languages hold every word, so neither falls back to the other.
+    let catalogue = read("desktop/ui/src/lib/messages.ts");
+    for key in [
+        "\"ask.internal\":",
+        "\"ask.internal.what\":",
+        "\"conv.by.internal\":",
+    ] {
+        assert_eq!(
+            catalogue.matches(key).count(),
+            2,
+            "{key} in Spanish and English"
+        );
+    }
+    for words in [
+        "Leer el proyecto y las herramientas internas del agente pasan.",
+        "También lo que tus reglas permiten y las herramientas internas del agente.",
+        "Reading the project and the agent's internal tools pass.",
+        "Also what your rules allow and the agent's internal tools.",
+    ] {
+        assert!(catalogue.contains(words), "{words}");
+    }
+}
+
+// Scenario: Una herramienta interna concedida dice por qué no se preguntó
+// Scenario: Pregunta todo explica la herramienta interna
+// Scenario: El menú de autonomía nombra las herramientas internas
+#[test]
+fn an_internal_tool_is_driven_on_the_real_shell() {
+    // `npm run test:decisions-ui` drives the real desktop over a fake daemon:
+    // one internal tool the daemon granted, and one that waits where the
+    // session asks about everything. Here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/decisions-browser.mjs");
+    for witness in [
+        "An internal tool that passed did not say why: ",
+        "The row showed the identifier of the provenance: ",
+        "The menu did not say in which modes the internal tools pass: ",
+        "The question did not say that the tool is internal: ",
+        "The question did not name the tool",
+        "The question did not say what an internal tool does not touch: ",
+        "An internal tool was offered a rule: ",
+        "An internal tool was offered something to remember",
+        "A tool was called internal without the daemon saying so: ",
+        "A tool nobody vouched for was said to touch nothing",
+        "A command was announced as an internal tool",
+        "The digit did not decide the internal tool",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The fake daemon says it the way the real one does: a provenance in the
+    // rule's place for the grant, and a field of the entry for the question.
+    assert!(
+        browser.contains("rule: rule(\"project\", { tool: \"internal\" })")
+            && browser.contains("noRule: \"manual\", internal: true"),
+        "the scenario speaks the contract"
+    );
 }

@@ -407,6 +407,7 @@ fn permission_rules_and_queue_conform() {
         ],
         no_rule: None,
         offered_mode: Some(AutonomyMode::Semi),
+        internal: false,
     };
     assert_conforms("permission", "pendingPermission", &pending);
     // Every reason there can be for offering no rule, beside the command it is
@@ -511,6 +512,7 @@ fn permission_rules_and_queue_conform() {
                     file: Some("/repo/.meltemi/permissions.toml".into()),
                 },
             ],
+            internal_tools: None,
         },
     );
     assert_conforms(
@@ -663,6 +665,7 @@ fn what_governs_a_session_says_when_full_ends() {
             until: Some(AutonomyUntil::Turn),
             returns_to: Some(AutonomyMode::Semi),
             rules: Vec::new(),
+            internal_tools: Some(InternalTools::Pass),
         },
     );
     // A request never proposes the mode a person has to ask for.
@@ -679,6 +682,153 @@ fn what_governs_a_session_says_when_full_ends() {
             "expired": false,
             "offeredMode": "full"
         }),
+    );
+}
+
+#[test]
+fn an_internal_tool_that_waits_says_so_and_a_session_says_what_it_does_with_them() {
+    // Scenario: Manual pregunta también por una herramienta interna
+    let waiting = PendingPermission {
+        request_id: "perm-1".into(),
+        session_id: "sess-1".into(),
+        tool: "other".into(),
+        summary: "ToolSearch".into(),
+        options: vec![
+            PermissionOption {
+                option_id: "allow_once".into(),
+                name: "Allow once".into(),
+                kind: PermissionOptionKind::AllowOnce,
+            },
+            PermissionOption {
+                option_id: "reject".into(),
+                name: "Reject".into(),
+                kind: PermissionOptionKind::RejectOnce,
+            },
+        ],
+        no_rule: Some(NoRuleReason::Manual),
+        internal: true,
+        ..PendingPermission::default()
+    };
+    assert_conforms("permission", "pendingPermission", &waiting);
+    let wire = serde_json::to_value(&waiting).expect("serializes");
+    assert_eq!(wire["internal"], true);
+    assert_conforms(
+        "permission",
+        "changedParams",
+        &PermissionChangedParams {
+            pending: vec![waiting.clone()],
+        },
+    );
+
+    // What is not one does not say so: the field is absent, never `false`, so
+    // an entry of any other request is byte for byte what it was.
+    let other = PendingPermission {
+        internal: false,
+        ..waiting.clone()
+    };
+    let wire = serde_json::to_value(&other).expect("serializes");
+    assert!(wire.get("internal").is_none(), "{wire:#}");
+    assert_conforms("permission", "pendingPermission", &other);
+
+    // A daemon that does not know the field is still read, and reads as no.
+    let from_before = json!({
+        "requestId": "perm-1", "sessionId": "sess-1", "tool": "other",
+        "summary": "ToolSearch", "waitingSeconds": 0, "expired": false,
+        "options": [{ "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" }],
+    });
+    let older: PendingPermission =
+        serde_json::from_value(from_before.clone()).expect("an entry without the field");
+    assert!(!older.internal);
+    // And a client that does not look for it finds the entry it always did:
+    // nothing else of it moved, and nothing it required became optional.
+    let mut said = serde_json::to_value(&waiting).expect("serializes");
+    said.as_object_mut().expect("an entry").remove("internal");
+    assert_eq!(
+        serde_json::from_value::<PendingPermission>(said).expect("still an entry"),
+        other
+    );
+    // A daemon that says more than this client knows is read too.
+    let mut from_after = from_before;
+    from_after["internal"] = json!(true);
+    from_after["somethingLater"] = json!({ "a": 1 });
+    assert!(
+        serde_json::from_value::<PendingPermission>(from_after)
+            .expect("an entry with a field nobody knows yet")
+            .internal
+    );
+    // It is a boolean and nothing else.
+    for not_a_mark in [
+        json!("true"),
+        json!(1),
+        json!(null),
+        json!({ "value": true }),
+    ] {
+        let mut entry = serde_json::to_value(&waiting).expect("serializes");
+        entry["internal"] = not_a_mark;
+        assert_rejected("permission", "pendingPermission", &entry);
+    }
+
+    // What a session does with them, and why it asks when it does.
+    for (does, name) in [
+        (InternalTools::Pass, "pass"),
+        (InternalTools::AskManual, "ask_manual"),
+        (InternalTools::AskConfig, "ask_config"),
+        (InternalTools::AskAgent, "ask_agent"),
+        (InternalTools::Deny, "deny"),
+    ] {
+        let governing = PermissionRulesResult {
+            mode: None,
+            until: None,
+            returns_to: None,
+            rules: Vec::new(),
+            internal_tools: Some(does),
+        };
+        assert_conforms("permission", "rulesResult", &governing);
+        assert_eq!(does.as_str(), name);
+        assert_eq!(
+            serde_json::to_value(&governing).expect("serializes")["internalTools"],
+            name
+        );
+    }
+    // Scenario: Una razón que la CLI no conoce no rompe rules
+    //
+    // A daemon one release ahead that gives a reason of its own is still read:
+    // the reason as unknown, and everything else of the answer as it is. The
+    // schema is this version's, and does not hold that word.
+    let later: PermissionRulesResult = serde_json::from_value(json!({
+        "mode": "manual", "rules": [], "internalTools": "ask_policy"
+    }))
+    .expect("an answer with a reason this client does not know");
+    assert_eq!(later.mode, Some(AutonomyMode::Manual));
+    assert_eq!(later.internal_tools, Some(InternalTools::Unknown));
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &json!({ "rules": [], "internalTools": "ask_policy" }),
+    );
+    // And what a client reads as unknown is nothing a daemon writes.
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &serde_json::to_value(PermissionRulesResult {
+            internal_tools: Some(InternalTools::Unknown),
+            ..later
+        })
+        .expect("serializes"),
+    );
+    // A daemon from before does not say, and absent is not "they pass".
+    let older: PermissionRulesResult =
+        serde_json::from_value(json!({ "rules": [] })).expect("a result without the field");
+    assert_eq!(older.internal_tools, None);
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &json!({ "rules": [], "internalTools": "allow" }),
+    );
+    assert_rejected(
+        "permission",
+        "rulesResult",
+        &json!({ "rules": [], "internalTools": true }),
     );
 }
 
@@ -901,6 +1051,312 @@ fn session_list_and_log_conform() {
             lines: vec!["{\"v\":1}".into(), "{\"v\":1}".into()],
         },
     );
+}
+
+/// A file of `session/changes` with nothing optional in it.
+fn changed(path: &str, kind: ChangeKind) -> ChangedFile {
+    ChangedFile {
+        path: path.into(),
+        kind,
+        old_path: None,
+        added: None,
+        removed: None,
+        binary: false,
+        secret: false,
+    }
+}
+
+#[test]
+fn session_changes_conform() {
+    assert_conforms(
+        "session-changes",
+        "changesParams",
+        &SessionChangesParams {
+            project_root: Some("C:\\repos\\fixture".into()),
+            session_id: "sess-1".into(),
+        },
+    );
+    // The root is optional: a session id is enough to find it.
+    let by_id = SessionChangesParams {
+        project_root: None,
+        session_id: "sess-1".into(),
+    };
+    assert_conforms("session-changes", "changesParams", &by_id);
+    assert_eq!(
+        serde_json::to_value(&by_id).expect("encodes"),
+        json!({ "sessionId": "sess-1" }),
+        "an absent root is omitted, never sent as null"
+    );
+    assert_rejected(
+        "session-changes",
+        "changesParams",
+        &json!({ "projectRoot": "C:\\repos\\fixture" }),
+    );
+
+    // Against a checkpoint: every kind a comparison can say, with what each
+    // one carries.
+    let compared = SessionChangesResult {
+        session_id: "sess-1".into(),
+        tree: "C:\\repos\\fixture".into(),
+        point: Some(ChangesPoint {
+            kind: ChangesPointKind::Checkpoint,
+            rev: "0123456789abcdef0123456789abcdef01234567".into(),
+            git_ref: Some("refs/meltemi/checkpoints/free/sess-0-mock-agent".into()),
+            taken_at: Some(TS.into()),
+            session_id: Some("sess-0".into()),
+        }),
+        no_point: None,
+        files: vec![
+            ChangedFile {
+                added: Some(30),
+                removed: Some(0),
+                ..changed("src/new.rs", ChangeKind::Added)
+            },
+            ChangedFile {
+                added: Some(12),
+                removed: Some(3),
+                ..changed("src/cart/total.ts", ChangeKind::Modified)
+            },
+            ChangedFile {
+                added: Some(0),
+                removed: Some(40),
+                ..changed("src/old.rs", ChangeKind::Deleted)
+            },
+            ChangedFile {
+                old_path: Some("docs/draft.md".into()),
+                added: Some(0),
+                removed: Some(0),
+                ..changed("docs/final.md", ChangeKind::Renamed)
+            },
+            ChangedFile {
+                binary: true,
+                ..changed("logo.png", ChangeKind::Added)
+            },
+            ChangedFile {
+                added: Some(1),
+                removed: Some(1),
+                secret: true,
+                ..changed(".env", ChangeKind::Modified)
+            },
+        ],
+        total: 6,
+        added: 43,
+        removed: 44,
+        truncated: false,
+    };
+    assert_conforms("session-changes", "changesResult", &compared);
+    let encoded = serde_json::to_value(&compared).expect("encodes");
+    assert!(
+        encoded.get("noPoint").is_none(),
+        "with a point there is no reason for its absence: {encoded}"
+    );
+    assert_eq!(
+        encoded["files"][0],
+        json!({ "path": "src/new.rs", "kind": "added", "added": 30, "removed": 0 }),
+        "what a file does not carry is omitted"
+    );
+
+    // A lane compares against the revision it was cut from: no ref of its own
+    // and no moment it was taken.
+    let lane = SessionChangesResult {
+        tree: "C:\\repos\\fixture\\.meltemi\\worktrees\\dark-mode\\1-1-lane".into(),
+        point: Some(ChangesPoint {
+            kind: ChangesPointKind::LaneBase,
+            rev: "0123456789abcdef0123456789abcdef01234567".into(),
+            git_ref: None,
+            taken_at: None,
+            session_id: None,
+        }),
+        files: vec![],
+        total: 0,
+        added: 0,
+        removed: 0,
+        ..compared.clone()
+    };
+    assert_conforms("session-changes", "changesResult", &lane);
+    assert_eq!(
+        serde_json::to_value(&lane).expect("encodes")["point"],
+        json!({ "kind": "lane_base", "rev": "0123456789abcdef0123456789abcdef01234567" }),
+    );
+
+    // No point, for each reason the contract names: the log's files, no counts.
+    for reason in [
+        NoPointReason::NotAGitRepo,
+        NoPointReason::NoHistory,
+        NoPointReason::NotTaken,
+        NoPointReason::Gone,
+        NoPointReason::TreeGone,
+    ] {
+        assert_conforms(
+            "session-changes",
+            "changesResult",
+            &SessionChangesResult {
+                session_id: "sess-1".into(),
+                tree: "/home/dev/notes".into(),
+                point: None,
+                no_point: Some(reason),
+                files: vec![
+                    changed("draft.md", ChangeKind::Touched),
+                    changed("/home/dev/.config/tool.toml", ChangeKind::Touched),
+                ],
+                total: 2,
+                added: 0,
+                removed: 0,
+                truncated: false,
+            },
+        );
+    }
+
+    // A list cut at the bound says how many there were.
+    assert_conforms(
+        "session-changes",
+        "changesResult",
+        &SessionChangesResult {
+            files: vec![changed("a.rs", ChangeKind::Modified)],
+            total: 5000,
+            truncated: true,
+            ..compared.clone()
+        },
+    );
+
+    // What the schema refuses: a file that does not say how it differs, a kind
+    // or a reason nobody declared, a point with nothing to compare against, a
+    // count below zero and an answer that does not say whether it was cut.
+    let answer = |files: Value| {
+        json!({
+            "sessionId": "sess-1", "tree": "/repo", "files": files,
+            "total": 1, "added": 0, "removed": 0, "truncated": false,
+        })
+    };
+    for refused in [
+        answer(json!([{ "path": "a.rs" }])),
+        answer(json!([{ "path": "a.rs", "kind": "copied" }])),
+        answer(json!([{ "path": "", "kind": "added" }])),
+        answer(json!([{ "path": "a.rs", "kind": "added", "added": -1 }])),
+        json!({ "sessionId": "sess-1", "tree": "/repo", "files": [], "total": 0,
+                "added": 0, "removed": 0 }),
+        json!({ "sessionId": "sess-1", "tree": "/repo", "files": [], "total": 0,
+                "added": 0, "removed": 0, "truncated": false, "noPoint": "unknown" }),
+        json!({ "sessionId": "sess-1", "tree": "/repo", "files": [], "total": 0,
+                "added": 0, "removed": 0, "truncated": false,
+                "point": { "kind": "checkpoint" } }),
+        json!({ "sessionId": "sess-1", "tree": "/repo", "files": [], "total": 0,
+                "added": 0, "removed": 0, "truncated": false,
+                "point": { "kind": "stash", "rev": "0123456" } }),
+        json!({ "sessionId": "sess-1", "tree": "/repo", "files": [], "total": 0,
+                "added": 0, "removed": 0, "truncated": false,
+                "point": { "kind": "checkpoint", "rev": "0123456",
+                           "gitRef": "refs/heads/main" } }),
+    ] {
+        assert_rejected("session-changes", "changesResult", &refused);
+    }
+}
+
+#[test]
+fn session_diff_conforms() {
+    assert_conforms(
+        "session-changes",
+        "diffParams",
+        &SessionDiffParams {
+            project_root: None,
+            session_id: "sess-1".into(),
+            path: "src/cart/total.ts".into(),
+        },
+    );
+    for refused in [
+        json!({ "sessionId": "sess-1" }),
+        json!({ "path": "src/a.rs" }),
+        json!({ "sessionId": "sess-1", "path": "" }),
+    ] {
+        assert_rejected("session-changes", "diffParams", &refused);
+    }
+
+    let shown = SessionDiffResult {
+        session_id: "sess-1".into(),
+        path: "src/cart/total.ts".into(),
+        diff: "diff --git a/src/cart/total.ts b/src/cart/total.ts\n@@ -1 +1 @@\n-a\n+b\n".into(),
+        truncated: false,
+        binary: false,
+        secret: false,
+        no_point: None,
+    };
+    assert_conforms("session-changes", "diffResult", &shown);
+    assert_eq!(
+        serde_json::to_value(&shown)
+            .expect("encodes")
+            .as_object()
+            .expect("an object")
+            .len(),
+        4,
+        "a diff that was shown whole carries no reason for anything"
+    );
+
+    // Cut at the bound, and said.
+    assert_conforms(
+        "session-changes",
+        "diffResult",
+        &SessionDiffResult {
+            truncated: true,
+            ..shown.clone()
+        },
+    );
+    // Nothing to send, and why: binary, withheld, or no point at all.
+    for empty in [
+        SessionDiffResult {
+            diff: String::new(),
+            binary: true,
+            ..shown.clone()
+        },
+        SessionDiffResult {
+            diff: String::new(),
+            secret: true,
+            ..shown.clone()
+        },
+        SessionDiffResult {
+            diff: String::new(),
+            no_point: Some(NoPointReason::NotAGitRepo),
+            ..shown.clone()
+        },
+    ] {
+        assert_conforms("session-changes", "diffResult", &empty);
+    }
+    // An answer always says whether it was cut, and always carries the diff.
+    for refused in [
+        json!({ "sessionId": "sess-1", "path": "a.rs", "diff": "" }),
+        json!({ "sessionId": "sess-1", "path": "a.rs", "truncated": false }),
+        json!({ "sessionId": "sess-1", "path": "a.rs", "diff": "", "truncated": "no" }),
+    ] {
+        assert_rejected("session-changes", "diffResult", &refused);
+    }
+}
+
+// What a client of before these methods sends and reads is unchanged: the
+// methods are new, and no type that existed gained a required field.
+#[test]
+fn a_reader_of_session_changes_tolerates_what_it_does_not_know() {
+    // A daemon of later may say more about a file or about the point; a reader
+    // of today keeps what it knows and drops the rest.
+    let later = json!({
+        "sessionId": "sess-1", "tree": "/repo", "total": 1, "added": 2, "removed": 0,
+        "truncated": false, "comparedIn": 41,
+        "point": { "kind": "checkpoint", "rev": "0123456", "takenAt": TS, "tree": "abc" },
+        "files": [{ "path": "a.rs", "kind": "modified", "added": 2, "removed": 0, "mode": "100755" }],
+    });
+    let read: SessionChangesResult = serde_json::from_value(later).expect("decodes");
+    assert_eq!(read.files[0].added, Some(2));
+    assert_eq!(read.point.expect("a point").taken_at.as_deref(), Some(TS));
+    // And an answer of the smallest shape the schema allows decodes whole.
+    let smallest = json!({
+        "sessionId": "sess-1", "tree": "/repo", "files": [],
+        "total": 0, "added": 0, "removed": 0, "truncated": false,
+    });
+    let read: SessionChangesResult = serde_json::from_value(smallest).expect("decodes");
+    assert!(read.point.is_none() && read.no_point.is_none());
+    let diff: SessionDiffResult = serde_json::from_value(json!({
+        "sessionId": "sess-1", "path": "a.rs", "diff": "", "truncated": false,
+    }))
+    .expect("decodes");
+    assert!(!diff.binary && !diff.secret && diff.no_point.is_none());
 }
 
 #[test]

@@ -98,6 +98,29 @@ pub struct UiState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notices_enabled: Option<bool>,
 
+    /// The corner the notices float in: `bottom` or `top`. Absent — every
+    /// profile written before the choice existed — means the bottom right
+    /// (avisos-que-se-van D3).
+    #[serde(default)]
+    pub notice_corner: Option<String>,
+
+    /// How long a notice lives, in seconds; `0` keeps it until it is closed.
+    /// Absent means ten (avisos-que-se-van D2).
+    #[serde(default)]
+    pub notice_life: Option<u32>,
+
+    /// How the app says it outside its window: `popup`, `system` or `none`.
+    /// Absent means its own popup, unless `notices_enabled` said off before
+    /// this field existed: the surface reads the two together
+    /// (avisos-que-se-van D6).
+    #[serde(default)]
+    pub notice_medium: Option<String>,
+
+    /// The classes of notice that were switched off. Empty means none
+    /// (avisos-que-se-van D5).
+    #[serde(default)]
+    pub notice_off: Vec<String>,
+
     /// Whether the sidebar lists the open tabs (abiertas-plegadas). Absent means
     /// folded: the tabs are already in the strip and in the tree.
     #[serde(default)]
@@ -272,6 +295,54 @@ mod tests {
         let old: super::UiState = serde_json::from_str(r#"{"locale": "es"}"#).expect("parses");
         assert!(old.fleet_folds.is_empty());
         assert!(serde_json::to_value(&old).expect("serializes")["fleetFolds"].is_object());
+    }
+    // Scenario: La elección vuelve al arrancar
+    #[test]
+    fn what_was_chosen_about_the_notices_survives_a_restart() {
+        // What the surface sends when the person chooses twenty seconds, the
+        // top corner, the system's notification and no notice for a turn.
+        let raw = r#"{
+            "noticeCorner": "top",
+            "noticeLife": 20,
+            "noticeMedium": "system",
+            "noticeOff": ["turn"],
+            "noticesEnabled": true
+        }"#;
+        let state: super::UiState = serde_json::from_str(raw).expect("parses");
+        assert_eq!(state.notice_life, Some(20));
+        // Saved, and read again by the next run.
+        let saved = serde_json::to_string(&state).expect("serializes");
+        let again: super::UiState = serde_json::from_str(&saved).expect("parses again");
+        assert_eq!(again.notice_corner.as_deref(), Some("top"));
+        assert_eq!(
+            again.notice_life,
+            Some(20),
+            "twenty seconds are twenty seconds after a restart"
+        );
+        assert_eq!(again.notice_medium.as_deref(), Some("system"));
+        assert_eq!(again.notice_off, vec!["turn".to_string()]);
+
+        // "Until I close it" is zero, and zero is kept: it is a life, not an absence.
+        let forever: super::UiState = serde_json::from_str(r#"{"noticeLife": 0}"#).expect("parses");
+        let saved = serde_json::to_value(&forever).expect("serializes");
+        assert_eq!(saved["noticeLife"], 0);
+    }
+
+    #[test]
+    fn a_file_from_before_the_notice_settings_reads_as_their_defaults() {
+        // An earlier file: none of the four fields, and the one switch it had.
+        let old: super::UiState =
+            serde_json::from_str(r#"{"locale": "es", "noticesEnabled": false}"#).expect("parses");
+        assert!(old.notice_corner.is_none());
+        assert!(old.notice_life.is_none());
+        assert!(old.notice_medium.is_none());
+        assert!(old.notice_off.is_empty());
+        // The old switch is kept as it was: the surface reads "off" as "say
+        // nothing outside" until the person chooses a medium.
+        assert_eq!(old.notices_enabled, Some(false));
+        let saved = serde_json::to_value(&old).expect("serializes");
+        assert_eq!(saved["noticesEnabled"], false);
+        assert!(saved["noticeMedium"].is_null(), "{saved}");
     }
 
     use super::*;

@@ -4,6 +4,9 @@
 // Persisted by the Rust side in the user's data directory (design D3).
 
 import { joinWork, type WorkGroups } from "./work-groups";
+import type { NoticeCorner } from "./notice-place";
+import { noticeSettings, type NoticeClass, type NoticeMedium } from "./notice-settings";
+import { setNoticeLife } from "./notices";
 import { invoke } from "@tauri-apps/api/core";
 import { get, writable, type Readable } from "svelte/store";
 
@@ -45,10 +48,20 @@ export interface UiState {
    * that is not here is shown as it is born (flota-en-arbol design D1).
    */
   fleetFolds: Record<string, boolean>;
-  /** Whether OS notices are on. Absent means on: the surface asks for the
-      permission at the first real moment, so the default costs nothing until
-      there is something to say (avisos-de-escritorio design D1). */
+  /** Whether anything is said outside the window. Absent means yes. It is the
+      switch that existed before the medium did, and it is kept in step with it
+      so that a state written by one version reads the same in another
+      (avisos-de-escritorio design D1, avisos-que-se-van D6). */
   noticesEnabled: boolean;
+  /** The corner the notices float in. Absent means the bottom right. */
+  noticeCorner: NoticeCorner | null;
+  /** How long a notice lives, in seconds; 0 keeps it until it is closed.
+      Absent means ten. */
+  noticeLife: number | null;
+  /** How the app says it outside its window. Absent means its own popup. */
+  noticeMedium: NoticeMedium | null;
+  /** The classes of notice that were switched off. Empty means none. */
+  noticeOff: NoticeClass[];
   /** Whether the desktop looks for new versions when it opens. Absent means
       on; config.toml can still turn it off (actualizar-desde-el-cliente D5). */
   updatesEnabled: boolean;
@@ -74,6 +87,10 @@ const EMPTY: UiState = {
   fleetGreeted: false,
   fleetFolds: {},
   noticesEnabled: true,
+  noticeCorner: null,
+  noticeLife: null,
+  noticeMedium: null,
+  noticeOff: [],
   updatesEnabled: true,
   updateOnExit: false,
 };
@@ -95,8 +112,10 @@ export async function loadUiState(): Promise<UiState> {
   state.editorRecents ??= {};
   state.paletteUsage ??= {};
   state.fleetFolds ??= {};
+  state.noticeOff ??= [];
   store.set(state);
   loaded = true;
+  setNoticeLife(noticeSettings(state).life);
   applyTheme(state.theme ?? "system");
   applyReading(state.textScale, state.compact);
   return state;
@@ -181,9 +200,28 @@ export function setActiveProject(root: string | null): void {
   persist({ ...get(store), activeProject: root });
 }
 
-/** Turns OS notices on or off; the attention request keeps its own rule. */
-export function setNoticesEnabled(on: boolean): void {
-  persist({ ...get(store), noticesEnabled: on });
+/** The corner the notices float in, from the next one on. */
+export function setNoticeCorner(corner: NoticeCorner): void {
+  persist({ ...get(store), noticeCorner: corner });
+}
+
+/** How long a notice lives, from the next one on. Zero keeps it until closed. */
+export function setNoticeLifeChoice(seconds: number): void {
+  persist({ ...get(store), noticeLife: seconds });
+  setNoticeLife(noticeSettings(get(store)).life);
+}
+
+/**
+ * How the app says it outside its window: its own popup, the system's
+ * notification, or nothing. The attention request keeps its own rule.
+ */
+export function setNoticeMedium(medium: NoticeMedium): void {
+  persist({ ...get(store), noticeMedium: medium, noticesEnabled: medium !== "none" });
+}
+
+/** Switches a class of notice on or off. */
+export function setNoticeOff(off: NoticeClass[]): void {
+  persist({ ...get(store), noticeOff: off });
 }
 
 /** Turns the automatic check for new versions on or off. */

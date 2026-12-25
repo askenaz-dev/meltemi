@@ -46,6 +46,8 @@ When you choose to update, the files come from the same release the check named:
 - **"Later"** in the notice puts it away. The status bar keeps **New version** at hand while
   there is one to apply, and the notice does not open on its own again until a different
   version is published.
+- **Left alone**, the notice goes away at the end of its life like any other notice, and that
+  counts as "Later". While an update runs, and until you have read its result, it stays.
 
 ## Prepare the installer on exit
 

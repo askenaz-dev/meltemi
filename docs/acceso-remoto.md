@@ -230,6 +230,10 @@ de especificaciones. Existe en el código del producto, pero la release publicad
 un APK. La [guía de compilación](../mobile/README.md) describe el build para desarrolladores.
 No hay distribución iOS publicada.
 
+Mientras está abierto, el compañero muestra sus avisos arriba de la pantalla y se van solos: un
+turno que terminó, una sesión que espera, un permiso que venció. Tocar uno abre su sesión. La
+duración se elige en sus ajustes. No envía notificaciones del sistema.
+
 **Cómo se empareja.** La app genera una clave propia la primera vez que arranca y la muestra
 en su pantalla sin túnel, con un control para copiarla. Esa línea va a `~/.ssh/authorized_keys`
 en la máquina que corre `meltemid`; luego escribes `usuario@host[:puerto]` en la app y conectas.
@@ -307,6 +311,7 @@ prevalece:
 | `[permissions] implement-wait` | `30` | Segundos de espera en los turnos de `implement`. |
 | `[permissions] no-client-grace` | `30` | Segundos que tolera una desconexión antes de denegar peticiones pendientes. |
 | `[permissions] project-reads` | `"allow"` | Leer y buscar en el proyecto pasa sin preguntar. Con `"ask"` en cualquiera de los dos archivos, pregunta: el proyecto no lo puede deshacer. |
+| `[permissions] internal-tools` | `"allow"` | Las herramientas internas del agente, las que solo organizan su propio trabajo, pasan sin preguntar cuando lo pilota un adaptador propio de Meltemi. Con `"ask"` en cualquiera de los dos archivos, preguntan: el proyecto no lo puede deshacer. Cualquier otro valor que no sea `"allow"` también pregunta, y deja un diagnóstico. |
 | `[sessions] idle-timeout` | `900` | Segundos que una sesión conserva al agente esperando otra instrucción; `0` no espera. |
 | `[sessions] max-idle` | `3` | Sesiones que pueden esperar a la vez; al alcanzar el límite cierra la espera más antigua. |
 | `[sessions] lever-wait` | `30` | Segundos para que el agente confirme el modelo o esfuerzo solicitado. |

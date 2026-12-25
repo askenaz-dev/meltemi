@@ -226,6 +226,11 @@ editor. It exists in the product source, but the published release does not dist
 The [build guide](../../mobile/README.md) describes building it for developers. No iOS distribution
 is published.
 
+While it is open, the companion shows its notices at the top of the screen and they leave by
+themselves: a turn that finished, a session that waits, a permission that timed out. Tapping one
+opens its session. You choose how long they stay in its settings. It sends no system
+notifications.
+
 The phone uses its own SSH client to reach `meltemi bridge`. The app generates its own key and
 shows the public part for you to add to the server's `authorized_keys`. Revoke access by removing
 that line. The private key is encrypted in app storage; the system keystore protects the material
@@ -275,6 +280,7 @@ These settings go in user `config.toml` or the project's `.meltemi/config.toml`;
 | `[permissions] implement-wait` | `30` | Seconds to wait in `implement` turns. |
 | `[permissions] no-client-grace` | `30` | Seconds tolerated without a client before pending requests are denied. |
 | `[permissions] project-reads` | `"allow"` | Reading and searching the project goes through without asking. With `"ask"` in either file it asks: the project cannot undo it. |
+| `[permissions] internal-tools` | `"allow"` | The agent's internal tools, the ones that only organise its own work, go through without asking when an adapter of Meltemi's own pilots it. With `"ask"` in either file they ask: the project cannot undo it. Any other value that is not `"allow"` asks too, and leaves a diagnostic. |
 | `[sessions] idle-timeout` | `900` | Seconds to keep an agent waiting for another instruction; `0` does not wait. |
 | `[sessions] max-idle` | `3` | Maximum waiting sessions; reaching it closes the oldest wait. |
 | `[sessions] lever-wait` | `30` | Seconds for an agent to confirm a requested model or effort. |

@@ -439,7 +439,9 @@
       launchError = $t("forge.incomplete"); return;
     }
     if (!root) {
-      pushNotice($t("session.new.noProject"), "danger");
+      // What keeps the instruction from being sent is said beside it, not in
+      // a corner (avisos-que-se-van D5).
+      launchError = $t("session.new.noProject");
       return;
     }
     launchError = "";
@@ -886,6 +888,7 @@
     </div>
 
     {#if !root}
+      {#if launchError}<p class="warnLine" role="alert">{launchError}</p>{/if}
       <button class="primary openFolder" onclick={() => void openFolder()}>{$t("projects.open")}</button>
     {:else if !loading && ((agent && !chosen) || (selectedInstallation && !selected))}
       <p class="warnLine" role="alert">{$t("work.unavailable")}</p>
