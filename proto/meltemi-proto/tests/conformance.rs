@@ -5367,6 +5367,7 @@ fn the_rules_a_project_brings_conform() {
         remedy: Some("Read the rules again with permission/project-rules.".into()),
         candidates: None,
         lever_refused: None,
+        subscription_refused: None,
     };
     assert_conforms("error", "errorData", &changed);
     let catalog = schema_doc("error");
