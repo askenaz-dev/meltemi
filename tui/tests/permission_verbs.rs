@@ -223,6 +223,7 @@ async fn the_permission_verbs_end_to_end() {
     denying_without_a_rejection_cancels(&endpoint).await;
     what_no_longer_waits_is_not_decided(&endpoint).await;
     what_a_session_remembers_and_decides_alone(&endpoint).await;
+    the_agents_internal_tools(&endpoint).await;
     from_a_shell_with_no_terminal(&endpoint).await;
 
     daemon.abort();
@@ -292,6 +293,11 @@ async fn the_listing_and_the_simple_approval(endpoint: &str) {
 /// Starts a session that stays after its turn, so that its rules and its autonomy
 /// have something to govern.
 async fn staying(endpoint: &str, root: &Path, path: &str) -> (Peer, String) {
+    told(endpoint, root, &writing(root, path)).await
+}
+
+/// The same, with the instruction as it is.
+async fn told(endpoint: &str, root: &Path, instruction: &str) -> (Peer, String) {
     let (peer, mut incoming) = client(endpoint).await;
     tokio::spawn(async move { while incoming.recv().await.is_some() {} });
     let started = peer
@@ -299,7 +305,7 @@ async fn staying(endpoint: &str, root: &Path, path: &str) -> (Peer, String) {
             methods::SESSION_START,
             &json!({
                 "projectRoot": root_str(root),
-                "instruction": writing(root, path),
+                "instruction": instruction,
                 "detach": true
             }),
         )
@@ -401,6 +407,123 @@ async fn what_a_session_remembers_and_decides_alone(endpoint: &str) {
     for root in [root, bare] {
         let _ = std::fs::remove_dir_all(&root);
     }
+}
+
+/// A fixture project whose agent is the mock as an entry of a registry the
+/// project's own configuration names, and which calls it bundled. That is not
+/// the registry compiled into the daemon, so the daemon takes no word of this
+/// agent's about its tools. `extra` is appended to the configuration.
+fn called_bundled_fixture(tag: &str, extra: &str) -> PathBuf {
+    let mock = mock_agent_bin().display().to_string().replace('\\', "/");
+    let root = std::env::temp_dir().join(format!("meltemi-cli-own-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(root.join(".meltemi")).unwrap();
+    let registry = root.join(".meltemi/registry.toml");
+    std::fs::write(
+        &registry,
+        format!(
+            "version = \"cli\"\n\n[[agents]]\nid = \"own-agent\"\nname = \"Own agent\"\n\
+             level = 1\nbin = '{mock}'\nacp-args = ['--load-session']\nbundled = true\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        root.join(".meltemi/config.toml"),
+        format!(
+            "[agent]\nid = \"own-agent\"\n\n[fleet]\nregistry = '{}'\n\n{extra}",
+            registry.display().to_string().replace('\\', "/")
+        ),
+    )
+    .unwrap();
+    root
+}
+
+/// The last line of what a command printed.
+fn last_line(stdout: &str) -> &str {
+    stdout.lines().last().unwrap_or_default()
+}
+
+// Scenario: rules dice por qué preguntan
+//
+// The agent here marks its own requests as internal, and nobody vouches for
+// it: `rules` says that they ask and why, and `permissions` lists its request
+// like any other tool's. That they pass, and the mark on the one that waits,
+// are said for an adapter of Meltemi's own: the words are executed in
+// `decide::tests`, and the path end to end in the daemon's
+// `e2e_herramientas_internas_adaptador`.
+async fn the_agents_internal_tools(endpoint: &str) {
+    const INTERNAL: &str = "look it up\nINTERNAL: select:Read,Edit";
+    let mut known: Vec<String> = Vec::new();
+    for (tag, root) in [
+        (
+            "pinned",
+            fixture("internal-pinned", &["--load-session"], ""),
+        ),
+        ("called-bundled", called_bundled_fixture("internal", "")),
+    ] {
+        let (peer, session) = told(endpoint, &root, INTERNAL).await;
+        let waiting = next_request(endpoint, &known).await;
+        let request = id_of(&waiting);
+        known.push(request.clone());
+        let (code, stdout, stderr) = run(endpoint, &["rules", &session]).await;
+        assert_eq!(code, 0, "{tag}: {stderr}");
+        assert!(stdout.starts_with("autonomy: rules"), "{tag}: {stdout}");
+        assert_eq!(
+            last_line(&stdout),
+            "internal tools of the agent ask (no adapter of Meltemi's own pilots this agent)",
+            "{tag}: {stdout}"
+        );
+        // As a field, for a script.
+        let (code, stdout, _) = run(endpoint, &["--json", "rules", &session]).await;
+        assert_eq!(code, 0);
+        let governing: Value = serde_json::from_str(stdout.trim()).expect("one JSON object");
+        assert_eq!(
+            governing["internalTools"], "ask_agent",
+            "{tag}: {governing}"
+        );
+
+        // Its request is listed like any other tool's, with no mark.
+        let (code, stdout, stderr) = run(endpoint, &["permissions"]).await;
+        assert_eq!(code, 0, "{tag}: {stderr}");
+        assert!(
+            stdout.contains("FindTools") && !stdout.contains("internal tool:"),
+            "{tag}: {stdout}"
+        );
+        let (_, stdout, _) = run(endpoint, &["--json", "permissions"]).await;
+        let listed: Value = serde_json::from_str(stdout.trim()).expect("one JSON object");
+        let entry = listed["pending"]
+            .as_array()
+            .expect("the queue")
+            .iter()
+            .find(|entry| entry["requestId"] == request.as_str())
+            .expect("the request");
+        assert!(entry.get("internal").is_none(), "{tag}: {entry}");
+        let (code, _, stderr) = run(endpoint, &["deny", &request]).await;
+        assert_eq!(code, 0, "{tag}: {stderr}");
+        let (code, _, _) = run(endpoint, &["cancel", &session]).await;
+        assert_eq!(code, 0);
+        peer.close();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Where a file asks for the question back, that is the reason given, by
+    // the key a person would look for.
+    let asking =
+        called_bundled_fixture("internal-ask", "[permissions]\ninternal-tools = \"ask\"\n");
+    let (peer, session) = told(endpoint, &asking, INTERNAL).await;
+    let waiting = next_request(endpoint, &known).await;
+    let (_, stdout, _) = run(endpoint, &["rules", &session]).await;
+    assert_eq!(
+        last_line(&stdout),
+        "internal tools of the agent ask (internal-tools = \"ask\")",
+        "{stdout}"
+    );
+    let (code, _, stderr) = run(endpoint, &["deny", &id_of(&waiting)]).await;
+    assert_eq!(code, 0, "{stderr}");
+    let (code, _, _) = run(endpoint, &["cancel", &session]).await;
+    assert_eq!(code, 0);
+    peer.close();
+    let _ = std::fs::remove_dir_all(&asking);
 }
 
 // Scenario: deny elige el rechazo del agente o cancela

@@ -174,6 +174,19 @@ One component asks, in the composer, in the tray and on the phone
   writing, digits count only with the focus on it, and nothing counts in its first
   half second.
 - `--warn` marks a file that governs the agent, always with its sentence.
+- **An internal tool says what it is.** A tool of the agent's that only
+  organises its own work reaches a person only in `manual`, or where the
+  configuration asks. Then the title reads "Claude Code wants to use an internal
+  tool", and a sentence under it says what that means: it does not touch files,
+  run commands or reach the network. The words come from the daemon's mark on
+  the waiting entry, never from the request's own title, and such a request
+  offers no rule to remember.
+- **What passed without asking says why, in the daemon's own place.** A call
+  granted for being internal reads "not asked: an internal tool of Claude Code"
+  where a contained read reads "not asked: reading the project". On the phone
+  that line is an element of its own under the call, with the check icon, and a
+  reason the agent gives for a failure is said after "failed:". Nothing the
+  agent writes, a title or a reason, can be read as that line.
 
 The autonomy of a session is always visible in its composer, says in words what
 each mode lets through, and is changed there. Raising it on the phone asks for a
@@ -212,6 +225,11 @@ nobody forgets that it is on.
 
 In the terminal the same mode is the glyph `△`, with the ASCII twin `/!\`, and
 its word.
+
+An internal tool that waits is, in the terminal's tray, the glyph `◇` with the
+ASCII twin `<>` and the words "internal tool". The mark goes before the kind and
+the title, which are the agent's to write, and both are drawn with the mark's
+glyph escaped: a title cannot draw the mark for itself.
 
 ## Entity identity
 

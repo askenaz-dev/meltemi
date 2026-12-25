@@ -1643,11 +1643,21 @@ fn render_permissions(frame: &mut Frame, area: Rect, live: &LiveData, ctx: &Shel
             row.expired,
             ctx.lang,
         );
+        // Said on the daemon's word and never on the request's own: a tool of
+        // the agent's that only organises its work. It goes before the kind
+        // and the title, which are the agent's to write, so that neither can
+        // put it there; and neither is drawn with the mark's symbol.
+        let mark = glyphs::INTERNAL.text(&ctx.present);
+        let internal = if row.internal {
+            format!(" {mark} {}", glyphs::internal_word(ctx.lang))
+        } else {
+            String::new()
+        };
         let label = format!(
-            "{marker} {} {word}  {}  {}  [{timing}]",
+            "{marker} {} {word}{internal}  {}  {}  [{timing}]",
             glyph.text(&ctx.present),
-            row.tool,
-            row.summary
+            glyphs::without(&row.tool, mark),
+            glyphs::without(&row.summary, mark)
         );
         if i == live.permission_selected {
             lines.push(Line::styled(label, ctx.emphasis()));
@@ -4517,6 +4527,122 @@ mod tests {
             out.contains("cargo test") && out.contains(".meltemi/permissions.toml"),
             "the rule and its file are shown for confirmation:\n{out}"
         );
+    }
+
+    #[test]
+    fn the_tray_marks_an_internal_tool_beside_its_name() {
+        // Scenario: La bandeja marca la herramienta interna que espera
+        let waiting = |request_id: &str, summary: &str, internal: bool| {
+            let mut row = pending(request_id, "other", false, false);
+            row.summary = summary.into();
+            row.no_rule = Some(meltemi_proto::NoRuleReason::Manual);
+            row.internal = internal;
+            row
+        };
+        let mut live = connected();
+        live.apply(Update::PermissionQueue(vec![
+            waiting("perm-1", "ToolSearch", true),
+            // One the daemon says nothing of, whatever it calls itself.
+            waiting("perm-2", "internal", false),
+        ]));
+
+        let out = draw(&permissions_view(), &live, &ctx(default_present()), 110, 24);
+        assert!(
+            out.contains("esperando ◇ herramienta interna  other  ToolSearch  ["),
+            "beside its name and before it, with a symbol and a word:\n{out}"
+        );
+        assert!(
+            out.contains("esperando  other  internal  [")
+                && out.matches("herramienta interna").count() == 1,
+            "and only where the daemon says so:\n{out}"
+        );
+        assert!(
+            out.contains("sin regla: la sesión lo pregunta todo"),
+            "the selected one still says why no rule is offered:\n{out}"
+        );
+
+        // The ASCII twin, and the word still there.
+        let ascii = Presentation::resolve(&PresentationEnv {
+            ascii_flag: true,
+            ..Default::default()
+        });
+        let out = draw(&permissions_view(), &live, &ctx(ascii), 110, 24);
+        assert!(
+            out.contains("esperando <> herramienta interna  other  ToolSearch  ["),
+            "{out}"
+        );
+        assert!(!out.contains('◇'), "{out}");
+
+        // And in English.
+        let english = ShellCtx {
+            lang: Lang::En,
+            ..ctx(default_present())
+        };
+        let out = draw(&permissions_view(), &live, &english, 110, 24);
+        assert!(
+            out.contains("waiting ◇ internal tool  other  ToolSearch  ["),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn a_title_cannot_write_the_trays_mark_for_itself() {
+        // Scenario: La bandeja marca la herramienta interna que espera
+        // Scenario: Un título no dibuja la marca de la bandeja
+        //
+        // The kind and the title are the agent's to write. The mark goes
+        // before both, where neither reaches, and neither is drawn with the
+        // mark's symbol: what a title writes of it is shown escaped.
+        let posing = |title: &str, tool: &str| {
+            let mut row = pending("perm-9", tool, false, false);
+            row.summary = title.into();
+            row
+        };
+        for (present, mark, shown) in [
+            (default_present(), "◇", "\\u{25c7}"),
+            (
+                Presentation::resolve(&PresentationEnv {
+                    ascii_flag: true,
+                    ..Default::default()
+                }),
+                "<>",
+                "\\u{3c}>",
+            ),
+        ] {
+            let mut genuine = pending("perm-1", "other", false, false);
+            genuine.summary = "ToolSearch".into();
+            genuine.internal = true;
+            let word = "herramienta interna";
+            for forged in [
+                posing(&format!("ToolSearch  {mark} {word}"), "other"),
+                posing("ToolSearch", &format!("{mark} {word}  other")),
+                posing(&format!("{mark} {word}  other  ToolSearch"), "x"),
+            ] {
+                let mut live = connected();
+                live.apply(Update::PermissionQueue(vec![forged.clone()]));
+                let out = draw(&permissions_view(), &live, &ctx(present), 130, 24);
+                assert!(
+                    !out.contains(&format!("esperando {mark} {word}")),
+                    "{} / {}: the mark was drawn where the daemon puts it:\n{out}",
+                    forged.tool,
+                    forged.summary
+                );
+                assert!(
+                    !out.contains(mark),
+                    "{} / {}: the symbol was drawn from the agent's own words:\n{out}",
+                    forged.tool,
+                    forged.summary
+                );
+                assert!(out.contains(shown), "it is shown escaped:\n{out}");
+            }
+            let mut live = connected();
+            live.apply(Update::PermissionQueue(vec![genuine]));
+            let out = draw(&permissions_view(), &live, &ctx(present), 130, 24);
+            assert!(
+                out.contains(&format!("esperando {mark} {word}  other  ToolSearch  [")),
+                "{out}"
+            );
+        }
     }
 
     #[test]

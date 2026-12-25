@@ -112,6 +112,58 @@ impl SessionTree {
         &self.root
     }
 
+    /// Whether the tree is somewhere: its root resolves, and is a folder that
+    /// is there now. Of one that is not, nobody knows where the agent works,
+    /// and so nobody can say that a call names nothing there.
+    #[must_use]
+    pub fn is_somewhere(&self) -> bool {
+        self.real_root.as_deref().is_some_and(Path::is_dir)
+    }
+
+    /// Whether one of these words is the name of something at the root of the
+    /// tree, which is where the agent works: an entry by its whole name or
+    /// without its extension, in any case, or a name the platform keeps for a
+    /// device in every folder.
+    ///
+    /// It is asked of the words of a call that says it names no file
+    /// (herramientas-internas-del-agente D4). `build` runs `build.cmd`, and
+    /// `license` opens `LICENSE` where the disk ignores the case; where it
+    /// does not, this only asks more. A root nobody can list, or one with more
+    /// entries than are read, holds whatever is asked of it.
+    #[must_use]
+    pub fn holds_any(&self, words: &[String]) -> bool {
+        if words.is_empty() {
+            return false;
+        }
+        let words: Vec<String> = words.iter().map(|word| word.to_lowercase()).collect();
+        if words.iter().any(|word| is_a_device(word)) {
+            return true;
+        }
+        let Ok(entries) = std::fs::read_dir(&self.root) else {
+            return true;
+        };
+        let mut left = MOST_ENTRIES;
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return true;
+            };
+            left -= 1;
+            if left == 0 {
+                return true;
+            }
+            let name = entry.file_name().to_string_lossy().to_lowercase();
+            // The whole name, and the name up to each of its dots.
+            let stems = name.match_indices('.').map(|(at, _)| &name[..at]);
+            if std::iter::once(name.as_str())
+                .chain(stems)
+                .any(|known| !known.is_empty() && words.iter().any(|word| word == known))
+            {
+                return true;
+            }
+        }
+        false
+    }
+
     /// Locates a path an agent named. `None` when it is relative or cannot
     /// be resolved, and then nothing may be asserted about it.
     #[must_use]
@@ -569,6 +621,21 @@ fn on_this_disk(path: &str) -> Option<String> {
     let letter = share.strip_suffix('$')?;
     (letter.len() == 1 && letter.chars().all(|c| c.is_ascii_alphabetic()))
         .then(|| format!("{letter}:\\{below}"))
+}
+
+/// Whether a word, in lower case, is a name Windows keeps for a device in
+/// every folder: opening `NUL` or `COM1` there opens the device. Asked on every
+/// platform, where it only asks more.
+fn is_a_device(word: &str) -> bool {
+    matches!(word, "con" | "prn" | "aux" | "nul")
+        || ["com", "lpt"].iter().any(|port| {
+            word.strip_prefix(port).is_some_and(|number| {
+                matches!(
+                    number,
+                    "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+        })
 }
 
 fn names_govern(relative: &Path) -> bool {

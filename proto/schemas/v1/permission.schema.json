@@ -211,6 +211,10 @@
           "type": "string",
           "enum": ["manual", "semi", "autonomous"],
           "description": "The mode that would have granted this one and several the person already granted in this session. Offered, never applied on its own. Never `full`: that one is asked for by a person and is not proposed to them."
+        },
+        "internal": {
+          "type": "boolean",
+          "description": "Whether it is a tool of the agent's own, which only organises its work: it touches no file of the user's, runs no command and does not go out to the network. It waits because the session asks about everything, or because the user or the project wants to be asked about these. Said only on the word of an adapter of Meltemi's own that pilots the session, and only of a request that names no command and no path. Absent means no, and so does a daemon from before the field."
         }
       }
     },
@@ -336,6 +340,11 @@
               }
             }
           }
+        },
+        "internalTools": {
+          "type": "string",
+          "enum": ["pass", "ask_manual", "ask_config", "ask_agent", "deny"],
+          "description": "What the session does with a tool its agent's adapter declares internal: it passes without asking; it asks because the session asks about everything; it asks because the user's configuration or the project's says so; it asks because no adapter of Meltemi's own pilots the agent; it is refused because what governs the session refuses every tool nobody classified. Absent from a daemon that does not know of them: absent never means that they pass. A client reads a value it does not know as unknown and shows nothing."
         }
       }
     },
