@@ -82,6 +82,7 @@
   import PanelMenu from "../components/PanelMenu.svelte";
   import PanelTasks from "../components/PanelTasks.svelte";
   import PanelTerminal from "../components/PanelTerminal.svelte";
+  import TerminalClose from "../components/TerminalClose.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
   import SidePanel from "../components/SidePanel.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
@@ -2016,10 +2017,8 @@
 
 {#if closingTerminal}
   {@const closing = closingTerminal}
-  <ConfirmDialog
-    title={$t("terminal.close.title")}
-    message={$t(closing.known ? "terminal.close.running" : "terminal.close.unknown")}
-    confirmLabel={$t("terminal.close.confirm")}
+  <TerminalClose
+    known={closing.known}
     onConfirm={() => {
       // Read before it is let go: `closing` follows `closingTerminal`.
       const tab = closing.tab;
