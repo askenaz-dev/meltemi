@@ -998,11 +998,21 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
       {
         "name": "name",
         "kind": "string",
-        "required": true
+        "required": false
+      },
+      {
+        "name": "label",
+        "kind": "string",
+        "required": false
       },
       {
         "name": "contextVar",
         "kind": "string",
+        "required": false
+      },
+      {
+        "name": "dryRun",
+        "kind": "boolean",
         "required": false
       }
     ]
@@ -1013,6 +1023,22 @@ export const METHOD_FORMS: Record<string, MethodForm> = {
     "fields": [
       {
         "name": "name",
+        "kind": "string",
+        "required": true
+      }
+    ]
+  },
+  "subscription/rename": {
+    "schema": "subscription.schema.json",
+    "def": "renameParams",
+    "fields": [
+      {
+        "name": "name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "label",
         "kind": "string",
         "required": true
       }

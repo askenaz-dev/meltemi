@@ -11,7 +11,7 @@
   import { t } from "../i18n";
   import { type Lane, type LeadStatus } from "../session-tasks";
   import type { SessionInfo } from "../stores";
-  import { agentNameOf } from "../tree";
+  import { agentNameOf, configurationOf } from "../tree";
   import LeadPanel from "./LeadPanel.svelte";
   import StatusBadge from "./StatusBadge.svelte";
 
@@ -96,7 +96,7 @@
           <li aria-current={member.sessionId === sessionId ? "true" : undefined}>
             <StatusBadge state={member.state} />
             <span class="who">
-              <strong>{agentNameOf(member)}{member.profile ? " · " + member.profile : ""}</strong>
+              <strong>{agentNameOf(member)}{member.profile ? " · " + configurationOf(member) : ""}</strong>
               <span class="small">{member.title || member.sessionId}</span>
             </span>
             {#if member.sessionId === sessionId}

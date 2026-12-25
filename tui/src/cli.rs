@@ -50,6 +50,8 @@ pub const FLAGS: &[&str] = &[
     "--hostname",
     "--check",
     "--yes",
+    "--id",
+    "--dry-run",
     "--diff",
 ];
 
@@ -78,10 +80,21 @@ SUBCOMMANDS:
     forge drawing <id> <input|output>
     forge capture <id> <input|output> <file> <diagram> [revision]
                         inspect a session or its saved drawing with the IDE daemon
-    fleet               list the agent fleet catalog (detection and levels)
-    link <agent> <name> link a subscription of a catalog agent: creates the
-                        launch profile and prints the login gesture to run
-    unlink <name>       unlink a subscription; its auth context is not deleted
+    fleet               list the fleet as a tree: each installed agent with its
+                        level, its state and its configurations, then the
+                        agents that are not installed, with how to install them
+    link <agent> <name…> [--id <identifier>] [--dry-run]
+                        add a configuration to a catalog agent. The name is
+                        free: capitals and spaces are welcome, in several words
+                        or in quotes. Its identifier is derived from it and
+                        printed with how to sign in. `--id` fixes the
+                        identifier; `--dry-run` prints the one it would get
+                        and creates nothing
+    rename <identifier> <name…>
+                        give a configuration another name; its identifier and
+                        the folder its CLI signed in to do not change
+    unlink <identifier> remove a configuration; the folder its CLI signed in to
+                        is not deleted
     project             regenerate the projected context (AGENTS.md, ...)
     session <instruction> [project-root] [--agent <id|profile>] [--mode <mode>]
             [--model <name>] [--effort <level>] [--forge-profile <id|lock> | --forge-installation <id>]
@@ -395,8 +408,18 @@ pub enum Command {
     },
     /// List the fleet catalog (`fleet/list`).
     Fleet,
-    /// Link a subscription of a catalog agent (`subscription/link`).
-    Link { agent: String, name: String },
+    /// Add a configuration to a catalog agent (`subscription/link`).
+    Link {
+        agent: String,
+        /// The free name, as it was written: several words are one name.
+        name: String,
+        /// `--id`: the identifier to use instead of the one the daemon derives.
+        id: Option<String>,
+        /// `--dry-run`: say the identifier it would get and create nothing.
+        dry_run: bool,
+    },
+    /// Give a configuration another name (`subscription/rename`).
+    Rename { id: String, name: String },
     /// Unlink a subscription (`subscription/unlink`).
     Unlink { name: String },
     /// Regenerate the projected context (`context/project`).
@@ -724,6 +747,8 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             | "--remember"
             | "--follow"
             | "--hostname"
+            | "--id"
+            | "--dry-run"
             | "--diff" => {
                 positionals.push(arg.as_str());
             }
@@ -1162,6 +1187,13 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             "`--agent` applies to `session`, `propose` and `explore`, not `{subcommand}`"
         ));
     }
+    // `--id` and `--dry-run` belong to `link` alone: anywhere else they would
+    // be swallowed as words of a name, a path or an instruction.
+    for flag in ["--id", "--dry-run"] {
+        if subcommand != "link" && rest.contains(&flag) {
+            return Action::Usage(format!("`{flag}` applies to `link`, not `{subcommand}`"));
+        }
+    }
     match subcommand {
         "help" => Action::Help,
         "version" => Action::Version,
@@ -1189,19 +1221,53 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
         }
         "fleet" if rest.is_empty() => Action::Run(Command::Fleet),
         "fleet" => Action::Usage("`fleet` takes no arguments".into()),
-        // The link name travels verbatim: positionals are never case-folded.
-        "link" => match rest {
-            [agent, name] => Action::Run(Command::Link {
-                agent: (*agent).to_string(),
-                name: (*name).to_string(),
+        // The name travels verbatim: positionals are never case-folded, and
+        // the words after the agent are one name, a space between each.
+        "link" => {
+            let usage = "`link` requires: meltemi link <agent> <name…> [--id <identifier>] \
+                         [--dry-run]";
+            let mut words: Vec<&str> = Vec::new();
+            let mut id = None;
+            let mut dry_run = false;
+            let mut rest = rest.iter();
+            while let Some(word) = rest.next() {
+                match *word {
+                    "--dry-run" => dry_run = true,
+                    "--id" => match rest.next() {
+                        Some(value) if !value.starts_with("--") => id = Some((*value).to_string()),
+                        _ => {
+                            return Action::Usage(
+                                "`--id` needs an identifier: meltemi link <agent> <name…> --id \
+                                 <identifier>"
+                                    .into(),
+                            );
+                        }
+                    },
+                    word => words.push(word),
+                }
+            }
+            match words.split_first() {
+                Some((agent, name)) if !name.is_empty() => Action::Run(Command::Link {
+                    agent: (*agent).to_string(),
+                    name: name.join(" "),
+                    id,
+                    dry_run,
+                }),
+                _ => Action::Usage(usage.into()),
+            }
+        }
+        "rename" => match rest {
+            [id, name @ ..] if !name.is_empty() => Action::Run(Command::Rename {
+                id: (*id).to_string(),
+                name: name.join(" "),
             }),
-            _ => Action::Usage("`link` requires: meltemi link <agent> <name>".into()),
+            _ => Action::Usage("`rename` requires: meltemi rename <identifier> <name…>".into()),
         },
         "unlink" => match rest {
             [name] => Action::Run(Command::Unlink {
                 name: (*name).to_string(),
             }),
-            _ => Action::Usage("`unlink` requires: meltemi unlink <name>".into()),
+            _ => Action::Usage("`unlink` requires: meltemi unlink <identifier>".into()),
         },
         "project" => match rest {
             [] => Action::Run(Command::Project { project_root: None }),
@@ -2928,38 +2994,128 @@ mod tests {
     }
 
     #[test]
-    fn link_and_unlink_parse_with_the_name_verbatim() {
-        // Scenario: link crea y responde con el gesto de login (grammar half)
-        assert_eq!(
-            plan_of(&["link", "claude-code", "personal-2"], false).action,
+    fn link_takes_a_free_name_in_several_words_or_in_quotes() {
+        // Scenario: link crea con un nombre libre y dice cómo iniciar sesión
+        // Scenario: Varias palabras forman un solo nombre
+        let link = |agent: &str, name: &str, id: Option<&str>, dry_run: bool| {
             Action::Run(Command::Link {
-                agent: "claude-code".into(),
-                name: "personal-2".into(),
+                agent: agent.into(),
+                name: name.into(),
+                id: id.map(str::to_string),
+                dry_run,
+            })
+        };
+        // One word, as it always was; capitals are the person's.
+        assert_eq!(
+            plan_of(&["link", "claude-code", "Trabajo"], false).action,
+            link("claude-code", "Trabajo", None, false)
+        );
+        // Several words are one name, exactly as written…
+        assert_eq!(
+            plan_of(&["link", "claude-code", "Cuenta", "del", "trabajo"], false).action,
+            link("claude-code", "Cuenta del trabajo", None, false)
+        );
+        // …and so is one argument the shell kept whole, spaces inside included.
+        assert_eq!(
+            plan_of(&["link", "claude-code", "Cuenta  del trabajo"], false).action,
+            link("claude-code", "Cuenta  del trabajo", None, false)
+        );
+        // `--id` fixes the identifier and `--dry-run` asks without doing,
+        // wherever they are written.
+        assert_eq!(
+            plan_of(
+                &["link", "claude-code", "Cliente", "A", "--id", "cliente-a"],
+                false
+            )
+            .action,
+            link("claude-code", "Cliente A", Some("cliente-a"), false)
+        );
+        assert_eq!(
+            plan_of(
+                &[
+                    "link",
+                    "--dry-run",
+                    "claude-code",
+                    "--id",
+                    "x",
+                    "Cliente",
+                    "A"
+                ],
+                false
+            )
+            .action,
+            link("claude-code", "Cliente A", Some("x"), true)
+        );
+        assert_eq!(
+            plan_of(&["link", "claude-code", "Trabajo", "--dry-run"], false).action,
+            link("claude-code", "Trabajo", None, true)
+        );
+        // Without a name there is nothing to add, and `--id` needs its value.
+        for incomplete in [
+            &["link"][..],
+            &["link", "claude-code"][..],
+            &["link", "claude-code", "--dry-run"][..],
+            &["link", "claude-code", "Trabajo", "--id"][..],
+            &["link", "claude-code", "Trabajo", "--id", "--dry-run"][..],
+        ] {
+            assert!(
+                matches!(plan_of(incomplete, false).action, Action::Usage(_)),
+                "{incomplete:?} is not a link"
+            );
+        }
+    }
+
+    #[test]
+    fn rename_and_unlink_name_a_configuration_by_its_identifier() {
+        // Scenario: rename cambia el nombre y conserva el identificador
+        assert_eq!(
+            plan_of(&["rename", "trabajo", "Cliente", "A"], false).action,
+            Action::Run(Command::Rename {
+                id: "trabajo".into(),
+                name: "Cliente A".into(),
             })
         );
-        // Positionals are never case-folded: what the daemon refuses, it
-        // refuses having SEEN what was typed.
         assert_eq!(
-            plan_of(&["link", "claude-code", "MixedCase"], false).action,
-            Action::Run(Command::Link {
-                agent: "claude-code".into(),
-                name: "MixedCase".into(),
+            plan_of(&["rename", "trabajo", "Cliente A"], false).action,
+            Action::Run(Command::Rename {
+                id: "trabajo".into(),
+                name: "Cliente A".into(),
             })
         );
         assert_eq!(
             plan_of(&["unlink", "personal-2"], false).action,
             Action::Run(Command::Unlink {
-                name: "personal-2".into(),
+                name: "personal-2".into()
             })
         );
-        assert!(matches!(
-            plan_of(&["link", "claude-code"], false).action,
-            Action::Usage(_)
-        ));
-        assert!(matches!(
-            plan_of(&["unlink"], false).action,
-            Action::Usage(_)
-        ));
+        for incomplete in [&["rename"][..], &["rename", "trabajo"][..], &["unlink"][..]] {
+            assert!(
+                matches!(plan_of(incomplete, false).action, Action::Usage(_)),
+                "{incomplete:?} names nothing to do"
+            );
+        }
+        // The two flags are `link`'s: anywhere else they are refused, not read
+        // as a word of a name.
+        for stray in [
+            &["rename", "trabajo", "Cliente", "--dry-run"][..],
+            &["unlink", "trabajo", "--id", "x"][..],
+            &["fleet", "--dry-run"][..],
+        ] {
+            match plan_of(stray, false).action {
+                Action::Usage(message) => {
+                    assert!(message.contains("applies to `link`"), "{message}")
+                }
+                other => panic!("{stray:?} was read as {other:?}"),
+            }
+        }
+        // The three verbs are in the grammar the reference is generated from.
+        for verb in [
+            "link <agent> <name…> [--id <identifier>] [--dry-run]",
+            "rename <identifier> <name…>",
+            "unlink <identifier>",
+        ] {
+            assert!(USAGE.contains(verb), "the help no longer lists `{verb}`");
+        }
     }
 
     #[test]
@@ -3336,6 +3492,10 @@ mod tests {
                 // where no terminal can ask. Alone it grants nothing, and it is
                 // refused wherever nothing asks (modo-sin-preguntas D3).
                 "--yes",
+                // `link`'s two (flota-en-arbol): the identifier to use, and
+                // the query that creates nothing. Neither grants anything.
+                "--id",
+                "--dry-run",
                 // `changes <session>` only: print the diff instead of the list.
                 // It reads, and grants nothing (paneles-a-un-gesto D3).
                 "--diff",

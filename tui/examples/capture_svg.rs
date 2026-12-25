@@ -63,6 +63,7 @@ fn main() {
             resumable: false,
             agent_id: Some("mock-agent".into()),
             profile: Some("work".into()),
+            profile_label: None,
             title: None,
         },
         SessionRow {
@@ -77,6 +78,7 @@ fn main() {
             resumable: false,
             agent_id: Some("mock-agent".into()),
             profile: Some("personal".into()),
+            profile_label: None,
             title: None,
         },
         SessionRow {
@@ -91,6 +93,7 @@ fn main() {
             resumable: true,
             agent_id: Some("mock-agent".into()),
             profile: None,
+            profile_label: None,
             title: None,
         },
     ]));

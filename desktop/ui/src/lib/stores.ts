@@ -91,6 +91,12 @@ export interface SessionInfo {
   /** The launch profile — the subscription — by NAME only, never its env. */
   profile?: string;
   /**
+   * The name that profile goes by today, resolved by the daemon when listing.
+   * Absent when the session ran under none, when the profile no longer exists,
+   * and from a daemon that predates free names (flota-en-arbol D10).
+   */
+  profileLabel?: string;
+  /**
    * What the session is about, derived by the daemon from the instruction that
    * opened it. Absent when no user sentence started the session — a dispatched
    * lane — and for sessions from before titles existed.
@@ -212,6 +218,16 @@ export interface FleetAgent {
   /** The auth-context variable the registry declares: its presence makes the
       entry a linkable subscription target (vincular-suscripciones). */
   authContextVar?: string;
+  /**
+   * For a profile row, which file declares it: the store Meltemi writes, the
+   * user's own config.toml or the project's. Only the first is renamed and
+   * removed from here: `managed`, `user` or `project`. Absent from a daemon
+   * that does not say; a word this build does not know is treated as not its
+   * own (flota-en-arbol D8).
+   */
+  origin?: string;
+  /** For a profile row, the names of the variables it sets. Never a value. */
+  contextVars?: string[];
 }
 
 export interface ChangeInfo {

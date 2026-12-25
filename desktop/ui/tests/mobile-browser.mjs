@@ -14,6 +14,9 @@ const session = {
   sessionId,
   title: "Atlas review",
   agentId: "mock-agent",
+  // The configuration it runs with: `trabajo`, which is called «Cliente A» today.
+  profile: "trabajo",
+  profileLabel: "Cliente A",
   projectRoot: "/fixtures/atlas",
   state: "waiting_instruction",
 };
@@ -59,6 +62,7 @@ const compared = [];
 let team = null;
 const notified = [];
 let waiting = [];
+let relisted = null;
 let isOnline = false;
 let failPermissions = false;
 let decisions = 0;
@@ -81,7 +85,9 @@ mockIPC(async (command, { method, params } = {}) => {
   if (command !== "daemon_request") return;
   if (!isOnline) throw Error("fixture disconnected");
   switch (method) {
-    case "session/list": lists += 1; return { sessions: [session] };
+    // The fixture hands the same record back, except where a step needs the
+    // daemon to say something else about the session.
+    case "session/list": lists += 1; return { sessions: [relisted ?? session] };
     case "session/watch":
       if (params.watch) watches.push(params.sessionId);
       return {};
@@ -182,6 +188,11 @@ try {
   waiting = [pendingPermission];
   await emit("daemon:incoming", { method: "permission/changed", params: { pending: waiting } });
   await until(() => button("Review permission"), "A pushed permission did not reach the open session.");
+  // The header says what the session runs with: the agent and the NAME of its
+  // configuration, never the identifier a session record keeps (flota-en-arbol D10).
+  if (!visible("mock-agent · Cliente A · /fixtures/atlas") || visible("· trabajo")) {
+    throw Error("The session header does not name the configuration by its name.");
+  }
   const tab = [...app.querySelectorAll("nav button")].find((node) => node.textContent.includes("Permissions"));
   if (tab.getAttribute("aria-label") !== "Permissions, 1 waiting" || tab.querySelector(".count")?.textContent !== "1") {
     throw Error("The navigation did not say that a permission waits.");
@@ -238,6 +249,16 @@ try {
   waiting = [pendingPermission];
   button("Retry").click();
   await until(() => button("Allow once") && !button("Allow once").disabled, "Pending permission never loaded.");
+  // Each request says the agent and the name of its configuration…
+  const asked = () => app.querySelector("ul.rows li .detail")?.textContent.replace(/\s+/g, " ").trim();
+  if (!asked()?.endsWith("mock-agent · Cliente A")) {
+    throw Error("The permission request does not say the name of the configuration: " + asked());
+  }
+  // …and when that configuration no longer exists, the identifier that is left.
+  relisted = { ...session };
+  delete relisted.profileLabel;
+  await emit("daemon:incoming", { method: "session/state", params: { sessionId: "session-cierzo", state: "active" } });
+  await until(() => asked()?.endsWith("mock-agent · trabajo"), "A configuration that is gone did not leave its identifier: " + asked());
   const allow = button("Allow once");
   // A request that just appeared has not been read: the first taps decide nothing.
   await new Promise((resolve) => setTimeout(resolve, 560));

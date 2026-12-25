@@ -234,6 +234,9 @@ pub mod methods {
     /// Request: unlink a linked subscription. Removes the profile from the
     /// daemon-owned store only; the auth-context directory is never deleted.
     pub const SUBSCRIPTION_UNLINK: &str = "subscription/unlink";
+    /// Request: change the free name of a linked subscription. The identifier
+    /// and the context directory do not change (flota-en-arbol design D4).
+    pub const SUBSCRIPTION_RENAME: &str = "subscription/rename";
 }
 
 /// Application error codes, outside the JSON-RPC reserved range and grouped
@@ -342,6 +345,98 @@ pub struct ErrorData {
     /// in its own words (modelo-por-opcion-anunciada design D4).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lever_refused: Option<LeverRefusal>,
+    /// Why linking, renaming or unlinking a subscription was refused (2005),
+    /// and which field it is about: a surface says it in its own language,
+    /// beside that field, without reading the prose (flota-en-arbol design D5).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subscription_refused: Option<SubscriptionRefusal>,
+}
+
+/// Why a subscription was not linked, renamed or unlinked.
+///
+/// A daemon may learn a reason a client does not know yet: it reads here as
+/// [`SubscriptionRefusalReason::Unknown`] rather than failing the whole error,
+/// and the surface falls back on the prose, which is always there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubscriptionRefusalReason {
+    /// No free name, or nothing but blanks, and no identifier either.
+    LabelEmpty,
+    /// The free name is longer than the limit.
+    LabelTooLong,
+    /// The free name holds a line break or another control character.
+    LabelInvalid,
+    /// Another configuration of the same agent reads the same.
+    LabelTaken,
+    /// The identifier the client fixed is not a safe path component.
+    NameInvalid,
+    /// The identifier the client fixed names an agent or another profile.
+    NameTaken,
+    /// The agent declares no context variable and the client gave none.
+    ContextVarRequired,
+    /// The context variable the client gave is not one a provider documents.
+    ContextVarInvalid,
+    /// The agent is not in the fleet catalog.
+    AgentUnknown,
+    /// The profile lives in hand-written configuration, not in the store.
+    HandWritten,
+    /// No profile by that identifier.
+    NotFound,
+    /// A reason this build does not know. Never sent by this build.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+impl SubscriptionRefusalReason {
+    /// The field the reason is about, when it is about one.
+    #[must_use]
+    pub fn field(self) -> Option<SubscriptionRefusalField> {
+        match self {
+            Self::LabelEmpty | Self::LabelTooLong | Self::LabelInvalid | Self::LabelTaken => {
+                Some(SubscriptionRefusalField::Label)
+            }
+            Self::NameInvalid | Self::NameTaken => Some(SubscriptionRefusalField::Name),
+            Self::ContextVarRequired | Self::ContextVarInvalid => {
+                Some(SubscriptionRefusalField::ContextVar)
+            }
+            Self::AgentUnknown | Self::HandWritten | Self::NotFound | Self::Unknown => None,
+        }
+    }
+}
+
+/// The request field a subscription refusal is about, by its contract name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SubscriptionRefusalField {
+    /// The free name.
+    Label,
+    /// The identifier.
+    Name,
+    /// The provider's context variable.
+    ContextVar,
+    /// A field this build does not know. Never sent by this build.
+    #[serde(other, skip_serializing)]
+    Unknown,
+}
+
+/// A refused link, rename or unlink, as data (2005).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionRefusal {
+    /// The stable, machine-readable reason.
+    pub reason: SubscriptionRefusalReason,
+    /// The field the reason is about; absent when it is about none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<SubscriptionRefusalField>,
+}
+
+impl From<SubscriptionRefusalReason> for SubscriptionRefusal {
+    fn from(reason: SubscriptionRefusalReason) -> Self {
+        Self {
+            reason,
+            field: reason.field(),
+        }
+    }
 }
 
 /// One agent offered as a way out of a resolution refusal. It carries the very
@@ -547,6 +642,13 @@ pub struct SessionInfo {
     /// NAME only: no field ever carries the profile's env overlay (§2).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    /// The name that profile is shown by TODAY, resolved when listing: its
+    /// free name, or its identifier when it has none (flota-en-arbol design
+    /// D10). Absent when the session ran under no profile, when the profile no
+    /// longer exists — `profile` still says which it was — and from a daemon
+    /// that predates free names.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_label: Option<String>,
     /// What the session is about, derived by the daemon from the instruction
     /// that opened it. Absent when no user sentence started the session — a
     /// dispatched race lane — and for sessions recorded before titles existed
@@ -1383,19 +1485,35 @@ pub struct ProjectForgetResult {
 
 /// Params of `subscription/link`: link a named subscription of a catalog
 /// agent with a provider-supported context directory.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+///
+/// A client names the configuration with `label`, a free name, and the daemon
+/// derives the identifier from it; or it fixes the identifier itself in `name`,
+/// which is what every client did before `label` existed. One of the two is
+/// required (flota-en-arbol design D4).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionLinkParams {
     /// The catalog id of the agent the subscription runs (e.g. a level-2
     /// entry). Free labels and profiles are not linkable targets.
     pub agent: String,
-    /// The name of the link — it becomes the profile name and the context
+    /// The identifier of the link — it becomes the profile name and the context
     /// directory's name, so it must be a safe path component (kebab-case).
-    pub name: String,
+    /// Absent, the daemon derives it from `label`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// The free name shown for the configuration: 1 to 60 characters on one
+    /// line. Absent, the configuration is called by its identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     /// The provider's directory override for a manual profile. Built-in
     /// isolation metadata takes precedence.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_var: Option<String>,
+    /// Ask without doing: the answer carries the identifier the link would get
+    /// and whether it would reuse a directory, and nothing is created. The same
+    /// rules and the same refusals as the real link apply.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// The composed authentication gesture: everything the human needs to log the
@@ -1422,12 +1540,26 @@ pub struct LoginGesture {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SubscriptionLinkResult {
-    /// The profile name the resolver now honors.
+    /// The profile name the resolver now honors: the identifier, given by the
+    /// client or derived from the free name.
     pub profile: String,
     /// The underlying catalog agent the profile launches.
     pub agent: String,
     /// The composed authentication gesture for the human to run.
     pub gesture: LoginGesture,
+    /// The name a surface shows for the configuration: the free name, or the
+    /// identifier when the client gave none. Absent from a daemon that predates
+    /// free names; the identifier stands in for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// Whether the context directory was already there, left behind by a link
+    /// that was undone: it is reused untouched, with whatever session the
+    /// provider's CLI kept in it. The daemon only asks whether it exists.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reuses_context_dir: bool,
+    /// Whether this answers a `dryRun`: nothing was created.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dry_run: bool,
 }
 
 /// Params of `subscription/unlink`: undo a linked subscription by name.
@@ -1448,6 +1580,31 @@ pub struct SubscriptionUnlinkResult {
     pub profile: String,
     /// The context directory left behind, untouched.
     pub context_dir: String,
+}
+
+/// Params of `subscription/rename`: give a linked subscription another free
+/// name. Only a subscription of the daemon-owned store is renamed; one written
+/// by hand refuses with the file to change it in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionRenameParams {
+    /// The identifier of the subscription: its profile name, which stays.
+    pub name: String,
+    /// The new free name: 1 to 60 characters on one line.
+    pub label: String,
+}
+
+/// Result of `subscription/rename`. The identifier is the one that was asked
+/// for: renaming never moves a subscription or its context directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SubscriptionRenameResult {
+    /// The identifier, unchanged.
+    pub profile: String,
+    /// The underlying catalog agent the profile launches.
+    pub agent: String,
+    /// The name a surface shows from now on.
+    pub label: String,
 }
 
 /// Which layer of an entry a detection result describes: the provider's own
@@ -1609,6 +1766,33 @@ pub struct FleetAgent {
     /// The effort this entry runs by default, on the same terms.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// For a profile row, which file declares it (flota-en-arbol design D8).
+    /// Only a profile of the managed store is renamed and unlinked from a
+    /// surface. Absent on registry and custom rows, and from a daemon that
+    /// predates the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<FleetProfileOrigin>,
+    /// For a profile row, the names of the environment variables it sets for
+    /// the agent's process — the ones that point the provider's CLI at this
+    /// profile's own context. Names only: never a value, never a path.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub context_vars: Vec<String>,
+}
+
+/// Which file declares a launch profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FleetProfileOrigin {
+    /// The daemon-owned store: created from Meltemi with `subscription/link`.
+    Managed,
+    /// The user's own `config.toml`, written by hand.
+    User,
+    /// The project's `.meltemi/config.toml`, which travels with the repository.
+    Project,
+    /// An origin this build does not know. Never sent by this build; a surface
+    /// treats it as not its own to rename or remove.
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 /// A per-session lever an agent can take: which model runs, and how much it

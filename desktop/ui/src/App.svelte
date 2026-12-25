@@ -227,7 +227,7 @@
     }
     if (inSession && activeSession) {
       const info = $allSessions.find(s => s.sessionId === activeSession);
-      return [root, info?.title || info?.profile || info?.agentId || $t("sessions.detail.transcript")];
+      return [root, info?.title || info?.profileLabel || info?.profile || info?.agentId || $t("sessions.detail.transcript")];
     }
     return [root];
   });

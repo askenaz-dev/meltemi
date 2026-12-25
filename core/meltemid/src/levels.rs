@@ -1097,11 +1097,10 @@ mod tests {
             &dir,
             "ghost",
             vec![crate::config::FleetProfile {
-                model: None,
-                effort: None,
                 name: "work".into(),
                 agent: "ghost".into(),
                 env: vec![],
+                ..Default::default()
             }],
         );
         let path_var = std::env::join_paths([dir.clone()]).unwrap();
@@ -1120,11 +1119,10 @@ mod tests {
             &dir,
             "real",
             vec![crate::config::FleetProfile {
-                model: None,
-                effort: None,
                 name: "work".into(),
                 agent: "real".into(),
                 env: vec![("MELTEMI_MOCK_MARKER".into(), "work".into())],
+                ..Default::default()
             }],
         );
         let path_var = std::env::join_paths([dir.clone()]).unwrap();
@@ -1174,11 +1172,10 @@ mod tests {
             agent_id: Some("opencode".into()),
             fleet_registry: Some(snapshot),
             fleet_profiles: vec![crate::config::FleetProfile {
-                model: None,
-                effort: None,
                 name: "local".into(),
                 agent: "opencode".into(),
                 env: vec![],
+                ..Default::default()
             }],
             ..Config::default()
         };
@@ -1240,11 +1237,10 @@ mod tests {
         let (registry, first, second) = launch_env_registry(&dir);
         let path_var = std::env::join_paths([&dir]).unwrap();
         let profile = crate::config::FleetProfile {
-            model: None,
-            effort: None,
             name: "work".into(),
             agent: "env-agent".into(),
             env: vec![(second.clone(), "profile".into())],
+            ..Default::default()
         };
         let config = Config {
             agent_id: Some("env-agent".into()),
@@ -1345,6 +1341,7 @@ mod tests {
             env: vec![],
             model: None,
             effort: None,
+            ..Default::default()
         };
         let base = Config {
             fleet_profiles: vec![profile("work", "claude-code"), profile("other", "opencode")],

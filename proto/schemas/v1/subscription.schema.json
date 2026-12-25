@@ -1,12 +1,13 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://meltemi.dev/proto/v1/subscription.schema.json",
-  "title": "subscription/link & subscription/unlink",
-  "description": "Linking a named subscription of a catalog agent (vincular-suscripciones): the daemon writes a launch profile whose env pins the provider's auth-context variable to a fresh, empty directory, and answers with the composed login gesture it never runs — the official binary authenticates itself, and Meltemi neither reads nor deletes what it stores (fair play). Unlinking removes the profile from the daemon-owned store only; hand-written profiles refuse with a remedy, and the context directory is always left behind, named.",
+  "title": "subscription/link & subscription/unlink & subscription/rename",
+  "description": "Linking a named subscription of a catalog agent (vincular-suscripciones): the daemon writes a launch profile whose env pins the provider's auth-context variable to a fresh, empty directory, and answers with the composed login gesture it never runs — the official binary authenticates itself, and Meltemi neither reads nor deletes what it stores (fair play). Unlinking removes the profile from the daemon-owned store only; hand-written profiles refuse with a remedy, and the context directory is always left behind, named. Renaming changes the free name a surface shows and nothing else: the identifier and the context directory stay where they are.",
   "$defs": {
     "linkParams": {
       "type": "object",
-      "required": ["agent", "name"],
+      "required": ["agent"],
+      "anyOf": [{ "required": ["label"] }, { "required": ["name"] }],
       "properties": {
         "agent": {
           "type": "string",
@@ -17,12 +18,23 @@
           "type": "string",
           "minLength": 1,
           "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
-          "description": "Link name: becomes the profile name and the context directory's name, so it is a safe kebab-case path component."
+          "description": "The identifier, when the client fixes it: it becomes the profile name and the context directory's name, so it is a safe kebab-case path component. Absent, the daemon derives it from label: lowercase, Latin letters without their diacritic, anything else a hyphen, 40 characters at most, `config` when nothing is left, and a numeric suffix when an agent, another profile or a reserved device name already has it."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\p{Cc}]*$",
+          "description": "The free name shown for the configuration, as the person wrote it: capitals, spaces, accents and quotes are all allowed, control characters are not. It is never used as a path. Absent, the configuration is called by its identifier. Two configurations of one agent cannot share it, whatever the case."
         },
         "contextVar": {
           "type": "string",
           "pattern": "^[A-Z][A-Z0-9_]{0,79}$",
           "description": "Directory override documented by the provider for agents without built-in isolation metadata."
+        },
+        "dryRun": {
+          "type": "boolean",
+          "description": "Ask without doing: the answer carries the identifier the link would get and whether it would reuse a directory, under the same rules and the same refusals, and neither a directory nor a profile is created."
         }
       }
     },
@@ -41,9 +53,26 @@
       "type": "object",
       "required": ["profile", "agent", "gesture"],
       "properties": {
-        "profile": { "type": "string", "minLength": 1 },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The identifier of the configuration: the one the client gave, or the one derived from its free name."
+        },
         "agent": { "type": "string", "minLength": 1 },
-        "gesture": { "$ref": "#/$defs/loginGesture" }
+        "gesture": { "$ref": "#/$defs/loginGesture" },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name a surface shows: the free name, or the identifier when the client gave none. Absent from a daemon that predates free names."
+        },
+        "reusesContextDir": {
+          "type": "boolean",
+          "description": "Whether the context directory was already there, left behind by a link that was undone. It is reused untouched; the daemon only asks whether it exists."
+        },
+        "dryRun": {
+          "type": "boolean",
+          "description": "Present and true when this answers a dryRun: nothing was created."
+        }
       }
     },
     "unlinkParams": {
@@ -51,6 +80,37 @@
       "required": ["name"],
       "properties": {
         "name": { "type": "string", "minLength": 1 }
+      }
+    },
+    "renameParams": {
+      "type": "object",
+      "required": ["name", "label"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The identifier of the subscription to rename. It does not change."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "pattern": "^[^\\p{Cc}]*$",
+          "description": "The new free name, under the rules of linkParams.label."
+        }
+      }
+    },
+    "renameResult": {
+      "type": "object",
+      "required": ["profile", "agent", "label"],
+      "properties": {
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The identifier, unchanged: renaming never moves a subscription or its context directory."
+        },
+        "agent": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 }
       }
     },
     "unlinkResult": {

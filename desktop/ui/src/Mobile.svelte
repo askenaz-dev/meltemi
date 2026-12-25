@@ -30,7 +30,7 @@
   import { NOTICE_LIVES, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
   import { setNoticeLifeChoice, uiState } from "./lib/ui-state";
-  import { agentLabelOf, agentNameOf } from "./lib/tree";
+  import { agentLabelOf, agentNameOf, configurationOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
   import { SESSION_SHEETS, sheetLabel, type SessionSheet } from "./lib/mobile-sheets";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
@@ -804,7 +804,7 @@
             <span class="unasked"><FullMark size={16} />{$t("mode.full")}</span>
           {/if}
           <p class="hint detail">
-            {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${openedSession.profile}` : ""} · {openedSession.projectRoot}
+            {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${configurationOf(openedSession)}` : ""} · {openedSession.projectRoot}
           </p>
           {#if sessionPermission}
             {@const requestId = sessionPermission.requestId}
@@ -878,7 +878,7 @@
               <li>
                 <p class="hint detail">
                   {session?.title || waiting.sessionId} · {session?.projectRoot || $t("mobile.permissions.unknown")} ·
-                  {session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${session.profile}` : ""}
+                  {session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${configurationOf(session)}` : ""}
                 </p>
                 {#if waiting.expired}
                   <span class="name">{waiting.summary}</span>

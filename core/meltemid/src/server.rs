@@ -515,6 +515,7 @@ async fn dispatch_request(
         methods::PROJECT_REGISTER => crate::projects::handle_project_register(params, state).await,
         methods::SUBSCRIPTION_LINK => handle_subscription_link(params, state).await,
         methods::SUBSCRIPTION_UNLINK => handle_subscription_unlink(params, state).await,
+        methods::SUBSCRIPTION_RENAME => handle_subscription_rename(params, state).await,
         methods::PROJECT_FORGET => crate::projects::handle_project_forget(params, state).await,
         methods::ANALYTICS_USAGE => crate::analytics::handle_analytics_usage(params, state),
         methods::IDENTITY_STATUS => handle_identity_status(state).await,
@@ -2406,6 +2407,31 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
         None => crate::session_index::all_project_keys(&state.data_dir),
     };
 
+    // The name each session's profile goes by TODAY (flota-en-arbol D10): a
+    // record keeps the identifier, which never changes, and the name is read
+    // from the configuration when listing, once per project — a project may
+    // declare profiles of its own.
+    let mut names: std::collections::HashMap<String, Vec<(String, String)>> =
+        std::collections::HashMap::new();
+    let mut profile_label = |project_root: &str, profile: Option<&String>| -> Option<String> {
+        let profile = profile?;
+        names
+            .entry(project_root.to_string())
+            .or_insert_with(|| {
+                crate::config::Config::load(
+                    &state.config_dir,
+                    Some(std::path::Path::new(project_root)),
+                )
+                .fleet_profiles
+                .iter()
+                .map(|p| (p.name.clone(), p.display_name().to_string()))
+                .collect()
+            })
+            .iter()
+            .find(|(name, _)| name == profile)
+            .map(|(_, label)| label.clone())
+    };
+
     let mut infos: Vec<SessionInfo> = Vec::new();
     for key in keys {
         for record in crate::session_index::records_for_project(&state.data_dir, &key) {
@@ -2432,6 +2458,7 @@ async fn handle_session_list(params: Value, state: &Arc<DaemonState>) -> Result<
                 ended_at: record.ended_at.clone(),
                 resumable: record.resumable(),
                 agent_id: record.agent_id.clone(),
+                profile_label: profile_label(&record.project_root, record.profile.as_ref()),
                 profile: record.profile.clone(),
                 title: record.title.clone(),
                 mode,
@@ -3085,16 +3112,36 @@ async fn resume_with_instruction(
     }
 }
 
+/// The reasons a subscription is refused for, as the contract names them.
+use meltemi_proto::SubscriptionRefusalReason as Refusal;
+
 /// A `SUBSCRIPTION_REFUSED` (2005) with its remedy: not-linkable is a
 /// different fact from not-detected, and the remedy differs with the cause.
-fn subscription_refused(detail: String, remedy: &str) -> RpcError {
-    RpcError::application(
-        error_codes::SUBSCRIPTION_REFUSED,
-        "subscription refused",
-        "subscription_refused",
+///
+/// The reason travels as data beside the prose, with the field it is about, so
+/// a surface can say it in its own language where the person is looking
+/// (flota-en-arbol design D5). The prose stays for whoever does not know the
+/// reason: an older client, a log, a script.
+fn subscription_refused(reason: Refusal, detail: String, remedy: &str) -> RpcError {
+    let data = meltemi_proto::ErrorData {
+        kind: "subscription_refused".into(),
         detail,
-        Some(remedy.to_string()),
-    )
+        remedy: Some(remedy.to_string()),
+        candidates: None,
+        lever_refused: None,
+        subscription_refused: Some(reason.into()),
+    };
+    RpcError {
+        code: error_codes::SUBSCRIPTION_REFUSED,
+        message: "subscription refused".into(),
+        data: Some(serde_json::to_value(data).expect("ErrorData serializes")),
+    }
+}
+
+/// Whether two configurations would read the same on screen: their visible
+/// names, compared without regard to case.
+fn same_visible_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
 }
 
 /// `subscription/link`: link a named subscription of a catalog agent
@@ -3103,20 +3150,72 @@ fn subscription_refused(detail: String, remedy: &str) -> RpcError {
 /// answers with the composed login gesture Meltemi never runs. The context
 /// directory is created empty and never read afterwards (fair play); relinking
 /// a name whose directory survived an unlink reuses it untouched.
+///
+/// The configuration is named by a free `label`, from which the identifier is
+/// derived here and nowhere else, or by the identifier itself in `name`, as
+/// every client did before free names. With `dryRun` every rule and every
+/// refusal applies and nothing is created (flota-en-arbol design D4).
 async fn handle_subscription_link(
     params: Value,
     state: &Arc<DaemonState>,
 ) -> Result<Value, RpcError> {
+    use crate::subscriptions::LabelError;
     use meltemi_proto::{LoginGesture, SubscriptionLinkParams, SubscriptionLinkResult};
 
     let params: SubscriptionLinkParams = serde_json::from_value(params)
         .map_err(|e| RpcError::invalid_params(format!("subscription/link: {e}")))?;
 
-    // The name becomes a directory: refuse before anything exists.
-    if !crate::subscriptions::is_valid_name(&params.name) {
+    // The free name first: it is what the person wrote, and what is wrong with
+    // it has nothing to do with the catalog.
+    let label = match params
+        .label
+        .as_deref()
+        .map(crate::subscriptions::clean_label)
+    {
+        Some(Ok(label)) => Some(label),
+        Some(Err(LabelError::Empty)) => {
+            return Err(subscription_refused(
+                Refusal::LabelEmpty,
+                "the configuration has no name".into(),
+                "Give it a name: 1 to 60 characters on a single line.",
+            ));
+        }
+        Some(Err(LabelError::TooLong)) => {
+            return Err(subscription_refused(
+                Refusal::LabelTooLong,
+                format!(
+                    "the name is longer than {} characters",
+                    crate::subscriptions::LABEL_MAX_CHARS
+                ),
+                "Use a shorter name.",
+            ));
+        }
+        Some(Err(LabelError::Invalid)) => {
+            return Err(subscription_refused(
+                Refusal::LabelInvalid,
+                "the name holds a line break or another control character".into(),
+                "Write the name on a single line.",
+            ));
+        }
+        None => None,
+    };
+    if label.is_none() && params.name.is_none() {
         return Err(subscription_refused(
-            format!("`{}` is not a valid link name", params.name),
-            "Use kebab-case: lowercase letters, digits and single hyphens (e.g. `work`, `personal-2`).",
+            Refusal::LabelEmpty,
+            "the configuration has no name".into(),
+            "Send `label`, a free name, or `name`, the identifier to use.",
+        ));
+    }
+
+    // An identifier the client fixes becomes a directory: refuse before
+    // anything exists.
+    if let Some(name) = &params.name
+        && !crate::subscriptions::is_valid_id(name)
+    {
+        return Err(subscription_refused(
+            Refusal::NameInvalid,
+            format!("`{name}` is not a valid link name"),
+            "Use kebab-case: lowercase letters, digits and single hyphens (e.g. `work`, `personal-2`), and not a device name Windows reserves.",
         ));
     }
 
@@ -3127,6 +3226,7 @@ async fn handle_subscription_link(
     let catalog = crate::fleet::build_catalog(&config);
     let Some(entry) = catalog.entries.iter().find(|e| e.id == params.agent) else {
         return Err(subscription_refused(
+            Refusal::AgentUnknown,
             format!("`{}` is not in the fleet catalog", params.agent),
             "List the catalog with `meltemi fleet` and link one of its ids.",
         ));
@@ -3134,61 +3234,111 @@ async fn handle_subscription_link(
     let var = match (&entry.auth_context_var, params.context_var) {
         (Some(var), _) => var.clone(),
         (None, Some(var)) if crate::subscriptions::is_context_var(&var) => var,
-        (None, _) => {
+        (None, Some(var)) => {
             return Err(subscription_refused(
+                Refusal::ContextVarInvalid,
+                format!("`{var}` is not a provider context variable"),
+                "Use the variable the provider documents: capital letters, digits and underscores, not one of Meltemi's own.",
+            ));
+        }
+        (None, None) => {
+            return Err(subscription_refused(
+                Refusal::ContextVarRequired,
                 format!("{} needs a valid provider context variable", params.agent),
                 "Enter the provider's documented directory override, or define the profile in config.toml ([[fleet.profile]]).",
             ));
         }
     };
-    if catalog.entries.iter().any(|agent| agent.id == params.name) {
-        return Err(subscription_refused(
-            format!("{} already names a fleet agent", params.name),
-            "Choose a different profile name.",
-        ));
-    }
+
+    // The identifier: the client's own, which must be free, or the one derived
+    // from the free name, which is made free.
+    let is_agent = |id: &str| catalog.entries.iter().any(|agent| agent.id == id);
+    let is_profile = |id: &str| config.fleet_profiles.iter().any(|p| p.name == id);
+    let id = match &params.name {
+        Some(name) if is_agent(name) => {
+            return Err(subscription_refused(
+                Refusal::NameTaken,
+                format!("{name} already names a fleet agent"),
+                "Choose a different profile name.",
+            ));
+        }
+        Some(name) if is_profile(name) => {
+            return Err(subscription_refused(
+                Refusal::NameTaken,
+                format!("{name} already names a launch profile"),
+                "Unlink it first, if managed by Meltemi, or pick another name.",
+            ));
+        }
+        Some(name) => name.clone(),
+        None => crate::subscriptions::derive_id(label.as_deref().unwrap_or_default(), |id| {
+            is_agent(id) || is_profile(id)
+        }),
+    };
+
+    // Two configurations of one agent that read the same cannot be told apart
+    // in a list; between agents the agent's own name tells them apart.
+    let visible = label.clone().unwrap_or_else(|| id.clone());
     if config
         .fleet_profiles
         .iter()
-        .any(|profile| profile.name == params.name)
+        .any(|p| p.agent == params.agent && same_visible_name(p.display_name(), &visible))
     {
         return Err(subscription_refused(
-            format!("{} already names a launch profile", params.name),
-            "Unlink it first, if managed by Meltemi, or pick another name.",
+            Refusal::LabelTaken,
+            format!(
+                "{} already has a configuration called `{visible}`",
+                entry.name
+            ),
+            "Choose a different name, or rename the other one.",
         ));
     }
 
     // The context directory: created empty, owned by the provider's binary
     // from here on. A directory that already exists (a relinked name) is
-    // reused untouched — whatever the provider stored there is not ours.
-    let context_dir = state.data_dir.join("subscriptions").join(&params.name);
-    std::fs::create_dir_all(&context_dir).map_err(RpcError::internal)?;
+    // reused untouched — whatever the provider stored there is not ours. The
+    // daemon asks only whether it is there; it never lists or opens it.
+    let context_dir = state.data_dir.join("subscriptions").join(&id);
+    let reuses_context_dir = context_dir.is_dir();
     let value = context_dir.display().to_string();
 
-    // Persist the profile. A taken name refuses; the store never overwrites.
-    let profile = crate::config::FleetProfile {
-        model: None,
-        effort: None,
-        name: params.name.clone(),
-        agent: params.agent.clone(),
-        env: vec![(var.clone(), value.clone())],
-    };
-    match crate::subscriptions::add(&state.config_dir, profile) {
-        Ok(()) => {}
-        Err(crate::subscriptions::AddError::AlreadyLinked) => {
-            return Err(subscription_refused(
-                format!("`{}` is already linked", params.name),
-                "Unlink it first (`meltemi unlink <name>`) or pick another name.",
-            ));
-        }
-        Err(crate::subscriptions::AddError::Storage(error)) => {
-            return Err(RpcError::internal(error));
-        }
-        Err(crate::subscriptions::AddError::InvalidName) => {
-            return Err(subscription_refused(
-                format!("`{}` is not a valid link name", params.name),
-                "Use kebab-case: lowercase letters, digits and single hyphens.",
-            ));
+    if !params.dry_run {
+        std::fs::create_dir_all(&context_dir).map_err(RpcError::internal)?;
+
+        // Persist the profile. A taken name refuses; the store never
+        // overwrites. A name equal to the identifier is not written twice.
+        let profile = crate::config::FleetProfile {
+            name: id.clone(),
+            label: label.clone().filter(|label| *label != id),
+            agent: params.agent.clone(),
+            env: vec![(var.clone(), value.clone())],
+            ..Default::default()
+        };
+        match crate::subscriptions::add(&state.config_dir, profile) {
+            Ok(()) => {}
+            Err(crate::subscriptions::AddError::AlreadyLinked) => {
+                return Err(subscription_refused(
+                    Refusal::NameTaken,
+                    format!("`{id}` is already linked"),
+                    "Unlink it first (`meltemi unlink <name>`) or pick another name.",
+                ));
+            }
+            Err(crate::subscriptions::AddError::Storage(error)) => {
+                return Err(RpcError::internal(error));
+            }
+            Err(crate::subscriptions::AddError::InvalidName) => {
+                return Err(subscription_refused(
+                    Refusal::NameInvalid,
+                    format!("`{id}` is not a valid link name"),
+                    "Use kebab-case: lowercase letters, digits and single hyphens.",
+                ));
+            }
+            Err(crate::subscriptions::AddError::InvalidLabel(_)) => {
+                return Err(subscription_refused(
+                    Refusal::LabelInvalid,
+                    "the name of the configuration cannot be stored".into(),
+                    "Use 1 to 60 characters on a single line.",
+                ));
+            }
         }
     }
 
@@ -3216,9 +3366,12 @@ async fn handle_subscription_link(
         powershell,
     };
     let result = SubscriptionLinkResult {
-        profile: params.name,
+        profile: id,
         agent: params.agent,
         gesture,
+        label: Some(visible),
+        reuses_context_dir,
+        dry_run: params.dry_run,
     };
     Ok(serde_json::to_value(result).expect("SubscriptionLinkResult serializes"))
 }
@@ -3258,6 +3411,7 @@ async fn handle_subscription_unlink(
             let config = crate::config::Config::load(&state.config_dir, None);
             if config.fleet_profiles.iter().any(|p| p.name == params.name) {
                 Err(subscription_refused(
+                    Refusal::HandWritten,
                     format!(
                         "`{}` lives in hand-written configuration, not in the linked store",
                         params.name
@@ -3266,11 +3420,109 @@ async fn handle_subscription_unlink(
                 ))
             } else {
                 Err(subscription_refused(
+                    Refusal::NotFound,
                     format!("no link named `{}`", params.name),
                     "List the fleet with `meltemi fleet` to see the linked profiles.",
                 ))
             }
         }
+    }
+}
+
+/// `subscription/rename`: give a linked subscription another free name
+/// (flota-en-arbol design D4). The name changes and nothing else does: session
+/// records cite the identifier, and the provider's CLI signed in to the
+/// directory that identifier names, so neither moves. Only the daemon-owned
+/// store is written; a profile declared by hand refuses with the file it is
+/// changed in.
+async fn handle_subscription_rename(
+    params: Value,
+    state: &Arc<DaemonState>,
+) -> Result<Value, RpcError> {
+    use crate::config::ProfileOrigin;
+    use crate::subscriptions::{LabelError, RenameError};
+    use meltemi_proto::{SubscriptionRenameParams, SubscriptionRenameResult};
+
+    let params: SubscriptionRenameParams = serde_json::from_value(params)
+        .map_err(|e| RpcError::invalid_params(format!("subscription/rename: {e}")))?;
+
+    let _store = state.subscription_store.lock().await;
+    let config = crate::config::Config::load(&state.config_dir, None);
+    // The profile every other part of the daemon resolves under that name: a
+    // hand-written homonym of a link is the user's, and so is its name.
+    let Some(current) = config.fleet_profiles.iter().find(|p| p.name == params.name) else {
+        return Err(subscription_refused(
+            Refusal::NotFound,
+            format!("no configuration named `{}`", params.name),
+            "List the fleet with `meltemi fleet` to see the configurations and their identifiers.",
+        ));
+    };
+    if current.origin != ProfileOrigin::Managed {
+        return Err(subscription_refused(
+            Refusal::HandWritten,
+            format!(
+                "`{}` lives in hand-written configuration, not in the linked store",
+                params.name
+            ),
+            &format!(
+                "Change its `label` in {} ([[fleet.profile]]); rename only changes configurations created from Meltemi.",
+                state.config_dir.join("config.toml").display()
+            ),
+        ));
+    }
+
+    let refuse_label = |error: LabelError| match error {
+        LabelError::Empty => subscription_refused(
+            Refusal::LabelEmpty,
+            "the configuration has no name".into(),
+            "Give it a name: 1 to 60 characters on a single line.",
+        ),
+        LabelError::TooLong => subscription_refused(
+            Refusal::LabelTooLong,
+            format!(
+                "the name is longer than {} characters",
+                crate::subscriptions::LABEL_MAX_CHARS
+            ),
+            "Use a shorter name.",
+        ),
+        LabelError::Invalid => subscription_refused(
+            Refusal::LabelInvalid,
+            "the name holds a line break or another control character".into(),
+            "Write the name on a single line.",
+        ),
+    };
+    let label = crate::subscriptions::clean_label(&params.label).map_err(refuse_label)?;
+    if config.fleet_profiles.iter().any(|p| {
+        p.name != current.name
+            && p.agent == current.agent
+            && same_visible_name(p.display_name(), &label)
+    }) {
+        return Err(subscription_refused(
+            Refusal::LabelTaken,
+            format!(
+                "`{}` already has a configuration called `{label}`",
+                current.agent
+            ),
+            "Choose a different name, or rename the other one.",
+        ));
+    }
+
+    match crate::subscriptions::rename(&state.config_dir, &params.name, &label) {
+        Ok(renamed) => {
+            let result = SubscriptionRenameResult {
+                label: renamed.display_name().to_string(),
+                profile: renamed.name,
+                agent: renamed.agent,
+            };
+            Ok(serde_json::to_value(result).expect("SubscriptionRenameResult serializes"))
+        }
+        Err(RenameError::InvalidLabel(error)) => Err(refuse_label(error)),
+        Err(RenameError::NotLinked) => Err(subscription_refused(
+            Refusal::NotFound,
+            format!("no configuration named `{}`", params.name),
+            "List the fleet with `meltemi fleet` to see the configurations and their identifiers.",
+        )),
+        Err(RenameError::Storage(error)) => Err(RpcError::internal(error)),
     }
 }
 

@@ -55,8 +55,8 @@ mockIPC(async (command, { method, params, url, state, action, lang } = {}) => {
     } : { enabled: false };
     case "lead/stop": leadStopped = params; return { requested: true };
     case "subscription/link":
-      linked = params;
-      return { profile:params.name, gesture:{powershell:"provider login",posix:"provider login"} };
+      if (!params.dryRun) linked = params;
+      return { profile:"second-account", label:params.label, dryRun:params.dryRun, gesture:{powershell:"provider login",posix:"provider login"} };
     case "session/start": {
       started = params;
       await emit("daemon:incoming", {method: "session/event", params: {sessionId: "other", event: {type: "session_started"}}});
@@ -186,7 +186,7 @@ try {
   await openTab(target, "Session");
   button(target, "Add agent").click(); await settled();
   const dialog = target.querySelector("dialog");
-  button(dialog, "Agent or profile").click(); await tick();
+  button(dialog, "Agent or configuration").click(); await tick();
   button(dialog, "Codex CLI").click(); await tick();
   assert(!button(dialog, "Forge profile"), "Claude profile leaked to Codex");
   button(dialog, "Options").click(); await tick();
@@ -262,17 +262,17 @@ try {
   document.body.append(fleetTarget);
   const fleetView = mount(Fleet, {target:fleetTarget, props:{onStart() {}}});
   await settled();
-  button(fleetTarget, "Add account").click();
+  button(fleetTarget, "Add configuration").click();
   await settled();
-  const accountField = fleetTarget.querySelector(".linkForm input");
-  assert(document.activeElement === accountField, "Add account did not focus the Claude profile field");
-  accountField.value = "second-account";
+  const accountField = document.querySelector("#fleet-new-name");
+  assert(document.activeElement === accountField, "Add configuration did not focus the name of the new one");
+  accountField.value = "Second account";
   accountField.dispatchEvent(new Event("input", { bubbles:true }));
   await tick();
-  button(fleetTarget, "Link").click();
+  button(document.body, "Create").click();
   await settled();
-  assert(linked?.agent === "claude-code" && linked.name === "second-account",
-    "Fleet did not link a separate Claude account");
+  assert(linked?.agent === "claude-code" && linked.label === "Second account" && !("name" in linked),
+    "Fleet did not create a separate Claude configuration by its name");
   await unmount(fleetView);
   document.getElementById("result").textContent = "FORGE-BROWSER-PASS";
 } catch (error) {

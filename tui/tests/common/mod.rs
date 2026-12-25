@@ -91,6 +91,34 @@ impl FakeDaemon {
             .await;
     }
 
+    /// Refuses the next request, which must be `method`, with a JSON-RPC error,
+    /// and returns what it was asked with.
+    pub async fn refuse(&mut self, method: &str, code: i64, message: &str) -> Value {
+        let line = tokio::time::timeout(Duration::from_secs(10), self.lines.next_line())
+            .await
+            .unwrap_or_else(|_| panic!("the command asked for `{method}`"))
+            .expect("read")
+            .expect("a line");
+        let request: Value = serde_json::from_str(&line).expect("a JSON-RPC line");
+        assert_eq!(request["method"], method, "{request}");
+        self.send(json!({
+            "jsonrpc": "2.0",
+            "id": request["id"],
+            "error": { "code": code, "message": message },
+        }))
+        .await;
+        request["params"].clone()
+    }
+
+    /// Whatever the command sends next within a moment, or `None` when it
+    /// sends nothing more.
+    pub async fn next_request(&mut self) -> Option<Value> {
+        match tokio::time::timeout(Duration::from_millis(400), self.lines.next_line()).await {
+            Ok(Ok(Some(line))) => serde_json::from_str(&line).ok(),
+            _ => None,
+        }
+    }
+
     /// Answers `initialize` as a daemon of this protocol version.
     pub async fn initialize(&mut self) {
         self.answer(

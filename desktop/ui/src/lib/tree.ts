@@ -186,9 +186,16 @@ export function groupSessions(
   return [...nodes.filter((n) => !n.inferred), ...nodes.filter((n) => n.inferred)];
 }
 
-/** The subscription label of a session: the profile, else nothing to claim. */
-export function subscriptionOf(session: SessionInfo): string | null {
-  return session.profile ?? null;
+/**
+ * The name of the configuration a session ran with (flota-en-arbol design D2,
+ * D10): the one the daemon resolved when it listed the session, which follows
+ * a rename, and the identifier when the configuration no longer exists or the
+ * daemon does not say. `null` when the session ran with its agent's default.
+ */
+export function configurationOf(
+  session: Pick<SessionInfo, "profile" | "profileLabel">,
+): string | null {
+  return session.profileLabel ?? session.profile ?? null;
 }
 
 /**
