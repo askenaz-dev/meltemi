@@ -791,7 +791,9 @@ fn the_phone_says_a_rule_waits_on_the_computer_and_accepts_nothing() {
     // accepted on the computer, and it offers no way to the rules
     // (reglas-de-un-repositorio-ajeno D7).
     let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
-    assert!(ask.contains("{$t(\"rules.ask.waiting\")}{#if touch} {$t(\"rules.ask.phone\")}{/if}"));
+    assert!(
+        ask.contains("{$t(\"rules.ask.waiting\")}{touch ? ` ${$t(\"rules.ask.phone\")}` : \"\"}")
+    );
     assert!(
         ask.contains("{#if onReviewRules && !touch}"),
         "the action to review the rules is never drawn on a phone"
@@ -826,4 +828,25 @@ fn the_phone_says_a_rule_waits_on_the_computer_and_accepts_nothing() {
     // And it is never told to announce a project's rules: the desktop does.
     let stores = read("desktop/ui/src/lib/stores.ts");
     assert!(stores.contains("let announcesRules = false;"));
+}
+
+// Scenario: El teléfono explica por qué pregunta y no acepta
+#[test]
+fn the_phone_that_says_a_rule_waits_is_driven_on_the_real_companion() {
+    // Measured on the real companion over a fake channel, by the same scenario
+    // that drives the desktop (`npm run test:rules-ui`).
+    let browser = read("desktop/ui/tests/rules-browser.mjs");
+    for witness in [
+        "The phone did not say that a rule waits on the computer: ",
+        "The phone offered to accept the project's rules",
+        "The phone reached the project's rules",
+        "A target under 48 px: ",
+        "The request widened the phone to ",
+        "The phone could not decide the request",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
 }

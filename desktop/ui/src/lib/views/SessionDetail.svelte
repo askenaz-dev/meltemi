@@ -117,6 +117,8 @@
     permission_decided: { glyph: "●", tone: "warn" },
     permission_rule_added: { glyph: "●", tone: "info" },
     permission_rule_removed: { glyph: "●", tone: "info" },
+    permission_rules_accepted: { glyph: "●", tone: "info" },
+    permission_rules_withdrawn: { glyph: "●", tone: "info" },
     autonomy_changed: { glyph: "◎", tone: "info" },
     mcp_injected: { glyph: "·", tone: "faint" },
     mcp_not_delivered: { glyph: "▲", tone: "warn" },

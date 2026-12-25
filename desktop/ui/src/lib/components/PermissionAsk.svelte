@@ -189,7 +189,7 @@
       <!-- The daemon's word on the waiting entry: why a person is asked what a
            teammate with the same repository is not. -->
       <p class="waits">
-        <span>{$t("rules.ask.waiting")}{#if touch} {$t("rules.ask.phone")}{/if}</span>
+        <span>{$t("rules.ask.waiting")}{touch ? ` ${$t("rules.ask.phone")}` : ""}</span>
         {#if onReviewRules && !touch}
           <button class="link" onclick={() => onReviewRules?.()}>{$t("rules.ask.review")}</button>
         {/if}

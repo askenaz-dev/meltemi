@@ -8810,3 +8810,51 @@ fn a_request_says_a_rule_waits_the_menu_counts_them_and_a_notice_names_the_proje
         "the composer does not depend on what waits"
     );
 }
+
+// Scenario: Un proyecto con reglas que esperan las muestra en palabras
+// Scenario: Aceptar todas con una regla amplia pide confirmación
+// Scenario: Dejar sin aceptar no bloquea el compositor
+// Scenario: La petición explica por qué pregunta
+// Scenario: Las reglas cambiaron mientras se miraban
+#[test]
+fn the_rules_a_project_brings_are_driven_on_the_real_shell() {
+    // `npm run test:rules-ui` drives the real desktop over a fake daemon that
+    // answers like the real one: accept all, one by one, leave, withdraw, and
+    // the fingerprint that changed. Here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/rules-browser.mjs");
+    for witness in [
+        "The project's rules were not announced: ",
+        "The notice did not lead to the project's rules",
+        "The section did not say «",
+        "The section showed an identifier of the contract: ",
+        "The broad rule was not marked with its symbol and tone",
+        "The confirmation did not name the broad rule: ",
+        "Something was accepted before the person confirmed",
+        "A file that changed was not said: ",
+        "The rules were not read again",
+        "The change did not travel with the fingerprint that was shown: ",
+        "A rule figured as accepted by a refused gesture",
+        "Reviewing one by one did not put Accept and Leave on each rule",
+        "Leaving all did not leave them",
+        "Withdrawing did not withdraw",
+        "The request did not say why it asks: ",
+        "Leaving the rules unaccepted blocked the composer",
+        "The autonomy menu did not count the rules that wait: ",
+        "The request did not lead to the rules with the keyboard on them",
+        "The project was announced again without a new rule",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    // The fake daemon refuses as the real one does: the code and the kind.
+    assert!(
+        browser.contains("code: 7000, kind: \"project_rules_changed\""),
+        "the scenario speaks the contract"
+    );
+    let runner = read("desktop/ui/scripts/forge-browser-smoke.mjs");
+    assert!(runner.contains("  rules: \"Passed the rules a repository brings"));
+    assert!(read("desktop/ui/package.json").contains("\"test:rules-ui\""));
+}

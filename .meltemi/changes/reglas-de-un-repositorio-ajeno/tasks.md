@@ -46,7 +46,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   aceptar (D7); delta de `mobile-companion`
 - [x] 2.5 TUI: `reglas del proyecto` en la paleta, sus teclas y la frase en la
   bandeja, con gemelo ASCII
-- [ ] 2.6 Pruebas de navegador de escritorio y Android sobre un daemon simulado:
+- [x] 2.6 Pruebas de navegador de escritorio y Android sobre un daemon simulado:
   aceptar todas, una a una, dejar, y la huella que cambió
 
 ## 3. Cierre

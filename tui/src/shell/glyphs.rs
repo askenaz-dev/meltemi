@@ -164,26 +164,13 @@ pub const RULE_BROAD: Glyph = Glyph {
 
 /// Every glyph in the table, for the twin-invariant test and audits.
 pub const ALL: &[Glyph] = &[
-    FOCUS,
-    SELECT,
-    PERMISSION,
-    OK,
-    ABSENT,
-    ERROR,
-    PENDING,
-    STARTING,
-    ACTIVE,
-    WAITING,
-    IDLE,
-    ENDED,
-    GROUP,
-    FULL,
-    INTERNAL,
-    RULE_WAITING,
-    RULE_ACCEPTED,
-    RULE_DENIES,
-    RULE_BROAD,
+    FOCUS, SELECT, PERMISSION, OK, ABSENT, ERROR, PENDING, STARTING, ACTIVE, WAITING, IDLE, ENDED,
+    GROUP, FULL, INTERNAL,
 ];
+
+/// The glyphs of the rules a project brings, held to the same invariant as
+/// [`ALL`] (reglas-de-un-repositorio-ajeno).
+pub const RULE_GLYPHS: &[Glyph] = &[RULE_WAITING, RULE_ACCEPTED, RULE_DENIES, RULE_BROAD];
 
 /// A text of the agent's, drawn without a symbol that is the surface's to
 /// draw: each occurrence is shown escaped, the way the approver shows what
@@ -216,7 +203,7 @@ mod tests {
     #[test]
     fn every_glyph_has_an_ascii_twin() {
         // Invariante verificable: ningún glifo Unicode sin gemelo ASCII.
-        for g in ALL {
+        for g in ALL.iter().chain(RULE_GLYPHS) {
             assert!(
                 !g.ascii.is_empty(),
                 "glyph {:?} has an empty ASCII twin",

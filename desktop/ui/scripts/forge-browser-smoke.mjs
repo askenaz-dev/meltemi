@@ -17,6 +17,7 @@ const SCENARIOS = {
   decisions: "Passed what a request shows, the fixed order, the keys, always with its file, a rule that was lost, the autonomy and its rules, the offer, an internal tool granted and one asked about, and the same on the phone.",
   polish: "Passed a still permission queue, no piled notices, no protocol in the conversation, the sending keys, the sidebar's width and the update notice.",
   notices: "Passed the notices that leave by themselves: an error gone at ten seconds and kept in the tray, twelve permissions as one notice, nothing over the composer or a question, the finished turn, the way to the question, the pause, and the settings with their rehearsal.",
+  rules: "Passed the rules a repository brings: the notice that names the project, the section in words with its file, accept all naming the broad rule, the file that changed while it was read, one by one, leave, withdraw, the request that says why it asks with the way to the rules, the autonomy menu's count, and the phone that says it and accepts nothing.",
   full: "Passed the mode that stops asking: a session started in it, its warning, Enter and the first half second, the reach, the signal in three places, each grant, the account, the way back, and the two steps on the phone.",
 };
 const scenario = process.argv[2] ?? "forge";

@@ -1384,6 +1384,8 @@ const es = {
   "rules.notice.title": "{project} trae {n} reglas que permiten sin preguntar.",
   "rules.notice.body": "No rigen hasta que las aceptes en este equipo.",
   "rules.notice.review": "Revisar",
+  "event.permission_rules_accepted": "reglas del proyecto aceptadas en este equipo",
+  "event.permission_rules_withdrawn": "reglas del proyecto retiradas en este equipo",
   "palette.m.permission.project-rules": "las reglas que trae el archivo de un proyecto y su estado",
   "palette.m.permission.accept-rules": "aceptar, dejar o retirar reglas de un proyecto en este equipo",
   "ask.notAccepted":
@@ -2768,6 +2770,8 @@ const en: Record<MessageKey, string> = {
   "rules.notice.title": "{project} brings {n} rules that allow without asking.",
   "rules.notice.body": "They do not govern until you accept them on this computer.",
   "rules.notice.review": "Review",
+  "event.permission_rules_accepted": "project rules accepted on this computer",
+  "event.permission_rules_withdrawn": "project rules withdrawn on this computer",
   "palette.m.permission.project-rules": "the rules a project's file brings and where each stands",
   "palette.m.permission.accept-rules": "accept, leave or withdraw a project's rules on this computer",
   "ask.notAccepted":
