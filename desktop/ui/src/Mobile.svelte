@@ -773,23 +773,11 @@
             <MobileSessionLog session={openedSession} bind:resendable
               onResend={(text) => void direct(openedSession?.sessionId ?? "", text)} />
           {/key}
-          {#if openedSession.pause && !isLive(openedSession.state)}
-            <!-- Below «Instruction for {agent}»: what sending will do, and the
-                 same ways out, read-only for the report (P5). -->
+          {#if openedSession.pause?.continuation === "none" && !isLive(openedSession.state)}
+            <!-- One a flow opened is continued from its flow: said, with no field. -->
             <PauseComposer session={openedSession} agent={agentNameOf(openedSession)} phone
               bind:mode={pauseMode} bind:handoff={pauseReport}
-              canRetry={resendable !== null && !sending}
-              onRetry={() => resendable && void direct(openedSession?.sessionId ?? "", resendable)}
-              onContinueWithReport={(report) => {
-                const id = openedSession?.sessionId ?? "";
-                const text = drafts[id]?.trim() || resendable;
-                if (text) void direct(id, text, report);
-              }}
-              onSendWithout={() => {
-                const id = openedSession?.sessionId ?? "";
-                const text = drafts[id]?.trim() || resendable;
-                if (text) void direct(id, text, "");
-              }} />
+              onRetry={() => {}} onContinueWithReport={() => {}} />
           {/if}
           {#if isLive(openedSession.state) || (openedSession.pause && openedSession.pause.continuation !== "none")}
             {@const id = openedSession.sessionId}
@@ -799,6 +787,24 @@
                 placeholder={$t("mobile.direct.placeholder")}
                 oninput={(event) => drafts[id] = event.currentTarget.value}></textarea>
             </label>
+            {#if openedSession.pause && !isLive(openedSession.state)}
+              <!-- Below «Instruction for {agent}»: what sending will do, and the
+                   same ways out, read-only for the report (P5). -->
+              <PauseComposer session={openedSession} agent={agentNameOf(openedSession)} phone
+                bind:mode={pauseMode} bind:handoff={pauseReport}
+                canRetry={resendable !== null && !sending}
+                onRetry={() => resendable && void direct(openedSession?.sessionId ?? "", resendable)}
+                onContinueWithReport={(report) => {
+                  const id = openedSession?.sessionId ?? "";
+                  const text = drafts[id]?.trim() || resendable;
+                  if (text) void direct(id, text, report);
+                }}
+                onSendWithout={() => {
+                  const id = openedSession?.sessionId ?? "";
+                  const text = drafts[id]?.trim() || resendable;
+                  if (text) void direct(id, text, "");
+                }} />
+            {/if}
             {#if directError}<p class="hint detail" role="alert">{directError}</p>{/if}
             <div class="actions">
               <button class="primary" disabled={sending || !connected || $sessionListStatus !== "ready" || !drafts[id]?.trim()}
