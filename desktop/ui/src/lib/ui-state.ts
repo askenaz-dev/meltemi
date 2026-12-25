@@ -75,6 +75,9 @@ export interface UiState {
       platform's default. The person's alone: never read from a project
       (terminal-en-el-panel D4). */
   terminalShell: string | null;
+  /** Whether the person turned on the terminal's reading mode for screen
+      readers, where the system does not say it runs one (D6). */
+  terminalScreenReader: boolean;
 }
 
 const EMPTY: UiState = {
@@ -105,6 +108,7 @@ const EMPTY: UiState = {
   sidePanels: [],
   terminalNoticeSeen: false,
   terminalShell: null,
+  terminalScreenReader: false,
 };
 
 const store = writable<UiState>(EMPTY);
@@ -253,6 +257,11 @@ export function setSidePanelWidth(px: number | null): void {
 /** The shell the panel's terminal opens; empty goes back to the default. */
 export function setTerminalShell(program: string | null): void {
   persist({ ...get(store), terminalShell: program?.trim() || null });
+}
+
+/** The terminal's reading mode for screen readers, chosen by the person. */
+export function setTerminalScreenReader(on: boolean): void {
+  persist({ ...get(store), terminalScreenReader: on });
 }
 
 /** The person read the terminal's first line; it is not said again. */

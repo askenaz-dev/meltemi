@@ -32,6 +32,9 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
 - [x] 3.2 «Shell de la terminal» en Ajustes, de ámbito usuario (D4)
 - [ ] 3.3 Accesibilidad: modo de lector de pantalla y movimiento reducido (D6); recorrido
   con lector en Windows y macOS
+  - Hecho: el modo de lector de pantalla (el sistema en Windows, la casilla de Ajustes en
+    todas) y el cursor quieto con movimiento reducido, con sus pruebas.
+  - Falta: el recorrido con un lector de pantalla real en Windows y macOS.
 - [ ] 3.4 Catálogo de mensajes en español e inglés; guía del escritorio y
   `docs/faq.md` («¿La terminal está gobernada?») y sus pares en inglés
 - [ ] 3.5 `docs/ux/design-system.md`: los colores de la terminal y su foco

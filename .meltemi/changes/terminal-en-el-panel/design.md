@@ -336,6 +336,22 @@ cercano a su intención. La medida completa está en
   estado de la persona, en su carpeta de datos, cada vez que abre una terminal.
   Una prueba comprueba que el módulo no lee nada de un proyecto.
 
+**Accesibilidad (tarea 3.3)**
+
+- **El modo de lector de pantalla del emulador** se activa en Windows cuando el
+  sistema dice que hay un lector en marcha (`SPI_GETSCREENREADER`, que todo
+  lector de Windows levanta), y lo pregunta el escritorio por `info`. En macOS y
+  Linux el escritorio no tiene a quién preguntar, así que Ajustes › Herramientas
+  lleva «Leer la terminal con un lector de pantalla», que también vale en
+  Windows. D6 solo nombraba la preferencia del sistema; la casilla es lo que
+  falta donde no se puede leer.
+- **El cursor no parpadea con `prefers-reduced-motion`**, y cambia en cuanto
+  cambia la preferencia, en todas las terminales abiertas.
+- **La salida con teclado** es el acorde de la terminal, que siempre vuelve al
+  compositor (tarea 2.4). Tab es del shell, que lo usa para completar.
+- **El recorrido con un lector real** en Windows y macOS no se hizo: la tarea
+  3.3 queda abierta por eso.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

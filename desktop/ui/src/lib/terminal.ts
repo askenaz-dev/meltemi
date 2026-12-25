@@ -214,3 +214,17 @@ export function quoted(draft: string, selection: string): string {
   const before = draft.trimEnd();
   return `${before === "" ? "" : before + "\n\n"}${block}\n\n`;
 }
+
+/**
+ * Whether the emulator reads for a screen reader (D6): when the system says one
+ * runs, or when the person turned it on, which is the way where the system
+ * cannot be asked.
+ */
+export function readsAloud(system: boolean | null, chosen: boolean): boolean {
+  return chosen || system === true;
+}
+
+/** Whether the cursor blinks (D6): never when the system asks for less motion. */
+export function cursorBlinks(reducedMotion: boolean): boolean {
+  return !reducedMotion;
+}

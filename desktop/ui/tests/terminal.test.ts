@@ -35,6 +35,8 @@ import {
   pasteLines,
   pasteNeedsConfirming,
   quoted,
+  cursorBlinks,
+  readsAloud,
   refusalOf,
   terminalKeeps,
   terminalKey,
@@ -216,4 +218,14 @@ test("a selection of the terminal waits in the composer as a quote", () => {
   assert.equal(quoted("Mira esto:", "error TS2304"), "Mira esto:\n\n> error TS2304\n\n", "it goes after what is being written");
   assert.equal(quoted("a", "x\n\ny"), "a\n\n> x\n>\n> y\n\n", "a blank line inside stays in the quote");
   assert.equal(quoted("a", "\n\n   \n"), "a", "an empty selection quotes nothing");
+});
+
+test("the terminal reads for a screen reader when the system or the person says so, and stills its cursor", () => {
+  assert.equal(readsAloud(true, false), true, "a screen reader running turns it on");
+  assert.equal(readsAloud(false, false), false);
+  assert.equal(readsAloud(null, false), false, "where the system cannot be asked, it waits for the person");
+  assert.equal(readsAloud(null, true), true);
+  assert.equal(readsAloud(false, true), true, "the person's choice holds");
+  assert.equal(cursorBlinks(true), false, "less motion: the cursor does not blink");
+  assert.equal(cursorBlinks(false), true);
 });

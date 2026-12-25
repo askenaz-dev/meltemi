@@ -253,6 +253,30 @@ fn the_shell_is_chosen_in_settings_and_named_by_the_host_alone() {
 }
 
 #[test]
+fn the_terminal_reads_for_a_screen_reader_and_stills_its_cursor() {
+    // Design D6. The walk with a real screen reader is not here: it is task 3.3
+    // of the change, left open until a person does it.
+    witnessed(
+        "desktop/ui/tests/terminal-browser.mjs",
+        &[
+            "The cursor's blink does not follow the system's wish for less motion",
+            "The terminal reads for a screen reader nobody runs",
+            "Turning on the reading mode in Settings did not reach the terminal",
+        ],
+    );
+    witnessed(
+        "desktop/ui/tests/terminal.test.ts",
+        &[
+            "the terminal reads for a screen reader when the system or the person says so, and stills its cursor",
+        ],
+    );
+    witnessed(
+        "desktop/src/terminal.rs",
+        &["fn the_system_is_asked_whether_a_screen_reader_runs_where_it_can_be()"],
+    );
+}
+
+#[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.
     assert!(

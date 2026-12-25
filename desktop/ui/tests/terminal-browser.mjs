@@ -249,6 +249,18 @@ try {
   button("Restablecer", shellField().closest(".row")).click();
   await until(() => world.saved.terminalShell === null && shellField().value === "", "Reset did not go back to the platform's shell");
 
+  // --- a screen reader, and less motion (D6) ------------------------------------------
+  const shown = liveOf(keyOf(FRONT, "terminal"));
+  assert(shown.term.options.cursorBlink === !matchMedia("(prefers-reduced-motion: reduce)").matches,
+    "The cursor's blink does not follow the system's wish for less motion");
+  assert(shown.term.options.screenReaderMode === false, "The terminal reads for a screen reader nobody runs");
+  const reader = () => [...root.querySelectorAll('input[type="checkbox"]')].find((box) => words(box.closest("label")).includes("Leer la terminal con un lector de pantalla"));
+  reader().click();
+  await until(() => shown.term.options.screenReaderMode === true && world.saved.terminalScreenReader === true,
+    "Turning on the reading mode in Settings did not reach the terminal");
+  reader().click();
+  await until(() => shown.term.options.screenReaderMode === false, "Turning off the reading mode did not reach the terminal");
+
   // --- closing the window with a terminal open asks first ------------------------------
   await emit("app:close-requested");
   await until(() => confirmation(), "Closing the window with a terminal open did not ask first");

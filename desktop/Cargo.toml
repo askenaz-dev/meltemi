@@ -57,9 +57,11 @@ uuid.workspace = true
 # daemon puts around each agent (terminal-en-el-panel design D2).
 meltemi-process.workspace = true
 
-# Already a pinned workspace dependency. The terminal uses one call of it,
-# `SetDllDirectoryW`, behind the `Win32_System_LibraryLoader` feature the
-# workspace entry carries (terminal-en-el-panel 2.1).
+# Already a pinned workspace dependency. The terminal uses two calls of it:
+# `SetDllDirectoryW`, behind the `Win32_System_LibraryLoader` feature
+# (terminal-en-el-panel 2.1), and `SystemParametersInfoW` to ask whether a
+# screen reader runs, behind `Win32_UI_WindowsAndMessaging` (3.3). Both are
+# features of the workspace entry, not names entering it.
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 

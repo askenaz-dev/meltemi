@@ -168,6 +168,12 @@ pub struct UiState {
     /// Kept here, in the person's own data, and never read from a project.
     #[serde(default)]
     pub terminal_shell: Option<String>,
+
+    /// Whether the person turned on the terminal's reading mode for screen
+    /// readers themselves, where the system does not say it runs one
+    /// (terminal-en-el-panel D6).
+    #[serde(default)]
+    pub terminal_screen_reader: bool,
 }
 
 /// Whether a side panel's tab is one of the person's terminals: `terminal`,

@@ -136,4 +136,7 @@ features = [
     # pseudoterminal, because portable-pty loads `conpty.dll` by name.
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",
+    # The person's terminal (terminal-en-el-panel 3.3): whether the system has
+    # a screen reader running, which turns on the emulator's reading mode.
+    "Win32_UI_WindowsAndMessaging",
 ]

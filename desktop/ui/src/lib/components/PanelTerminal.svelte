@@ -21,9 +21,11 @@
     keyOf,
     liveTerminal,
     pasteAsked,
+    readForScreenReaders,
     retheme,
   } from "../live-terminals";
-  import { TERMINAL_LIMIT, folderName, pasteLines } from "../terminal";
+  import { TERMINAL_LIMIT, folderName, pasteLines, readsAloud } from "../terminal";
+  import { invoke } from "@tauri-apps/api/core";
   import { setTerminalNoticeSeen, uiState } from "../ui-state";
   import Icon from "./Icon.svelte";
   import ConfirmDialog from "./ConfirmDialog.svelte";
@@ -101,6 +103,18 @@
   });
 
   onDestroy(() => detach(live));
+
+  // The reading mode for screen readers follows the system, where the host
+  // can ask it, and the person's own choice in Settings (D6).
+  let systemReads: boolean | null = $state(null);
+  onMount(() => {
+    void invoke<{ screenReader: boolean | null }>("plugin:terminal|info")
+      .then((info) => (systemReads = info?.screenReader ?? null))
+      .catch(() => {});
+  });
+  $effect(() => {
+    readForScreenReaders(readsAloud(systemReads, $uiState.terminalScreenReader));
+  });
 
   /** What the head says of how it stands. */
   const standing = $derived.by(() => {

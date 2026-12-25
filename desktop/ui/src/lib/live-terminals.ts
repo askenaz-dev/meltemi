@@ -20,6 +20,7 @@ import { get as getStore, writable, type Readable, type Writable } from "svelte/
 import {
   TERMINAL_CONTRAST,
   TERMINAL_SCROLLBACK,
+  cursorBlinks,
   lengthPx,
   linkGesture,
   linksIn,
@@ -70,6 +71,19 @@ interface Held extends LiveTerminal {
 }
 
 const held = new Map<string, Held>();
+/** The system's wish for less motion, which stops the cursor's blink (D6). */
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+reducedMotion.addEventListener("change", () => {
+  for (const terminal of held.values()) terminal.term.options.cursorBlink = cursorBlinks(reducedMotion.matches);
+});
+/** Whether the terminals read for a screen reader (D6). */
+let reading = false;
+
+/** Turns the reading mode for screen readers on or off, in every terminal. */
+export function readForScreenReaders(on: boolean): void {
+  reading = on;
+  for (const terminal of held.values()) terminal.term.options.screenReaderMode = on;
+}
 const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const count = writable(0);
 
@@ -102,7 +116,8 @@ function options(): ITerminalOptions {
     scrollback: TERMINAL_SCROLLBACK,
     minimumContrastRatio: TERMINAL_CONTRAST,
     theme: terminalTheme(token),
-    cursorBlink: true,
+    cursorBlink: cursorBlinks(reducedMotion.matches),
+    screenReaderMode: reading,
     allowProposedApi: false,
     // A hyperlink a program writes (OSC 8) opens only on the person's gesture,
     // and only if it is a web address (D5).

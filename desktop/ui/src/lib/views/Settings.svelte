@@ -33,6 +33,7 @@
     setOpenWithTemplate,
     setStoredLocale,
     setTerminalShell,
+    setTerminalScreenReader,
     setTheme,
     setReading,
     setUpdatesEnabled,
@@ -703,6 +704,15 @@
         {savedShell ? $t("settings.terminal.chosen") : $t("settings.terminal.default", { shell: defaultShell })}
       </p>
       <p class="hint">{$t("settings.terminal.hint")}</p>
+      <label class="row check">
+        <input
+          type="checkbox"
+          checked={$uiState.terminalScreenReader}
+          onchange={(event) => setTerminalScreenReader(event.currentTarget.checked)}
+        />
+        <span>{$t("settings.terminal.screenReader")}</span>
+      </label>
+      <p class="hint">{$t("settings.terminal.screenReader.hint")}</p>
     </section>
     <section aria-labelledby="notices">
       <h2 id="notices">{$t("settings.notices")}</h2>

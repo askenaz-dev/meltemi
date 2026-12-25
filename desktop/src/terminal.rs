@@ -850,13 +850,16 @@ fn running(
     app.state::<Terminals>().running(window.label(), id)
 }
 
-/// What Settings shows of the terminal: the platform's default shell, and the
-/// one the person chose, if any (design D4).
+/// What Settings and the tab need to know of the terminal: the platform's
+/// default shell, the one the person chose, and whether the system runs a
+/// screen reader (design D4, D6).
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalInfo {
     pub default_shell: String,
     pub chosen_shell: Option<String>,
+    /// `null` where the system cannot be asked.
+    pub screen_reader: Option<bool>,
 }
 
 #[tauri::command]
@@ -864,7 +867,34 @@ fn info() -> TerminalInfo {
     TerminalInfo {
         default_shell: default_shell().program.display().to_string(),
         chosen_shell: crate::uistate::UiState::load().terminal_shell,
+        screen_reader: screen_reader(),
     }
+}
+
+/// Whether the system says a screen reader runs (design D6): the flag every
+/// Windows screen reader raises. `None` on macOS and Linux, where the
+/// desktop has no such question to ask; the person turns the mode on in
+/// Settings there.
+#[cfg(windows)]
+fn screen_reader() -> Option<bool> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{SPI_GETSCREENREADER, SystemParametersInfoW};
+    let mut running: windows_sys::core::BOOL = 0;
+    // SAFETY: the documented query; `running` is a BOOL that outlives the call,
+    // and nothing is written to the system's settings.
+    let asked = unsafe {
+        SystemParametersInfoW(
+            SPI_GETSCREENREADER,
+            0,
+            std::ptr::from_mut(&mut running).cast(),
+            0,
+        )
+    };
+    (asked != 0).then_some(running != 0)
+}
+
+#[cfg(not(windows))]
+fn screen_reader() -> Option<bool> {
+    None
 }
 
 /// The longest address a terminal's link may open.
@@ -1023,6 +1053,12 @@ mod tests {
                 "a missing or bare SHELL falls back to /bin/sh"
             );
         }
+    }
+
+    #[test]
+    fn the_system_is_asked_whether_a_screen_reader_runs_where_it_can_be() {
+        // Its answer depends on the machine; that there is one does not.
+        assert_eq!(screen_reader().is_some(), cfg!(windows));
     }
 
     #[test]
