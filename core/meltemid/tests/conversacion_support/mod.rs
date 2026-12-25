@@ -236,6 +236,24 @@ impl Daemon {
         meltemid::session_index::sessions_dir(&self.data_dir, &meltemid::paths::project_key(root))
     }
 
+    /// Rewrites every line of a project's index that is a record of
+    /// `session`: what somebody with the file in their hands could write.
+    pub fn rewrite_index(&self, root: &Path, session: &str, change: impl Fn(&mut Value)) {
+        let index = self.sessions_dir(root).join("index.jsonl");
+        let lines: Vec<String> = std::fs::read_to_string(&index)
+            .expect("the index")
+            .lines()
+            .map(|line| {
+                let mut record: Value = serde_json::from_str(line).expect("a line of JSON");
+                if record["sessionId"] == session && record.get("agentCommand").is_some() {
+                    change(&mut record);
+                }
+                record.to_string()
+            })
+            .collect();
+        std::fs::write(&index, lines.join("\n") + "\n").expect("the index rewritten");
+    }
+
     pub fn stop(&self) {
         self.handle.abort();
     }

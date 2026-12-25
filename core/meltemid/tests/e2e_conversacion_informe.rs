@@ -308,3 +308,56 @@ async fn a_flows_session_takes_no_report_and_an_unknown_conversation_has_none() 
     daemon.stop();
     let _ = std::fs::remove_dir_all(&root);
 }
+
+// Scenario: Lo que no salió no viaja en el informe
+// Scenario: Lo que no salió no se envía solo
+#[tokio::test]
+async fn the_report_a_person_is_shown_leaves_out_what_was_never_sent() {
+    let root = fixture("report-unsent", &["--turn-delay-ms", "1200"]);
+    let daemon = Daemon::spawn("report-unsent").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    let first = client
+        .ok(
+            methods::SESSION_START,
+            json!({ "projectRoot": root, "instruction": "look around", "detach": true }),
+        )
+        .await["sessionId"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    client
+        .until_logged(&root, &first, "its first prompt", |e| {
+            e["type"] == "prompt_sent"
+        })
+        .await;
+    // Accepted while the turn runs, and stopped before it could leave.
+    let queued = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "force the push", "projectRoot": root }),
+        )
+        .await;
+    assert_eq!(queued["disposition"], "queued", "{queued:#}");
+    client
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": first }));
+    let paused = client.until_paused(&root, &first).await;
+    assert_eq!(paused["pause"]["unsent"], 1, "{paused:#}");
+
+    // The report a surface shows, and would send back as the person left it,
+    // does not carry it: a default nobody edited sends nothing they stopped.
+    let report = report_of(&client, &first).await;
+    let text = report["report"].as_str().expect("the report");
+    assert!(text.contains("1. look around"), "{text}");
+    assert!(!text.contains("force the push"), "{text}");
+    // It is still on the record, where a surface offers it again.
+    let events = client.log(&root, &first).await;
+    assert_eq!(
+        of_type(&events, "instruction_unsent")[0]["payload"]["instruction"],
+        "force the push",
+        "{events:#?}"
+    );
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}

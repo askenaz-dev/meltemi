@@ -2852,6 +2852,9 @@ pub(crate) struct NextStretch<'a> {
     pub conversation_id: &'a str,
     /// Who opened the conversation: a stretch does not change it.
     pub opened_by: Option<meltemi_proto::OpenedBy>,
+    /// Whether a stretch of the conversation ran under a posture of its own.
+    /// No stretch is opened of one that did.
+    pub own_posture: bool,
     /// The stretch it continues: the last of the conversation.
     pub previous: &'a crate::session_index::SessionRecord,
     /// How it continues it.
@@ -2888,6 +2891,7 @@ pub(crate) async fn open_stretch(
     let NextStretch {
         conversation_id,
         opened_by,
+        own_posture,
         previous: record,
         continuity,
         load_session_id,
@@ -2898,6 +2902,18 @@ pub(crate) async fn open_stretch(
         detach,
         opening,
     } = next;
+
+    // The stretch opened here is governed by the project's rules and a
+    // person's mode. A session that ran under rules of its own (a flow that
+    // deliberates and writes nothing, or writes only the method's artifacts)
+    // would lose them by being continued this way, and whatever the project
+    // allows would be allowed to it. Only its flow gives a session that
+    // posture, so it is refused here, before anything exists, however it was
+    // reached: resumed, retried or handed off, and whoever a record says
+    // opened it (conversacion-que-continua D5).
+    if own_posture || record.stretch.own_posture {
+        return Err(crate::conversation::own_posture(&record.session_id));
+    }
 
     let project_root = std::path::PathBuf::from(&record.project_root);
     let agent_command = record.agent_command.clone();
@@ -3003,25 +3019,36 @@ pub(crate) async fn open_stretch(
         launch_model = launch.model;
         launch_effort = launch.effort;
         env = launch.env;
-    }
-    let session_id = uuid::Uuid::new_v4().to_string();
-    let reg = state
-        .sessions
-        .register(
-            &session_id,
-            agent_command.clone(),
-            project_root.display().to_string(),
+    } else {
+        // It ran under no name: the command its project's configuration
+        // pinned. That configuration, read now, is what says what runs. The
+        // record only says what ran, and a record is a file: when the two
+        // differ, or nothing is configured any more, nothing is launched
+        // (conversacion-que-continua D5). A lane is configured by its project.
+        let configured = crate::config::Config::load(
+            &state.config_dir,
+            Some(owner.as_deref().unwrap_or(&project_root)),
+        );
+        let launches_it = crate::levels::resolve_session_agent(
+            &configured,
+            None,
+            &std::env::var_os("PATH").unwrap_or_default(),
+            crate::fleet::bundled_dir().as_deref(),
         )
-        .await;
-    state
-        .sessions
-        .set_conversation(&session_id, conversation_id)
-        .await;
-    let mut log =
-        crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
-            .map_err(RpcError::internal)?
-            .streaming(state.events.clone(), peer.connection_id(), &session_id)
-            .in_conversation(conversation_id);
+        .is_ok_and(|resolved| {
+            resolved.profile.is_none()
+                && resolved.agent_id.is_none()
+                && matches!(&resolved.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
+        });
+        if !launches_it {
+            return Err(RpcError::invalid_params(
+                "the original launch account or agent command is unavailable: the configuration \
+                 this conversation ran under (the project's `agent.command`) is no longer there, \
+                 or no longer launches the same agent command, and it is not continued with a \
+                 command that only its record names",
+            ));
+        }
+    }
     // The conversation continues under the posture it had: a session told to
     // ask about everything does not stop asking by being continued
     // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch
@@ -3032,6 +3059,25 @@ pub(crate) async fn open_stretch(
     // from the first request of the stretch (conversacion-que-continua D8).
     // `full` is not named this way; one that got here is read as none.
     let mode = named.map_or(had, meltemi_proto::AutonomyMode::kept);
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let reg = state
+        .sessions
+        .register(
+            &session_id,
+            agent_command.clone(),
+            project_root.display().to_string(),
+        )
+        .await;
+    // The mode it opens in is said with its slot. Its agent is launched after
+    // it takes instructions, and until then this is what answers an
+    // instruction that names a mode: one that lost the turn to open the
+    // stretch and names another is refused, never queued under this one.
+    state.sessions.opens_in(&session_id, mode).await;
+    let mut log =
+        crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
+            .map_err(RpcError::internal)?
+            .streaming(state.events.clone(), peer.connection_id(), &session_id)
+            .in_conversation(conversation_id);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
         resumed_from: Some(record.session_id.clone()),
         mode,
@@ -3077,6 +3123,14 @@ pub(crate) async fn open_stretch(
     state
         .sessions
         .opened_with_report(&session_id, instruction, report.clone())
+        .await;
+    // It joins its conversation once it can take an instruction and says its
+    // mode, and not before: an instruction that names the conversation finds
+    // either nothing alive, and waits its turn to open it, or a stretch it
+    // can be queued in or refused by.
+    state
+        .sessions
+        .set_conversation(&session_id, conversation_id)
         .await;
     // The stretch exists and takes instructions: whoever was waiting to
     // continue this conversation now finds it alive, and queues in it.
@@ -3155,10 +3209,20 @@ pub(crate) async fn open_stretch(
     // The rules a person made for this conversation still govern, while this
     // daemon is the one that ran the stretch being continued. They come from
     // its memory: no log and no file gives one back (conversacion-que-continua
-    // D8).
+    // D8). And they are handed over only when this stretch runs as that one
+    // ran: where it is about to run and what it is about to launch are said
+    // here, from what is launched, and compared with what the daemon kept
+    // when it closed the other. The record that led here decides neither.
+    let runs_as = crate::session::RanAs::new(
+        governance.project(),
+        &project_root,
+        record.profile.clone(),
+        record.agent_id.clone(),
+        agent_command.clone(),
+    );
     for rule in state
         .sessions
-        .take_session_rules(conversation_id, &record.session_id)
+        .take_session_rules(conversation_id, &record.session_id, &runs_as)
     {
         governance.add(&rule);
     }
@@ -4176,7 +4240,18 @@ async fn handle_shutdown(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
 async fn dispatch_notification(method: &str, params: Value, state: &Arc<DaemonState>) {
     match method {
         methods::SESSION_CANCEL => match serde_json::from_value::<SessionCancelParams>(params) {
-            Ok(cancel) => {
+            Ok(mut cancel) => {
+                // Any stretch of a conversation names the conversation: the
+                // stop reaches the one that is alive, as an instruction does.
+                // Otherwise a client that was shown the conversation while it
+                // was paused would press stop and stop nothing, and never be
+                // told (conversacion-que-continua D2).
+                if is_safe_session_id(&cancel.session_id)
+                    && let Some(live) =
+                        crate::conversation::stretch_to_stop(state, &cancel.session_id).await
+                {
+                    cancel.session_id = live;
+                }
                 // The session was told to stop: `full` stops granting before
                 // the agent hears of it, not when its process is finally gone.
                 if is_safe_session_id(&cancel.session_id)
@@ -4210,6 +4285,105 @@ mod tests {
         assert_eq!(page_bounds(10, 50, 5), (10, 10));
         // A zero-length log pages to nothing.
         assert_eq!(page_bounds(0, 0, 200), (0, 0));
+    }
+
+    // Scenario: Una sesión de un flujo del método no se reintenta
+    #[tokio::test]
+    async fn no_stretch_is_opened_of_a_session_that_ran_under_a_posture_of_its_own() {
+        use crate::session_index::{SessionRecord, StretchFacts};
+
+        let dir = std::env::temp_dir().join(format!("meltemi-own-posture-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).expect("a project");
+        let (shutdown, _rx) = mpsc::channel(1);
+        let state = DaemonState::new(dir.join("data"), dir.join("config"), shutdown);
+
+        // A client that is connected and answers nothing.
+        #[cfg(windows)]
+        let endpoint = format!(r"\\.\pipe\meltemid-own-posture-{}", std::process::id());
+        #[cfg(unix)]
+        let endpoint = dir.join("daemon.sock").display().to_string();
+        let mut listener = Listener::bind(&endpoint).await.expect("bind");
+        tokio::spawn(async move {
+            let _held = listener.accept().await;
+            std::future::pending::<()>().await;
+        });
+        let (peer, mut incoming) =
+            Peer::start(crate::transport::connect(&endpoint).await.expect("connect"));
+        tokio::spawn(async move { while incoming.recv().await.is_some() {} });
+
+        // A session whose agent loads, and that would resume in every other
+        // respect.
+        let session = |facts: StretchFacts| SessionRecord {
+            session_id: "deliberated".into(),
+            // A command that cannot be launched: nothing here gets that far.
+            agent_command: vec!["no-such-agent-of-meltemi".into()],
+            project_root: repo.display().to_string(),
+            level: 1,
+            started_at: "2026-12-24T10:00:00Z".into(),
+            ended_at: Some("2026-12-24T10:05:00Z".into()),
+            final_status: None,
+            agent_session_id: Some("agent-1".into()),
+            supports_load: true,
+            resumed_from: None,
+            agent_id: None,
+            profile: None,
+            mode: None,
+            model: None,
+            effort: None,
+            source: None,
+            title: None,
+            stretch: facts,
+        };
+        let marked = session(StretchFacts::first("deliberated").under_its_own_posture());
+        let unmarked = session(StretchFacts::first("deliberated"));
+
+        // Said by the stretch it would continue, or by any other stretch of
+        // its conversation; resumed, retried or handed off, attached or not.
+        let ways = [
+            (
+                meltemi_proto::Continuity::Resumed,
+                Some("agent-1".to_string()),
+            ),
+            (meltemi_proto::Continuity::Retried, None),
+            (meltemi_proto::Continuity::HandedOff, None),
+        ];
+        for (previous, own_posture) in [(&marked, false), (&unmarked, true), (&marked, true)] {
+            for (continuity, load_session_id) in &ways {
+                for detach in [false, true] {
+                    let refused = open_stretch(
+                        &state,
+                        &peer,
+                        NextStretch {
+                            conversation_id: "deliberated",
+                            opened_by: Some(meltemi_proto::OpenedBy::Person),
+                            own_posture,
+                            previous,
+                            continuity: *continuity,
+                            load_session_id: load_session_id.clone(),
+                            instruction: "now write it down",
+                            levers: crate::conversation::Levers::default(),
+                            report: None,
+                            mode: None,
+                            detach,
+                            opening: state.sessions.opening("deliberated").await,
+                        },
+                    )
+                    .await
+                    .expect_err("it is continued from its flow");
+                    assert_eq!(refused.code, error_codes::SESSION_NOT_FOUND, "{refused:?}");
+                    assert!(
+                        format!("{refused:?}").contains("continued from its flow"),
+                        "{refused:?}"
+                    );
+                }
+            }
+        }
+        // Refused before anything existed: no session, no log, no record.
+        assert!(state.sessions.is_empty().await);
+        assert!(!dir.join("data").exists(), "nothing was written");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

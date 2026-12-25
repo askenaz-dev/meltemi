@@ -309,21 +309,6 @@ pub async fn run_session(params: SessionParams) -> anyhow::Result<SessionRun> {
     // protocol error — a stretch of `full` does not outlive it, and the log says
     // what it granted (modo-sin-preguntas D8).
     crate::full_mode::end_of_session(&governance, &log).await;
-    // The rules a person made for this session are kept for the next stretch
-    // of its conversation, in memory and nowhere else: a pause does not bring
-    // the questions back (conversacion-que-continua D8). The mode is not kept
-    // here, and `full` ended just above. A flow with rules of its own has
-    // none of a person's to keep.
-    if !governance.is_fixed() {
-        let of_the_session = governance
-            .rules()
-            .into_iter()
-            .filter(|rule| rule.scope == meltemi_proto::PermissionRuleScope::Session)
-            .collect();
-        sessions
-            .keep_session_rules(&session_id, of_the_session)
-            .await;
-    }
     match run {
         Ok(run) => Ok(run),
         Err(error) => {

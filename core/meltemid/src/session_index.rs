@@ -55,6 +55,15 @@ pub struct StretchFacts {
     /// index alone, like the level.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<bool>,
+    /// Whether the session ran under a posture of its own: the rules a flow
+    /// of the method gives the sessions it opens, which no person's rule and
+    /// no mode changes (deliberating, or writing the method's artifacts).
+    /// Only its flow can open a session under that posture, so an instruction
+    /// opens no stretch of it: one opened here would run under the project's
+    /// rules instead. Kept in the index alone, like the level; once said of a
+    /// session, no later line takes it back.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own_posture: bool,
     /// How many prompts the log says went out. Read from the log, never
     /// written to the index.
     #[serde(skip)]
@@ -81,6 +90,15 @@ impl StretchFacts {
         Self {
             opened_by: Some(OpenedBy::Person),
             ..Self::first(session_id)
+        }
+    }
+
+    /// The same stretch, of a session that runs under a posture of its own.
+    #[must_use]
+    pub fn under_its_own_posture(self) -> Self {
+        Self {
+            own_posture: true,
+            ..self
         }
     }
 
@@ -120,6 +138,7 @@ impl StretchFacts {
         if later.waiting.is_some() {
             self.waiting = later.waiting;
         }
+        self.own_posture |= later.own_posture;
     }
 
     /// Takes from the log whatever the index never said, and what only the
@@ -267,10 +286,11 @@ fn one_level() -> u8 {
 
 impl SessionRecord {
     /// Whether the session can be resumed: the agent supports load and its
-    /// session id is known.
+    /// session id is known. One that ran under a posture of its own is not:
+    /// it is continued from its flow, whatever its agent can load.
     #[must_use]
     pub fn resumable(&self) -> bool {
-        self.supports_load && self.opened_agent_session()
+        self.supports_load && self.opened_agent_session() && !self.stretch.own_posture
     }
 
     /// Whether the session opened a session of its agent that a continuation
@@ -1158,6 +1178,67 @@ mod tests {
         assert_eq!(records[0].agent_id.as_deref(), Some("claude-code"));
         assert_eq!(records[0].profile.as_deref(), Some("work"));
         std::fs::remove_dir_all(&data).ok();
+    }
+
+    // Scenario: Una sesión de un flujo del método no se reintenta
+    #[test]
+    fn a_posture_of_its_own_is_said_once_and_no_later_line_takes_it_back() {
+        let data = temp("own-posture");
+        // The record that opens the session says it; the one that closes it
+        // may not, and a line added later says the contrary by saying nothing.
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                stretch: StretchFacts::first("s-flow").under_its_own_posture(),
+                ..started("s-flow", "2026-12-24T10:00:00Z")
+            },
+        )
+        .unwrap();
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                ended_at: Some("2026-12-24T10:05:00Z".into()),
+                agent_session_id: Some("agent-1".into()),
+                supports_load: true,
+                stretch: StretchFacts::ended("completed", 0),
+                ..started("s-flow", "2026-12-24T10:00:00Z")
+            },
+        )
+        .unwrap();
+        // A session of another flow, which carries no posture of its own.
+        append(
+            &data,
+            "k",
+            &SessionRecord {
+                ended_at: Some("2026-12-24T10:06:00Z".into()),
+                agent_session_id: Some("agent-2".into()),
+                supports_load: true,
+                stretch: StretchFacts::first("s-proposal"),
+                ..started("s-proposal", "2026-12-24T10:01:00Z")
+            },
+        )
+        .unwrap();
+        let of = |id: &str| {
+            records_for_project(&data, "k")
+                .into_iter()
+                .find(|record| record.session_id == id)
+                .expect("the session")
+        };
+        assert!(of("s-flow").stretch.own_posture);
+        assert!(!of("s-flow").resumable(), "its agent loads, and still");
+        assert!(!of("s-proposal").stretch.own_posture);
+        assert!(of("s-proposal").resumable());
+
+        // On disk it is one more field of the line, absent when it is not so:
+        // a reader built before it reads the rest as it always did.
+        let index = std::fs::read_to_string(index_path(&data, "k")).unwrap();
+        let lines: Vec<&str> = index.lines().collect();
+        assert!(lines[0].contains(r#""ownPosture":true"#), "{}", lines[0]);
+        assert!(!lines[1].contains("ownPosture"), "{}", lines[1]);
+        assert!(!lines[2].contains("ownPosture"), "{}", lines[2]);
+        let _ = std::fs::remove_dir_all(&data);
     }
 
     #[test]

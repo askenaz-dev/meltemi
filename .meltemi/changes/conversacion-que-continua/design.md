@@ -299,7 +299,7 @@ traspaso (D9), si P3 se aprueba. 6. Documentación y una sesión real.
 ## Lo que la implementación precisó
 
 Entregas 1 a 3 y el informe de la 5, en el daemon y en el contrato (tareas 1.2 a 1.4,
-2.1 a 2.5, 3.1 a 3.3 y 5.1). Nada de lo que sigue cambia una decisión: dice dónde el
+2.1 a 2.5, 3.1 a 3.4 y 5.1). Nada de lo que sigue cambia una decisión: dice dónde el
 código obligó a concretar o a apartarse.
 
 **Lo que el design daba por cierto y el código no cumple**
@@ -372,6 +372,45 @@ código obligó a concretar o a apartarse.
   el tramo del que salen. El tramo siguiente las toma solo si continúa ese mismo tramo,
   y cualquier desajuste las descarta. El modo no se guarda con ellas.
 - Configuración ausente: el rehúso la nombra y conserva el código que ya tenía.
+
+**Lo que precisó la revisión independiente (3.4)**
+
+Cinco hallazgos y una nota, con sus sondas en `conversacion_review.rs`. El detalle está
+en `docs/qa/2026-12-24-conversacion-revision.md`.
+
+- El modo en que un tramo abre se dice al crear su hueco y responde hasta que algo lo
+  gobierne. Quien nombra otro modo en ese intervalo recibe el rehúso de D8, el mismo que
+  sobre una sesión viva; sin modo o con el mismo, se encola. El tramo se une a su
+  conversación cuando ya admite instrucciones. Una sesión de un flujo aún sin gobierno
+  no admite modo.
+- Lo que no se envió no está en el informe (D9), ni en el del daemon ni en el que
+  devuelve `conversation/handoff-report`. Una instrucción con id cuenta como enviada
+  cuando un prompt de su tramo la nombra; lo demás se reenvía desde la superficie (D6).
+- `session/cancel` con el id de cualquier tramo alcanza al tramo vivo de su
+  conversación (D2). Sin nada vivo, no detiene nada.
+- Reglas de sesión (D8, P4): además de la conversación y el tramo, se guardan con
+  aquello como lo que el tramo corrió —proyecto canónico del gobierno, carpeta, perfil,
+  id de catálogo y comando—, dicho por el daemon al cerrarlo. El tramo siguiente las
+  recibe solo si corre como eso mismo. Las guarda el finalizador común: una sesión que
+  no cierra por él (una calle, `sdd/implement`) no guarda ninguna.
+- Un registro cuyo id de sesión no es de los que el daemon acuña no es tramo de nada:
+  no se pliega en ninguna conversación ni llega a ser una ruta. El informe comprueba el
+  id antes de leer, como el hilo y las palancas.
+- Una sesión que corre con la postura propia de su flujo (`explore`, `plan`,
+  `constitution`) lleva `none` aunque su agente anuncie carga, y `open_stretch` la
+  rehúsa por cualquier camino (D5). Una propuesta y una calle no llevan postura propia
+  y se retoman como antes. La marca (`ownPosture`) vive solo en el índice, como el
+  nivel: los registros anteriores no la tienen.
+- El rehúso de D5 ante una configuración que ya no lanza el mismo comando vale también
+  para el comando literal (`agent.command`, sin perfil ni id de catálogo): el del
+  registro se compara con el que la configuración del proyecto —y la de la persona—
+  lanza ahora. Si difieren, o ya no hay ninguno, se rehúsa con el mismo error y no se
+  lanza nada. Un registro nunca es la única fuente de lo que corre. Una calle se
+  compara con la configuración de su proyecto.
+- La delta de specs recoge lo que estos arreglos ampliaron o estrecharon: el modo de
+  apertura de `session/start`, las calles sin reglas de sesión entre tramos, el modo
+  que un flujo no admite, la detención por cualquier tramo, el informe sin lo no
+  enviado, la postura propia y el comando que solo nombra un registro.
 
 **Lo que no se verificó**
 

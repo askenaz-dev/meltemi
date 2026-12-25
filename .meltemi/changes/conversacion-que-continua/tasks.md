@@ -50,7 +50,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   registro no las devuelve (D8, P4); e2e de pausa y de reinicio
 - [x] 3.3 `mode` en `session/direct`, con `autonomy_changed` y el rehúso sobre una
   sesión viva (D8), con e2e
-- [ ] 3.4 Revisión independiente: otra sesión ataca lo que se concede tras una pausa
+- [x] 3.4 Revisión independiente: otra sesión ataca lo que se concede tras una pausa
   —reglas que sobreviven, autonomía al continuar, un registro manipulado, dos
   clientes— sin ver este razonamiento. Sus hallazgos, con prueba, antes de publicar
 

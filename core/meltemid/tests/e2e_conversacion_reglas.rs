@@ -6,6 +6,10 @@
 //! next stretch while the daemon lives, governs no other conversation, and is
 //! gone with the daemon — whatever its log says.
 //!
+//! And it is the daemon's memory that hands it over, to a stretch that runs
+//! as the one it was made in ran: a record that says the conversation goes on
+//! with another command or under another configuration takes none.
+//!
 //! The project has no rules of its own, so every command asks a person until
 //! one makes a rule. The scripted agent, an ephemeral daemon, temporary
 //! fixtures.
@@ -16,7 +20,10 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use conversacion_support::{Client, Daemon, fresh_root, mock_command, of_type, write_config};
+use conversacion_support::{
+    Client, Daemon, configure, fixture_with_profile, fresh_root, mock_command, of_type,
+    write_config,
+};
 use meltemi_proto::methods;
 
 /// A project whose agent loads its sessions and whose rules are nobody's yet.
@@ -224,6 +231,143 @@ async fn a_rule_taken_back_before_the_pause_does_not_come_back() {
     );
     client.decide(&asked, None).await;
     pause(&client, &root, &first, &second).await;
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Starts a conversation that asks to run the tests, has the person allow it
+/// for the session, and pauses it. Answers its id and the rule.
+async fn paused_with_a_rule(client: &Client, root: &Path, agent: Option<&str>) -> (String, Value) {
+    let mut params = json!({ "projectRoot": root, "instruction": RUN_THE_TESTS, "detach": true });
+    if let Some(agent) = agent {
+        params["agent"] = json!(agent);
+    }
+    let started = client.ok(methods::SESSION_START, params).await;
+    let first = started["sessionId"].as_str().expect("an id").to_string();
+    let request = client.pending(1).await.remove(0);
+    let rule = offer(&request, "session").clone();
+    client.decide(&request, Some(&rule)).await;
+    pause(client, root, &first, &first).await;
+    (first, rule)
+}
+
+// Scenario: Una regla de sesión no pasa a otro proyecto ni a otro comando
+#[tokio::test]
+async fn a_conversation_moved_to_another_command_takes_no_rule_of_the_session() {
+    let root = project("rules-command");
+    let daemon = Daemon::spawn("rules-command").await;
+    let client = Client::connect_undeciding(&daemon.endpoint, "e2e-conv").await;
+    let (first, _rule) = paused_with_a_rule(&client, &root, None).await;
+
+    // The project's configuration now launches the same agent with one more
+    // argument, and the index says the conversation ran that. The
+    // configuration launches it, so the conversation continues with it; the
+    // rule a person made for the other command does not.
+    write_config(
+        &root,
+        &format!(
+            "[agent]\ncommand = [{}]\n",
+            mock_command(&["--load-session", "--titled-permission"])
+        ),
+    );
+    daemon.rewrite_index(&root, &first, |record| {
+        record["agentCommand"]
+            .as_array_mut()
+            .expect("a command")
+            .push(json!("--titled-permission"));
+    });
+    let second = ask_again(&client, &root, &first).await;
+    let asked = client.pending(1).await.remove(0);
+    assert_eq!(
+        asked["sessionId"],
+        second.as_str(),
+        "another command than the one the rule was made for: a person is asked"
+    );
+    let ran = client.session(&root, &second).await["agentCommand"].clone();
+    assert!(
+        ran.as_array()
+            .is_some_and(|command| command.contains(&json!("--titled-permission"))),
+        "{ran:#}"
+    );
+    let governing = client
+        .ok(methods::PERMISSION_RULES, json!({ "sessionId": second }))
+        .await;
+    assert_eq!(governing["rules"], json!([]), "{governing:#}");
+    client.decide(&asked, None).await;
+    pause(&client, &root, &first, &second).await;
+
+    // It was dropped when it was asked for under another command: it does not
+    // come back with the next stretch.
+    let third = ask_again(&client, &root, &first).await;
+    let asked = client.pending(1).await.remove(0);
+    assert_eq!(asked["sessionId"], third.as_str(), "{asked:#}");
+    client.decide(&asked, None).await;
+    pause(&client, &root, &first, &third).await;
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Una regla de sesión no pasa a otro proyecto ni a otro comando
+#[tokio::test]
+async fn a_record_that_names_another_configuration_takes_no_rule_of_the_session() {
+    // Two configurations of one agent, with one command and an environment
+    // each; and no written rule, so that the command asks.
+    let root = fixture_with_profile(
+        "rules-profile",
+        &["--load-session"],
+        &[("MELTEMI_E2E_CONTEXT", "work-context-41")],
+    );
+    std::fs::remove_file(root.join(".meltemi").join("permissions.toml")).expect("no rules");
+    configure(
+        &root,
+        "[[fleet.profile]]\nname = \"personal\"\nagent = \"scripted\"\n\
+         env = { MELTEMI_E2E_CONTEXT = \"personal-context-42\" }",
+    );
+    let daemon = Daemon::spawn("rules-profile").await;
+    let client = Client::connect_undeciding(&daemon.endpoint, "e2e-conv").await;
+
+    // Continued under the configuration it ran under, the rule governs.
+    let (first, rule) = paused_with_a_rule(&client, &root, Some("work")).await;
+    assert_eq!(client.session(&root, &first).await["profile"], "work");
+    let second = ask_again(&client, &root, &first).await;
+    let events = client
+        .until_logged(&root, &second, "a decision", |e| {
+            e["type"] == "permission_decided"
+        })
+        .await;
+    let decision = &of_type(&events, "permission_decided")[0]["payload"];
+    assert_eq!(decision["decidedBy"], "rule", "{decision:#}");
+    assert_eq!(decision["rule"], rule);
+    pause(&client, &root, &first, &second).await;
+
+    // A line of the index says the stretch ran under the other one. The fleet
+    // has it and it launches the same command, so the conversation continues
+    // under it; the rule a person made under `work` does not.
+    let forged = json!({
+        "sessionId": second, "agentCommand": ["agent"], "projectRoot": root,
+        "startedAt": "2026-12-24T00:00:00Z", "profile": "personal"
+    });
+    let index = daemon.sessions_dir(&root).join("index.jsonl");
+    let mut lines = std::fs::read_to_string(&index).expect("the index");
+    lines.push_str(&forged.to_string());
+    lines.push('\n');
+    std::fs::write(&index, lines).expect("a line added");
+    assert_eq!(client.session(&root, &second).await["profile"], "personal");
+
+    let third = ask_again(&client, &root, &first).await;
+    let asked = client.pending(1).await.remove(0);
+    assert_eq!(
+        asked["sessionId"],
+        third.as_str(),
+        "another configuration than the one the rule was made under: a person is asked"
+    );
+    assert_eq!(client.session(&root, &third).await["profile"], "personal");
+    client.decide(&asked, None).await;
+    pause(&client, &root, &first, &third).await;
 
     client.close();
     daemon.stop();
