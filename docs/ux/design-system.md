@@ -69,6 +69,36 @@ used de facto by the mockup):
 | `--tint-info` | `#CFFAFE` | `#0C3A45` | streaming activity and informational notices |
 | `--touch-min` | `44px` | `44px` | the mobile companion's minimum touch target |
 
+The person's terminal in the side panel (`terminal-en-el-panel`, 2026-12-24)
+draws on `--bg` with `--text`, and its cursor is `--text` over `--bg`. The
+sixteen colours a program may ask for are tokens of their own, in both themes
+and in both overrides of Settings. Red, green, yellow, blue and cyan are the
+interface's meaning colours (`--danger`, `--ok`, `--warn`, `--accent`,
+`--info`); the rest complete the family. The emulator keeps every colour at a
+contrast of at least 4.5:1 against `--bg`, darkening or lightening the one a
+program asks for until it reads, so the bright colours of a light theme stay
+legible.
+
+| Token | Light | Dark | Role |
+|---|---|---|---|
+| `--term-selection` | `rgb(37 99 235 / 0.22)` | `rgb(96 165 250 / 0.3)` | selected text |
+| `--term-black` | `#0F172A` | `#222B3A` | ANSI black |
+| `--term-red` | `#B91C1C` | `#F87171` | ANSI red, as `--danger` |
+| `--term-green` | `#15803D` | `#4ADE80` | ANSI green, as `--ok` |
+| `--term-yellow` | `#B45309` | `#FBBF24` | ANSI yellow, as `--warn` |
+| `--term-blue` | `#2563EB` | `#60A5FA` | ANSI blue, as `--accent` |
+| `--term-magenta` | `#A21CAF` | `#E879F9` | ANSI magenta |
+| `--term-cyan` | `#0E7490` | `#67E8F9` | ANSI cyan, as `--info` |
+| `--term-white` | `#CBD5E1` | `#E2E8F0` | ANSI white |
+| `--term-bright-black` | `#64748B` | `#8695AC` | ANSI bright black, as `--text-faint` |
+| `--term-bright-red` | `#DC2626` | `#FCA5A5` | ANSI bright red |
+| `--term-bright-green` | `#16A34A` | `#86EFAC` | ANSI bright green |
+| `--term-bright-yellow` | `#A16207` | `#FDE68A` | ANSI bright yellow |
+| `--term-bright-blue` | `#1D4ED8` | `#93C5FD` | ANSI bright blue |
+| `--term-bright-magenta` | `#C026D3` | `#F0ABFC` | ANSI bright magenta |
+| `--term-bright-cyan` | `#0891B2` | `#A5F3FC` | ANSI bright cyan |
+| `--term-bright-white` | `#E2E8F0` | `#FFFFFF` | ANSI bright white |
+
 ## Shell architecture
 
 Three persistent zones (gui-clase-mundial; reference mockup
@@ -104,8 +134,17 @@ itself.
   name, in one strip that never scrolls: a tab gives up its name before its
   icon. A tab stays mounted while it is open. The `+` moves to the end of the
   strip while the panel is open. An entry whose capability the installation
-  lacks is not drawn; the terminal and the side chat have their place in the
-  list and arrive with changes of their own.
+  lacks is not drawn; the side chat has its place in the list and arrives
+  with a change of its own.
+- **The terminal** (`terminal-en-el-panel`). Each terminal is a tab: "Terminal",
+  then "Terminal 2", up to four per window. Its head names the session's
+  folder in `--font-mono`, says when the shell ended, and while text is
+  selected offers "Send to the composer" and "Copy". The first terminal says
+  once, on a `--tint-info` line, that it is the person's and not governed. Its
+  text is `--font-mono` at `--fs-dense`, so it follows the text scale. A paste
+  with a line break is shown in the standard confirmation, its lines in
+  `--font-mono` on `--bg`, before it is written. The terminal outlives its
+  view: hiding the panel leaves the shell running.
 - **Measures.** Default width 420 px, minimum 320 px, at most 60 % of the
   session's area and never past what leaves the conversation 420 px. One width
   for the whole application, kept when the edge is released. The panel's left
@@ -378,6 +417,17 @@ looks (`avisos-que-se-van`, 2026-12-24).
   `Esc` closes it and returns the focus to the control. Inside the panel the
   shell's single-key shortcuts do not act, as they do not inside a field
   (`paneles-a-un-gesto`, 2026-12-24).
+- In the person's terminal every key is the shell's, Esc, the digits, Tab,
+  `Ctrl+K`, `Ctrl+P`, F10 and the panel's other chords included. Only two
+  reach the shell of the application: `` Ctrl+` ``, which opens the terminal and,
+  pressed with the focus in it, gives the focus back to the composer, and
+  `Ctrl+Alt+B`, which hides the panel. `` Ctrl+` `` is the way out, so the focus is
+  never trapped. Copy is `Ctrl+Shift+C` and paste `Ctrl+Shift+V`, `Cmd+C` and
+  `Cmd+V` on macOS; `Ctrl+C` is the shell's interrupt. A link opens only with
+  `Ctrl`+click, `Cmd`+click on macOS (`terminal-en-el-panel`, 2026-12-24).
+- The terminal's focus ring is drawn around the whole terminal, 2 px of
+  `--focus` inset by 2 px, while the focus is anywhere inside it, and never on
+  the emulator's hidden keyboard surface.
 
 ## Motion
 
@@ -396,6 +446,10 @@ looks (`avisos-que-se-van`, 2026-12-24).
   signal banners or the sidebar: they arrive still. Opening, closing and
   resizing the session's side panel, and its `+` menu, change the layout at
   once.
+- The terminal's cursor blinks as the emulator draws it, the one blink in the
+  interface: a terminal whose cursor stands still reads as a program that
+  stopped. Under `prefers-reduced-motion: reduce` it does not blink, and it
+  stops the moment the preference changes. Nothing else in the terminal moves.
 
 ### Motion vocabulary
 

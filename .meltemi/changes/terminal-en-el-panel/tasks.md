@@ -37,7 +37,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
   - Falta: el recorrido con un lector de pantalla real en Windows y macOS.
 - [x] 3.4 Catálogo de mensajes en español e inglés; guía del escritorio y
   `docs/faq.md` («¿La terminal está gobernada?») y sus pares en inglés
-- [ ] 3.5 `docs/ux/design-system.md`: los colores de la terminal y su foco
+- [x] 3.5 `docs/ux/design-system.md`: los colores de la terminal y su foco
 - [ ] 3.6 Prueba manual con `vim`, `git log`, `npm test` y un servidor de desarrollo, en
   las tres plataformas; nota en `docs/qa/`
 - [ ] 3.7 `docs/plan-de-cambios.md` y archivo del cambio

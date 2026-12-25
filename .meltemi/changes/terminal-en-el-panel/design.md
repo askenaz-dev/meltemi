@@ -362,6 +362,15 @@ cercano a su intención. La medida completa está en
   la sección «Your terminal» / «Tu terminal». `docs/faq.md` y `docs/es/faq.md`
   ganan «Is the terminal governed?» / «¿La terminal está gobernada?».
 
+**El sistema de diseño (tarea 3.5)**
+
+- `docs/ux/design-system.md` gana los diecisiete tokens de la terminal con sus
+  valores en claro y en oscuro, la pestaña Terminal en la arquitectura del
+  panel, las teclas y el anillo de foco en «Focus and keyboard», y el parpadeo
+  del cursor en «Motion»: es el único parpadeo de la interfaz, porque un cursor
+  quieto en una terminal se lee como un programa detenido, y se apaga con
+  `prefers-reduced-motion`.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

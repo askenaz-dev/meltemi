@@ -329,6 +329,42 @@ fn the_terminal_is_said_in_both_languages_and_its_guides() {
 }
 
 #[test]
+fn the_design_system_carries_the_terminals_colours_and_focus() {
+    // Every colour token the terminal reads is written down, with its two
+    // themes, and so are its keys, its focus ring and its one blink.
+    let system = read("docs/ux/design-system.md");
+    let terminal = read("desktop/ui/src/lib/terminal.ts");
+    let tokens: Vec<&str> = terminal
+        .split('"')
+        .filter(|part| part.starts_with("--term-"))
+        .collect();
+    assert!(
+        tokens.len() >= 17,
+        "the terminal reads its sixteen colours and its selection: {tokens:?}"
+    );
+    for token in tokens {
+        assert!(
+            system.contains(&format!("| `{token}` |")),
+            "the design system does not write down {token}"
+        );
+    }
+    for rule in [
+        "The terminal's focus ring is drawn around the whole terminal",
+        "In the person's terminal every key is the shell's",
+        "The terminal's cursor blinks as the emulator draws it",
+        "**The terminal** (`terminal-en-el-panel`)",
+    ] {
+        assert!(system.contains(rule), "the design system lacks: {rule}");
+    }
+    // And the stylesheet draws the ring it describes.
+    assert!(
+        read("desktop/ui/src/lib/components/PanelTerminal.svelte")
+            .contains(".screen:focus-within {\n    outline: 2px solid var(--focus);"),
+        "the terminal's focus ring is not the one the design system writes"
+    );
+}
+
+#[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.
     assert!(
