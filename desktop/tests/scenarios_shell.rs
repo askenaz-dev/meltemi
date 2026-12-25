@@ -1147,11 +1147,12 @@ fn the_transcript_expands_searches_and_survives_an_unknown_event() {
         detail.contains("transcript.search"),
         "the transcript is searchable"
     );
-    // Search highlights lines of the operator log, so opening it goes there
-    // rather than leaving a field that finds what the reading cannot show.
+    // Search highlights lines of the operator log, so opening it opens the log
+    // beside the conversation rather than leaving a field that finds what
+    // nothing on screen can show (paneles-a-un-gesto D5).
     assert!(
-        detail.contains("void switchReading(\"log\");"),
-        "searching takes the reader to the reading that can show the hits"
+        detail.contains("setPanel(openPanelTab(panel, \"log\"));"),
+        "searching opens the reading that can show the hits"
     );
     // An unknown event type renders instead of throwing: the style table is
     // consulted with a fallback, never indexed blindly.
@@ -6340,9 +6341,15 @@ fn the_conversation_is_a_fold_over_the_log_that_drops_nothing() {
         detail.contains("fold(") && detail.contains("from \"../conversation\""),
         "the conversation view reads the fold, not its own parse of the events"
     );
+    // The operator log is a tab of the session's panel, read beside the
+    // conversation instead of in its place (paneles-a-un-gesto D5).
     assert!(
-        detail.contains("reading === \"conversation\"") && detail.contains("conv.reading.log"),
-        "the operator log stays one switch away"
+        detail.contains("{#snippet logTab()}") && detail.contains("{#if id === \"log\"}"),
+        "the operator log stays one gesture away"
+    );
+    assert!(
+        !detail.contains("conv.reading.") && !detail.contains("class:log="),
+        "and no switch in the header replaces one reading with the other"
     );
 }
 
@@ -6432,14 +6439,23 @@ fn switching_readings_keeps_every_event_and_the_reader_s_place() {
         detail.contains("lines.filter((line) => !line.cut)"),
         "the connection-cut marker is excluded from the count and from the fold"
     );
-    // Switching is a change of lens, not a reload: the reader's offset survives.
-    let switcher = detail
-        .split("async function switchReading")
+    // The log is read beside the conversation, so opening it is not a switch:
+    // the conversation stays where its reader left it, and nothing that opens a
+    // tab of the panel moves it (paneles-a-un-gesto D5).
+    let opener = detail
+        .split("async function showTab")
         .nth(1)
-        .expect("the switch is a function, not an inline toggle");
+        .expect("a tab of the panel is opened by a function")
+        .split("\n  function ")
+        .next()
+        .expect("the function's body");
     assert!(
-        switcher.contains("scrollTop") && switcher.contains("wasAtBottom"),
-        "the switch restores the offset, and following the tail keeps following it"
+        !opener.contains("scroller") && !opener.contains("scrollTop"),
+        "opening the log leaves the conversation's reader where they were"
+    );
+    assert!(
+        !detail.contains("function switchReading"),
+        "there is no switch left to lose one's place in"
     );
 }
 

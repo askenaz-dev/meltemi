@@ -32,6 +32,24 @@ pub struct Usage {
     pub last_at: u64,
 }
 
+/// What one conversation remembers of its side panel (paneles-a-un-gesto D1):
+/// its tabs by name, the one in front and whether the panel shows. The names
+/// are the surface's; one this version does not know is kept as it came, so a
+/// file written by a later version is not shortened by an earlier one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SidePanel {
+    /// The session the panel belongs to.
+    pub id: String,
+    pub tabs: Vec<String>,
+    pub front: Option<String>,
+    pub open: bool,
+}
+
+/// How many conversations keep their side panel. The surface sends the most
+/// recent first, and what is past this is the oldest.
+pub const REMEMBERED_PANELS: usize = 50;
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct UiState {
@@ -126,6 +144,18 @@ pub struct UiState {
     pub updates_enabled: Option<bool>,
     /// Explicit consent to prepare the desktop installer on a quiet exit.
     pub update_on_exit: bool,
+
+    /// Width of a session's side panel in px, as its edge left it. Absent —
+    /// every profile written before the panel existed — means its default
+    /// (paneles-a-un-gesto D1).
+    #[serde(default)]
+    pub side_panel_width: Option<u32>,
+
+    /// What each conversation remembers of its side panel, the most recent
+    /// first and never more than [`REMEMBERED_PANELS`]. Absent means none: every
+    /// conversation opens with its panel closed.
+    #[serde(default)]
+    pub side_panels: Vec<SidePanel>,
 }
 
 /// The command the user configured for a language, if any.
@@ -153,9 +183,17 @@ impl UiState {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(raw) = serde_json::to_string_pretty(self) {
+        if let Ok(raw) = serde_json::to_string_pretty(&self.clone().bounded()) {
             let _ = std::fs::write(path, raw);
         }
+    }
+
+    /// The state as it may be kept: what grows with use is cut where the design
+    /// says, whatever the surface sent.
+    #[must_use]
+    pub fn bounded(mut self) -> Self {
+        self.side_panels.truncate(REMEMBERED_PANELS);
+        self
     }
 }
 
@@ -319,6 +357,71 @@ mod tests {
         let saved = serde_json::to_value(&old).expect("serializes");
         assert_eq!(saved["noticesEnabled"], false);
         assert!(saved["noticeMedium"].is_null(), "{saved}");
+    }
+
+    // Scenario: Cada conversación recuerda su panel
+    #[test]
+    fn what_a_conversation_had_in_its_panel_survives_a_restart() {
+        // What the surface sends: Changes and Files open, Changes in front, and
+        // the width the person left the panel at.
+        let raw = r#"{
+            "sidePanelWidth": 512,
+            "sidePanels": [
+                {"id": "s-1", "tabs": ["changes", "files"], "front": "changes", "open": true},
+                {"id": "s-2", "tabs": ["log"], "front": "log", "open": false}
+            ]
+        }"#;
+        let state: super::UiState = serde_json::from_str(raw).expect("parses");
+        let saved = serde_json::to_string(&state.bounded()).expect("serializes");
+        let again: super::UiState = serde_json::from_str(&saved).expect("parses again");
+        assert_eq!(again.side_panel_width, Some(512));
+        assert_eq!(again.side_panels.len(), 2);
+        assert_eq!(again.side_panels[0].id, "s-1");
+        assert_eq!(again.side_panels[0].tabs, ["changes", "files"]);
+        assert_eq!(again.side_panels[0].front.as_deref(), Some("changes"));
+        assert!(again.side_panels[0].open && !again.side_panels[1].open);
+        // The surface's own names for the fields, which is what it reads back.
+        let json = serde_json::to_value(&again).expect("serializes");
+        assert_eq!(json["sidePanelWidth"], 512);
+        assert_eq!(json["sidePanels"][0]["front"], "changes");
+    }
+
+    #[test]
+    fn the_panels_are_bounded_and_a_file_from_before_them_reads_as_none() {
+        // A file of an earlier version: no width, no panels, and what it had.
+        let old: super::UiState =
+            serde_json::from_str(r#"{"locale": "es", "navWidth": 240}"#).expect("parses");
+        assert!(old.side_panel_width.is_none());
+        assert!(old.side_panels.is_empty());
+        assert_eq!(old.nav_width, Some(240));
+
+        // More conversations than are kept: the most recent fifty stay, and
+        // they are the first ones the surface sent.
+        let many: Vec<super::SidePanel> = (0..super::REMEMBERED_PANELS + 20)
+            .map(|n| super::SidePanel {
+                id: format!("s-{n}"),
+                tabs: vec!["changes".into()],
+                front: Some("changes".into()),
+                open: true,
+            })
+            .collect();
+        let kept = super::UiState {
+            side_panels: many,
+            ..super::UiState::default()
+        }
+        .bounded();
+        assert_eq!(kept.side_panels.len(), super::REMEMBERED_PANELS);
+        assert_eq!(kept.side_panels[0].id, "s-0");
+        assert_eq!(kept.side_panels.last().unwrap().id, "s-49");
+
+        // A tab of a later version, and a panel with fields this one never
+        // heard of, are kept as they came rather than refused.
+        let later: super::UiState = serde_json::from_str(
+            r#"{"sidePanels": [{"id": "s-1", "tabs": ["terminal"], "front": "terminal",
+                "open": true, "pinned": true}]}"#,
+        )
+        .expect("parses");
+        assert_eq!(later.side_panels[0].tabs, ["terminal"]);
     }
 
     use super::*;

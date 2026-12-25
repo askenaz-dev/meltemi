@@ -70,6 +70,53 @@ The session can still start when no snapshot is available:
 | The folder is not a Git repository | `no restore point: this root is not a git repository` | Initialize Git if you want version history |
 | The repository has no commits | `no restore point: this repository has no history yet` | Make a first commit when ready |
 
+## The session's panel
+
+A session opens as its conversation, with the composer under it. Beside it, on demand, the desktop
+shows a panel with tabs. Open it with the **+** at the end of the session's header, with a chord,
+or from the **View** menu or the palette. It never opens by itself, and each conversation remembers
+the tabs it had.
+
+| Tab | What it shows | Chord |
+|---|---|---|
+| **Changes** | The files that changed in the session's folder since its restore point | `Ctrl+Shift+D` |
+| **Files** | The project's tree, a search and a reader that only reads | `Ctrl+Shift+F` |
+| **Log** | Every event of the session as it was recorded, counted | `Ctrl+Shift+L` |
+| **Tasks** | What runs besides the turn: a coordinator's workers, the other agents of the work and the messages that wait | |
+| **Session** | **Add agent**, **Change profile**, the Forge profile and the session's details | |
+
+`Ctrl+Alt+B` shows and hides the panel. On macOS use `Cmd` in place of `Ctrl`. A chord opens its
+tab and takes the focus there. Press it again to go back to the composer. The tab stays open, and
+you close it with its **x**.
+
+**Changes** compares the folder with the snapshot Meltemi took before the first turn. It says
+since when, and it includes what you changed in the folder since then: the two cannot be told
+apart. Each file has a sign and a word (`A` added, `M` modified, `D` deleted, `R` renamed) and its
+lines added and removed. Choose a file to read its diff. From there you can open it in your
+editor, take its path to the composer with **Mention**, or copy it. Nothing is staged or
+committed. The list refreshes when the agent finishes editing a file and when you select
+**Refresh**. A command the agent runs in a shell does not refresh it.
+
+Without a restore point there is no diff. The tab then lists the files the agent wrote to, as the
+log names them, and says why, for example that the folder is not a Git repository or that the
+repository has no commit yet. A diff that is too large shows only its beginning and says so. A
+binary file, and a file whose name says it usually holds secrets, show no content.
+
+In **Files**, a path in a tool's row of the conversation opens there when the file is inside the
+project. To edit, select **Open in the Editor** or **Open with…**.
+
+The header of the session counts what **Tasks** lists and leads to it. A message you send while a
+turn runs waits there until the turn ends. It cannot be taken back from the queue yet.
+
+Drag the panel's left edge to change its width, or focus it and use the arrow keys, Home and End.
+The conversation always keeps its minimum width. In a narrow window the panel opens over the
+conversation, with the composer still in view. **Back to the conversation** or Esc closes it.
+
+In the terminal, `meltemi changes <session>` prints the same list and `--diff` the same diffs. In
+the terminal UI press `c` in a session. On the Android companion, the **+** of an open session
+offers Changes, Log and Tasks, each as a full screen with its way back. From the phone you can stop
+a worker after confirming, and nothing else in those screens changes anything.
+
 ## Choose the agent, model and effort
 
 Use `--agent <id|profile>` or the agent chip in the desktop composer. Without a selection,

@@ -174,6 +174,15 @@ el Editor».
   filtro `clean` corre al leer un archivo cambiado, como con `git status`.
 - Que copiar el índice de la persona no estorbe a un `git` suyo que lo reemplace en ese
   instante. Se lee de una vez y sin retenerlo; no se provocó la carrera.
+- **Las superficies se probaron sobre un daemon simulado.** Los escenarios de navegador
+  (`npm run test:panels-ui`, `npm run test:mobile-ui`) montan el armazón real sobre
+  respuestas de prueba; no corren en CI. Ninguna pestaña se abrió contra el daemon
+  real ni con un agente real: es la tarea 5.4.
+- **El recorrido con lector de pantalla** (tarea 5.2). Los nombres accesibles, los
+  roles y el foco se comprueban en las pruebas; no se escuchó con un lector.
+- **La aplicación Android empaquetada.** Las hojas se probaron en el navegador a
+  390 px, no en un teléfono ni en el emulador.
+- **macOS**: los acordes aceptan `Cmd` en lugar de `Ctrl`; no se pulsaron en un Mac.
 
 ## Lo que la implementación precisó
 
@@ -281,6 +290,128 @@ No contradice D3: lo precisa.
   desde esta vista.
 - Las palabras de la vista viven en su módulo, en los dos idiomas y con su prueba de
   que no falta ninguna, y no en el catálogo general del shell.
+
+**El panel y su menú (tareas 1.1 a 1.4).**
+
+- **Encima, el panel ocupa el sitio de la conversación y nada más.** La cabecera de la
+  sesión y el compositor siguen a la vista: una pregunta de permiso que espera nunca
+  queda debajo. La conversación tapada no recibe el foco.
+- **Esc cierra el panel cuando tapa la conversación.** Al lado, Esc dentro del panel
+  devuelve el foco al compositor y no cierra nada. Si hay un menú o un diálogo
+  abierto, Esc es suyo primero.
+- **Los avisos no se mueven.** Siguen flotando en su esquina, por encima del panel
+  como por encima de la conversación, y siguen sin tapar el compositor ni una
+  pregunta. Abrir el panel no los desplaza.
+- **Buscar abre el Registro.** La búsqueda de la cabecera resalta líneas del registro,
+  así que abre esa pestaña al lado en vez de cambiar la lectura.
+- **«Marcas de tiempo» y «Copiar todo» van en la cabecera de la pestaña Registro**, que
+  es sobre lo que actúan. D7 las mandaba al «menú de la conversación», que no existe.
+- **Una conversación que continúa en otra sesión se lleva su panel.**
+- **La tira del panel no se desplaza**: cada pestaña cede su nombre antes que su icono,
+  y son pocas. La regla del sistema de diseño no deja ocultar una barra de
+  desplazamiento sin dar otro modo de recorrerla.
+- **El menú ofrece lo que la instalación tiene.** Terminal y Chat lateral conservan su
+  sitio y su acorde en la lista, y no se dibujan ni responden hasta que lleguen sus
+  cambios.
+- **Sin conversación al frente**, las entradas del menú «Ver» se muestran desactivadas
+  y la paleta no las ofrece.
+
+**Archivos (tarea 1.5).**
+
+- **Qué ruta se puede activar.** La de una fila de herramienta cuyo agente dijo sobre
+  qué archivo actúa (la primera ubicación de la llamada) y que está dentro del
+  proyecto. Una ruta de fuera se lee como texto: el lector solo lee bajo la raíz. No
+  se adivina una ruta en el título de una herramienta ni en la prosa del agente.
+- **El árbol nace plegado** y se pide la primera vez que la pestaña está al frente.
+- **El lector muestra texto sin resaltado**, hasta 5.000 líneas, y dice cuántas
+  quedan fuera. Los límites de la lectura son los del Editor: 2 MiB y UTF-8.
+- **Seguir una ruta lleva el foco al lector.**
+
+**Cambios en el escritorio (tareas 3.1 y 3.2).**
+
+- **Cuándo pregunta.** Cuando la pestaña está al frente, cuando termina una herramienta
+  de clase editar, borrar o mover (terminada o fallida), y con «Actualizar». Una
+  pestaña que nadie mira no pregunta y se pone al día al volver al frente. Una orden
+  de terminal que escribe archivos no la actualiza: el registro no dice que escribió.
+- **Lo que no se contó no se muestra como cero**: «binario» o «sin contar».
+- **El diff del archivo se lee bajo la lista**, con las líneas ajustadas al ancho. La
+  línea `index …` no se muestra.
+- **Lo que no tiene diff lo dice con una frase**: binario, contenido retenido por el
+  nombre del archivo, sin punto de restauración, o igual que en el punto.
+- **«Abrir en el editor» no se ofrece** para un archivo borrado ni para uno tocado
+  fuera de la carpeta.
+- **Mencionar** añade la ruta a lo que se está escribiendo, entre comillas si lleva
+  espacios, y lleva el foco al compositor. No envía.
+- **El selector de tramo** aparece cuando más de un tramo de la conversación tomó su
+  propio punto. Se averigua leyendo el principio del registro de cada tramo, solo en
+  una conversación que continúa otra y hasta doce tramos. **Hoy no llega a verse**:
+  el daemon toma un punto por conversación y una continuación no toma el suyo. La
+  prueba de navegador lo ejerce con un registro que sí tiene dos.
+
+**Cambios y Registro en el teléfono (tarea 3.3).**
+
+- **El «+» despliega sus entradas bajo la cabecera de la sesión**, no en una hoja
+  inferior. Cada entrada abre su hoja a pantalla completa con «Volver a la sesión».
+- **La sesión sigue montada bajo la hoja.** Al volver están la lectura, el borrador y
+  la posición de antes de tocar el «+», y el foco vuelve a ese control.
+- **Cambios es de solo lectura**: lista y diff. No abre editor ni menciona.
+- **El lector de diff se extrajo** de la revisión del compañero a
+  `MobileDiffReader.svelte`; la revisión y Cambios leen con el mismo.
+- **Registro en el teléfono muestra los últimos 300 eventos** y dice cuántos hay en
+  total. Lee cada línea como la pestaña del escritorio (`log-line.ts`).
+- **El menú no lleva cuentas** («Cambios · 7 archivos»): pedirlas costaría una
+  comparación por cada sesión que se abre.
+
+**Tareas (tarea 4.1).**
+
+- **«Quitar» un mensaje de la cola no se puede hacer hoy.** El daemon encola una
+  instrucción y la envía al terminar el turno; no tiene método ni evento para
+  retirarla. Darle esa capacidad es contrato nuevo (método, evento del registro
+  apend-only, paridad en TUI, CLI y Android) y D6 no la decidió. La pestaña muestra
+  la cola como se escribió y dice que se envía al terminar el turno, **sin control
+  de quitar**: no se dibuja uno que no hace nada. El escenario «Un mensaje en cola
+  se quita desde Tareas» queda sin prueba y la tarea 4.1, sin marcar.
+- **La cuenta de la cabecera** suma los trabajadores que no han terminado, los otros
+  participantes vivos y los mensajes en cola. Con cero no se dibuja.
+- **La rama de un trabajador** es la del worktree que se le dio (`worktree/list`); un
+  trabajador sin worktree, o con uno que el proyecto no lista, no dice rama.
+- **«Detener» un trabajador** cancela el turno de su sesión (`session/cancel`), como
+  «Cancelar» en el compositor, y solo se ofrece a uno en curso con sesión propia. En
+  el escritorio no pide confirmación; detener al coordinador sí, como antes.
+- **Los participantes** se listan con su estado; el otro se abre desde ahí. El
+  selector de participante de la cabecera se retira con ella (tarea 4.2).
+- **El equipo se sigue desde la sesión** (`lead/status` al conectar y con cada evento
+  `lead_*`), para que la cuenta exista con el panel cerrado.
+
+**La cabecera en una fila (tarea 4.2).**
+
+- **Queda una fila**: avatar, título, estado y agente, duración y hora, y a la derecha
+  buscar, la cuenta de tareas y «+». Bajo 1.000 px de cabecera cede la hora; bajo 760
+  la duración; bajo 700 el avatar. El título se recorta con puntos suspensivos.
+- **La pestaña «Sesión»** lleva «Añadir agente», «Cambiar perfil», el perfil de Forge y
+  los detalles (carpeta, agente, identificador e inicio), ya sin desplegable.
+- **El selector de participante se retira**: los participantes están en Tareas, cada
+  uno con «Abrir sesión».
+- **Medido a cuatro anchos** en la prueba de navegador: panel cerrado, con la cuenta,
+  con la conversación en su mínimo junto al panel más ancho, y en la ventana mínima.
+
+**Tareas en el teléfono (tarea 4.3).**
+
+- **Trabajadores y cola, de solo lectura.** No lista participantes ni detiene al
+  coordinador: el requisito del compañero nombra trabajadores y cola.
+- **Detener un trabajador pide confirmación** con el diálogo compartido, que nombra
+  la tarea y deja el foco en «Cancelar».
+- **La cola se busca en los últimos 500 eventos** del registro, y la hoja lo dice
+  cuando el registro tiene más. El daemon no ofrece la cola de otra forma.
+- **Sin «Quitar»**, por lo mismo que en el escritorio.
+
+**Catálogo y retirada (tarea 1.6).**
+
+- Los textos del panel van en un solo bloque al final de cada idioma, bajo
+  `panel.*`. Los tres de `conv.reading.*`, del conmutador que salió, se retiran.
+- La carpeta `.meltemi/changes/panel-dividido` se retira. Su nota en
+  `docs/plan-de-cambios.md` queda para el cierre (tarea 5.5): ese archivo lo edita
+  quien ordena el plan. `segunda-ventana` aún dice que depende de ella.
 
 ## Riesgos
 
