@@ -90,6 +90,71 @@ fn append_line(path: &Path, line: &str) {
 // the fix that came with it.
 // ---------------------------------------------------------------------------
 
+/// A person queues an instruction and then STOPS the session, precisely so it
+/// is not carried out. The record says it was never sent. When the
+/// conversation of an agent that cannot load is continued with another
+/// instruction, the daemon composes its report on its own (no `handoff` was
+/// sent, nobody saw it) and the stopped instruction travels to the agent in
+/// it, under "What the person asked for". acp-session: "Lo que no salió no se
+/// envía solo — el tramo nuevo SHALL enviar solo la nueva".
+#[tokio::test]
+async fn a_stopped_instruction_does_not_travel_in_the_handoff_report() {
+    let root = fixture("rv-unsent", &["--turn-delay-ms", "1200"]);
+    let daemon = Daemon::spawn("rv-unsent").await;
+    let client = Client::connect(&daemon.endpoint, "rv").await;
+
+    let first = started(&client, &root, "look around", None).await;
+    client
+        .until_logged(&root, &first, "its first prompt", |e| {
+            e["type"] == "prompt_sent"
+        })
+        .await;
+    let queued = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "DELETE-THE-RELEASE-BRANCH", "projectRoot": root }),
+        )
+        .await;
+    assert_eq!(queued["disposition"], "queued", "{queued:#}");
+    // The person stops it: what was queued must not run.
+    client
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": first }));
+    let events = client
+        .until_logged(&root, &first, "its end", |e| e["type"] == "session_ended")
+        .await;
+    assert_eq!(
+        of_type(&events, "instruction_unsent")[0]["payload"]["instruction"],
+        "DELETE-THE-RELEASE-BRANCH",
+        "{events:#?}"
+    );
+    client.until_paused(&root, &first).await;
+
+    // Another instruction, plain: no report was asked for or shown.
+    let answer = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "say hello", "projectRoot": root }),
+        )
+        .await;
+    assert_eq!(answer["disposition"], "handed_off", "{answer:#}");
+    let stretch = answer["sessionId"].as_str().expect("the stretch");
+    let events = client.log(&root, stretch).await;
+    let sent: Vec<&str> = of_type(&events, "prompt_sent")
+        .into_iter()
+        .map(|e| e["payload"]["text"].as_str().expect("a text"))
+        .collect();
+    assert!(
+        sent.iter()
+            .all(|text| !text.contains("DELETE-THE-RELEASE-BRANCH")),
+        "the instruction the person stopped reached the agent of the new stretch:\n{}",
+        sent.join("\n---\n")
+    );
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A stretch id read from the index becomes a path in the report without the
 /// check that `conversation/log` and the levers apply: a record whose id
 /// climbs out of the project's folder pulls another project's log into the
