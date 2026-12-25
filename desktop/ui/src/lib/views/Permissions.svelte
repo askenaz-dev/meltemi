@@ -3,19 +3,24 @@
   import { tick } from "svelte";
   import { t } from "../i18n";
   import {
+    activeProject,
     allSessions,
     decidePending,
     decidingPermissions,
     pending,
     pendingStatus,
+    projects,
     pushNotice,
     refreshPending,
+    reviewingRules,
+    reviewRules,
     setAutonomy,
     type PermissionRule,
   } from "../stores";
   import { agentNameOf } from "../tree";
   import EmptyState from "../components/EmptyState.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
+  import ProjectRules from "../components/ProjectRules.svelte";
 
   let { target, onShowAll }: {
     target?: { sessionId: string; requestId?: string };
@@ -27,6 +32,24 @@
         (!target.requestId || item.requestId === target.requestId))
     : $pending);
   const session = $derived($allSessions.find((item) => item.sessionId === target?.sessionId));
+  /** The project a person asked to review, which comes first and takes the keyboard. */
+  const reviewing = $derived($reviewingRules);
+  /**
+   * A section for every project whose file has rules that wait, and for the
+   * active one, which shows what it accepted and its restrictions too
+   * (reglas-de-un-repositorio-ajeno, design "Pantallas"). A project without
+   * rules draws nothing.
+   */
+  const ruled = $derived.by(() => {
+    const roots = $projects
+      .filter((project) => project.exists && (project.rulesWaiting ?? 0) > 0)
+      .map((project) => project.root);
+    if ($activeProject && !roots.includes($activeProject)) roots.push($activeProject);
+    return roots.filter((root) => root !== reviewing);
+  });
+
+  // Leaving the view answers the request to review: coming back shows the tray.
+  $effect(() => () => reviewingRules.set(null));
 
   $effect(() => {
     if (target) void tick().then(() => heading?.focus());
@@ -53,6 +76,13 @@
     }
   }
 </script>
+
+<div class="page">
+{#if reviewing}
+  <div class="sections">
+    <ProjectRules projectRoot={reviewing} focus />
+  </div>
+{/if}
 
 {#if target}
   <header class="scope">
@@ -101,6 +131,7 @@
             autofocus={index === 0}
             onDecide={(optionId, rule) => void decide(item.requestId, optionId, rule)}
             onMode={(mode) => void setAutonomy(item.sessionId, mode).catch(failed)}
+            onReviewRules={owner ? () => reviewRules(owner.projectRoot) : undefined}
           />
         {/if}
       </li>
@@ -108,7 +139,28 @@
   </ul>
 {/if}
 
+{#if ruled.length > 0}
+  <div class="sections">
+    {#each ruled as root (root)}
+      <ProjectRules projectRoot={root} />
+    {/each}
+  </div>
+{/if}
+</div>
+
 <style>
+  .page {
+    height: 100%;
+    overflow: auto;
+  }
+  .sections {
+    margin: 0 auto;
+    max-width: 1000px;
+    padding: var(--panel-pad);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-3);
+  }
   .scope {
     display: flex;
     flex-wrap: wrap;
@@ -130,8 +182,6 @@
     display: grid;
     gap: var(--sp-3);
     align-content: start;
-    overflow: auto;
-    height: 100%;
   }
   li {
     background: var(--surface);

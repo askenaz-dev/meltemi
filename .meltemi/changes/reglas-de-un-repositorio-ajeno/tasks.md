@@ -37,10 +37,10 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
 
 - [x] 2.1 La entrada de la cola lleva la regla sin aceptar que la habría
   concedido (D6), con pruebas y caso de conformidad
-- [ ] 2.2 Escritorio: la sección del proyecto en Permisos, con las tres salidas,
+- [x] 2.2 Escritorio: la sección del proyecto en Permisos, con las tres salidas,
   la confirmación de la regla amplia y el archivo que cambió (design, Pantallas),
   con pruebas de módulo y los dos idiomas
-- [ ] 2.3 Escritorio: la línea del menú de autonomía, la frase en la petición y
+- [x] 2.3 Escritorio: la línea del menú de autonomía, la frase en la petición y
   el aviso de reglas nuevas
 - [ ] 2.4 Android: la frase en la petición de `Mobile.svelte`, sin acción de
   aceptar (D7); delta de `mobile-companion`

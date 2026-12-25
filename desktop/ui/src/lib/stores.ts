@@ -37,6 +37,12 @@ import {
 import { agentNameOf, projectName } from "./tree";
 import { kindWord, type PermissionWord } from "./permission-words";
 import type { AutonomyUntil, Governing } from "./full-mode";
+import {
+  newlyWaiting,
+  type AcceptedRules,
+  type ProjectRules,
+  type RulesAction,
+} from "./project-rules";
 import type { IdentityStatus } from "./identity";
 import type { MachineList, ProbeResult } from "./machines";
 export { isLive, LIVE_STATE } from "./session-state";
@@ -108,6 +114,10 @@ export interface ProjectInfo {
   lastSeenAt: string;
   sessionsTotal: number;
   resumableSessions: number;
+  /** How many rules of its file wait for acceptance on this machine. */
+  rulesWaiting?: number;
+  /** How many of them nobody saw yet. */
+  rulesNew?: number;
 }
 
 export interface PermissionRule {
@@ -157,6 +167,11 @@ export interface PendingPermission {
    * session: nothing the agent wrote on the request is read for it here.
    */
   internal?: boolean;
+  /**
+   * The project's rule that would have granted it, had somebody accepted it on
+   * this machine (reglas-de-un-repositorio-ajeno D6). The daemon's word.
+   */
+  waitingRule?: PermissionRule;
 }
 
 /** A rule that reaches a live session, and the file it is written in. */
@@ -550,6 +565,35 @@ export function scopedTo(root: string, all: SessionInfo[]): SessionInfo[] {
 export async function refreshProjects(): Promise<void> {
   const result = await request<{ projects: ProjectInfo[] }>("project/list", {});
   projects.set(result.projects);
+  announceRules(result.projects);
+}
+
+/**
+ * How many rules of each project nobody had seen when they were last
+ * announced: a project is announced when that number grows, so one whose rules
+ * were left without accepting is not announced again until a rule is new.
+ */
+let rulesAnnounced: Map<string, number> = new Map();
+/** Whether this surface announces them: the desktop does, the companion does not. */
+let announcesRules = false;
+
+/** The desktop shell announces the rules projects bring; the companion never. */
+export function announceProjectRules(on: boolean): void {
+  announcesRules = on;
+}
+
+function announceRules(listed: readonly ProjectInfo[]): void {
+  const fresh = announcesRules ? newlyWaiting(rulesAnnounced, listed) : [];
+  rulesAnnounced = new Map(listed.map((project) => [project.root, project.rulesNew ?? 0]));
+  for (const project of fresh) {
+    notify({
+      kind: "waiting",
+      key: `rules:${project.root}`,
+      text: get(t)("rules.notice.title", { project: projectName(project.root), n: project.waiting }),
+      detail: get(t)("rules.notice.body"),
+      target: { type: "rules", projectRoot: project.root },
+    });
+  }
 }
 
 /**
@@ -693,13 +737,18 @@ export async function decidePending(
   }
   decidingPermissions.update((ids) => new Set([...ids, requestId]));
   try {
-    const said = await request<{ ruleSaved?: boolean; ruleFile?: string }>("permission/decide", {
+    type Said = { ruleSaved?: boolean; ruleFile?: string; ruleAccepted?: boolean };
+    const said = await request<Said>("permission/decide", {
       requestId, optionId, persistRule,
     });
     // The decision stands and the rule did not: said where it was made, because
     // nobody looks for a rule they were told was kept.
     if (said?.ruleSaved === false) {
       pushNotice(get(t)("ask.notSaved", { file: said.ruleFile ?? "" }), "warn");
+    } else if (said?.ruleAccepted === false) {
+      // Written and not accepted here: it governs now, and the next session
+      // asks for it (reglas-de-un-repositorio-ajeno D4).
+      pushNotice(get(t)("ask.notAccepted", { file: said.ruleFile ?? "" }), "warn");
     }
     pending.update((items) => items.filter((candidate) => candidate.requestId !== requestId));
     return true;
@@ -732,6 +781,8 @@ export async function enterFull(sessionId: string, until: AutonomyUntil): Promis
 /** What governs a live session: its mode, its reach and the rules that reach it. */
 export interface SessionGoverning extends Governing {
   rules: ReachingRule[];
+  /** The project's rules that wait for acceptance and govern nothing here. */
+  waiting?: ReachingRule[];
 }
 
 /** What governs a live session now. */
@@ -754,6 +805,42 @@ export async function restorePointOf(session: SessionInfo): Promise<string | nul
     { projectRoot: session.projectRoot, change: "free" },
   );
   return listed.checkpoints?.find((one) => one.task === session.sessionId)?.createdAt ?? null;
+}
+
+/** What a project's rules file brings, and where each rule stands. */
+export async function projectRules(projectRoot: string): Promise<ProjectRules> {
+  return await request<ProjectRules>("permission/project-rules", { projectRoot });
+}
+
+/**
+ * Accepts, leaves or withdraws rules of a project, with the fingerprint of what
+ * the person was shown. The daemon refuses it when the file changed since.
+ */
+export async function acceptRules(
+  projectRoot: string,
+  fingerprint: string,
+  action: RulesAction,
+  rules?: PermissionRule[],
+): Promise<AcceptedRules> {
+  const said = await request<AcceptedRules>("permission/accept-rules", {
+    projectRoot,
+    fingerprint,
+    action,
+    ...(rules && rules.length > 0 ? { rules } : {}),
+  });
+  await refreshProjects().catch(() => {});
+  return said;
+}
+
+/**
+ * The project whose rules a person asked to review, from a request, the
+ * composer or a notice: the permissions view opens on it.
+ */
+export const reviewingRules = writable<string | null>(null);
+
+/** Asks the shell to open the rules of a project. */
+export function reviewRules(projectRoot: string): void {
+  reviewingRules.set(projectRoot);
 }
 
 /** Takes back a rule made in a session. */

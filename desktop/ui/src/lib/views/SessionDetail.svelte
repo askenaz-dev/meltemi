@@ -19,6 +19,7 @@
     pendingStatus,
     pushNotice,
     refreshSessions,
+    reviewRules,
     setAutonomy,
     type PermissionRule,
     type SessionState,
@@ -1444,6 +1445,7 @@
         onDecide={(optionId, rule) => void decide(optionId, rule)}
         onMode={(mode) => void setAutonomy(sessionId, mode).catch(failed)}
         onFree={canSend ? () => void speakFreely() : undefined}
+        onReviewRules={session ? () => reviewRules(session.projectRoot) : undefined}
       />
     {/if}
 
