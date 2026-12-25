@@ -51,6 +51,11 @@ pub const FLAGS: &[&str] = &[
     "--check",
     "--yes",
     "--diff",
+    "--thread",
+    "--last",
+    "--report",
+    "--report-file",
+    "--no-report",
 ];
 
 /// What `approve` and `deny` answer to more than one request id: one decision
@@ -196,7 +201,24 @@ SUBCOMMANDS:
                         (checkpoint → turn → commit → tick); `plan` previews
     direct <session> <instruction>
                         steer an existing session: queue the instruction as an
-                        active session's next turn, or resume a resumable one
+                        active session's next turn; on a paused conversation it
+                        does what `continue` does with an instruction
+    conversations [project-root]
+                        one entry per conversation, every stretch of it under
+                        one id: how it stands, its stretches, and for a paused
+                        one why it paused and what an instruction would do
+    continue <conversation>|--last [instruction] [--mode <mode>]
+             [--report | --report-file <path> | --no-report]
+                        any stretch id names its conversation; `--last` is the
+                        most recent of the project. Without an instruction it
+                        says what one would do (resume, try again, or continue
+                        with a report) and why it is paused, and changes
+                        nothing. With one it continues the conversation, waits
+                        for the turn and says first which of the three
+                        happened. `--mode` is the autonomy of the new stretch.
+                        `--report` prints the hand-off report and sends
+                        nothing; `--report-file` sends that file's text as the
+                        report; `--no-report` continues with none
     set-option <session> <option-id> <value>
                         set one of the options the AGENT announced for a live
                         session, without relaunching it; the option ids and
@@ -222,12 +244,18 @@ SUBCOMMANDS:
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
-    watch <session>     follow a live session: each record of it as it happens,
+    watch <session> [--thread]
+                        follow a live session: each record of it as it happens,
                         one JSON object per line, until the session ends —
                         records only `log` has if this reader falls behind.
-                        Ctrl+C stops following; the session keeps running
-    log <session>       the session's append-only record as it is: one JSON
-                        object per line, from its first record to now
+                        `--thread` follows its conversation, and every stretch
+                        that opens after, until Ctrl+C. Ctrl+C stops following;
+                        the session keeps running
+    log <session> [--thread]
+                        the session's append-only record as it is: one JSON
+                        object per line, from its first record to now;
+                        `--thread` prints every stretch of its conversation, in
+                        order
     cancel <session>    cancel a live session, as the interactive `x` does: the
                         agent closes its turn and the session ends; says
                         whether it was still running when answered
@@ -353,6 +381,19 @@ pub struct FullAsk {
     pub until: AutonomyUntil,
     /// `--yes`: somebody wrote the answer into the command.
     pub yes: bool,
+}
+
+/// What `continue` does with the hand-off report (conversacion-que-continua D9).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReportChoice {
+    /// The daemon decides: its own report, where it continues with one.
+    Daemon,
+    /// `--report`: print it and send nothing.
+    Print,
+    /// `--report-file <path>`: send this file's text as the report.
+    File(String),
+    /// `--no-report`: continue with no report.
+    Without,
 }
 
 /// An RPC-backed or local subcommand to run in scriptable mode.
@@ -548,10 +589,26 @@ pub enum Command {
         value: String,
     },
     /// Follow a live session's records as they happen (`session/watch`),
-    /// until it ends. Writes to the process's own stdout as it goes.
-    Watch { session: String },
-    /// A session's append-only record, as it is (`session/log`, paged).
-    Log { session: String },
+    /// until it ends; with `--thread`, its conversation's, and of every
+    /// stretch that opens after (`conversation/watch`). Writes to the
+    /// process's own stdout as it goes.
+    Watch { session: String, thread: bool },
+    /// A session's append-only record, as it is (`session/log`, paged); with
+    /// `--thread`, every stretch of its conversation (`conversation/log`).
+    Log { session: String, thread: bool },
+    /// One entry per conversation (`conversation/list`), with its pause
+    /// (conversacion-que-continua D2).
+    Conversations { project_root: Option<String> },
+    /// Say what an instruction would do to a paused conversation, or continue
+    /// it with one (`conversation/list` and `session/direct`).
+    Continue {
+        /// The conversation, by its id or any stretch's; `None` with `--last`.
+        conversation: Option<String>,
+        instruction: Option<String>,
+        /// The autonomy of the next stretch (`--mode`); `None` keeps it.
+        mode: Option<AutonomyMode>,
+        report: ReportChoice,
+    },
     /// Cancel a live session (`session/cancel`), as the interactive `x` does.
     Cancel { session: String },
     /// The permission requests waiting for a decision (`permission/pending`).
@@ -722,7 +779,12 @@ pub fn plan(args: &[String], stdout_is_tty: bool) -> Plan {
             | "--remember"
             | "--follow"
             | "--hostname"
-            | "--diff" => {
+            | "--diff"
+            | "--thread"
+            | "--last"
+            | "--report"
+            | "--report-file"
+            | "--no-report" => {
                 positionals.push(arg.as_str());
             }
             "--check" => {
@@ -1054,6 +1116,64 @@ fn full_ask(
     Ok(None)
 }
 
+/// `continue <conversation> [instruction]`, or `--last` for the most recent
+/// conversation of the project, with at most one of `--report`,
+/// `--report-file <path>` and `--no-report` (conversacion-que-continua D9).
+fn plan_continue(rest: &[&str], mode: Option<AutonomyMode>) -> Action {
+    const USAGE_LINE: &str = "`continue` requires: meltemi continue <conversation>|--last \
+         [\"<instruction>\"] [--mode <mode>] [--report | --report-file <path> | --no-report]";
+    let mut words = rest.to_vec();
+    let last = take_switch(&mut words, "--last");
+    let print = take_switch(&mut words, "--report");
+    let without = take_switch(&mut words, "--no-report");
+    let file = match take_string_flag(&mut words, "--report-file") {
+        Ok(file) => file,
+        Err(message) => return Action::Usage(message),
+    };
+    let report = match (print, file, without) {
+        (false, None, false) => ReportChoice::Daemon,
+        (true, None, false) => ReportChoice::Print,
+        (false, Some(path), false) => ReportChoice::File(path),
+        (false, None, true) => ReportChoice::Without,
+        _ => {
+            return Action::Usage(
+                "`--report`, `--report-file` and `--no-report` are one choice: name one".into(),
+            );
+        }
+    };
+    if words.iter().any(|word| word.starts_with("--")) {
+        return Action::Usage(USAGE_LINE.into());
+    }
+    let (conversation, instruction) = match (last, words.as_slice()) {
+        (true, []) => (None, None),
+        (true, [instruction]) => (None, Some((*instruction).to_string())),
+        (false, [conversation]) => (Some((*conversation).to_string()), None),
+        (false, [conversation, instruction]) => (
+            Some((*conversation).to_string()),
+            Some((*instruction).to_string()),
+        ),
+        _ => return Action::Usage(USAGE_LINE.into()),
+    };
+    if report == ReportChoice::Print && instruction.is_some() {
+        return Action::Usage(
+            "`--report` prints the report and sends nothing: leave the instruction out".into(),
+        );
+    }
+    Action::Run(Command::Continue {
+        conversation,
+        instruction,
+        mode,
+        report,
+    })
+}
+
+/// Lifts a flag that takes no value out of the positionals; whether it was there.
+fn take_switch(words: &mut Vec<&str>, flag: &str) -> bool {
+    let before = words.len();
+    words.retain(|word| *word != flag);
+    words.len() != before
+}
+
 /// Reads `--mode`, refusing an unknown name **with the valid ones**.
 ///
 /// A mode that does not exist is never degraded into one that does: the whole
@@ -1149,8 +1269,10 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
     // Same reasoning as `--agent`: a subcommand that starts no session has
     // nothing to do with a mode, and swallowing it would be a lie about how the
     // work ran.
-    if mode.is_some() && !matches!(subcommand, "session") {
-        return Action::Usage(format!("`--mode` applies to `session`, not `{subcommand}`"));
+    if mode.is_some() && !matches!(subcommand, "session" | "continue") {
+        return Action::Usage(format!(
+            "`--mode` applies to `session` and `continue`, not `{subcommand}`"
+        ));
     }
     // `--agent` names who runs a session. A subcommand that starts none has
     // nothing to do with it, and quietly swallowing the flag would be a lie
@@ -1627,15 +1749,37 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
         "watch" => match rest {
             [session] => Action::Run(Command::Watch {
                 session: (*session).to_string(),
+                thread: false,
             }),
-            _ => Action::Usage("`watch` requires one session id: meltemi watch <session>".into()),
+            [session, "--thread"] | ["--thread", session] => Action::Run(Command::Watch {
+                session: (*session).to_string(),
+                thread: true,
+            }),
+            _ => Action::Usage(
+                "`watch` requires one session id: meltemi watch <session> [--thread]".into(),
+            ),
         },
         "log" => match rest {
             [session] => Action::Run(Command::Log {
                 session: (*session).to_string(),
+                thread: false,
             }),
-            _ => Action::Usage("`log` requires one session id: meltemi log <session>".into()),
+            [session, "--thread"] | ["--thread", session] => Action::Run(Command::Log {
+                session: (*session).to_string(),
+                thread: true,
+            }),
+            _ => Action::Usage(
+                "`log` requires one session id: meltemi log <session> [--thread]".into(),
+            ),
         },
+        "conversations" => match rest {
+            [] => Action::Run(Command::Conversations { project_root: None }),
+            [root] => Action::Run(Command::Conversations {
+                project_root: Some((*root).to_string()),
+            }),
+            _ => Action::Usage("`conversations` takes at most a project root".into()),
+        },
+        "continue" => plan_continue(rest, mode),
         "cancel" => match rest {
             [session] => Action::Run(Command::Cancel {
                 session: (*session).to_string(),
@@ -3337,6 +3481,16 @@ mod tests {
                 // `changes <session>` only: print the diff instead of the list.
                 // It reads, and grants nothing (paneles-a-un-gesto D3).
                 "--diff",
+                // `log` and `watch`: the whole conversation, every stretch.
+                // Reading only (conversacion-que-continua D2).
+                "--thread",
+                // `continue`: the most recent conversation, and what is done
+                // with the hand-off report. They name and they send text;
+                // none grants a permission (conversacion-que-continua D9).
+                "--last",
+                "--report",
+                "--report-file",
+                "--no-report",
             ]
         );
         // Every listed flag is one the grammar knows: none is refused.
@@ -3587,12 +3741,14 @@ mod tests {
                 "watch",
                 Command::Watch {
                     session: "s-1".into(),
+                    thread: false,
                 },
             ),
             (
                 "log",
                 Command::Log {
                     session: "s-1".into(),
+                    thread: false,
                 },
             ),
             (

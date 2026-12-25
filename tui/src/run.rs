@@ -38,6 +38,7 @@ use meltemi_proto::{
     StatusResult, WorktreeAssignParams, WorktreeAssignResult, WorktreeDiffParams,
     WorktreeDiffResult, WorktreeListParams, WorktreeListResult, WorktreeTask, methods,
 };
+use meltemi_proto::{ConversationInfo, ConversationListParams, ConversationListResult};
 use meltemi_proto::{
     EditLogDestination, TreeEditState, WorktreeApplyEditParams, WorktreeApplyEditResult,
     WorktreeDispatchParams, WorktreeDispatchResult,
@@ -222,6 +223,13 @@ pub async fn execute(
             instruction,
             project_root,
         } => direct(session, instruction, project_root, endpoint).await,
+        Command::Conversations { project_root } => conversations(project_root, endpoint).await,
+        Command::Continue {
+            conversation,
+            instruction,
+            mode,
+            report,
+        } => continue_conversation(conversation, instruction, mode, report, endpoint).await,
         Command::Autonomy {
             session,
             mode,
@@ -1727,6 +1735,223 @@ async fn direct(
     })
 }
 
+/// `conversations`: one entry per conversation (conversacion-que-continua D2),
+/// across projects or for one.
+async fn conversations(project_root: Option<String>, endpoint: &str) -> Result<Outcome, CliError> {
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let response = peer
+        .request(
+            methods::CONVERSATION_LIST,
+            &ConversationListParams {
+                project_root,
+                ..ConversationListParams::default()
+            },
+        )
+        .await;
+    background.finish(&peer).await;
+    let value = response.map_err(CliError::contract)?;
+    let listed: ConversationListResult =
+        serde_json::from_value(value.clone()).map_err(CliError::internal)?;
+    Ok(Outcome {
+        human: render_conversations(&listed),
+        json: value,
+    })
+}
+
+/// One line per conversation: how it stands, in a glyph and a word, what it is
+/// about, its agent, its stretches and its id; a paused one says why and what
+/// an instruction would do.
+fn render_conversations(listed: &ConversationListResult) -> String {
+    use crate::shell::messages::Lang;
+    use crate::shell::thread::{continuation_words, pause_mark, reason_words};
+    if listed.conversations.is_empty() {
+        return "no conversations".to_string();
+    }
+    listed
+        .conversations
+        .iter()
+        .map(|info| {
+            let (glyph, word) = match &info.pause {
+                Some(pause) => pause_mark(pause.failed, false, Lang::En),
+                None => (">", info.state.as_str()),
+            };
+            let about = info
+                .title
+                .as_deref()
+                .map(clean)
+                .unwrap_or_else(|| "(untitled)".to_string());
+            let agent = info.agent_id.as_deref().unwrap_or("agent");
+            let mut line = format!(
+                "{glyph} {word:<9} {about} · {agent} · {} stretch{} · {}",
+                info.stretches,
+                if info.stretches == 1 { "" } else { "es" },
+                info.conversation_id
+            );
+            if let Some(pause) = &info.pause {
+                line.push_str(&format!(
+                    "\n    {} — {}",
+                    reason_words(pause.reason, false, None, Lang::En),
+                    continuation_words(pause.continuation, Lang::En)
+                        .replace("Enter ", "an instruction "),
+                ));
+            }
+            line
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The conversation an id names, as `conversation/list` reports it: any
+/// stretch's id leads to it through the session listing, which spans every
+/// project.
+async fn conversation_named(peer: &Peer, id: &str) -> Result<ConversationInfo, CliError> {
+    let Some(stretch) = crate::follow::find(peer, id).await? else {
+        return Err(crate::follow::unknown_session(id));
+    };
+    let conversation = stretch
+        .conversation_id
+        .clone()
+        .unwrap_or(stretch.session_id.clone());
+    let listed = peer
+        .request(
+            methods::CONVERSATION_LIST,
+            &ConversationListParams {
+                project_root: Some(stretch.project_root.clone()),
+                ..ConversationListParams::default()
+            },
+        )
+        .await
+        .map_err(CliError::contract)?;
+    let listed: ConversationListResult =
+        serde_json::from_value(listed).map_err(CliError::internal)?;
+    listed
+        .conversations
+        .into_iter()
+        .find(|info| info.conversation_id == conversation)
+        .ok_or_else(|| crate::follow::unknown_session(id))
+}
+
+/// `continue`: what an instruction would do to a paused conversation, or the
+/// conversation continued with one (conversacion-que-continua D4, D5, D9).
+async fn continue_conversation(
+    conversation: Option<String>,
+    instruction: Option<String>,
+    mode: Option<AutonomyMode>,
+    report: crate::cli::ReportChoice,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    use crate::cli::ReportChoice;
+    // What travels as the report is read before anything is asked: a file that
+    // cannot be read changes nothing.
+    let handoff = match &report {
+        ReportChoice::File(path) => Some(std::fs::read_to_string(path).map_err(|error| {
+            CliError::usage(format!(
+                "the report file `{}` cannot be read: {error}",
+                clean(path)
+            ))
+        })?),
+        ReportChoice::Without => Some(String::new()),
+        ReportChoice::Daemon | ReportChoice::Print => None,
+    };
+    let (peer, background) = connect_and_init(endpoint).await?;
+    let outcome = continue_on(&peer, conversation, instruction, mode, &report, handoff).await;
+    background.finish(&peer).await;
+    outcome
+}
+
+async fn continue_on(
+    peer: &Peer,
+    conversation: Option<String>,
+    instruction: Option<String>,
+    mode: Option<AutonomyMode>,
+    report: &crate::cli::ReportChoice,
+    handoff: Option<String>,
+) -> Result<Outcome, CliError> {
+    use crate::shell::messages::Lang;
+    use crate::shell::thread::{continuation_words, reason_words};
+    let info = match conversation {
+        Some(id) => conversation_named(peer, &id).await?,
+        None => {
+            // `--last`: the most recent conversation of the project here.
+            let root = cwd_or(None)?;
+            let listed = peer
+                .request(
+                    methods::CONVERSATION_LIST,
+                    &ConversationListParams {
+                        project_root: Some(root.clone()),
+                        limit: Some(1),
+                        ..ConversationListParams::default()
+                    },
+                )
+                .await
+                .map_err(CliError::contract)?;
+            let listed: ConversationListResult =
+                serde_json::from_value(listed).map_err(CliError::internal)?;
+            listed.conversations.into_iter().next().ok_or_else(|| {
+                CliError::not_found(
+                    "session_not_found",
+                    format!("no conversation is known in {}", clean(&root)),
+                )
+            })?
+        }
+    };
+    if *report == crate::cli::ReportChoice::Print {
+        let answer = peer
+            .request(
+                methods::CONVERSATION_HANDOFF_REPORT,
+                &meltemi_proto::ConversationHandoffReportParams {
+                    conversation_id: info.conversation_id.clone(),
+                    project_root: Some(info.project_root.clone()),
+                },
+            )
+            .await
+            .map_err(CliError::contract)?;
+        let human = answer["report"].as_str().unwrap_or("").to_string();
+        return Ok(Outcome {
+            human,
+            json: answer,
+        });
+    }
+    let Some(instruction) = instruction else {
+        // Nothing is sent: what an instruction would do, and why it is paused.
+        let human = match &info.pause {
+            Some(pause) => format!(
+                "paused: {}\n{}",
+                reason_words(pause.reason, false, None, Lang::En),
+                continuation_words(pause.continuation, Lang::En)
+                    .replace("Enter ", "an instruction "),
+            ),
+            None => format!("{} — an instruction is its next turn", info.state.as_str()),
+        };
+        let json = json!({
+            "conversationId": info.conversation_id,
+            "state": info.state,
+            "continuation": info.pause.as_ref().map(|pause| pause.continuation),
+            "pause": info.pause,
+        });
+        return Ok(Outcome { human, json });
+    };
+    let mut params = json!({
+        "sessionId": info.conversation_id,
+        "instruction": instruction,
+        "projectRoot": info.project_root,
+    });
+    if let Some(mode) = mode {
+        params["mode"] = json!(mode);
+    }
+    if let Some(handoff) = handoff {
+        params["handoff"] = json!(handoff);
+    }
+    let value = peer
+        .request(methods::SESSION_DIRECT, &params)
+        .await
+        .map_err(CliError::contract)?;
+    Ok(Outcome {
+        human: render_direct(&value),
+        json: value,
+    })
+}
+
 /// `cancel`: the interactive `x`, from any shell (verbos-del-agent-boss D9).
 async fn cancel(session: String, endpoint: &str) -> Result<Outcome, CliError> {
     let (peer, background) = connect_and_init(endpoint).await?;
@@ -2483,10 +2708,17 @@ fn render_direct(value: &serde_json::Value) -> String {
             value["queuePosition"].as_u64().unwrap_or(0),
             value["sessionId"].as_str().unwrap_or("?"),
         ),
-        "resumed" => {
+        // The first line says which of the three happened: the agent
+        // remembers only when it resumed (conversacion-que-continua D5).
+        disposition @ ("resumed" | "retried" | "handed_off") => {
             let denied = value["deniedPermissions"].as_u64().unwrap_or(0);
+            let said = match disposition {
+                "resumed" => "resumed — the agent picked the conversation up where it was left",
+                "retried" => "started again — no stretch had opened a session of the agent",
+                _ => "continued with a report — the agent started anew, it does not remember",
+            };
             let mut out = format!(
-                "resumed — session {} continues {} [{}]",
+                "{said}\nsession {} continues {} [{}]",
                 value["sessionId"].as_str().unwrap_or("?"),
                 value["resumedFrom"].as_str().unwrap_or("?"),
                 value["status"].as_str().unwrap_or("?"),

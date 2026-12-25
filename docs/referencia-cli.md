@@ -142,7 +142,24 @@ SUBCOMMANDS:
                         (checkpoint → turn → commit → tick); `plan` previews
     direct <session> <instruction>
                         steer an existing session: queue the instruction as an
-                        active session's next turn, or resume a resumable one
+                        active session's next turn; on a paused conversation it
+                        does what `continue` does with an instruction
+    conversations [project-root]
+                        one entry per conversation, every stretch of it under
+                        one id: how it stands, its stretches, and for a paused
+                        one why it paused and what an instruction would do
+    continue <conversation>|--last [instruction] [--mode <mode>]
+             [--report | --report-file <path> | --no-report]
+                        any stretch id names its conversation; `--last` is the
+                        most recent of the project. Without an instruction it
+                        says what one would do (resume, try again, or continue
+                        with a report) and why it is paused, and changes
+                        nothing. With one it continues the conversation, waits
+                        for the turn and says first which of the three
+                        happened. `--mode` is the autonomy of the new stretch.
+                        `--report` prints the hand-off report and sends
+                        nothing; `--report-file` sends that file's text as the
+                        report; `--no-report` continues with none
     set-option <session> <option-id> <value>
                         set one of the options the AGENT announced for a live
                         session, without relaunching it; the option ids and
@@ -168,12 +185,18 @@ SUBCOMMANDS:
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
-    watch <session>     follow a live session: each record of it as it happens,
+    watch <session> [--thread]
+                        follow a live session: each record of it as it happens,
                         one JSON object per line, until the session ends —
                         records only `log` has if this reader falls behind.
-                        Ctrl+C stops following; the session keeps running
-    log <session>       the session's append-only record as it is: one JSON
-                        object per line, from its first record to now
+                        `--thread` follows its conversation, and every stretch
+                        that opens after, until Ctrl+C. Ctrl+C stops following;
+                        the session keeps running
+    log <session> [--thread]
+                        the session's append-only record as it is: one JSON
+                        object per line, from its first record to now;
+                        `--thread` prints every stretch of its conversation, in
+                        order
     cancel <session>    cancel a live session, as the interactive `x` does: the
                         agent closes its turn and the session ends; says
                         whether it was still running when answered

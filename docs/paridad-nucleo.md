@@ -26,10 +26,10 @@ future change — never a silent omission.
 | `harness/effective` | `harness` | `harness [agente]` (bajo Flota) | registry + drill-in de Flota |
 | `session/list` | `sessions` | `sessions` | registry + Sessions view |
 | `session/log` | `log` | `sessions` (drill-in) | registry + session drill-in |
-| `conversation/list` | — (`conversations`, with `conversacion-que-continua` 4.5) | `sessions` (its view by conversation, with 4.4) | registry |
-| `conversation/log` | — (`log --thread`, with 4.5) | `sessions` (the thread, with 4.4) | registry |
-| `conversation/watch` | — (`watch --thread`, with 4.5) | `sessions` (the thread, with 4.4) | registry |
-| `conversation/handoff-report` | — (`continue --report`, with 5.3) | `sessions` (the report viewer, with 5.3) | registry |
+| `conversation/list` | `conversations`, `continue` | `sessions` (its view by conversation, with 4.4) | registry |
+| `conversation/log` | `log --thread` | `sessions` (the thread, with 4.4) | registry |
+| `conversation/watch` | `watch --thread` | `sessions` (the thread, with 4.4) | registry |
+| `conversation/handoff-report` | `continue --report` | `sessions` (the report viewer, with 5.3) | registry |
 | `session/changes` | `changes <session>` | `sessions` (drill-in, `c`) | registry |
 | `session/diff` | `changes <session> --diff [path]` | `sessions` (drill-in, `c`; the file in focus) | registry |
 | `forge/profiles` | `forge profiles` | `forge` (reserved in the palette) | registry + session composer |

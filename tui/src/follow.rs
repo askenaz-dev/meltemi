@@ -18,8 +18,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use meltemi_client::rpc::{Incoming, Peer, RpcError};
 use meltemi_proto::{
-    SessionInfo, SessionListParams, SessionListResult, SessionLogParams, SessionLogResult,
-    SessionWatchParams, StatusResult, methods,
+    ConversationLogParams, ConversationLogResult, ConversationWatchParams, SessionInfo,
+    SessionListParams, SessionListResult, SessionLogParams, SessionLogResult, SessionWatchParams,
+    StatusResult, methods,
 };
 
 use crate::approver::{clean, is_invisible_format};
@@ -198,6 +199,141 @@ async fn read_log(
         offset = page.offset + u32::try_from(page.lines.len()).unwrap_or(u32::MAX);
         if offset >= page.total {
             return Ok(());
+        }
+    }
+}
+
+/// `log --thread`: every stretch of the session's conversation, in order and
+/// as each log holds it (conversacion-que-continua D2). Any stretch's id names
+/// the conversation, and nobody has to say where it ran.
+///
+/// # Errors
+///
+/// A conversation the daemon does not know (`11`), a daemon that does not
+/// answer, or a stdout that cannot be written.
+pub async fn log_thread(
+    session: &str,
+    endpoint: &str,
+    format: Format,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let (peer, _incoming) = crate::run::connect_reading(endpoint).await?;
+    let result = read_thread(&peer, session, format, out).await;
+    peer.close();
+    result
+}
+
+async fn read_thread(
+    peer: &Peer,
+    session: &str,
+    format: Format,
+    out: &mut impl Write,
+) -> Result<(), CliError> {
+    let mut offset = 0u32;
+    loop {
+        let page = peer
+            .request(
+                methods::CONVERSATION_LOG,
+                &ConversationLogParams {
+                    conversation_id: session.to_string(),
+                    project_root: None,
+                    offset: Some(offset),
+                    limit: Some(PAGE),
+                },
+            )
+            .await
+            .map_err(CliError::contract)?;
+        let page: ConversationLogResult =
+            serde_json::from_value(page).map_err(CliError::internal)?;
+        for line in &page.lines {
+            write_record(out, format, line).map_err(CliError::internal)?;
+        }
+        offset = page.offset + u32::try_from(page.lines.len()).unwrap_or(u32::MAX);
+        if page.lines.is_empty() || offset >= page.total {
+            return Ok(());
+        }
+    }
+}
+
+/// `watch --thread`: every record of the conversation's live stretch, and of
+/// every stretch that opens after, without asking again — until Ctrl+C or the
+/// daemon closes the connection (conversacion-que-continua D2). A paused
+/// conversation is followed too: the next instruction opens its next stretch.
+///
+/// # Errors
+///
+/// A conversation the daemon does not know (`11`), a daemon that goes away
+/// (`10`), or a stdout that cannot be written.
+pub async fn watch_thread(
+    session: &str,
+    endpoint: &str,
+    format: Format,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<(), CliError> {
+    let (peer, mut incoming) = crate::run::connect_reading(endpoint).await?;
+    let result = follow_thread(&peer, &mut incoming, session, format, out, err).await;
+    peer.close();
+    result
+}
+
+async fn follow_thread(
+    peer: &Peer,
+    incoming: &mut UnboundedReceiver<Incoming>,
+    session: &str,
+    format: Format,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> Result<(), CliError> {
+    let shown = clean(session);
+    // The conversation must exist: `conversation/watch` follows any id, as
+    // `session/watch` does, so it is looked up first.
+    peer.request(
+        methods::CONVERSATION_LOG,
+        &ConversationLogParams {
+            conversation_id: session.to_string(),
+            project_root: None,
+            offset: Some(0),
+            limit: Some(1),
+        },
+    )
+    .await
+    .map_err(CliError::contract)?;
+    peer.request(
+        methods::CONVERSATION_WATCH,
+        &ConversationWatchParams {
+            conversation_id: session.to_string(),
+            project_root: None,
+            watch: true,
+        },
+    )
+    .await
+    .map_err(CliError::contract)?;
+    if !format.is_machine() {
+        let _ = writeln!(
+            err,
+            "following the conversation of {shown} and every stretch to come — Ctrl+C stops \
+             following"
+        );
+    }
+    loop {
+        let Some(message) = incoming.recv().await else {
+            return Err(CliError::unreachable(format!(
+                "the daemon closed the connection while following the conversation of {shown}"
+            )));
+        };
+        match message {
+            // This connection watches this conversation alone: every event it
+            // is sent is of one of its stretches.
+            Incoming::Notification { method, params } if method == methods::SESSION_EVENT => {
+                let record = params.get("event").cloned().unwrap_or(Value::Null);
+                let line = serde_json::to_string(&record).map_err(CliError::internal)?;
+                write_record(out, format, &line).map_err(CliError::internal)?;
+            }
+            Incoming::Request { id, method, .. } => {
+                peer.respond(id, Err(RpcError::method_not_found(&method)));
+            }
+            Incoming::Notification { .. } => {}
         }
     }
 }

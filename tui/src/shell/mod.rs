@@ -22,6 +22,7 @@ pub mod pulse;
 pub mod render;
 pub mod state;
 pub mod terminal;
+pub mod thread;
 
 use std::io;
 

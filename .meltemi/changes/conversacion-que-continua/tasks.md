@@ -67,7 +67,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   `desktop/tests/scenarios_mobile.rs`
 - [ ] 4.4 TUI: fila por conversación con `‖`, `=` y «en pausa»; hilo con líneas de
   pausa; el pie dice qué hará `Enter`; teclas de detalle del fallo y de reenviar (D10)
-- [ ] 4.5 CLI: `conversations`, `continue` con `--last` y `--mode`, `log --thread` y
+- [x] 4.5 CLI: `conversations`, `continue` con `--last` y `--mode`, `log --thread` y
   `watch --thread`; ayuda y referencia regeneradas
 - [x] 4.6 Pruebas de navegador de escritorio y Android sobre un daemon simulado:
   pausa, retomar, arranque fallido y reenvío
