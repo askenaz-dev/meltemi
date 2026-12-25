@@ -223,12 +223,31 @@ pub fn internal_tools_line(does: InternalTools) -> Option<&'static str> {
 /// internal tools when the daemon says.
 #[must_use]
 pub fn render_rules(read: &PermissionRulesResult) -> String {
-    let governing = governing_lines(read);
+    let mut out = governing_lines(read);
     // A daemon that does not say is not made to say it: absent is not "pass".
-    match read.internal_tools.and_then(internal_tools_line) {
-        Some(line) => format!("{governing}\n{line}"),
-        None => governing,
+    if let Some(line) = read.internal_tools.and_then(internal_tools_line) {
+        out.push('\n');
+        out.push_str(line);
     }
+    if let Some(line) = waiting_line(read) {
+        out.push('\n');
+        out.push_str(&line);
+    }
+    out
+}
+
+/// How many rules of the project wait for acceptance on this machine, apart
+/// from what governs (reglas-de-un-repositorio-ajeno D6).
+fn waiting_line(read: &PermissionRulesResult) -> Option<String> {
+    let count = read.waiting.len();
+    (count > 0).then(|| {
+        format!(
+            "{count} rule{} of the project wait{} for your acceptance and govern nothing here: \
+             meltemi projects rules",
+            if count == 1 { "" } else { "s" },
+            if count == 1 { "s" } else { "" }
+        )
+    })
 }
 
 /// The autonomy and the rules, as they were said before internal tools were.

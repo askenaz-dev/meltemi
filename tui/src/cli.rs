@@ -153,6 +153,24 @@ SUBCOMMANDS:
                         drop it from the listing and nothing else — no file, no
                         session and no log is touched, and it comes back the
                         moment the project is used or registered again
+    projects rules [root]
+                        the rules the project's .meltemi/permissions.toml
+                        brings, numbered, each in words with where it stands:
+                        `waiting` (an allow nobody accepted on this machine:
+                        it grants nothing), `accepted` or `always` (a deny,
+                        which needs nobody's yes). `!` marks one that names no
+                        command and no path. Ends with the fingerprint of what
+                        it listed. A repository's allow rules govern only once
+                        accepted here
+    projects accept <root> <fingerprint> [<n>...]
+                        accept the numbered rules that wait, or every one that
+                        waits, with the fingerprint `projects rules` printed:
+                        they govern at once in the project's live sessions. If
+                        the file changed since it was listed nothing is
+                        accepted and the command exits 12: list them again
+    projects withdraw <root> <n>...
+                        take back the acceptance of the numbered rules: they
+                        wait again, from the next request on
     usage [day|week|month|total] [--project <root>|--all] [--since <ts>] [--until <ts>]
                         local usage accounting folded from the session records;
                         tokens only where the agent's official output reports
@@ -218,8 +236,9 @@ SUBCOMMANDS:
                         at once, with what it granted
     rules <session>     what governs a live session: its autonomy — until when,
                         when it is `full` — every rule that reaches it, with
-                        its file, and whether the agent's internal tools pass
-                        without asking or ask, and why
+                        its file, whether the agent's internal tools pass
+                        without asking or ask, and why, and how many rules of
+                        the project wait for acceptance and govern nothing
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -305,8 +324,10 @@ PERMISSIONS:
     and keys arriving together, answer nothing. A question that expires or
     is decided elsewhere is withdrawn with its reason.
     Without a terminal every request is denied with the agent's rejection;
-    to grant without a human, write a rule in .meltemi/permissions.toml or in
-    your global permissions.toml. No flag grants a permission on its own. The
+    to grant without a human, write a rule in your global permissions.toml,
+    or in .meltemi/permissions.toml and accept it on this machine with
+    `meltemi projects accept`: a repository's allow rules grant nothing until
+    then. No flag grants a permission on its own. The
     one way to stop being asked is the mode `full`, named in the command;
     where no terminal can ask, `--yes` stands for the answer to its warning.
     A request that waits in the daemon's queue — one opened by the desktop
@@ -321,6 +342,18 @@ GLOBAL FLAGS:
                         non-terminal stdout)
     -h, --help          print this help
     -V, --version       print the client version";
+
+/// The numbers of rules as `projects rules` printed them, from 1.
+fn rule_numbers(words: &[&str]) -> Result<Vec<usize>, String> {
+    words
+        .iter()
+        .map(|word| {
+            word.parse::<usize>().ok().filter(|n| *n > 0).ok_or_else(|| {
+                format!("`{word}` is not the number of a rule; `meltemi projects rules` numbers them")
+            })
+        })
+        .collect()
+}
 
 /// Renders the CLI reference markdown from the grammar ([`USAGE`]) and the
 /// exit-code taxonomy ([`crate::exit::EXIT_CODES`]) — a single source, so the
@@ -427,6 +460,22 @@ pub enum Command {
     ProjectRegister { path: String },
     /// Drop a project from the registry's listing (`project/forget`).
     ProjectForget { path: String },
+    /// The rules a project's file brings and where each stands on this machine
+    /// (`permission/project-rules`).
+    ProjectRules { project_root: Option<String> },
+    /// Accept the numbered rules that wait, or all of them, with the
+    /// fingerprint of the listing (`permission/accept-rules`).
+    ProjectAccept {
+        project_root: String,
+        fingerprint: String,
+        numbers: Vec<usize>,
+    },
+    /// Take back the acceptance of the numbered rules
+    /// (`permission/accept-rules`).
+    ProjectWithdraw {
+        project_root: String,
+        numbers: Vec<usize>,
+    },
     /// Local usage accounting over the session records (`analytics/usage`).
     /// `scope` is `all` or a project root; `granularity` is day|week|month|total.
     Usage {
@@ -1482,6 +1531,38 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             ["forget", path] => Action::Run(Command::ProjectForget {
                 path: (*path).to_string(),
             }),
+            // The rules a repository brings (reglas-de-un-repositorio-ajeno).
+            ["rules"] => Action::Run(Command::ProjectRules { project_root: None }),
+            ["rules", root] => Action::Run(Command::ProjectRules {
+                project_root: Some((*root).to_string()),
+            }),
+            ["accept", root, fingerprint, numbers @ ..] => match rule_numbers(numbers) {
+                Ok(numbers) => Action::Run(Command::ProjectAccept {
+                    project_root: (*root).to_string(),
+                    fingerprint: (*fingerprint).to_string(),
+                    numbers,
+                }),
+                Err(message) => Action::Usage(message),
+            },
+            ["accept", ..] => Action::Usage(
+                "`projects accept` requires the fingerprint `projects rules` printed: \
+                 meltemi projects accept <root> <fingerprint> [<n>...]"
+                    .into(),
+            ),
+            ["withdraw", root, numbers @ ..] if !numbers.is_empty() => {
+                match rule_numbers(numbers) {
+                    Ok(numbers) => Action::Run(Command::ProjectWithdraw {
+                        project_root: (*root).to_string(),
+                        numbers,
+                    }),
+                    Err(message) => Action::Usage(message),
+                }
+            }
+            ["withdraw", ..] => Action::Usage(
+                "`projects withdraw` requires the numbers of the rules: \
+                 meltemi projects withdraw <root> <n>..."
+                    .into(),
+            ),
             ["register"] => Action::Usage(
                 "`projects register` requires a path: meltemi projects register <path>".into(),
             ),
@@ -1490,7 +1571,8 @@ fn plan_subcommand(subcommand: &str, rest: &[&str], local: Local) -> Action {
             ),
             _ => Action::Usage(
                 "`projects` lists the registry; `projects register <path>` and \
-                 `projects forget <path>` change it"
+                 `projects forget <path>` change it; `projects rules`, `accept` and \
+                 `withdraw` are about the rules a project brings"
                     .into(),
             ),
         },
@@ -3502,6 +3584,51 @@ mod tests {
             plan_of(&["projects", "register"], false).action,
             Action::Usage(_)
         ));
+        // The rules a repository brings (reglas-de-un-repositorio-ajeno).
+        assert_eq!(
+            plan_of(&["projects", "rules"], false).action,
+            Action::Run(Command::ProjectRules { project_root: None })
+        );
+        assert_eq!(
+            plan_of(&["projects", "rules", "/repo"], false).action,
+            Action::Run(Command::ProjectRules {
+                project_root: Some("/repo".into())
+            })
+        );
+        assert_eq!(
+            plan_of(&["projects", "accept", ".", "4f1c9a2e00c0ffee"], false).action,
+            Action::Run(Command::ProjectAccept {
+                project_root: ".".into(),
+                fingerprint: "4f1c9a2e00c0ffee".into(),
+                numbers: vec![],
+            })
+        );
+        assert_eq!(
+            plan_of(&["projects", "accept", ".", "4f1c", "1", "3"], false).action,
+            Action::Run(Command::ProjectAccept {
+                project_root: ".".into(),
+                fingerprint: "4f1c".into(),
+                numbers: vec![1, 3],
+            })
+        );
+        assert_eq!(
+            plan_of(&["projects", "withdraw", ".", "2"], false).action,
+            Action::Run(Command::ProjectWithdraw {
+                project_root: ".".into(),
+                numbers: vec![2],
+            })
+        );
+        for line in [
+            &["projects", "accept", "."][..],
+            &["projects", "accept", ".", "4f1c", "0"],
+            &["projects", "accept", ".", "4f1c", "one"],
+            &["projects", "withdraw", "."],
+        ] {
+            assert!(
+                matches!(plan_of(line, false).action, Action::Usage(_)),
+                "{line:?}"
+            );
+        }
         // The reason these hang off `projects` and not `project`: that verb
         // already takes a root, so `project register` would name a directory.
         assert_eq!(

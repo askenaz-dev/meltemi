@@ -29,7 +29,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   huella que no coincide
 - [x] 1.7 Aceptar rige en las sesiones vivas del proyecto y resuelve lo que
   esperaba; retirar rige desde la siguiente petición (D5), con e2e
-- [ ] 1.8 CLI: `projects rules`, `projects accept <raíz> <huella> [<n>…]`,
+- [x] 1.8 CLI: `projects rules`, `projects accept <raíz> <huella> [<n>…]`,
   `projects withdraw`, la línea de `rules <sesión>`; ayuda y referencia
   regenerada; fila en `docs/paridad-nucleo.md`
 

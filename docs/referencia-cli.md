@@ -99,6 +99,24 @@ SUBCOMMANDS:
                         drop it from the listing and nothing else — no file, no
                         session and no log is touched, and it comes back the
                         moment the project is used or registered again
+    projects rules [root]
+                        the rules the project's .meltemi/permissions.toml
+                        brings, numbered, each in words with where it stands:
+                        `waiting` (an allow nobody accepted on this machine:
+                        it grants nothing), `accepted` or `always` (a deny,
+                        which needs nobody's yes). `!` marks one that names no
+                        command and no path. Ends with the fingerprint of what
+                        it listed. A repository's allow rules govern only once
+                        accepted here
+    projects accept <root> <fingerprint> [<n>...]
+                        accept the numbered rules that wait, or every one that
+                        waits, with the fingerprint `projects rules` printed:
+                        they govern at once in the project's live sessions. If
+                        the file changed since it was listed nothing is
+                        accepted and the command exits 12: list them again
+    projects withdraw <root> <n>...
+                        take back the acceptance of the numbered rules: they
+                        wait again, from the next request on
     usage [day|week|month|total] [--project <root>|--all] [--since <ts>] [--until <ts>]
                         local usage accounting folded from the session records;
                         tokens only where the agent's official output reports
@@ -164,8 +182,9 @@ SUBCOMMANDS:
                         at once, with what it granted
     rules <session>     what governs a live session: its autonomy — until when,
                         when it is `full` — every rule that reaches it, with
-                        its file, and whether the agent's internal tools pass
-                        without asking or ask, and why
+                        its file, whether the agent's internal tools pass
+                        without asking or ask, and why, and how many rules of
+                        the project wait for acceptance and govern nothing
     forget <session> <number>
                         take back a rule of the session, by the number `rules`
                         gives it; one written in a file is edited in its file
@@ -251,8 +270,10 @@ PERMISSIONS:
     and keys arriving together, answer nothing. A question that expires or
     is decided elsewhere is withdrawn with its reason.
     Without a terminal every request is denied with the agent's rejection;
-    to grant without a human, write a rule in .meltemi/permissions.toml or in
-    your global permissions.toml. No flag grants a permission on its own. The
+    to grant without a human, write a rule in your global permissions.toml,
+    or in .meltemi/permissions.toml and accept it on this machine with
+    `meltemi projects accept`: a repository's allow rules grant nothing until
+    then. No flag grants a permission on its own. The
     one way to stop being asked is the mode `full`, named in the command;
     where no terminal can ask, `--yes` stands for the answer to its warning.
     A request that waits in the daemon's queue — one opened by the desktop
