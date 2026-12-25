@@ -15,8 +15,14 @@ y qué no se atacó.
 Las sondas viven en `core/meltemid/tests/conversacion_review.rs` y corren con la suite
 (`cargo test -p meltemid --test conversacion_review`). Entraron como se escribieron: cambió
 el nombre del archivo (antes `review_conversacion.rs`) y tres comentarios de cabecera que
-decían «falla hoy». Ninguna aserción, espera ni preparación se tocó: cada hallazgo se
-cerró en el daemon, y su sonda entró en el commit que lo cierra.
+decían «falla hoy». Cada hallazgo se cerró en el daemon, y su sonda entró en el commit que
+lo cierra.
+
+Una sonda cambió después, en su preparación y no en sus aserciones. El cierre del punto 7
+rehúsa continuar con un comando que solo nombra un registro, y la sonda del hallazgo 4
+escribía justo eso en el proyecto dos. Ahora el proyecto dos está configurado con el
+comando que nombra el registro falso, para que la continuación exista y la sonda siga
+midiendo lo que mide: que la regla no pasa. Se comprobó que sigue fallando sin el arreglo.
 
 Todo corre contra el agente simulado, con daemons efímeros en un canal propio y carpetas
 temporales. Ningún agente real, ninguna red, ningún dato de una persona. Windows 11.
@@ -33,6 +39,7 @@ Antes de tocar nada se confirmó la línea base: 5 pasan, 5 fallan. Al final, 10
 | 4 | Un registro escrito en otro proyecto se lleva una regla de sesión | `a_record_in_another_project_takes_no_rule_of_the_session` | `2df1b1f1` |
 | 5 | El informe lee el log de otro proyecto por un id que sale de la carpeta | `a_handoff_report_reads_no_log_outside_its_project` | `20d9980c` |
 | 6 | Una sesión de un flujo de postura propia se continúa sin esa postura (nota, sin sonda) | — | `1435d640` |
+| 7 | Un registro decide qué comando se lanza cuando la sesión corrió con un comando literal (visto al cerrar el 4) | — | el commit de este punto |
 
 ### 1. Continuaciones en carrera con modos distintos
 
@@ -143,6 +150,25 @@ reanudable y `open_stretch` la rehúsa antes de crear nada, por cualquier camino
 retomar, reintentar o traspasar, y diga lo que diga un registro sobre quién la abrió.
 Una propuesta y una calle, que no llevan postura propia, se retoman como siempre.
 
+### 7. Un comando que solo nombra un registro
+
+Con perfil o id de catálogo, el daemon ya comprobaba que la Flota resuelve al mismo
+comando antes de continuar. Con un comando literal (`agent.command`) no comparaba con
+nada: corría lo que dijera el registro. La sonda del hallazgo 4 lo mostraba de paso: el
+tramo del proyecto dos corría el comando del registro falso.
+
+**Decisión.** Es D5: si la configuración original ya no existe o ya no lanza el mismo
+comando, el daemon rehúsa. Un registro nunca es la única fuente de lo que corre.
+
+**Qué lo cierra.** Para una sesión sin perfil ni id de catálogo, el comando del registro
+se compara con el que la configuración del proyecto —y la de la persona— lanza ahora.
+Si difieren, o ya no hay ninguno configurado, se rehúsa con el error de la configuración
+ausente, antes de crear nada. Una calle se compara con la configuración de su proyecto.
+
+Prueba nueva: el índice dice un comando y la configuración otro; luego al revés; luego
+sin configuración. Las tres se rehúsan sin abrir ningún tramo, y con las dos de acuerdo
+se retoma.
+
 ## Lo que aguantó
 
 Las cinco sondas `held_*` pasaban antes y pasan igual.
@@ -160,22 +186,19 @@ Las cinco sondas `held_*` pasaban antes y pasan igual.
 
 ## Lo que no quedó cerrado
 
-- **Un registro sigue diciendo qué comando se lanza** cuando la sesión corrió con un
-  comando literal (`agent.command`), sin perfil ni id de catálogo. Con configuración
-  nombrada el daemon comprueba que la Flota resuelve al mismo comando; con comando
-  literal no compara con nada. El tramo que resulta corre con la postura ordinaria del
-  proyecto y sin las reglas de la sesión, pero corre lo que el registro diga. Quien puede
-  escribir el índice ya puede ejecutar como esa persona; cerrarlo es comparar con la
-  configuración vigente, y eso cambia qué conversaciones antiguas se pueden continuar.
-  No estaba entre las decisiones.
+- **Una conversación antigua cuyo proyecto cambió de comando ya no se continúa.** Es
+  la consecuencia del punto 7: el rehúso la nombra, y la salida es abrir otra.
+- **Un registro sigue diciendo qué sesión del agente se carga.** El id que se pide al
+  agente sale del índice. El tramo corre con el comando de la configuración y la
+  postura ordinaria; lo que el agente recuerde es suyo.
 - **La marca de postura propia vive solo en el índice.** Los registros anteriores no la
   llevan: una sesión de `explore` de una versión previa se retoma como antes. Y si el
   índice se pierde, el registro reconstruido desde el log no la tiene. Llevarla al log
   es un campo de `session_started`, que es contrato.
 - **Una calle ya no guarda reglas de sesión.** `worktree/dispatch` y `sdd/implement` no
   cierran por el finalizador común. Continuar una de esas sesiones vuelve a preguntar.
-- **La delta de specs no se tocó.** Lo que estas decisiones precisan está en el design,
-  en «Lo que precisó la revisión independiente».
+- **Una calle sin reglas de sesión no tiene prueba propia.** Está en la delta como
+  requisito, sin escenario.
 
 ## Lo que no se atacó
 

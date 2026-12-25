@@ -309,8 +309,8 @@ async fn a_flows_session_takes_no_report_and_an_unknown_conversation_has_none() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Scenario: Lo que no salió no viaja en el informe
 // Scenario: Lo que no salió no se envía solo
-// Scenario: El informe se lee antes de enviar
 #[tokio::test]
 async fn the_report_a_person_is_shown_leaves_out_what_was_never_sent() {
     let root = fixture("report-unsent", &["--turn-delay-ms", "1200"]);

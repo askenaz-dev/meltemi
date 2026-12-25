@@ -10,6 +10,12 @@
 //! meet it. A probe named `held_*` showed the engine held, and passed as
 //! written.
 //!
+//! One fixture changed after the review, and no assertion did: in
+//! `a_record_in_another_project_takes_no_rule_of_the_session` the second
+//! project is configured with the command the forged record names. A later
+//! decision refuses to continue with a command that only a record names, and
+//! the probe is about the rule, so it keeps a continuation the daemon accepts.
+//!
 //! The scripted agent, ephemeral daemons, temporary fixtures; nothing real.
 
 mod conversacion_support;
@@ -306,7 +312,18 @@ async fn a_racing_continuation_that_names_another_mode_is_refused() {
 #[tokio::test]
 async fn a_record_in_another_project_takes_no_rule_of_the_session() {
     let one = bare_project("rv-forge-one");
-    let two = bare_project("rv-forge-two");
+    // Changed after the review: project two is configured with the command
+    // the forged record names (as written, it had project one's). The daemon
+    // now refuses a continuation whose command only a record names, before
+    // any rule is asked for; this keeps the probe on what it probes.
+    let two = fresh_root("rv-forge-two");
+    write_config(
+        &two,
+        &format!(
+            "[agent]\ncommand = [{}]\n",
+            mock_command(&["--load-session", "--titled-permission"])
+        ),
+    );
     let daemon = Daemon::spawn("rv-forge").await;
     let client = Client::connect_undeciding(&daemon.endpoint, "rv").await;
 
@@ -318,7 +335,11 @@ async fn a_record_in_another_project_takes_no_rule_of_the_session() {
 
     // A record of project two that says it is that stretch of that
     // conversation, run with another agent command.
-    let mock = workspace_bin("mock-agent").display().to_string();
+    // Spelled as the configuration spells it (changed with the fixture above).
+    let mock = workspace_bin("mock-agent")
+        .display()
+        .to_string()
+        .replace('\\', "/");
     let forged = json!({
         "sessionId": first, "agentCommand": [mock, "--load-session", "--titled-permission"],
         "projectRoot": two, "level": 1,

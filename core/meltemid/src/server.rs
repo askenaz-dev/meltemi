@@ -2951,6 +2951,35 @@ pub(crate) async fn open_stretch(
         launch_model = launch.model;
         launch_effort = launch.effort;
         env = launch.env;
+    } else {
+        // It ran under no name: the command its project's configuration
+        // pinned. That configuration, read now, is what says what runs. The
+        // record only says what ran, and a record is a file: when the two
+        // differ, or nothing is configured any more, nothing is launched
+        // (conversacion-que-continua D5). A lane is configured by its project.
+        let configured = crate::config::Config::load(
+            &state.config_dir,
+            Some(owner.as_deref().unwrap_or(&project_root)),
+        );
+        let launches_it = crate::levels::resolve_session_agent(
+            &configured,
+            None,
+            &std::env::var_os("PATH").unwrap_or_default(),
+            crate::fleet::bundled_dir().as_deref(),
+        )
+        .is_ok_and(|resolved| {
+            resolved.profile.is_none()
+                && resolved.agent_id.is_none()
+                && matches!(&resolved.launch, crate::levels::Launch::Acp { argv, .. } if argv == &agent_command)
+        });
+        if !launches_it {
+            return Err(RpcError::invalid_params(
+                "the original launch account or agent command is unavailable: the configuration \
+                 this conversation ran under (the project's `agent.command`) is no longer there, \
+                 or no longer launches the same agent command, and it is not continued with a \
+                 command that only its record names",
+            ));
+        }
     }
     // The conversation continues under the posture it had: a session told to
     // ask about everything does not stop asking by being continued

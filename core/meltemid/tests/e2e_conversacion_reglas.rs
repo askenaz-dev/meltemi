@@ -253,34 +253,26 @@ async fn paused_with_a_rule(client: &Client, root: &Path, agent: Option<&str>) -
     (first, rule)
 }
 
-/// Rewrites every line of a project's index that is a record of `session`.
-fn rewrite_index(daemon: &Daemon, root: &Path, session: &str, change: impl Fn(&mut Value)) {
-    let index = daemon.sessions_dir(root).join("index.jsonl");
-    let lines: Vec<String> = std::fs::read_to_string(&index)
-        .expect("the index")
-        .lines()
-        .map(|line| {
-            let mut record: Value = serde_json::from_str(line).expect("a line of JSON");
-            if record["sessionId"] == session && record.get("agentCommand").is_some() {
-                change(&mut record);
-            }
-            record.to_string()
-        })
-        .collect();
-    std::fs::write(&index, lines.join("\n") + "\n").expect("the index rewritten");
-}
-
-// Scenario: La regla de sesión sobrevive a la pausa
+// Scenario: Una regla de sesión no pasa a otro proyecto ni a otro comando
 #[tokio::test]
-async fn a_record_that_names_another_command_takes_no_rule_of_the_session() {
+async fn a_conversation_moved_to_another_command_takes_no_rule_of_the_session() {
     let root = project("rules-command");
     let daemon = Daemon::spawn("rules-command").await;
     let client = Client::connect_undeciding(&daemon.endpoint, "e2e-conv").await;
     let (first, _rule) = paused_with_a_rule(&client, &root, None).await;
 
-    // The index now says the conversation ran another command: the same
-    // agent with one more argument. It is the command the next stretch runs.
-    rewrite_index(&daemon, &root, &first, |record| {
+    // The project's configuration now launches the same agent with one more
+    // argument, and the index says the conversation ran that. The
+    // configuration launches it, so the conversation continues with it; the
+    // rule a person made for the other command does not.
+    write_config(
+        &root,
+        &format!(
+            "[agent]\ncommand = [{}]\n",
+            mock_command(&["--load-session", "--titled-permission"])
+        ),
+    );
+    daemon.rewrite_index(&root, &first, |record| {
         record["agentCommand"]
             .as_array_mut()
             .expect("a command")
@@ -306,20 +298,8 @@ async fn a_record_that_names_another_command_takes_no_rule_of_the_session() {
     client.decide(&asked, None).await;
     pause(&client, &root, &first, &second).await;
 
-    // And the rule did not wait for a record that says the right thing again:
-    // it was dropped when it was asked for under another command.
-    rewrite_index(&daemon, &root, &first, |record| {
-        record["agentCommand"]
-            .as_array_mut()
-            .expect("a command")
-            .retain(|part| part != "--titled-permission");
-    });
-    rewrite_index(&daemon, &root, &second, |record| {
-        record["agentCommand"]
-            .as_array_mut()
-            .expect("a command")
-            .retain(|part| part != "--titled-permission");
-    });
+    // It was dropped when it was asked for under another command: it does not
+    // come back with the next stretch.
     let third = ask_again(&client, &root, &first).await;
     let asked = client.pending(1).await.remove(0);
     assert_eq!(asked["sessionId"], third.as_str(), "{asked:#}");
@@ -331,7 +311,7 @@ async fn a_record_that_names_another_command_takes_no_rule_of_the_session() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Scenario: La regla de sesión sobrevive a la pausa
+// Scenario: Una regla de sesión no pasa a otro proyecto ni a otro comando
 #[tokio::test]
 async fn a_record_that_names_another_configuration_takes_no_rule_of_the_session() {
     // Two configurations of one agent, with one command and an environment

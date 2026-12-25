@@ -320,8 +320,8 @@ async fn continued_and_waiting(client: &Client, root: &Path, named: &str) -> Str
     stretch
 }
 
+// Scenario: Detener por cualquier tramo alcanza al tramo vivo
 // Scenario: Pausar a mano no es un fallo
-// Scenario: El id de un tramo antiguo alcanza al último
 #[tokio::test]
 async fn a_stop_named_by_any_stretch_of_a_conversation_stops_the_one_that_is_alive() {
     let root = fixture("stop-follows", &["--load-session"]);
@@ -573,6 +573,95 @@ async fn what_cannot_be_continued_is_refused_with_where_to_go() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Scenario: Un registro no decide qué comando se lanza
+// Scenario: Una configuración que ya no existe detiene la continuación
+#[tokio::test]
+async fn a_command_that_only_the_record_names_is_not_launched() {
+    // A project that pins its agent's command, and names no configuration.
+    let configured = |args: &[&str]| format!("[agent]\ncommand = [{}]\n", mock_command(args));
+    let root = fixture("direct-literal", &["--load-session"]);
+    let daemon = Daemon::spawn("direct-literal").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    let first = first_stretch(&client, &root, "look around").await;
+    let listed = client.session(&root, &first).await;
+    assert!(
+        listed["profile"].is_null() && listed["agentId"].is_null(),
+        "{listed:#}"
+    );
+
+    let refused_as_gone = |refused: meltemid::rpc::RpcError, why: &str| {
+        let said = format!("{refused:?}");
+        assert!(
+            said.contains("the original launch account or agent command is unavailable")
+                && said.contains("agent.command"),
+            "{why}: {said}"
+        );
+    };
+    let direct_now = || {
+        client.call(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "carry on", "projectRoot": root }),
+        )
+    };
+
+    // The index says the conversation ran another command than the one the
+    // configuration launches: the same agent with one more argument.
+    daemon.rewrite_index(&root, &first, |record| {
+        record["agentCommand"]
+            .as_array_mut()
+            .expect("a command")
+            .push(json!("--titled-permission"));
+    });
+    assert!(
+        client.session(&root, &first).await["agentCommand"]
+            .as_array()
+            .is_some_and(|command| command.contains(&json!("--titled-permission"))),
+        "the record is read as it was rewritten"
+    );
+    refused_as_gone(
+        direct_now().await.expect_err("only the record names it"),
+        "the record names another command",
+    );
+    // Refused before anything exists: no session was opened, so no agent was
+    // launched, and the conversation is the one stretch it was.
+    assert_eq!(client.sessions(&root).await.len(), 1);
+    assert_eq!(client.conversation(&root, &first).await["stretches"], 1);
+
+    // The record says what ran, and the configuration now launches something
+    // else: the same refusal, from the other side.
+    daemon.rewrite_index(&root, &first, |record| {
+        record["agentCommand"]
+            .as_array_mut()
+            .expect("a command")
+            .truncate(2);
+    });
+    write_config(&root, &configured(&["--load-session", "--echo-load"]));
+    refused_as_gone(
+        direct_now()
+            .await
+            .expect_err("the configuration launches another"),
+        "the configuration names another command",
+    );
+    // And no agent is configured at all any more.
+    write_config(&root, "");
+    refused_as_gone(
+        direct_now().await.expect_err("nothing is configured"),
+        "nothing is configured",
+    );
+    assert_eq!(client.sessions(&root).await.len(), 1);
+
+    // The configuration launches again what the record says ran: it resumes.
+    write_config(&root, &configured(&["--load-session"]));
+    let resumed = direct_now().await.expect("the same command, from both");
+    assert_eq!(resumed["disposition"], "resumed", "{resumed:#}");
+    assert_eq!(client.sessions(&root).await.len(), 2);
+
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Una sesión con postura propia no se continúa con una instrucción
 // Scenario: Una sesión de un flujo del método no se reintenta
 #[tokio::test]
 async fn a_session_of_a_flow_with_rules_of_its_own_is_continued_only_from_its_flow() {

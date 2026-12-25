@@ -401,6 +401,16 @@ en `docs/qa/2026-12-24-conversacion-revision.md`.
   rehúsa por cualquier camino (D5). Una propuesta y una calle no llevan postura propia
   y se retoman como antes. La marca (`ownPosture`) vive solo en el índice, como el
   nivel: los registros anteriores no la tienen.
+- El rehúso de D5 ante una configuración que ya no lanza el mismo comando vale también
+  para el comando literal (`agent.command`, sin perfil ni id de catálogo): el del
+  registro se compara con el que la configuración del proyecto —y la de la persona—
+  lanza ahora. Si difieren, o ya no hay ninguno, se rehúsa con el mismo error y no se
+  lanza nada. Un registro nunca es la única fuente de lo que corre. Una calle se
+  compara con la configuración de su proyecto.
+- La delta de specs recoge lo que estos arreglos ampliaron o estrecharon: el modo de
+  apertura de `session/start`, las calles sin reglas de sesión entre tramos, el modo
+  que un flujo no admite, la detención por cualquier tramo, el informe sin lo no
+  enviado, la postura propia y el comando que solo nombra un registro.
 
 **Lo que no se verificó**
 

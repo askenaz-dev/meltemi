@@ -33,7 +33,10 @@ SHALL decir cómo la continúa: retomada, reintentada o con informe. Una sesión
 continúa ninguna SHALL ser el primer tramo de su propia conversación. Los registros
 anteriores SHALL seguir siendo válidos: la conversación de una cadena `resumedFrom`
 ya escrita SHALL ser la de su raíz, sin migración. Una conversación NO SHALL tener más
-de un tramo vivo.
+de un tramo vivo. El id de cualquier tramo SHALL nombrar la conversación también al
+detenerla: `session/cancel` SHALL alcanzar a su tramo vivo, y WHERE no hay ninguno NO
+SHALL detener nada. Un registro cuyo id de sesión no es de los que el daemon acuña NO
+SHALL ser tramo de ninguna conversación ni convertirse en una ruta.
 
 #### Scenario: Tres tramos declaran una conversación
 - **WHEN** una conversación se pausa y se continúa dos veces
@@ -43,6 +46,12 @@ de un tramo vivo.
 #### Scenario: Una cadena anterior al cambio es una conversación
 - **WHERE** el índice tiene dos sesiones enlazadas por `resumedFrom` y sin `conversationId`
 - **THEN** ambas SHALL pertenecer a la conversación de la primera
+
+#### Scenario: Detener por cualquier tramo alcanza al tramo vivo
+- **WHERE** una conversación de tres tramos tiene vivo el tercero
+- **WHEN** un cliente la detiene nombrando el segundo
+- **THEN** el tercer tramo SHALL terminar con el motivo de una persona
+- **AND** ninguna otra conversación SHALL detenerse
 
 #### Scenario: Dos instrucciones a la vez abren un solo tramo
 - **WHEN** dos clientes dirigen a la vez una conversación en pausa
@@ -172,9 +181,10 @@ decir el modelo y el esfuerzo con que arranca.
 
 WHERE la continuación de una conversación es con informe, el daemon SHALL componer un
 informe de traspaso solo con el registro de esa conversación: las instrucciones de la
-persona, sus decisiones de permiso, los archivos cambiados, el último mensaje del
-agente y dónde está el registro. El informe SHALL estar acotado y SHALL decir cuánto
-falta. El daemon SHALL entregarlo por contrato antes de enviar nada, SHALL aceptar el
+persona que se enviaron, sus decisiones de permiso, los archivos cambiados, el último
+mensaje del agente y dónde está el registro. Una instrucción aceptada y no enviada NO
+SHALL estar en el informe, ni en el que compone el daemon ni en el que entrega por
+contrato. El informe SHALL estar acotado y SHALL decir cuánto falta. El daemon SHALL entregarlo por contrato antes de enviar nada, SHALL aceptar el
 texto que la persona dejó o ninguno, y SHALL registrar en el tramo nuevo el informe
 que viajó. El daemon NO SHALL leer lo que el agente guarda en su disco, y el informe NO
 SHALL salir de un modelo.
@@ -196,6 +206,11 @@ SHALL salir de un modelo.
 - **WHEN** el daemon compone el informe
 - **THEN** cada línea SHALL salir de un evento del registro de la conversación
 
+#### Scenario: Lo que no salió no viaja en el informe
+- **WHERE** una persona detuvo una sesión con una instrucción encolada
+- **WHEN** el daemon compone el informe de esa conversación
+- **THEN** el informe NO SHALL contener la instrucción que no se envió
+
 ## MODIFIED Requirements
 
 ### Requirement: Dirección de una sesión existente
@@ -212,8 +227,13 @@ abrirla, o continuar con el registro. La respuesta SHALL decir cuál de ellas oc
 Sobre una sesión inexistente, o viva y que no admite dirección, MUST rehusarse con
 diagnóstico y remedio. WHERE la configuración con que corrió ya no resuelve al mismo
 agente y al mismo comando, MUST rehusarse antes de pasar ningún entorno al agente.
+Esto SHALL valer también para la sesión que corrió con el comando que fija la
+configuración del proyecto, sin perfil ni id de catálogo: el comando del registro SHALL
+compararse con el que esa configuración lanza ahora, y un comando que solo nombra el
+registro NO SHALL lanzarse.
 WHERE la abrió un flujo del método y su agente no reanuda, MUST rehusarse diciendo que
-se continúa desde su flujo. Cada instrucción MUST registrarse en el log de sesión al
+se continúa desde su flujo. WHERE la sesión corrió con la postura propia de su flujo,
+MUST rehusarse igual aunque su agente reanude, y NO SHALL listarse como reanudable. Cada instrucción MUST registrarse en el log de sesión al
 encolarse y al despacharse, y el verbo SHALL ser consumible desde todas las
 superficies por igual.
 
@@ -264,6 +284,18 @@ superficies por igual.
 - **WHEN** un cliente la dirige
 - **THEN** el daemon SHALL rehusar antes de lanzar el agente y SHALL nombrar la configuración que falta
 - **AND** NO SHALL continuarla con otra configuración
+
+#### Scenario: Un registro no decide qué comando se lanza
+- **WHERE** el registro de una conversación nombra un comando que la configuración del proyecto no lanza
+- **WHEN** un cliente la dirige
+- **THEN** el daemon SHALL rehusar como ante una configuración que ya no existe
+- **AND** NO SHALL lanzar ningún agente ni abrir ningún tramo
+
+#### Scenario: Una sesión con postura propia no se continúa con una instrucción
+- **WHERE** una sesión de `explore` terminó y su agente anuncia carga
+- **WHEN** un cliente la dirige
+- **THEN** el daemon SHALL rehusar diciendo que se continúa desde su flujo
+- **AND** la conversación SHALL declarar la continuación `none`
 
 #### Scenario: Una sesión de un flujo del método no se reintenta
 - **WHERE** una sesión la abrió un flujo del método y su agente no reanuda

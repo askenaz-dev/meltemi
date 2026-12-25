@@ -274,7 +274,7 @@ async fn paused(client: &Client, root: &Path, id: &str, stretch: &str) {
     client.until_paused(root, id).await;
 }
 
-// Scenario: Nombrar otro modo sobre una sesión viva no encola nada
+// Scenario: Quien pierde el turno y nombra otro modo no queda encolado
 // Scenario: Dos instrucciones a la vez abren un solo tramo
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn of_two_that_continue_it_at_once_in_different_modes_one_opens_it_and_the_other_is_refused()
@@ -406,7 +406,7 @@ async fn of_two_that_continue_it_at_once_the_one_that_names_its_mode_or_none_is_
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Scenario: Nombrar otro modo sobre una sesión viva no encola nada
+// Scenario: Una sesión recién abierta rehúsa otro modo antes de que nada la gobierne
 #[tokio::test]
 async fn a_session_that_has_just_been_started_refuses_another_mode_before_its_agent_runs() {
     let root = fixture("mode-start", &["--turn-delay-ms", "600"]);
@@ -476,6 +476,7 @@ async fn a_session_that_has_just_been_started_refuses_another_mode_before_its_ag
     let _ = std::fs::remove_dir_all(&root);
 }
 
+// Scenario: Una sesión de un flujo no admite un modo nombrado
 #[tokio::test]
 async fn no_conversation_is_continued_in_full_and_a_flows_session_takes_no_mode() {
     let root = fixture("mode-refused", &["--load-session"]);
