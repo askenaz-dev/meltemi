@@ -248,15 +248,6 @@ async fn wait_for_live_session(peer: &Peer, root: &str) -> String {
 
 // Scenario: Turno sin palabra ni acción declarado vacío
 // Scenario: Un arranque cuyo turno fue vacío lo declara
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn a_silent_turn_is_declared_empty_in_the_log_and_the_response() {
     let root = fixture("silent", &["--silent-turn"]);
@@ -668,4 +659,12 @@ async fn a_fast_forward_proposal_declares_any_empty_turn() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

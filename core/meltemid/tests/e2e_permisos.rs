@@ -131,14 +131,6 @@ async fn init_client(endpoint: &str) -> (Peer, mpsc::UnboundedReceiver<Incoming>
     (peer, incoming)
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn a_rule_resolves_without_escalating_to_a_client() {
     // Scenario: Regla permite sin escalar. A bare allow rule matches the mock's
@@ -1490,4 +1482,12 @@ async fn asking_an_agent_for_a_lever_it_has_no_place_for_refuses_by_name() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

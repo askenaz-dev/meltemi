@@ -161,13 +161,6 @@ async fn init_client(endpoint: &str) -> Peer {
     peer
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
-    meltemid::accepted_rules::accept_all_listed(config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn the_milestone_cycle_reaches_implemented_verified_archived() {
     // Scenario: Ciclo completo en terminal
@@ -386,4 +379,11 @@ async fn two_distinct_profiles_work_in_parallel_worktrees_with_traceability() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

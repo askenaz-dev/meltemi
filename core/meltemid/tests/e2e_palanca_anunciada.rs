@@ -225,15 +225,6 @@ async fn close(peer: Peer, daemon: tokio::task::JoinHandle<()>, root: PathBuf) {
 // Scenario: La opción anunciada fija el modelo antes del primer prompt
 // Scenario: Sin declaración la palanca es lo que el agente anuncia
 // Scenario: Lo que rigió queda en el registro
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn an_announced_model_is_set_and_confirmed_before_the_first_prompt() {
     // The mock is a FLEET ENTRY that declares no levers: the model goes by
@@ -590,4 +581,12 @@ async fn cancelling_while_a_lever_is_being_set_sends_no_prompt() {
     assert_eq!(completed["payload"]["stopReason"], "cancelled");
 
     close(peer, daemon, root).await;
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

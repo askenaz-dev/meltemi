@@ -210,7 +210,7 @@ impl Live {
             return None;
         }
         let mut with = self.rules.clone();
-        with.rules.extend(with.waiting.drain(..));
+        with.rules.append(&mut with.waiting);
         match with.evaluate(asked) {
             RuleDecision::Allow(rule) if self.rules.waiting.contains(&rule) => Some(rule),
             _ => None,

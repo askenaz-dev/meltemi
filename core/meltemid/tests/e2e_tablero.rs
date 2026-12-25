@@ -250,14 +250,6 @@ fn clear_process_agent_env() {
 }
 
 // Scenario: Sesión de despacho listada completa
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
-    meltemid::accepted_rules::accept_all_listed(config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn a_dispatch_session_is_listed_whole_without_reconstruction() {
     if !git_available() {
@@ -533,4 +525,11 @@ async fn lanes_cut_from_different_bases_each_keep_their_own() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

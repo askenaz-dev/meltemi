@@ -3677,7 +3677,7 @@ fn listing_result(
 ) -> meltemi_proto::PermissionProjectRulesResult {
     use crate::accepted_rules::Standing;
     use meltemi_proto::{GoneRule, ProjectRule, ProjectRuleState};
-    let (waiting, new) = (listing.waiting(), listing.new());
+    let (waiting, new) = (listing.waiting(), listing.unseen());
     meltemi_proto::PermissionProjectRulesResult {
         project_root: crate::projects::shown(&listing.root),
         file: listing.file.display().to_string(),
@@ -3844,10 +3844,7 @@ async fn reach_live_sessions(
             resolved += state.pending.settle(&session_id, &session.governance).await;
         }
     }
-    (
-        u32::try_from(reached).unwrap_or(u32::MAX),
-        u32::try_from(resolved).unwrap_or(u32::MAX),
-    )
+    (u32::try_from(reached).unwrap_or(u32::MAX), resolved)
 }
 
 /// `permission/forget`: take back a rule of a live session.

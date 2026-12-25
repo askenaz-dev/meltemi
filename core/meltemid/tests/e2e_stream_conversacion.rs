@@ -152,15 +152,6 @@ async fn log_events(peer: &Peer, root: &str, session_id: &str) -> Vec<Value> {
 
 // Scenario: El cliente en vivo ve abrir y cerrar el turno
 // Scenario: Cada evento una sola vez por conexión
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn the_stream_carries_the_whole_log_once_even_to_a_watcher_of_its_own_session() {
     // A slow turn so the connection can start watching a session it already
@@ -358,4 +349,12 @@ async fn the_permission_still_arrives_decidable_and_the_event_is_only_its_trace(
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

@@ -42,14 +42,6 @@ fn test_endpoint(tag: &str) -> String {
     }
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn at_reference_reaches_the_agent_expanded_and_repo_map_honors_gitignore() {
     let root = std::env::temp_dir().join(format!("meltemi-e2e-repo-{}", std::process::id()));
@@ -161,4 +153,12 @@ async fn at_reference_reaches_the_agent_expanded_and_repo_map_honors_gitignore()
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

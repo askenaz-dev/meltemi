@@ -156,14 +156,6 @@ async fn session_events(peer: &Peer, root: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn the_daemon_pilots_the_real_adapter_and_the_provider_reaches_the_permission_tray() {
     // Scenarios: Conversación del servidor mapeada en streaming; Aprobación del
@@ -364,4 +356,12 @@ async fn a_rule_decides_the_providers_approval_without_ever_asking_a_human() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

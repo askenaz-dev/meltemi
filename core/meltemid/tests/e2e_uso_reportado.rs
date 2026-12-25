@@ -185,15 +185,6 @@ fn reason_count(coverage: &Value, kind: &str) -> u64 {
 // Scenario: Monedas distintas no se mezclan
 // Scenario: Sesión ACP marcada como no reportada por el protocolo
 // Scenario: Sesión ACP no fabrica evento de uso
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn the_accounting_reads_what_the_agent_reported_as_its_own_figures() {
     let root = fixture("free");
@@ -339,4 +330,12 @@ async fn implement_adds_the_cost_of_every_task_conversation() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

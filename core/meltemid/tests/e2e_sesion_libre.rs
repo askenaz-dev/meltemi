@@ -163,15 +163,6 @@ async fn log_events(peer: &Peer, root: &str, session_id: &str) -> Vec<serde_json
 }
 
 // Scenario: Sesión libre completada no lista como interrumpida
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn a_completed_free_session_is_ended_not_interrupted() {
     // The finalizer is the whole point of this test. Skipping it is the defect
@@ -1140,4 +1131,12 @@ async fn an_expired_wait_ends_with_its_own_reason_and_stays_resumable() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

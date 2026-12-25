@@ -206,13 +206,6 @@ async fn dispatch(peer: &Peer, root: &str, agent: &str) -> serde_json::Value {
     .unwrap_or_else(|e| panic!("dispatch {agent}: {e}"))
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
-    meltemid::accepted_rules::accept_all_listed(config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn two_profiles_race_with_distinct_auth_contexts() {
     // Scenario: Carrera de dos proveedores distintos
@@ -334,4 +327,11 @@ async fn resolution_honors_catalog_id_and_free_label_fallback() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

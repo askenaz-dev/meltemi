@@ -325,15 +325,6 @@ fn differences(
 }
 
 // Scenario: Un archivo nuevo y uno modificado
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn a_new_file_and_a_modified_one_are_listed_with_their_counts() {
     let root = repository("list");
@@ -1093,4 +1084,12 @@ async fn a_session_nobody_has_is_refused_by_name() {
 
     peer.close();
     daemon.abort();
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

@@ -356,7 +356,7 @@ fn to_info(
     // (reglas-de-un-repositorio-ajeno D6). A root that is gone has none.
     let (rules_waiting, rules_new) = if exists {
         let listing = crate::accepted_rules::listing(config_dir, Path::new(&record.root));
-        (listing.waiting(), listing.new())
+        (listing.waiting(), listing.unseen())
     } else {
         (0, 0)
     };

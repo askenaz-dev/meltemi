@@ -164,13 +164,6 @@ async fn init_client(endpoint: &str) -> Peer {
     peer
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
-    meltemid::accepted_rules::accept_all_listed(config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn linking_creates_the_profile_and_a_session_honors_it() {
     // Scenario: Vincular crea el perfil y la sesión lo honra
@@ -547,4 +540,11 @@ async fn two_and_three_subscriptions_across_two_providers_run_side_by_side() {
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

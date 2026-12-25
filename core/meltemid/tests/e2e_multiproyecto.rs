@@ -226,13 +226,6 @@ fn project_of<'a>(list: &'a Value, root: &Path) -> &'a Value {
         .unwrap_or_else(|| panic!("project `{wanted}` missing in {list:#}"))
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
-    meltemid::accepted_rules::accept_all_listed(config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn two_projects_two_subscriptions_are_listed_and_aggregatable() {
     // Scenario: Dos proyectos listados por recencia
@@ -432,4 +425,11 @@ async fn a_directory_is_registered_and_forgotten_over_the_wire() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

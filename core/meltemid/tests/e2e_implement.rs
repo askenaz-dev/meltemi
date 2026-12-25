@@ -147,13 +147,6 @@ async fn init_client(endpoint: &str) -> Peer {
     peer
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
-    meltemid::accepted_rules::accept_all_listed(config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn deploys_the_cycle_and_resumes_on_rerun() {
     // Scenarios: Tarea completa el ciclo compuesto; Progreso sobrevive reinicio.
@@ -289,4 +282,11 @@ async fn plan_mode_previews_and_autonomy_degrades_without_rules() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules_in(config: &std::path::Path, root: &std::path::Path) {
+    meltemid::accepted_rules::accept_all_listed(config, root)
+        .expect("the project's rules accepted");
 }

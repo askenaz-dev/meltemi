@@ -144,14 +144,6 @@ async fn run(tag: &str, mock_args: &str) -> String {
     text
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn mcp_is_injected_by_name_when_the_agent_announces_support() {
     // Scenario: Agente con soporte recibe los servidores / Inyección auditada.
@@ -179,4 +171,12 @@ async fn stdio_is_delivered_without_optional_http_support() {
         log.contains(r#""servers":["fs"]"#),
         "only stdio was injected: {log}"
     );
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

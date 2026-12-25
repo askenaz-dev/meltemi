@@ -189,14 +189,6 @@ async fn wait_for_turn_in_flight(peer: &Peer, root: &str, session_id: &str) {
     panic!("no turn reached the agent for {session_id}");
 }
 
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn directing_an_active_session_dispatches_as_the_next_turn() {
     // Scenario: Instrucción a una sesión activa se despacha como siguiente turno
@@ -1000,4 +992,12 @@ async fn an_agent_that_announced_nothing_gets_no_live_change_offered_for_it() {
     peer.close();
     daemon.abort();
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }

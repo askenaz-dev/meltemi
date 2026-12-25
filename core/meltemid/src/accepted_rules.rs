@@ -401,7 +401,7 @@ impl Listing {
 
     /// How many of them nobody saw yet.
     #[must_use]
-    pub fn new(&self) -> u32 {
+    pub fn unseen(&self) -> u32 {
         self.rows.iter().filter(|row| row.new).count() as u32
     }
 }
@@ -762,7 +762,7 @@ mod tests {
             standings(&listing),
             [Standing::Waiting, Standing::Restriction, Standing::Waiting]
         );
-        assert_eq!((listing.waiting(), listing.new()), (2, 2));
+        assert_eq!((listing.waiting(), listing.unseen()), (2, 2));
         assert!(!scratch.store().exists(), "looking writes nothing");
     }
 
@@ -888,7 +888,10 @@ mod tests {
             standings(&applied.listing),
             [Standing::Waiting, Standing::Restriction, Standing::Waiting]
         );
-        assert_eq!((applied.listing.waiting(), applied.listing.new()), (2, 0));
+        assert_eq!(
+            (applied.listing.waiting(), applied.listing.unseen()),
+            (2, 0)
+        );
         // A new rule is new again.
         let mut more = THREE.to_string();
         more.push_str(
@@ -896,7 +899,7 @@ mod tests {
         );
         scratch.rules(&more);
         assert_eq!(
-            (scratch.listing().waiting(), scratch.listing().new()),
+            (scratch.listing().waiting(), scratch.listing().unseen()),
             (3, 1)
         );
     }

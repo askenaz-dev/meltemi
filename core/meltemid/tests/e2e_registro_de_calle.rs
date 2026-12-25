@@ -219,15 +219,6 @@ fn is_lane(root: &str) -> bool {
 
 // Scenario: El registro de un despacho se lee por su calle
 // Scenario: Un despacho no ensucia el árbol principal
-
-/// The person accepted the project's rules on this machine: a rule a
-/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
-fn accept_rules(state_tag: &str, root: &std::path::Path) {
-    let config = meltemid::test_state::base(state_tag).join("config");
-    meltemid::accepted_rules::accept_all_listed(&config, root)
-        .expect("the project's rules accepted");
-}
-
 #[tokio::test]
 async fn a_dispatched_lane_is_read_by_its_lane_and_stays_out_of_git() {
     let root = fixture("log");
@@ -343,4 +334,12 @@ async fn a_resumed_lane_is_logged_with_its_project() {
     daemon.abort();
     let _ = git(&root, &["worktree", "prune"]);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The person accepted the project's rules on this machine: a rule a
+/// repository brings grants nothing until then (reglas-de-un-repositorio-ajeno).
+fn accept_rules(state_tag: &str, root: &std::path::Path) {
+    let config = meltemid::test_state::base(state_tag).join("config");
+    meltemid::accepted_rules::accept_all_listed(&config, root)
+        .expect("the project's rules accepted");
 }
