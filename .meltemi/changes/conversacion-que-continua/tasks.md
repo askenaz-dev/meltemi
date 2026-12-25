@@ -56,20 +56,20 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 
 ## 4. Superficies
 
-- [ ] 4.1 Escritorio: una pestaña y una entrada por conversación, el hilo con sus
+- [x] 4.1 Escritorio: una pestaña y una entrada por conversación, el hilo con sus
   separadores, «en pausa» y «falló», «Pausar» (D3, D10). El estado guardado de
   pestañas y de grupos pasa a conversaciones sin perder lo abierto; pruebas de módulo
-- [ ] 4.2 Escritorio: el compositor que nunca se retira, con las frases de retomar y
+- [x] 4.2 Escritorio: el compositor que nunca se retira, con las frases de retomar y
   reintentar, la autonomía en la pausa y el aviso de un fallo fuera de la vista; se
   retira `conv.closed` (D5)
-- [ ] 4.3 Android (`Mobile.svelte`): lista e hilo por conversación, el campo en la
+- [x] 4.3 Android (`Mobile.svelte`): lista e hilo por conversación, el campo en la
   pausa con su frase y `detach`, «Reenviar», controles de 48 px (D10, P5); prueba en
   `desktop/tests/scenarios_mobile.rs`
 - [ ] 4.4 TUI: fila por conversación con `‖`, `=` y «en pausa»; hilo con líneas de
   pausa; el pie dice qué hará `Enter`; teclas de detalle del fallo y de reenviar (D10)
 - [ ] 4.5 CLI: `conversations`, `continue` con `--last` y `--mode`, `log --thread` y
   `watch --thread`; ayuda y referencia regeneradas
-- [ ] 4.6 Pruebas de navegador de escritorio y Android sobre un daemon simulado:
+- [x] 4.6 Pruebas de navegador de escritorio y Android sobre un daemon simulado:
   pausa, retomar, arranque fallido y reenvío
 
 ## 5. El informe de traspaso
@@ -77,7 +77,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 - [x] 5.1 El compositor del informe en el daemon, acotado y saneado;
   `conversation/handoff-report`; `handoff` en `session/direct` y `handed_off` (D9);
   conformidad y e2e con un agente simulado que no anuncia carga
-- [ ] 5.2 Escritorio: la frase del caso, la pestaña «Informe» editable —un diálogo
+- [x] 5.2 Escritorio: la frase del caso, la pestaña «Informe» editable —un diálogo
   hasta que exista el panel de `paneles-a-un-gesto`—, la carga rehusada con sus dos
   salidas y la configuración ausente (D5, D9)
 - [ ] 5.3 Android, TUI y CLI: el informe de solo lectura; `--report`, `--report-file`

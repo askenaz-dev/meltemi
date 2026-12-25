@@ -537,6 +537,7 @@ export async function refreshSessions(): Promise<void> {
     stretches.set(result.sessions);
     conversations.set(threads);
     const listed = keepUnchanged(get(allSessions), onePerConversation(result.sessions, threads));
+    sayFailedStarts(get(allSessions), listed);
     allSessions.set(listed);
     const root = get(activeProject);
     sessions.set(root ? scopedTo(root, listed) : listed);
@@ -544,6 +545,31 @@ export async function refreshSessions(): Promise<void> {
   } catch (error) {
     if (revision === sessionListRevision) sessionListStatus.set("error");
     throw error;
+  }
+}
+
+/**
+ * A conversation whose agent did not start, out of view, is said in the corner
+ * with its title and its agent (conversacion-que-continua D10, Pantallas). The
+ * first list of a run says nothing, and the same pause is said once; it renews
+ * the notice the stretch's own ending left, which has the same key.
+ */
+function sayFailedStarts(before: SessionInfo[], after: SessionInfo[]): void {
+  if (before.length === 0) return;
+  const known = new Map(before.map((row) => [row.conversationId ?? row.sessionId, row]));
+  for (const row of after) {
+    const pause = row.pause;
+    if (!pause?.failed || pause.reason !== "start_failed") continue;
+    const was = known.get(row.conversationId ?? row.sessionId);
+    if (!was || was.pause?.since === pause.since) continue;
+    if (row.sessionId === get(viewedSession)) continue;
+    if (!classOn(noticeSettings(get(uiState)), "failed", "inside")) continue;
+    notify({
+      kind: "failed",
+      text: get(t)("fail.away", { title: sessionName(row, row.sessionId), agent: agentNameOf(row) }),
+      detail: sessionWhere(row).join(" · "),
+      target: { type: "session", sessionId: row.sessionId },
+    });
   }
 }
 

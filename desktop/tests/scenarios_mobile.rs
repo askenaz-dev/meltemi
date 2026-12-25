@@ -709,3 +709,57 @@ fn the_companion_shows_the_notices_and_they_leave_by_themselves() {
         );
     }
 }
+
+// Scenario: Una conversación en pausa no se lee como terminada en el teléfono
+// Scenario: El hilo del teléfono muestra las pausas
+// Scenario: Retomar desde el teléfono
+// Scenario: El teléfono dice qué va a pasar
+// Scenario: El informe no se edita en el teléfono
+// Scenario: El teléfono no abre conversaciones
+#[test]
+fn the_phone_reads_a_conversation_as_a_thread_and_continues_it() {
+    // `npm run test:conversation-ui` mounts the real companion over a fake
+    // daemon after the desktop; here it is checked that each witness is there.
+    let browser = read("desktop/ui/tests/conversation-browser.mjs");
+    for witness in [
+        "The phone's row did not say paused",
+        "The phone listed a stretch as its own row",
+        "The phone's thread did not show its pauses",
+        "The phone did not say what sending will do",
+        "A control of the phone is under 48 px",
+        "The phone withdrew the field of a paused conversation",
+        "The phone did not ask to be detached",
+        "The phone kept the field waiting for the turn",
+        "The phone did not say the agent starts anew",
+        "The phone offered to edit the report",
+        "The phone offered to open a conversation",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    assert!(
+        mobile.contains("<PauseComposer session={openedSession}")
+            && mobile.contains(" phone")
+            && mobile.contains("...(paused ? { detach: true } : {}),"),
+        "the phone continues a paused conversation by the same verb, detached"
+    );
+    assert!(
+        mobile.contains("<StatusBadge state={shownState(session)} />"),
+        "the list says a pause with its glyph and its word"
+    );
+    // The phone never opens a conversation: it has no `session/start`.
+    assert!(!mobile.contains("\"session/start\""), "the phone opens nothing");
+    let composer = read("desktop/ui/src/lib/components/PauseComposer.svelte");
+    assert!(
+        composer.contains("readOnly={phone}") && composer.contains(".phone button,"),
+        "the report is read-only on the phone and its controls are touch targets"
+    );
+    let log = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
+    assert!(
+        log.contains("<PauseLine {item} />") && log.contains("$t(\"unsent.resend\")"),
+        "the phone draws every pause and sends again what did not go out"
+    );
+}

@@ -95,6 +95,15 @@ export function shownState(session: Pick<SessionInfo, "state" | "pause">): Shown
   return session.state;
 }
 
+/** When a conversation began: the start of its first stretch the list holds. */
+export function startOf(stretches: SessionInfo[], conversationId: string): string | null {
+  const starts = stretches
+    .filter((stretch) => conversationIdOf(stretch) === conversationId)
+    .map((stretch) => stretch.startedAt)
+    .sort();
+  return starts[0] ?? null;
+}
+
 /** The conversation an id names: a stretch's id leads to its conversation. */
 export function conversationOf(stretches: SessionInfo[], id: string): string {
   const stretch = stretches.find((one) => one.sessionId === id);

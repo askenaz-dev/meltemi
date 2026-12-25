@@ -8670,7 +8670,7 @@ fn a_conversation_is_one_thread_and_its_rules_are_executed_where_they_live() {
         "<FailureNote",
         "$t(\"unsent.label\"",
         "canResend(conversation, item)",
-        "dayTime(session.startedAt, $locale)",
+        "dayTime(begun, $locale)",
         "<StatusBadge state={shownState(session)} />",
     ] {
         assert!(detail.contains(witness), "the conversation lost {witness}");
@@ -8729,5 +8729,78 @@ fn pausing_says_what_stays_and_the_agents_text_is_one_gesture_away() {
             && note.contains("$t(\"fail.agentText\")")
             && note.contains("$t(\"fail.openLog\")"),
         "the agent's text unfolds in place, untranslated, with the log a gesture away"
+    );
+}
+
+// Scenario: Una conversación en pausa se retoma escribiendo
+// Scenario: Tras un arranque fallido se ofrece reintentar
+// Scenario: Un agente que no retoma continúa con un informe
+// Scenario: El informe se edita antes de enviar
+// Scenario: La autonomía se baja antes de retomar
+// Scenario: Retomar no abre otra pestaña
+// Scenario: Reenviar reintenta con el mismo texto
+#[test]
+fn a_paused_conversation_is_continued_on_the_real_shell() {
+    // `npm run test:conversation-ui` drives the real desktop and the real
+    // companion over a fake daemon; here it is checked that each witness is
+    // still there.
+    let browser = read("desktop/ui/tests/conversation-browser.mjs");
+    for witness in [
+        "The composer of a paused conversation was withdrawn",
+        "The send control did not name the action",
+        "The composer did not say the cause and that the message was not sent",
+        "Trying again was not offered",
+        "The composer did not say the agent starts anew with a report",
+        "Reading the report was not offered",
+        "The edited report did not travel",
+        "Lowering the autonomy was not said before sending",
+        "Lowering the autonomy asked for a confirmation",
+        "The continuation was not asked as declared",
+        "Resuming opened another tab",
+        "The reply did not arrive in the same tab",
+        "Sending again did not send the same text",
+        "Sending again took what was written in the field",
+        "The failure was deduced from the detail",
+        "The confirmation did not say what stays",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+    let smoke = read("desktop/ui/scripts/forge-browser-smoke.mjs");
+    assert!(
+        smoke.contains("conversation:"),
+        "the scenario is one the smoke runner knows"
+    );
+
+    // The composer says what the daemon declared and decides nothing itself;
+    // raising the autonomy asks, lowering does not; a refused load offers both
+    // ways out, and a configuration that is gone leads to a new conversation.
+    let pause = read("desktop/ui/src/lib/components/PauseComposer.svelte");
+    for witness in [
+        "pause?.continuation ?? \"resume\"",
+        "continuation === \"resume\" && pause?.reason === \"start_failed\"",
+        "$t(\"compose.refused\", { cause })",
+        "$t(\"compose.handoff.button\")",
+        "$t(\"compose.config\", { name: configMissing })",
+        "$t(\"compose.config.button\")",
+        "if (RANK[value] <= from) {",
+        "<ConfirmDialog",
+        "<HandoffDialog",
+    ] {
+        assert!(pause.contains(witness), "the pause composer lost {witness}");
+    }
+    let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
+    assert!(
+        detail.contains("...(paused && pauseMode !== undefined ? { mode: pauseMode } : {}),")
+            && detail.contains("...(paused && handoff !== undefined ? { handoff } : {}),")
+            && detail.contains("detach: true,"),
+        "a continuation travels by `session/direct`, detached, with the mode and the report"
+    );
+    let dialog = read("desktop/ui/src/lib/components/HandoffDialog.svelte");
+    assert!(
+        dialog.contains("$t(\"report.reset\")") && dialog.contains("$t(\"report.without\")"),
+        "the report can be reset and left out"
     );
 }

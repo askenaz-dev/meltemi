@@ -17,6 +17,7 @@ const SCENARIOS = {
   decisions: "Passed what a request shows, the fixed order, the keys, always with its file, a rule that was lost, the autonomy and its rules, the offer, and the same on the phone.",
   polish: "Passed a still permission queue, no piled notices, no protocol in the conversation, the sending keys, the sidebar's width and the update notice.",
   notices: "Passed the notices that leave by themselves: an error gone at ten seconds and kept in the tray, twelve permissions as one notice, nothing over the composer or a question, the finished turn, the way to the question, the pause, and the settings with their rehearsal.",
+  conversation: "Passed the conversation that goes on: a paused conversation read as one thread and resumed in the same tab, a failed start said by its class with the agent's text and the message sent again, a report read and edited before it travels, pausing, and the same on the phone.",
   full: "Passed the mode that stops asking: a session started in it, its warning, Enter and the first half second, the reach, the signal in three places, each grant, the account, the way back, and the two steps on the phone.",
 };
 const scenario = process.argv[2] ?? "forge";

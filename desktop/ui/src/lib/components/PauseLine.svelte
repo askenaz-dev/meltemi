@@ -61,6 +61,8 @@
     color: var(--danger);
   }
   .text {
+    flex: 1 1 0;
+    min-width: 0;
     overflow-wrap: anywhere;
   }
   .rules {

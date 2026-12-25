@@ -56,7 +56,7 @@
   import PauseComposer from "../components/PauseComposer.svelte";
   import PauseLine from "../components/PauseLine.svelte";
   import { stretches } from "../conversation-store";
-  import { conversationIdOf, conversationMembers, conversationOf, rowOf, shownState } from "../conversations";
+  import { conversationIdOf, conversationMembers, conversationOf, rowOf, shownState, startOf } from "../conversations";
   import { canResend, type HumanTurn } from "../conversation";
   import { reasonKey } from "../pause-words";
   import { dayTime, isToday, relativeTime } from "../time";
@@ -195,6 +195,8 @@
   const session = $derived(rowOf($allSessions, named, $stretches));
   const sessionId = $derived(session?.sessionId ?? named);
   const conversationId = $derived(session ? conversationIdOf(session) : conversationOf($stretches, named));
+  /** When the conversation began, which the header says with its day. */
+  const begun = $derived(startOf($stretches, conversationId) ?? session?.startedAt ?? "");
   // Strings and booleans, so a refreshed session that says the same thing does
   // not re-run what depends on it.
   const projectRoot = $derived(session?.projectRoot ?? null);
@@ -1124,9 +1126,9 @@
           </span>
         </div>
         <span class="faint clock">{durationLabel(session.startedAt, session.endedAt, now)}</span>
-        <span class="faint since" title={absoluteTime(session.startedAt, $locale)}
-          >{$t(isToday(session.startedAt) ? "thread.started.today" : "thread.started.day", {
-            when: dayTime(session.startedAt, $locale),
+        <span class="faint since" title={absoluteTime(begun, $locale)}
+          >{$t(isToday(begun) ? "thread.started.today" : "thread.started.day", {
+            when: dayTime(begun, $locale),
           })}</span
         >
       {:else}
