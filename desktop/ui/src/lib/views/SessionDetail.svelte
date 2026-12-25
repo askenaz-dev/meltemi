@@ -82,7 +82,7 @@
   import FailureNote from "../components/FailureNote.svelte";
   import PauseComposer from "../components/PauseComposer.svelte";
   import PauseLine from "../components/PauseLine.svelte";
-  import { stretches } from "../conversation-store";
+  import { readThread, stretches, watchThread } from "../conversation-store";
   import { conversationIdOf, conversationMembers, conversationOf, rowOf, shownState, startOf } from "../conversations";
   import { canResend, type HumanTurn } from "../conversation";
   import { reasonKey } from "../pause-words";
@@ -553,8 +553,7 @@
   // The transcript IS the log, read from where the last read ended. Live events
   // only say there is more of it (pantalla-quieta D1).
   const tail = tailLog({
-    read: (offset, limit) =>
-      request("conversation/log", { projectRoot, conversationId, offset, limit }),
+    read: (offset, limit) => readThread(conversationId, sessionId, projectRoot, offset, limit),
     admit: (raw, first) => append(raw.map((line, at) => lineOf(line, first + at))),
     // A tab behind another one catches up without hurry.
     pause: () => (active ? 80 : 1000),
@@ -572,16 +571,14 @@
     // The conversation, not one stretch: its next stretch is followed too,
     // without asking again (conversacion-que-continua D2).
     const watched = conversationId;
-    void request("conversation/watch", { conversationId: watched, watch: true })
+    const stretch = sessionId;
+    void watchThread(watched, stretch, true)
       .catch(() => {
         // The log is still readable; it is only not live.
       })
       .then(() => tail.pull());
     return () => {
-      void request("conversation/watch", {
-        conversationId: watched,
-        watch: false,
-      }).catch(() => {});
+      void watchThread(watched, stretch, false).catch(() => {});
     };
   });
 

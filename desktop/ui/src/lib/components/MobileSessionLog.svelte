@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <script lang="ts">
   import { get } from "svelte/store";
-  import { conn, request } from "../daemon";
+  import { conn } from "../daemon";
   import { canResend, fold, type AgentTool, type FoldEvent, type HumanTurn, type SystemLine } from "../conversation";
   import { conversationIdOf } from "../conversations";
+  import { readThread, watchThread } from "../conversation-store";
   import { decidedWithoutAsking } from "../event-words";
   import { reasonKey } from "../pause-words";
   import FailureNote from "./FailureNote.svelte";
@@ -12,7 +13,7 @@
   import { locale, t } from "../i18n";
   import type { MessageKey } from "../messages";
   import { sessionFailure } from "../session-failure";
-  import { tailLog, type LogPage, type LogTail } from "../log-tail";
+  import { tailLog, type LogTail } from "../log-tail";
   import { isLive, onSessionEvent, type ReadStatus, type SessionInfo } from "../stores";
   import Icon from "./Icon.svelte";
   import Markdown from "./Markdown.svelte";
@@ -82,25 +83,31 @@
     return said === key ? text || $t("state.ended") : said;
   }
 
+  // Strings, so a list that hands back the same session as a new object does
+  // not read the log again (pantalla-quieta).
+  const conversation = $derived(conversationIdOf(session));
+  const stretch = $derived(session.sessionId);
+  const root = $derived(session.projectRoot);
+
   $effect(() => {
     const connection = $conn;
     // The whole conversation, every stretch, and the next one as it opens.
-    const sessionId = conversationIdOf(session);
-    const projectRoot = session.projectRoot;
+    const sessionId = conversation;
+    const projectRoot = root;
     void restart;
     if (connection.state !== "connected") return;
     let disposed = false;
     let tail: LogTail | undefined;
     const read = (offset: number, limit: number) =>
-      request<LogPage>("conversation/log", { conversationId: sessionId, projectRoot, offset, limit });
+      readThread(sessionId, stretch, projectRoot, offset, limit);
     const removeListener = onSessionEvent((message) => {
       const opened = message.event.payload as { conversationId?: string } | undefined;
-      if (message.sessionId === session.sessionId || message.sessionId === sessionId ||
+      if (message.sessionId === stretch || message.sessionId === sessionId ||
           opened?.conversationId === sessionId) tail?.ring();
     });
     status = "loading";
     void (async () => {
-      await request("conversation/watch", { conversationId: sessionId, watch: true }).catch(() => {});
+      await watchThread(sessionId, stretch, true).catch(() => {});
       if (disposed) return;
       const offset = nextOffset ?? Math.max(0, (await read(0, 1)).total - RECENT_LINES);
       if (disposed) return;
@@ -132,7 +139,7 @@
       tail?.stop();
       removeListener();
       if (get(conn) === connection) {
-        void request("conversation/watch", { conversationId: sessionId, watch: false }).catch(() => {});
+        void watchThread(sessionId, stretch, false).catch(() => {});
       }
     };
   });

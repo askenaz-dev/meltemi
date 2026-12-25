@@ -504,7 +504,7 @@ fn companion_review_and_decision_regressions_have_browser_coverage() {
     let activity = read("desktop/ui/src/lib/components/MobileSessionLog.svelte");
     let review = read("desktop/ui/src/lib/components/MobileReviewDiff.svelte");
     // The thread of the conversation, every stretch (conversacion-que-continua D2).
-    assert!(activity.contains(r#"request<LogPage>("conversation/log""#));
+    assert!(activity.contains("readThread(sessionId, stretch, projectRoot, offset, limit)"));
     assert!(review.contains(r#">("worktree/diff", { projectRoot, change, task })"#));
     let matrix = read("docs/paridad-nucleo.md");
     assert!(matrix.contains("session/log") && matrix.contains("worktree/diff"));
@@ -744,9 +744,8 @@ fn the_phone_says_when_a_tool_is_internal_with_the_desktops_words() {
         "a reason is said after the surface's own word for what failed"
     );
     assert!(
-        mobile.contains(
-            "<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)}"
-        ),
+        mobile
+            .contains("<MobileSessionLog session={openedSession} who={agentNameOf(openedSession)}"),
         "with the name of the agent that pilots the session"
     );
 

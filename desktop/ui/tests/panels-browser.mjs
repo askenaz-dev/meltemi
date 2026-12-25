@@ -350,7 +350,7 @@ try {
   await until(() => menu(), "The panel's control did not open its menu for the session tab");
   items().find((item) => words(item.querySelector(".name")) === "Sesión").click();
   await until(() => front() === "Sesión" && inPanel() && button("Añadir agente", tasksTab()), "The Session tab does not offer to add an agent");
-  assert(button("Cambiar perfil", tasksTab()), "The Session tab does not offer a variant of the profile");
+  assert(button("Cambiar configuración", tasksTab()), "The Session tab does not offer a variant of the profile");
   const facts = words(tasksTab().querySelector("dl"));
   assert(facts.includes("/meltemi-ide") && facts.includes(FRONT) && facts.includes("claude"),
     `The Session tab does not say the session's folder, its agent and its id: ${facts}`);

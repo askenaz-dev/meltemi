@@ -1866,7 +1866,7 @@ fn a_background_tab_keeps_its_reading_its_draft_and_its_own_stream() {
     // The subscription is the conversation's, so its next stretch is followed
     // too (conversacion-que-continua D2).
     assert!(
-        detail.contains("conversation/watch"),
+        detail.contains("watchThread(watched, stretch, true)"),
         "the subscription stays with the session that needs it"
     );
     assert!(
@@ -7250,7 +7250,9 @@ fn the_transcript_is_read_once_and_only_grows() {
     // The thread of the conversation, every stretch of it
     // (conversacion-que-continua D2).
     assert_eq!(
-        detail.matches("\"conversation/log\"").count() + detail.matches("\"session/log\"").count(),
+        detail.matches("readThread(").count()
+            + detail.matches("\"conversation/log\"").count()
+            + detail.matches("\"session/log\"").count(),
         1,
         "the log has one reader"
     );
@@ -7277,7 +7279,7 @@ fn the_transcript_is_read_once_and_only_grows() {
         .next()
         .expect("body");
     assert!(
-        watching.contains("conversation/watch") && watching.contains(".then(() => tail.pull())"),
+        watching.contains("watchThread(") && watching.contains(".then(() => tail.pull())"),
         "interest comes before the read, so nothing falls between them: {watching}"
     );
     assert!(
@@ -8544,8 +8546,8 @@ fn a_conversation_is_one_thread_and_its_rules_are_executed_where_they_live() {
     // say: the separator, the failure in words, the badge of a pause.
     let detail = read("desktop/ui/src/lib/views/SessionDetail.svelte");
     for witness in [
-        "\"conversation/log\"",
-        "\"conversation/watch\"",
+        "readThread(conversationId, sessionId, projectRoot, offset, limit)",
+        "watchThread(watched, stretch, true)",
         "<PauseLine {item} />",
         "<FailureNote",
         "$t(\"unsent.label\"",
@@ -8555,6 +8557,15 @@ fn a_conversation_is_one_thread_and_its_rules_are_executed_where_they_live() {
     ] {
         assert!(detail.contains(witness), "the conversation lost {witness}");
     }
+    // The verbs themselves are the store's, with the reading by session of a
+    // daemon from before conversations.
+    let store = read("desktop/ui/src/lib/conversation-store.ts");
+    assert!(
+        store.contains("\"conversation/log\"")
+            && store.contains("\"conversation/watch\"")
+            && store.contains("unknownMethod(error)"),
+        "the thread is read and followed by conversation"
+    );
     let badge = read("desktop/ui/src/lib/components/StatusBadge.svelte");
     assert!(
         badge.contains("paused: \"‖\"") && badge.contains("paused: \"muted\""),
