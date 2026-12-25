@@ -267,12 +267,37 @@ impl SessionTree {
         {
             return true;
         }
-        if text.len() > LONGEST_PATH || text.contains(char::is_whitespace) {
-            return false;
+        if text.contains(char::is_whitespace) || text.len() > LONGEST_PATH {
+            // A command, or a sentence. What it names inside the tree is read
+            // by its text above. What it names outside, the user's
+            // configuration and the daemon's records, is read as the disk
+            // reads it, word by word: a folder has more names than the one
+            // the daemon was given (a short name, a link), and every one of
+            // them leads there.
+            let words = path_words(text);
+            if words.len() > MOST_WORDS {
+                return true;
+            }
+            return words.iter().any(|word| {
+                self.place_of(word)
+                    .is_some_and(|place| !place.inside && self.is_sealed(&place))
+            });
         }
-        self.locate(text)
-            .or_else(|| self.guess(text))
-            .is_some_and(|place| place.sealed || self.is_a_sealed_folder(&place.real))
+        self.place_of(text)
+            .is_some_and(|place| self.is_sealed(&place))
+    }
+
+    /// Where a text leads read as a path, the way a tool would open it.
+    fn place_of(&self, text: &str) -> Option<Located> {
+        if text.len() > LONGEST_PATH {
+            return None;
+        }
+        self.locate(text).or_else(|| self.guess(text))
+    }
+
+    /// Whether a place is, or is inside, what nobody but a person hands over.
+    fn is_sealed(&self, place: &Located) -> bool {
+        place.sealed || self.is_a_sealed_folder(&place.real)
     }
 
     /// Whether a folder is, by itself, one nobody but a person hands over: a
@@ -591,8 +616,47 @@ fn names(path: &Path) -> Vec<String> {
 /// How long a text may be and still be read as a path.
 const LONGEST_PATH: usize = 1024;
 
-/// A path as text to look for inside another: `/` everywhere, one case, and
-/// without the prefix Windows puts on a resolved path.
+/// How many words that look like paths a text is read for. Past this nobody
+/// can say that none of them leads to what is sealed, so a person is asked.
+const MOST_WORDS: usize = 256;
+
+/// The words of a text that look like paths, as a shell would split them:
+/// quotes keep a path with blanks whole, and what joins or redirects
+/// commands separates words. A word written as `name=value` is read for its
+/// value too.
+fn path_words(text: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    for c in text.chars() {
+        match quote {
+            Some(open) if c == open => quote = None,
+            Some(_) => word.push(c),
+            None if c == '"' || c == '\'' => quote = Some(c),
+            None if c.is_whitespace()
+                || matches!(c, ';' | '|' | '&' | '<' | '>' | '(' | ')' | '`') =>
+            {
+                if !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                }
+            }
+            None => word.push(c),
+        }
+    }
+    if !word.is_empty() {
+        words.push(word);
+    }
+    let mut paths = Vec::new();
+    for word in words {
+        if let Some((_, value)) = word.split_once('=') {
+            paths.push(value.to_string());
+        }
+        paths.push(word);
+    }
+    paths.retain(|word| word.contains(['/', '\\']) || word.starts_with('~'));
+    paths
+}
+
 /// The ways a text may spell a folder the daemon was given: as it resolves,
 /// and as it was given when that is a whole path.
 fn spellings(given: &Path) -> Vec<String> {
@@ -606,6 +670,8 @@ fn spellings(given: &Path) -> Vec<String> {
     spelled
 }
 
+/// A path as text to look for inside another: `/` everywhere, one case, and
+/// without the prefix Windows puts on a resolved path.
 fn as_text(path: &Path) -> String {
     let text = path.display().to_string().replace('\\', "/").to_lowercase();
     text.trim_start_matches("//?/")
@@ -1098,10 +1164,10 @@ mod acceptances {
     #[test]
     fn a_command_spelling_the_configuration_as_it_was_given_names_the_acceptances() {
         // Scenario: Nadie se acepta las reglas
-        // The daemon is handed its folders by a name that need not be the one
-        // they resolve to: a short name on Windows, `/var` for `/private/var`
-        // on macOS, a `..` here. A command spells whichever it was handed, and
-        // the whole command is one text, so nothing resolves it piece by piece.
+        // A folder goes by more names than the one it resolves to: a short name
+        // on Windows, `/var` for `/private/var` on macOS, a `..`, a link. A
+        // command spells whichever it was handed, so its words that lead out of
+        // the tree are read as the disk reads them.
         let scratch = Scratch::new("tree-accepted-given");
         std::fs::create_dir_all(scratch.0.join("by")).expect("a detour");
         let config = scratch.0.join("config");
@@ -1111,7 +1177,19 @@ mod acceptances {
         std::fs::create_dir_all(&data).expect("the records");
         let data_given = scratch.0.join("by").join("..").join("data");
         let tree = SessionTree::new(&scratch.repo(), Some(&given)).keeping(&data_given);
+        // Another name the daemon never heard: a link that leads there.
+        let alias = scratch.0.join("alias");
+        link(&config, &alias);
         for text in [
+            format!(
+                "cp evil.toml {}",
+                alias.join(ACCEPTED).join("a.toml").display()
+            ),
+            format!(
+                "cp evil.toml \"{}\"",
+                alias.join(ACCEPTED).join("new.toml").display()
+            ),
+            format!("tool --out={}", alias.join("permissions.toml").display()),
             format!(
                 "cp evil.toml {}",
                 given.join(ACCEPTED).join("a.toml").display()
@@ -1126,6 +1204,9 @@ mod acceptances {
         ] {
             assert!(tree.names_what_is_sealed(&text), "{text}");
         }
+        // Inside the tree a sentence is still read by its text: one that names
+        // the rules file on its way to something else is not a call on it.
+        assert!(!tree.names_what_is_sealed("See .meltemi/permissions.toml for the rules."));
     }
 
     #[test]
