@@ -59,7 +59,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   hallazgo, con su prueba. Nota en `docs/qa/2026-12-25-reglas-de-un-repositorio-ajeno-revision.md`: ninguna forma encontrada; 18 pruebas en la suite
 - [x] 3.2 Documentación en español e inglés: `docs/sesion-libre.md` y su par en
   `docs/es/`, qué ve quien actualiza, el design system y `docs/plan-de-cambios.md`
-- [ ] 3.3 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
+- [x] 3.3 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
 - [ ] 3.4 Con una sesión real: clonar un repositorio con tres reglas, ver que
   ninguna rige, aceptar dos desde el escritorio y la tercera desde la CLI, hacer un
