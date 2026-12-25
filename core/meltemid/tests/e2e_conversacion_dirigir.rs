@@ -301,6 +301,89 @@ async fn an_instruction_named_by_an_old_stretch_reaches_the_one_that_is_alive() 
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// Continues a conversation for a caller who is staying, waits for the
+/// stretch to wait for its next instruction and answers its id.
+async fn continued_and_waiting(client: &Client, root: &Path, named: &str) -> String {
+    let answer = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({
+                "sessionId": named, "instruction": "carry on", "projectRoot": root,
+                "detach": true
+            }),
+        )
+        .await;
+    let stretch = answer["sessionId"].as_str().expect("a stretch").to_string();
+    client
+        .until_state(root, &stretch, "waiting_instruction")
+        .await;
+    stretch
+}
+
+// Scenario: Pausar a mano no es un fallo
+// Scenario: El id de un tramo antiguo alcanza al último
+#[tokio::test]
+async fn a_stop_named_by_any_stretch_of_a_conversation_stops_the_one_that_is_alive() {
+    let root = fixture("stop-follows", &["--load-session"]);
+    let daemon = Daemon::spawn("stop-follows").await;
+    let client = Client::connect(&daemon.endpoint, "e2e-conv").await;
+    let stop = |session_id: &str| {
+        client
+            .peer
+            .notify(methods::SESSION_CANCEL, &json!({ "sessionId": session_id }));
+    };
+
+    // A conversation of three stretches, the third alive; and another one,
+    // alive too, that no stop of the first may reach.
+    let first = first_stretch(&client, &root, "look around").await;
+    let second = continued_and_waiting(&client, &root, &first).await;
+    stop(&second);
+    client.until_paused(&root, &first).await;
+    let third = continued_and_waiting(&client, &root, &first).await;
+    let other = first_stretch(&client, &root, "something else").await;
+    let other_alive = continued_and_waiting(&client, &root, &other).await;
+
+    // Named by the stretch in the middle, which is neither the conversation's
+    // id nor alive: the stop reaches the third.
+    stop(&second);
+    let paused = client.until_paused(&root, &first).await;
+    assert_eq!(paused["pause"]["reason"], "user", "{paused:#}");
+    assert_eq!(paused["pause"]["failed"], false, "{paused:#}");
+    let events = client.log(&root, &third).await;
+    assert_eq!(
+        of_type(&events, "session_ended")[0]["payload"]["reason"],
+        "user",
+        "{events:#?}"
+    );
+    // And only its own conversation: the other one goes on.
+    assert_eq!(
+        client.session(&root, &other_alive).await["state"],
+        "waiting_instruction"
+    );
+
+    // Named by its conversation, with nothing of it alive, a stop stops
+    // nothing: the paused conversation stays as it was, and so does the other.
+    stop(&first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(
+        client.session(&root, &other_alive).await["state"],
+        "waiting_instruction"
+    );
+    assert_eq!(
+        client.conversation(&root, &first).await["pause"]["reason"],
+        "user"
+    );
+    assert_eq!(client.sessions(&root).await.len(), 5);
+
+    // The other conversation is stopped by its own id, its first stretch's.
+    stop(&other);
+    let paused = client.until_paused(&root, &other).await;
+    assert_eq!(paused["pause"]["reason"], "user", "{paused:#}");
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 // Scenario: Instrucción tras un arranque fallido lo reintenta
 #[tokio::test]
 async fn an_instruction_after_a_start_that_failed_starts_again() {

@@ -15,6 +15,7 @@
 mod conversacion_support;
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -85,6 +86,13 @@ fn append_line(path: &Path, line: &str) {
     writeln!(file, "{line}").expect("append");
 }
 
+fn is_live(state: &Value) -> bool {
+    matches!(
+        state.as_str(),
+        Some("starting" | "active" | "waiting_instruction" | "waiting_permission")
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Findings: each of these failed when the review wrote it, and passes since
 // the fix that came with it.
@@ -151,6 +159,55 @@ async fn a_stopped_instruction_does_not_travel_in_the_handoff_report() {
         sent.join("\n---\n")
     );
     client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Two clients. One continues the conversation; the other, which listed it
+/// while it was paused, presses stop on what it was shown: the conversation's
+/// id (its first stretch). `session/direct` follows that id to the live
+/// stretch, but `session/cancel` does not: the stop is a silent no-op (it is a
+/// notification) and the stretch keeps running and taking instructions.
+#[tokio::test]
+async fn a_stop_by_the_conversation_id_stops_its_live_stretch() {
+    let root = fixture("rv-stop", &["--load-session"]);
+    let daemon = Daemon::spawn("rv-stop").await;
+    let one = Client::connect(&daemon.endpoint, "rv-one").await;
+    let two = Client::connect(&daemon.endpoint, "rv-two").await;
+
+    let first = started(&one, &root, "look around", None).await;
+    pause(&one, &root, &first, &first).await;
+    let entry = two.conversation(&root, &first).await;
+    assert_eq!(entry["conversationId"], first.as_str());
+
+    let resumed = one
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "carry on", "projectRoot": root, "detach": true }),
+        )
+        .await;
+    let second = resumed["sessionId"].as_str().expect("stretch").to_string();
+    one.until_state(&root, &second, "waiting_instruction").await;
+
+    // The other client stops the conversation it was shown.
+    two.peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": first }));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let state = two.session(&root, &second).await["state"].clone();
+    // And an instruction to that same id still reaches it.
+    let after = two
+        .call(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "after the stop", "projectRoot": root }),
+        )
+        .await;
+    assert!(
+        !is_live(&state),
+        "the stop named the conversation and its live stretch `{second}` is still `{state}`; \
+         an instruction sent after the stop: {after:?}"
+    );
+    one.close();
+    two.close();
     daemon.stop();
     let _ = std::fs::remove_dir_all(&root);
 }

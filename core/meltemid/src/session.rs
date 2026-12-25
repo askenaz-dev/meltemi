@@ -765,6 +765,28 @@ impl SessionRegistry {
             .map(|(session_id, _)| session_id.clone())
     }
 
+    /// The stretches that are alive and continue a conversation another
+    /// stretch began: each with its conversation and the root it runs in. A
+    /// first stretch is not among them: its conversation is named by its own
+    /// id, and nothing has to be read to find it.
+    pub async fn live_continuations(&self) -> Vec<(String, String, String)> {
+        self.inner
+            .lock()
+            .await
+            .iter()
+            .filter(|(session_id, entry)| {
+                entry.state != SessionState::Ended && entry.conversation_id != **session_id
+            })
+            .map(|(session_id, entry)| {
+                (
+                    session_id.clone(),
+                    entry.conversation_id.clone(),
+                    entry.project_root.clone(),
+                )
+            })
+            .collect()
+    }
+
     /// Who told a session to stop, when somebody did. `None` for a session
     /// nobody stopped, or that is gone.
     pub async fn stopped_by(&self, session_id: &str) -> Option<&'static str> {

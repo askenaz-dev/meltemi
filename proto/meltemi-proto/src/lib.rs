@@ -2030,7 +2030,9 @@ pub struct ProposeResult {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionCancelParams {
-    /// The session to cancel.
+    /// The session to cancel, or any stretch of its conversation: the
+    /// cancellation reaches the stretch that is alive (conversacion-que-continua
+    /// design D2).
     pub session_id: String,
 }
 

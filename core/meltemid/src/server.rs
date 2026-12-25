@@ -3876,7 +3876,18 @@ async fn handle_shutdown(state: &Arc<DaemonState>) -> Result<Value, RpcError> {
 async fn dispatch_notification(method: &str, params: Value, state: &Arc<DaemonState>) {
     match method {
         methods::SESSION_CANCEL => match serde_json::from_value::<SessionCancelParams>(params) {
-            Ok(cancel) => {
+            Ok(mut cancel) => {
+                // Any stretch of a conversation names the conversation: the
+                // stop reaches the one that is alive, as an instruction does.
+                // Otherwise a client that was shown the conversation while it
+                // was paused would press stop and stop nothing, and never be
+                // told (conversacion-que-continua D2).
+                if is_safe_session_id(&cancel.session_id)
+                    && let Some(live) =
+                        crate::conversation::stretch_to_stop(state, &cancel.session_id).await
+                {
+                    cancel.session_id = live;
+                }
                 // The session was told to stop: `full` stops granting before
                 // the agent hears of it, not when its process is finally gone.
                 if is_safe_session_id(&cancel.session_id)

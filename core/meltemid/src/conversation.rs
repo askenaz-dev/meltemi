@@ -400,6 +400,32 @@ pub async fn live_stretch(
     state.sessions.live_stretch_of(&conversation.id).await
 }
 
+/// The stretch a stop that names `session_id` reaches, when the session it
+/// names is not alive itself: the live stretch of the conversation it is a
+/// stretch of. A stop names a conversation by any of its stretches, as an
+/// instruction does (design D2), and a client that listed the conversation
+/// while it was paused holds the id of a stretch that is over.
+///
+/// The conversation's own id is its first stretch's, and the registry answers
+/// for it. Any other stretch is found in the record, and only the projects in
+/// which a continued stretch is alive are read: no other could hold it.
+pub async fn stretch_to_stop(state: &Arc<DaemonState>, session_id: &str) -> Option<String> {
+    if state.sessions.is_running(session_id).await {
+        return None;
+    }
+    if let Some(live) = state.sessions.live_stretch_of(session_id).await {
+        return Some(live);
+    }
+    for (live, conversation, root) in state.sessions.live_continuations().await {
+        let named = find(&state.data_dir, Some(&root), session_id)
+            .is_some_and(|(_, found)| found.id == conversation);
+        if named {
+            return Some(live);
+        }
+    }
+    None
+}
+
 /// Refuses an instruction that names a mode for a session that is alive in
 /// another one (permission-rules, "La autonomía se puede elegir al
 /// continuar"). Naming the mode it already has changes nothing and passes.
