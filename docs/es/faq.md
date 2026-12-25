@@ -46,10 +46,11 @@ repara la instalación de Meltemi. Consulta la [guía de agentes](agentes.md).
 
 Un comando que se ejecuta sin terminal, desde un script, una tubería o CI, no tiene a quién
 preguntar: cada solicitud se deniega con el rechazo del propio agente y se indica en stderr. En
-una terminal se te pregunta. Para conceder permisos sin intervención humana, escribe una regla
-en `.meltemi/permissions.toml` del proyecto o en tu archivo global `permissions.toml`; pulsar `r`
-ante una solicitud escribe por ti la regla del proyecto. Consulta
-[sesiones libres](sesion-libre.md).
+una terminal se te pregunta. Para conceder permisos sin intervención humana, escribe una regla en
+tu archivo global `permissions.toml`, o en `.meltemi/permissions.toml` del proyecto y acéptala en
+este equipo con `meltemi projects accept`: un `allow` que trae un repositorio no concede nada
+hasta entonces. Pulsar `r` ante una solicitud escribe por ti la regla del proyecto, ya aceptada.
+Consulta [sesiones libres](sesion-libre.md#reglas-que-trae-un-repositorio).
 
 ## Se me pregunta repetidamente por el mismo comando
 

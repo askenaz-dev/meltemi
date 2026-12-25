@@ -250,6 +250,27 @@ De la barra lateral este cambio no necesita nada.
   buscar un archivo distinto con la misma huella.
 - **Las pruebas que daban por hecho un `allow` del proyecto** lo aceptan ahora en el equipo del
   daemon de la prueba (`accepted_rules::accept_all_listed`), que es mirar la lista y aceptar todas.
+- **El sello del almacén** cubre la carpeta `accepted-rules` como la nombra la configuración y
+  como se resuelve si es un enlace, lo que lleva allí desde un enlace del proyecto, y el texto de
+  un comando o argumento que la nombra (`{config}/accepted-rules`, `meltemi/accepted-rules`,
+  `meltemi/config/accepted-rules`). Un enlace duro hacia el almacén se detecta al leerlo solo en
+  Unix: en Windows la biblioteca estándar no da el número de nombres de un archivo. Sigue el límite
+  declarado: un comando aprobado escribe donde quiera.
+- **El contrato** abre el dominio 7xxx con `7000 project_rules_changed`. `permission/decide` gana
+  `ruleAccepted` (D4), la entrada de la cola `waitingRule` (D6), `permission/rules` la lista
+  `waiting`, aparte de `rules`, y `project/list` `rulesWaiting` y `rulesNew`.
+- **CLI.** `projects accept` compara primero la huella que se le da con la de una lectura nueva y,
+  si no coinciden, no acepta nada (código `12`); solo entonces traduce los números. `projects
+  withdraw` no lleva huella en la gramática: usa la de la lectura que acaba de hacer, y retirar
+  solo restringe. `projects` dice cuántas reglas esperan en cada proyecto.
+- **TUI.** En la lista, Intro acepta la elegida, `d` la deja y `r` retira una aceptada; `a` pide
+  confirmación para aceptar todas. El diseño juntaba aceptar y dejar en Intro.
+- **Escritorio.** Hay sección para cada proyecto con reglas que esperan y para el proyecto
+  activo, que muestra también lo aceptado y las restricciones: `project/list` no dice cuántas
+  reglas tiene un archivo en total. El aviso es de la clase «espera», su acción dice «Revisar» y
+  se da también al abrir si un proyecto trae reglas que nadie vio. `Mobile.svelte` no cambió: el
+  teléfono usa el mismo componente de la petición con sus controles táctiles, que dice la frase y
+  no dibuja la acción.
 
 ## Lo que no se verificó
 

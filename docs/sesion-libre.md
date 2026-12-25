@@ -113,8 +113,8 @@ the desktop composer, in the Android session view, with `m` in the interactive s
   `.claude`, `.codex`, `.cursor`, `.gemini`, `.vscode`, `.idea`, `.husky`, `.cargo`,
   `.devcontainer`, `.mcp.json`, `.npmrc`, `.envrc` and similar, and Meltemi's own constitution and
   harness. No rule and no mode grants a change to Meltemi's `permissions.toml` and `config.toml`,
-  to the folder of your user configuration, or to the folder where the daemon keeps the logs of
-  your sessions.
+  to the folder of your user configuration, which holds what you accepted of each project's rules,
+  or to the folder where the daemon keeps the logs of your sessions.
 - Reading asks for files that usually hold secrets, such as `.env`, `.npmrc`, `*.pem` or SSH keys,
   when the agent names them, also with a pattern. A search over the tree can still pass through them. To be asked about
   every read, put `project-reads = "ask"` under `[permissions]` in your configuration or the
@@ -220,8 +220,65 @@ Meltemi's permissions.
 
 Keys typed before a readable question, or pasted together, do not answer it. Expired or already
 decided requests are withdrawn. In a script or pipe, unresolved requests are denied rather than
-waiting for input. Configure explicit permission rules in the project's
-`.meltemi/permissions.toml` or your user configuration when unattended work needs them.
+waiting for input. Configure explicit permission rules in your user configuration, or in the
+project's `.meltemi/permissions.toml` and accept them on this machine, when unattended work needs
+them.
+
+## Rules a repository brings
+
+A project keeps its rules in `.meltemi/permissions.toml`, inside the repository, so whoever writes
+the repository writes them. On your machine, an `allow` rule of that file governs only once you
+accept it here. A `deny` governs always: restricting needs nobody's yes. Your own rules, in your
+configuration, and the rules of a session need no acceptance.
+
+- **Until you accept a rule, you work the same.** The session opens and the agent works; you are
+  only asked more. A request that a rule of the project would have granted says so: "A rule of
+  this project would allow it. It does not govern because you have not accepted it on this
+  computer."
+- **A rule is accepted for what it says**: its effect, tool, command prefix, `exact` and path
+  prefix, exactly. A rule that changes in any of them is another rule and waits again; one that
+  only moves in the file, or gains a comment, asks nothing. One that leaves the file is forgotten
+  the next time you accept or leave.
+- **You accept what you saw.** The list carries a fingerprint of what it showed. If the file
+  changes between looking and accepting, after a `git pull` for instance, nothing is accepted and
+  you are asked to look again.
+- **The acceptance lives in your configuration**, under `accepted-rules/`, one file per project
+  folder. It never travels with the repository or to another machine. Moving the project, or
+  opening another copy of it, asks again; a task worktree uses the acceptance of its project. No
+  rule and no mode grants writing that folder: an agent that could would accept its own rules.
+- **What you create is yours.** A rule you make from a request with **Always…** is accepted on
+  this machine in the same step. If the acceptance cannot be kept, the rule governs the live
+  sessions and the answer says that the next session will ask for it.
+- **An accepted rule of the project weighs more than your rules for every project**, as before:
+  accepting one that allows what your global file denies lifts that `deny` in this project.
+
+Where to review them:
+
+- **Desktop**: Permissions shows a section for each project whose file brings rules that wait, and
+  for the project you work in: the rules in words with their file, those that wait with **Accept
+  all**, **Review one by one** and **Leave unaccepted**, those accepted here with **Withdraw**,
+  the restrictions, and what the file no longer has. A rule that names no command and no path is
+  marked `!`, and accepting it with the others asks a confirmation that names it. The autonomy
+  menu of the composer counts the rules that wait, and a notice names a project that brings rules
+  nobody saw yet. Leaving them unaccepted silences that notice until a rule is new.
+- **Terminal**: the palette's `project rules` (`reglas del proyecto`) lists them with their state
+  as a symbol and a word (`○ waiting`, `✓ accepted`, `✕ denies`). `a` accepts those that wait,
+  after a confirmation; Enter accepts the selected one, `d` leaves it and `r` withdraws an accepted
+  one. In the tray, `g` goes to the rules of the selected request's project.
+- **CLI**: `meltemi projects rules [root]` numbers them and ends with the fingerprint.
+  `meltemi projects accept <root> <fingerprint> [<n>…]` accepts the numbered ones, or all that
+  wait; with a fingerprint that no longer matches it accepts nothing and exits `12`.
+  `meltemi projects withdraw <root> <n>…` takes an acceptance back. `meltemi rules <session>` says
+  how many wait.
+- **Android**: the request says that a rule of the project would allow it and that rules are
+  accepted on the computer. The phone decides the request, and accepts no rule of the repository.
+
+### What you see after updating
+
+The rules already in your projects' files appear unaccepted, once per project: nothing tells a
+rule you wrote apart from one that arrived with a `git pull`. Until you accept them, what they
+granted asks. Open Permissions, or run `meltemi projects rules` in each project, and accept the
+ones you recognise; a rule you no longer want can stay unaccepted.
 
 ## Notices
 

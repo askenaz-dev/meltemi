@@ -57,7 +57,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   aceptar, la aceptación escrita por una edición, por un traslado de carpeta y por
   un comando, un worktree de tarea, y el proyecto abierto por otra ruta. Cada
   hallazgo, con su prueba. Nota en `docs/qa/`
-- [ ] 3.2 Documentación en español e inglés: `docs/sesion-libre.md` y su par en
+- [x] 3.2 Documentación en español e inglés: `docs/sesion-libre.md` y su par en
   `docs/es/`, qué ve quien actualiza, el design system y `docs/plan-de-cambios.md`
 - [ ] 3.3 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
   escenarios enlazados
