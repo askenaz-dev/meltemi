@@ -69,16 +69,13 @@ co-autoría. Cada grupo se puede fusionar y publicar por separado; el 1 va prime
 - [x] 4.1 `docs/agentes.md` y `docs/es/agentes.md`: el árbol, el nombre libre y el
   identificador, con la palabra «configuración»; `docs/referencia-cli.md` y su par;
   `docs/ux/design-system.md`, con el patrón del árbol y el detalle técnico
-- [ ] 4.2 `docs/plan-de-cambios.md`: este cambio, y `flota-ampliada` como viable tras él
-  — **sin hacer**: varias changes en curso tocan ese archivo a la vez y lo actualiza
-  quien las coordina, al fusionarlas; la implementación de esta no lo toca
+- [x] 4.2 `docs/plan-de-cambios.md`: este cambio, y `flota-ampliada` como viable tras él
 
 ## 5. Cierre
 
-- [ ] 5.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
-  escenarios enlazados — **sin cerrar**: los gates de CI se corrieron en el árbol
-  final (2026-12-24, Windows); `validate` y `verify` son comandos del método y
-  quedan para el cierre, con un daemon aislado
+- [x] 5.1 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
+  escenarios enlazados. El 2026-12-24, sobre la rama unida con `main`: 153 binarios
+  y 2095 pruebas en Windows, `validate` limpio y `verify` con 73 de 73
 - [ ] 5.2 Con la instalación real: crear «Test» en Claude Code desde el escritorio,
   verlo bajo su agente en la TUI y en `meltemi fleet`, renombrarlo, abrir una sesión
   con él y quitarlo. La sesión muestra el nombre en el escritorio y en el teléfono.

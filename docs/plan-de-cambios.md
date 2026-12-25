@@ -2073,6 +2073,18 @@ solo arm64 y la documentación dice «macOS 13+» sin más, así que un Mac con 
 un binario que no corre. Y `imagen-de-macos-fijada`: `macos-latest` cambia de imagen
 sin un commit de este repositorio.
 
+### `flota-en-arbol` — del diseño completo del 2026-12-19, aprobada e implementada el 2026-12-24, vía completa
+
+La flota se dibuja como un árbol: cada agente, y bajo él sus configuraciones. Cuenta,
+perfil y suscripción pasan a llamarse con una sola palabra, «configuración», y cada
+una lleva un nombre libre junto a su identificador, que se deriva una vez y no cambia
+al renombrarla: nombra la carpeta donde el CLI inició sesión, y moverla sería tocarla.
+La carpeta propia del CLI aparece como una configuración más, «Predeterminada». En el
+escritorio, la TUI, la CLI y el teléfono. Quedan sin hacer la prueba con la instalación
+real y el recorrido con un lector de pantalla.
+
+`flota-ampliada` queda viable tras ella: los agentes nuevos entran en el mismo árbol.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |
