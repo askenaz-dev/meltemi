@@ -717,6 +717,7 @@ async fn renaming_changes_the_name_and_leaves_the_identifier_and_the_folder() {
     let root = fixture("rename");
     let (endpoint, base, daemon) =
         spawn_daemon("rename", &root.join(".meltemi/registry.toml")).await;
+    accept_rules_in(&base.join("config"), &root);
 
     // A profile written by hand, with a name of its own.
     let config_path = base.join("config").join("config.toml");
