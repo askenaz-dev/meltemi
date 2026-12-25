@@ -19,7 +19,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
 - [x] 2.2 Permisos de `desktop/capabilities/` al mínimo para los comandos nuevos
 - [x] 2.3 La pestaña Terminal en el panel: emulador empaquetado, tema desde los tokens
   en claro y oscuro, ajuste al ancho, historial de 5.000 líneas, varias con tope (D5)
-- [ ] 2.4 Teclado: el acorde alterna el foco, Esc y los dígitos llegan al shell, copiar
+- [x] 2.4 Teclado: el acorde alterna el foco, Esc y los dígitos llegan al shell, copiar
   y pegar por plataforma (D5); pruebas de teclado
 - [ ] 2.5 Pegar varias líneas con confirmación, portapapeles cerrado a secuencias de
   escape y enlaces con gesto (D5)

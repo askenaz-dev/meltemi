@@ -262,6 +262,20 @@ cercano a su intención. La medida completa está en
   escritorio y lo que se pinta, se teclea y se pega es real. El escenario del
   panel recorre ahora la cuarta entrada del menú, porque la tercera es Terminal.
 
+**El teclado (tarea 2.4)**
+
+- **Dentro de la terminal ceden todos los atajos del armazón**: los acordes de las
+  otras pestañas (Ctrl+Mayús+D, F y L), Ctrl+K, Ctrl+P, Ctrl+N, F10, Esc y los
+  dígitos. En un shell significan otra cosa: Ctrl+K borra la línea y Ctrl+P trae
+  la orden anterior. Quedan Ctrl+`, que vuelve al compositor, y Ctrl+Alt+B, que
+  oculta el panel.
+- **Copiar es Ctrl+Mayús+C** (Cmd+C en macOS) y copia la selección; sin
+  selección no hace nada. Ctrl+C sigue siendo la interrupción del shell.
+- **Pegar es Ctrl+Mayús+V** (Cmd+V en macOS), y lo hace el pegado del sistema:
+  la tecla no escribe nada por sí misma, y lo que el sistema pega pasa primero
+  por la terminal. Ctrl+V llega al shell, que en PowerShell pega por su cuenta.
+  Que WebKitGTK convierta Ctrl+Mayús+V en un pegado no se comprobó.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

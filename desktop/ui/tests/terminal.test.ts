@@ -28,8 +28,11 @@ import {
   TERMINAL_SCROLLBACK,
   TERMINAL_TOKENS,
   folderName,
+  inTerminal,
   lengthPx,
   refusalOf,
+  terminalKeeps,
+  terminalKey,
   terminalTheme,
 } from "../src/lib/terminal.ts";
 
@@ -125,4 +128,48 @@ test("a refusal of the host is read as the host says it", () => {
   assert.deepEqual(refusalOf({ kind: "limit", detail: "at most 4", limit: 4 }), { kind: "limit", detail: "at most 4", limit: 4 });
   assert.deepEqual(refusalOf({ kind: "folder", detail: "gone" }), { kind: "folder", detail: "gone" });
   assert.deepEqual(refusalOf("boom"), { kind: "io", detail: "boom" });
+});
+
+const press = (k: string, more: Record<string, unknown> = {}) => ({
+  type: "keydown", key: k, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, ...more,
+});
+
+test("copy and paste take the platform's keys and leave the shell its own", () => {
+  // Windows and Linux: Ctrl+Shift+C and Ctrl+Shift+V; Ctrl+C and Ctrl+V are the shell's.
+  assert.equal(terminalKey(press("C", { ctrlKey: true, shiftKey: true }), false), "copy");
+  assert.equal(terminalKey(press("V", { ctrlKey: true, shiftKey: true }), false), "paste");
+  assert.equal(terminalKey(press("c", { ctrlKey: true }), false), "shell", "Ctrl+C interrupts, as in any terminal");
+  assert.equal(terminalKey(press("v", { ctrlKey: true }), false), "shell");
+  assert.equal(terminalKey(press("c", { metaKey: true }), false), "shell");
+  // macOS: Cmd+C and Cmd+V; Ctrl+C is the shell's there too.
+  assert.equal(terminalKey(press("c", { metaKey: true }), true), "copy");
+  assert.equal(terminalKey(press("v", { metaKey: true }), true), "paste");
+  assert.equal(terminalKey(press("c", { ctrlKey: true }), true), "shell");
+  assert.equal(terminalKey(press("v", { ctrlKey: true, shiftKey: true }), true), "shell");
+  // Anything else is the shell's.
+  for (const other of [press("Escape"), press("1"), press("k", { ctrlKey: true }), press("F10")]) {
+    assert.equal(terminalKey(other, false), "shell");
+    assert.equal(terminalKey(other, true), "shell");
+  }
+});
+
+// Scenario: Esc llega al programa
+// Scenario: Siempre se sale con el teclado
+test("in the terminal every key is the shell's but its own chord and the panel's", () => {
+  const chord = (k: string, more: Record<string, unknown> = {}) => chordOf(key(k, more));
+  // Its own chord goes back to the composer; the panel's toggle still hides it.
+  assert.equal(terminalKeeps(chord("`")), false);
+  assert.equal(terminalKeeps(chord("b", { altKey: true })), false);
+  // The other chords of the panel, and every plain key, are the shell's.
+  assert.equal(terminalKeeps(chord("D", { shiftKey: true })), true);
+  assert.equal(terminalKeeps(chord("F", { shiftKey: true })), true);
+  assert.equal(terminalKeeps(chord("L", { shiftKey: true })), true);
+  assert.equal(terminalKeeps(null), true, "Escape, a digit, Ctrl+K and F10 are not chords of the panel");
+  // What is inside a terminal is told by the page, not guessed.
+  const inside = { closest: (selector: string) => (selector === "[data-terminal]" ? {} : null) };
+  const outside = { closest: () => null };
+  assert.equal(inTerminal(inside), true);
+  assert.equal(inTerminal(outside), false);
+  assert.equal(inTerminal(null), false);
+  assert.equal(inTerminal({}), false);
 });

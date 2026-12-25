@@ -103,3 +103,45 @@ export function refusalOf(error: unknown): TerminalRefusal {
   }
   return { kind: "io", detail: String(error) };
 }
+
+/** What of a key press the terminal reads, as `KeyboardEvent` has it. */
+export interface TerminalKeyLike {
+  type?: string;
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+  altKey: boolean;
+}
+
+/**
+ * What a key pressed in the terminal is (D5): copying its selection, pasting,
+ * or the shell's. Ctrl+Shift+C and Ctrl+Shift+V on Windows and Linux, where
+ * Ctrl+C and Ctrl+V belong to the shell; Cmd+C and Cmd+V on macOS, where the
+ * command key is the system's and never reaches a shell.
+ */
+export function terminalKey(event: TerminalKeyLike, mac: boolean): "copy" | "paste" | "shell" {
+  const letter = event.key.toLowerCase();
+  if (letter !== "c" && letter !== "v") return "shell";
+  const chord = mac
+    ? event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey
+    : event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
+  if (!chord) return "shell";
+  return letter === "c" ? "copy" : "paste";
+}
+
+/** Whether an event's target is inside a terminal of the panel. */
+export function inTerminal(target: unknown): boolean {
+  const closest = (target as { closest?: (selector: string) => unknown } | null)?.closest;
+  return typeof closest === "function" && closest.call(target, "[data-terminal]") != null;
+}
+
+/**
+ * Whether the shell's view of the keyboard keeps a key pressed in it (D5):
+ * every key is the terminal's except its own chord, which goes back to the
+ * composer, and the one that shows or hides the panel. `chord` is what the
+ * panel would read the key as (`chordOf`).
+ */
+export function terminalKeeps(chord: string | null): boolean {
+  return chord !== "terminal" && chord !== "toggle";
+}

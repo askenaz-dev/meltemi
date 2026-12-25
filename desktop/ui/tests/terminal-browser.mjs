@@ -48,6 +48,45 @@ try {
   assert(world.asked.slice(asked).length === 0, "Typing in the terminal asked the daemon something");
   assert(world.notified.length === 0, "Typing in the terminal told the daemon something");
 
+  // --- the keys are the shell's (D5) ------------------------------------------------
+  const typedNow = () => first.typed.join("");
+  keyboard().focus();
+  press(keyboard(), "Escape", { keyCode: 27 });
+  await until(() => typedNow().endsWith("\x1b"), "Escape did not reach the shell");
+  assert(panel() && front() === "Terminal", "Escape in the terminal closed the panel");
+  press(keyboard(), "1", { keyCode: 49 });
+  typed("1");
+  await until(() => typedNow().endsWith("1"), "A digit did not reach the shell");
+  assert(one(".session") && panel() && front() === "Terminal", "A digit in the terminal changed the view");
+  press(keyboard(), "D", { ctrlKey: true, shiftKey: true, keyCode: 68 });
+  press(keyboard(), "k", { ctrlKey: true, keyCode: 75 });
+  press(keyboard(), "p", { ctrlKey: true, keyCode: 80 });
+  press(keyboard(), "F10", { keyCode: 121 });
+  await until(() => typedNow().includes("\x0b") && typedNow().includes("\x10"), "Ctrl+K and Ctrl+P did not reach the shell");
+  assert(front() === "Terminal" && !tabs().includes("Cambios"), "Ctrl+Shift+D in the terminal opened the changes");
+  assert(!document.querySelector(".palette"), "Ctrl+K in the terminal opened the palette");
+  assert(!root.querySelector("section.editor"), "Ctrl+P in the terminal opened a file");
+  assert(!document.querySelector('.popup[role="menu"]'), "F10 in the terminal opened the menu bar");
+  assert(document.activeElement === keyboard(), "A shortcut of the shell took the focus from the terminal");
+  // The terminal's own chord always goes back to the composer, and returns.
+  chord("`");
+  await until(() => document.activeElement === field(), "The terminal's chord did not give the focus back to the composer");
+  assert(panel() && front() === "Terminal", "Going back to the composer closed the terminal");
+  chord("`");
+  await until(() => document.activeElement === keyboard(), "The chord did not take the focus back to the terminal");
+
+  // --- copy and paste with the platform's keys --------------------------------------
+  liveOf(keyOf(FRONT, "terminal")).term.selectAll();
+  press(keyboard(), "C", { ctrlKey: true, shiftKey: true, keyCode: 67 });
+  await until(() => world.copied.some((text) => text.includes("PS /meltemi-ide>")), "Ctrl+Shift+C did not copy the selection");
+  const before = typedNow().length;
+  press(keyboard(), "V", { ctrlKey: true, shiftKey: true, keyCode: 86 });
+  press(keyboard(), "c", { ctrlKey: true, keyCode: 67 });
+  await until(() => typedNow().endsWith("\x03"), "Ctrl+C did not reach the shell as an interrupt");
+  assert(typedNow().length === before + 1, "Ctrl+Shift+V typed something of its own");
+  paste(keyboard(), "echo hola");
+  await until(() => typedNow().endsWith("echo hola"), "A paste did not reach the shell");
+
   // --- its colours are the design system's -----------------------------------------
   const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
   // The emulator paints its background on its scrolling surface, inline.
@@ -114,6 +153,12 @@ try {
   document.getElementById("result").textContent = "TERMINAL-BROWSER-PASS";
 } catch (error) {
   document.getElementById("result").textContent = "FAIL " + error.stack;
+}
+
+function paste(target, text) {
+  const data = new DataTransfer();
+  data.setData("text/plain", text);
+  target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
 }
 
 function press(target, key, more = {}) {

@@ -71,6 +71,55 @@ fn the_terminal_is_driven_on_the_real_shell() {
     );
 }
 
+// Scenario: Esc llega al programa
+// Scenario: Siempre se sale con el teclado
+#[test]
+fn the_terminal_keeps_its_keys_and_lets_go_with_its_chord() {
+    // Proven over the real shell: the keys reach the fake host's shell and the
+    // shell's chrome does not act on them; and executed in TypeScript, for
+    // both platforms' copy and paste.
+    witnessed(
+        "desktop/ui/tests/terminal-browser.mjs",
+        &[
+            "Escape did not reach the shell",
+            "Escape in the terminal closed the panel",
+            "A digit in the terminal changed the view",
+            "Ctrl+Shift+D in the terminal opened the changes",
+            "Ctrl+K in the terminal opened the palette",
+            "Ctrl+P in the terminal opened a file",
+            "F10 in the terminal opened the menu bar",
+            "The terminal's chord did not give the focus back to the composer",
+            "Ctrl+Shift+C did not copy the selection",
+            "Ctrl+C did not reach the shell as an interrupt",
+            "A paste did not reach the shell",
+        ],
+    );
+    witnessed(
+        "desktop/ui/tests/terminal.test.ts",
+        &[
+            "copy and paste take the platform's keys and leave the shell its own",
+            "in the terminal every key is the shell's but its own chord and the panel's",
+        ],
+    );
+    // Each handler of the shell's keys gives way inside a terminal.
+    for (file, guard) in [
+        ("desktop/ui/src/App.svelte", "inTerminal(event.target)"),
+        (
+            "desktop/ui/src/lib/components/DesktopMenu.svelte",
+            "inTerminal(event.target)",
+        ),
+        (
+            "desktop/ui/src/lib/views/SessionDetail.svelte",
+            "inTerminal(event.target)",
+        ),
+    ] {
+        assert!(
+            read(file).contains(guard),
+            "{file} does not give way to the terminal"
+        );
+    }
+}
+
 #[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.

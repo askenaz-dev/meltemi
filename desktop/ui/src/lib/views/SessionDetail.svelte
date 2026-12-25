@@ -56,7 +56,7 @@
   } from "../side-panel";
   import { get } from "svelte/store";
   import { endTerminal, keyOf as terminalKey, moveTerminals, terminalCount } from "../live-terminals";
-  import { TERMINAL_LIMIT } from "../terminal";
+  import { TERMINAL_LIMIT, inTerminal } from "../terminal";
   import Home from "./Home.svelte";
   import type { SessionInfo } from "../stores";
   import {
@@ -840,6 +840,8 @@
     if (!active || !panel.open || !over) return;
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
+      // In the person's terminal, Escape is the program's (terminal-en-el-panel D5).
+      if (inTerminal(event.target)) return;
       if (document.querySelector('[role="menu"], dialog[open], [aria-modal="true"]')) return;
       event.preventDefault();
       event.stopPropagation();
@@ -851,7 +853,7 @@
 
   /** Beside the conversation, Escape inside the panel goes back to writing. */
   function onPanelKeys(event: KeyboardEvent) {
-    if (event.key !== "Escape" || event.defaultPrevented || over) return;
+    if (event.key !== "Escape" || event.defaultPrevented || over || inTerminal(event.target)) return;
     event.preventDefault();
     event.stopPropagation();
     focusWriting();

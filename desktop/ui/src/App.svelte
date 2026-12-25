@@ -31,6 +31,7 @@
   import { closeTray, openTray, outside, trayOpen, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
   import { chordOf, type PanelTab } from "./lib/side-panel";
+  import { inTerminal, terminalKeeps } from "./lib/terminal";
   import { dirtyFiles, requestSaveAll } from "./lib/editor/dirty";
   import {
     EMPTY_GROUPS,
@@ -659,6 +660,8 @@
 
   function onKeydown(event: KeyboardEvent) {
     if (preparing || event.defaultPrevented || overlayOpen || document.querySelector('dialog[open], [aria-modal="true"]')) return;
+    // In the person's terminal every key is the shell's (terminal-en-el-panel D5).
+    if (inTerminal(event.target)) return;
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "p") {
       event.preventDefault();
       void desktopCommand("open", null);
@@ -740,12 +743,17 @@
   // The chords of the side panel, wherever the focus is: in the composer too,
   // which is where one usually is when one wants to look at something else.
   const panel = panelSession ? chordOf(event) : null;
-  if (panel) {
+  // In the person's terminal every key is the shell's but its own chord,
+  // which goes back to the composer, and the one that hides the panel
+  // (terminal-en-el-panel D5): Ctrl+Shift+F or Ctrl+K mean something there.
+  const terminal = inTerminal(event.target);
+  if (panel && (!terminal || !terminalKeeps(panel))) {
     event.preventDefault();
     event.stopPropagation();
     askPanel(panel);
     return;
   }
+  if (terminal) return;
   if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "k" ||
       event.shiftKey || event.altKey || event.isComposing) return;
   event.preventDefault();

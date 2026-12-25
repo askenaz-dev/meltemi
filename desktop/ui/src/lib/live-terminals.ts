@@ -22,6 +22,7 @@ import {
   TERMINAL_SCROLLBACK,
   lengthPx,
   refusalOf,
+  terminalKey,
   terminalTheme,
   type TerminalRefusal,
 } from "./terminal";
@@ -63,6 +64,7 @@ interface Held extends LiveTerminal {
 }
 
 const held = new Map<string, Held>();
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 const count = writable(0);
 
 /** How many terminals this window holds, for the guard on closing it. */
@@ -123,6 +125,28 @@ export function liveTerminal(key: string, folder: string): LiveTerminal {
     if (made.id === null || made.ended) return;
     void invoke(command("resize"), { id: made.id, cols, rows }).catch(() => {});
   });
+  // Copy and paste with the platform's keys (D5). Everything else is the
+  // shell's, Ctrl+C and Ctrl+V included where they are not the system's.
+  term.attachCustomKeyEventHandler((event) => {
+    const what = terminalKey(event, mac);
+    if (what === "shell") return true;
+    if (event.type === "keydown" && what === "copy" && term.hasSelection()) {
+      void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
+    }
+    // A paste key is left to the system, whose paste reaches `pasted` below.
+    return false;
+  });
+  // Every paste is read here first, before the emulator writes it.
+  element.addEventListener(
+    "paste",
+    (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      const text = event.clipboardData?.getData("text/plain") ?? "";
+      if (text) pasted(made, text);
+    },
+    true,
+  );
   held.set(key, made);
   count.set(held.size);
   return made;
@@ -140,6 +164,15 @@ export function attach(live: LiveTerminal, host: HTMLElement): void {
     terminal.term.open(terminal.element);
     terminal.opened = true;
   }
+}
+
+/**
+ * What a paste writes into the terminal. The emulator turns its line endings
+ * into what a terminal sends and marks it as a paste for the programs that ask.
+ */
+function pasted(terminal: Held, text: string): void {
+  if (terminal.id === null || terminal.ended) return;
+  terminal.term.paste(text);
 }
 
 /** Takes the terminal's view away; its shell goes on. */
