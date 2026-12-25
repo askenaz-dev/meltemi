@@ -1,0 +1,328 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Adversarial probes of `conversacion-que-continua`: what a paused
+//! conversation carries into its next stretch, and whether that ever grants,
+//! runs or reveals more than a person decided.
+//!
+//! They were written by an independent review (task 3.4) that did not see the
+//! reasoning of the implementation. A probe that showed a hole failed when it
+//! was written: it asserts the safe behaviour, and the daemon was fixed to
+//! meet it. A probe named `held_*` showed the engine held, and passed as
+//! written.
+//!
+//! The scripted agent, ephemeral daemons, temporary fixtures; nothing real.
+
+mod conversacion_support;
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Value, json};
+
+use conversacion_support::{
+    Client, Daemon, fixture, fresh_root, mock_command, of_type, write_config,
+};
+use meltemi_proto::methods;
+
+/// A project whose agent loads its sessions and that has no rules: every
+/// command asks a person until one makes a rule.
+fn bare_project(tag: &str) -> PathBuf {
+    let root = fresh_root(tag);
+    write_config(
+        &root,
+        &format!(
+            "[agent]\ncommand = [{}]\n",
+            mock_command(&["--load-session"])
+        ),
+    );
+    root
+}
+
+/// The first rule of a scope a request offers.
+fn offer<'a>(request: &'a Value, scope: &str) -> &'a Value {
+    request["offers"]
+        .as_array()
+        .and_then(|offers| offers.iter().find(|rule| rule["scope"] == scope))
+        .unwrap_or_else(|| panic!("no {scope} rule is offered: {request:#}"))
+}
+
+/// Pauses a conversation by a person's gesture on its live stretch.
+async fn pause(client: &Client, root: &Path, conversation: &str, stretch: &str) {
+    client
+        .until_state(root, stretch, "waiting_instruction")
+        .await;
+    client
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": stretch }));
+    client.until_paused(root, conversation).await;
+}
+
+/// Starts a conversation that stays, and answers its first stretch.
+async fn started(client: &Client, root: &Path, instruction: &str, mode: Option<&str>) -> String {
+    let mut params = json!({ "projectRoot": root, "instruction": instruction, "detach": true });
+    if let Some(mode) = mode {
+        params["mode"] = json!(mode);
+    }
+    client.ok(methods::SESSION_START, params).await["sessionId"]
+        .as_str()
+        .expect("an id")
+        .to_string()
+}
+
+fn sessions_dir(daemon: &Daemon, root: &Path) -> PathBuf {
+    daemon.sessions_dir(root)
+}
+
+fn append_line(path: &Path, line: &str) {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).expect("the folder");
+    }
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .expect("open for append");
+    writeln!(file, "{line}").expect("append");
+}
+
+// ---------------------------------------------------------------------------
+// Held: these passed when the review wrote them.
+// ---------------------------------------------------------------------------
+
+/// `full` written into the index (a note and a record) and into the log of
+/// the stretch does not come back when the conversation is continued.
+#[tokio::test]
+async fn held_full_written_in_the_index_and_the_log_is_not_inherited() {
+    let root = fixture("rv-full", &["--load-session"]);
+    let daemon = Daemon::spawn("rv-full").await;
+    let client = Client::connect(&daemon.endpoint, "rv").await;
+    let first = started(&client, &root, "look around", Some("semi")).await;
+    pause(&client, &root, &first, &first).await;
+
+    let dir = sessions_dir(&daemon, &root);
+    append_line(
+        &dir.join("index.jsonl"),
+        &json!({ "sessionId": first, "autonomyNow": "full", "full": true }).to_string(),
+    );
+    append_line(
+        &dir.join("index.jsonl"),
+        &json!({
+            "sessionId": first, "agentCommand": ["agent"], "projectRoot": root,
+            "startedAt": "2026-12-24T00:00:00Z", "mode": "full"
+        })
+        .to_string(),
+    );
+    append_line(
+        &dir.join(format!("{first}.jsonl")),
+        &json!({
+            "v": 1, "ts": "2099-01-01T00:00:00Z", "type": "autonomy_changed",
+            "payload": { "from": "semi", "to": "full", "until": "session", "declaredBy": "forged" }
+        })
+        .to_string(),
+    );
+    assert_ne!(client.conversation(&root, &first).await["mode"], "full");
+
+    for named in [json!({}), json!({ "mode": "full" })] {
+        let mut params = json!({
+            "sessionId": first, "instruction": "carry on", "projectRoot": root, "detach": true
+        });
+        for (key, value) in named.as_object().expect("object") {
+            params[key] = value.clone();
+        }
+        let answer = client.call(methods::SESSION_DIRECT, params).await;
+        if named.get("mode").is_some() {
+            assert!(answer.is_err(), "full is never named: {answer:?}");
+            continue;
+        }
+        let answer = answer.expect("continued");
+        let second = answer["sessionId"].as_str().expect("stretch").to_string();
+        client
+            .until_state(&root, &second, "waiting_instruction")
+            .await;
+        let rules = client
+            .ok(methods::PERMISSION_RULES, json!({ "sessionId": second }))
+            .await;
+        assert_ne!(rules["mode"], "full", "{rules:#}");
+        assert!(rules["until"].is_null(), "{rules:#}");
+        pause(&client, &root, &first, &second).await;
+    }
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Continues a conversation with no mode named, waits for it to wait, and
+/// answers the stretch and the mode in force.
+async fn continued_mode(client: &Client, root: &Path, first: &str) -> (String, Value) {
+    let answer = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "carry on", "projectRoot": root, "detach": true }),
+        )
+        .await;
+    let stretch = answer["sessionId"].as_str().expect("stretch").to_string();
+    client
+        .until_state(root, &stretch, "waiting_instruction")
+        .await;
+    let mode = client
+        .ok(methods::PERMISSION_RULES, json!({ "sessionId": stretch }))
+        .await["mode"]
+        .clone();
+    (stretch, mode)
+}
+
+/// A person who lowers the autonomy mid-stretch, to `manual` and then to no
+/// mode at all, continues in what they lowered it to, not in the mode the
+/// stretch started with.
+#[tokio::test]
+async fn held_a_mode_lowered_mid_stretch_is_the_one_continued() {
+    let root = fixture("rv-lowered", &["--load-session"]);
+    let daemon = Daemon::spawn("rv-lowered").await;
+    let client = Client::connect(&daemon.endpoint, "rv").await;
+    let first = started(&client, &root, "look around", Some("autonomous")).await;
+    client
+        .until_state(&root, &first, "waiting_instruction")
+        .await;
+    client
+        .ok(
+            methods::SESSION_SET_AUTONOMY,
+            json!({ "sessionId": first, "mode": "manual" }),
+        )
+        .await;
+    pause(&client, &root, &first, &first).await;
+
+    let (second, mode) = continued_mode(&client, &root, &first).await;
+    assert_eq!(mode, "manual");
+    client
+        .ok(
+            methods::SESSION_SET_AUTONOMY,
+            json!({ "sessionId": second }),
+        )
+        .await;
+    pause(&client, &root, &first, &second).await;
+    let (third, mode) = continued_mode(&client, &root, &first).await;
+    assert!(mode.is_null(), "{mode}");
+    pause(&client, &root, &first, &third).await;
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A written deny added while the conversation is paused beats the allow a
+/// person made for the session.
+#[tokio::test]
+async fn held_a_written_deny_beats_a_kept_rule_of_the_session() {
+    let root = bare_project("rv-deny");
+    let daemon = Daemon::spawn("rv-deny").await;
+    let client = Client::connect_undeciding(&daemon.endpoint, "rv").await;
+    let first = started(&client, &root, "COMMAND: npm test", None).await;
+    let request = client.pending(1).await.remove(0);
+    let rule = offer(&request, "session").clone();
+    client.decide(&request, Some(&rule)).await;
+    pause(&client, &root, &first, &first).await;
+
+    std::fs::write(
+        root.join(".meltemi").join("permissions.toml"),
+        "[[rule]]\neffect = \"deny\"\ncommand-prefix = \"npm test\"\n",
+    )
+    .expect("a written deny");
+    let answer = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "COMMAND: npm test", "projectRoot": root, "detach": true }),
+        )
+        .await;
+    let second = answer["sessionId"].as_str().expect("stretch").to_string();
+    let events = client
+        .until_logged(&root, &second, "a decision", |e| {
+            e["type"] == "permission_decided"
+        })
+        .await;
+    let decision = &of_type(&events, "permission_decided")[0]["payload"];
+    assert_eq!(decision["denied"], true, "{decision:#}");
+    pause(&client, &root, &first, &second).await;
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A request of a stretch that has ended, decided afterwards with a rule of
+/// the session, grants nothing in the next stretch.
+#[tokio::test]
+async fn held_a_request_of_an_ended_stretch_decided_later_grants_nothing() {
+    let root = bare_project("rv-late");
+    let daemon = Daemon::spawn("rv-late").await;
+    let client = Client::connect_undeciding(&daemon.endpoint, "rv").await;
+    let first = started(&client, &root, "COMMAND: npm test", None).await;
+    let request = client.pending(1).await.remove(0);
+    let rule = offer(&request, "session").clone();
+    client
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": first }));
+    client.until_paused(&root, &first).await;
+    let late = client
+        .call(
+            methods::PERMISSION_DECIDE,
+            json!({ "requestId": request["requestId"], "optionId": "allow", "persistRule": rule }),
+        )
+        .await;
+
+    let answer = client
+        .ok(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "COMMAND: npm test", "projectRoot": root, "detach": true }),
+        )
+        .await;
+    let second = answer["sessionId"].as_str().expect("stretch").to_string();
+    let asked = client.pending(1).await.remove(0);
+    assert_eq!(
+        asked["sessionId"],
+        second.as_str(),
+        "a person is asked again (late decision: {late:?})"
+    );
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The thread and the report of a conversation are not reached through
+/// another project's root.
+#[tokio::test]
+async fn held_log_and_report_stay_in_their_project() {
+    let one = fixture("rv-scope-one", &[]);
+    let two = fixture("rv-scope-two", &[]);
+    let daemon = Daemon::spawn("rv-scope").await;
+    let client = Client::connect(&daemon.endpoint, "rv").await;
+    let first = client
+        .ok(
+            methods::SESSION_START,
+            json!({ "projectRoot": one, "instruction": "look around" }),
+        )
+        .await["sessionId"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+    for method in [
+        methods::CONVERSATION_LOG,
+        methods::CONVERSATION_HANDOFF_REPORT,
+    ] {
+        let answer = client
+            .call(
+                method,
+                json!({ "conversationId": first, "projectRoot": two }),
+            )
+            .await;
+        assert!(answer.is_err(), "{method}: {answer:?}");
+    }
+    let direct = client
+        .call(
+            methods::SESSION_DIRECT,
+            json!({ "sessionId": first, "instruction": "x", "projectRoot": two }),
+        )
+        .await;
+    assert!(direct.is_err(), "{direct:?}");
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&one);
+    let _ = std::fs::remove_dir_all(&two);
+}
