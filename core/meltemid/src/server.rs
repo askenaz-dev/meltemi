@@ -2936,24 +2936,6 @@ pub(crate) async fn open_stretch(
         launch_effort = launch.effort;
         env = launch.env;
     }
-    let session_id = uuid::Uuid::new_v4().to_string();
-    let reg = state
-        .sessions
-        .register(
-            &session_id,
-            agent_command.clone(),
-            project_root.display().to_string(),
-        )
-        .await;
-    state
-        .sessions
-        .set_conversation(&session_id, conversation_id)
-        .await;
-    let mut log =
-        crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
-            .map_err(RpcError::internal)?
-            .streaming(state.events.clone(), peer.connection_id(), &session_id)
-            .in_conversation(conversation_id);
     // The conversation continues under the posture it had: a session told to
     // ask about everything does not stop asking by being continued
     // (permisos-sin-ruido D7). With one exception: `full` belongs to the stretch
@@ -2964,6 +2946,25 @@ pub(crate) async fn open_stretch(
     // from the first request of the stretch (conversacion-que-continua D8).
     // `full` is not named this way; one that got here is read as none.
     let mode = named.map_or(had, meltemi_proto::AutonomyMode::kept);
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let reg = state
+        .sessions
+        .register(
+            &session_id,
+            agent_command.clone(),
+            project_root.display().to_string(),
+        )
+        .await;
+    // The mode it opens in is said with its slot. Its agent is launched after
+    // it takes instructions, and until then this is what answers an
+    // instruction that names a mode: one that lost the turn to open the
+    // stretch and names another is refused, never queued under this one.
+    state.sessions.opens_in(&session_id, mode).await;
+    let mut log =
+        crate::session_log::SessionLog::create(&state.data_dir, &project_key, &session_id)
+            .map_err(RpcError::internal)?
+            .streaming(state.events.clone(), peer.connection_id(), &session_id)
+            .in_conversation(conversation_id);
     let _ = log.append(meltemi_proto::SessionEventKind::SessionStarted {
         resumed_from: Some(record.session_id.clone()),
         mode,
@@ -3009,6 +3010,14 @@ pub(crate) async fn open_stretch(
     state
         .sessions
         .opened_with_report(&session_id, instruction, report.clone())
+        .await;
+    // It joins its conversation once it can take an instruction and says its
+    // mode, and not before: an instruction that names the conversation finds
+    // either nothing alive, and waits its turn to open it, or a stretch it
+    // can be queued in or refused by.
+    state
+        .sessions
+        .set_conversation(&session_id, conversation_id)
         .await;
     // The stretch exists and takes instructions: whoever was waiting to
     // continue this conversation now finds it alive, and queues in it.

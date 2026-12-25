@@ -171,6 +171,16 @@ pub async fn handle_session_start(
             project_root.display().to_string(),
         )
         .await;
+    // The mode it will be in when its agent is launched, said with its slot:
+    // until then it answers an instruction that names another
+    // (conversacion-que-continua D8).
+    state
+        .sessions
+        .opens_in(
+            &session_id,
+            full_until.map_or(mode, |_| Some(meltemi_proto::AutonomyMode::Full)),
+        )
+        .await;
     let project_key = paths::project_key(&project_root);
     // Starting work on a root IS pointing Meltemi at it: the registry is fed by
     // real use, and a free session is as real as it gets (multiproyecto D3).

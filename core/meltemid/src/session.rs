@@ -460,12 +460,33 @@ struct Entry {
     /// conversation has at most one stretch alive, and this is how the next
     /// instruction finds it.
     conversation_id: String,
+    /// The autonomy a person opened the session to run in, said when its slot
+    /// is created. It answers for the session until what governs it exists:
+    /// the agent is launched a moment after the session takes instructions,
+    /// and an instruction that names a mode must not be queued in that moment
+    /// under another one. `None` for a session nobody opened in a mode of a
+    /// person's: a flow's.
+    opens_in: Option<Option<meltemi_proto::AutonomyMode>>,
     /// Who told the session to stop, when somebody did: a person, the cap of
     /// waiting sessions, or the daemon shutting down. All three cancel it the
     /// same way, and its end has to say which one it was
     /// (conversacion-que-continua design D3). The first to ask is the one that
     /// stopped it.
     stopped_by: Option<&'static str>,
+}
+
+/// What is known of the autonomy of a session, for an instruction that names
+/// one (conversacion-que-continua design D8).
+pub enum InForce {
+    /// Its agent runs: what governs it answers.
+    Governed(Governed),
+    /// Its slot exists and its agent has not been launched yet: the mode it
+    /// was opened to run in, which is the one its governance will start with.
+    Opening(Option<meltemi_proto::AutonomyMode>),
+    /// Alive, not governed yet, and nobody opened it in a mode of a person's.
+    Undeclared,
+    /// Over, or not a session the registry holds.
+    Gone,
 }
 
 /// A person stopped the session: `session/cancel`.
@@ -663,6 +684,7 @@ impl SessionRegistry {
                 config: None,
                 failure: None,
                 conversation_id: session_id.to_string(),
+                opens_in: None,
                 stopped_by: None,
             },
         );
@@ -710,6 +732,30 @@ impl SessionRegistry {
             .filter_map(|(id, entry)| Some((id.clone(), entry.governed.clone()?)))
             .filter(|(_, governed)| !governed.governance.is_fixed())
             .collect()
+    }
+
+    /// Says the autonomy a person opened a session to run in, as soon as its
+    /// slot exists and before it can take an instruction.
+    pub async fn opens_in(&self, session_id: &str, mode: Option<meltemi_proto::AutonomyMode>) {
+        if let Some(entry) = self.inner.lock().await.get_mut(session_id) {
+            entry.opens_in = Some(mode);
+        }
+    }
+
+    /// What is known of the autonomy of a session, read at once: what governs
+    /// it when its agent runs, and before that the mode it was opened in.
+    pub async fn in_force(&self, session_id: &str) -> InForce {
+        let guard = self.inner.lock().await;
+        match guard.get(session_id) {
+            Some(entry) if entry.state != SessionState::Ended => {
+                match (&entry.governed, entry.opens_in) {
+                    (Some(governed), _) => InForce::Governed(governed.clone()),
+                    (None, Some(mode)) => InForce::Opening(mode),
+                    (None, None) => InForce::Undeclared,
+                }
+            }
+            _ => InForce::Gone,
+        }
     }
 
     /// Opt a session into remote direction: create its instruction queue and
@@ -1400,6 +1446,68 @@ mod tests {
             "only the first prompt carries it"
         );
         assert!(registry.unsent("s").await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Scenario: Nombrar otro modo sobre una sesión viva no encola nada
+    #[tokio::test]
+    async fn the_mode_a_session_opens_in_answers_until_what_governs_it_does() {
+        use meltemi_proto::AutonomyMode;
+        let dir = std::env::temp_dir().join(format!("meltemi-opens-in-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let registry = SessionRegistry::default();
+        assert!(matches!(registry.in_force("s").await, InForce::Gone));
+
+        // A slot nobody said a mode of is a flow's: it has none to compare.
+        registry
+            .register("s", vec!["mock".into()], "/repo".into())
+            .await;
+        assert!(matches!(registry.in_force("s").await, InForce::Undeclared));
+
+        // Said with the slot, the mode answers before any agent is launched;
+        // and naming none is said too, and is not the same as saying nothing.
+        registry.opens_in("s", Some(AutonomyMode::Autonomous)).await;
+        assert!(matches!(
+            registry.in_force("s").await,
+            InForce::Opening(Some(AutonomyMode::Autonomous))
+        ));
+        registry
+            .register("plain", vec!["mock".into()], "/repo".into())
+            .await;
+        registry.opens_in("plain", None).await;
+        assert!(matches!(
+            registry.in_force("plain").await,
+            InForce::Opening(None)
+        ));
+
+        // Once its agent runs, what governs it answers, whatever was said: a
+        // person may have changed the mode since.
+        let governance = Governance::new(
+            crate::tree::SessionTree::new(&dir, None),
+            &dir,
+            crate::permissions::RuleSet::default(),
+            crate::governance::Posture {
+                mode: Some(AutonomyMode::Manual),
+                ..Default::default()
+            },
+        );
+        let log = Arc::new(Mutex::new(
+            SessionLog::create(&dir, "k", "s").expect("a log"),
+        ));
+        registry.govern("s", Governed { governance, log }).await;
+        match registry.in_force("s").await {
+            InForce::Governed(governed) => {
+                assert_eq!(governed.governance.mode(), Some(AutonomyMode::Manual));
+            }
+            _ => panic!("a governed session answers by its governance"),
+        }
+
+        // And a session that is over is in no mode at all.
+        registry.set_state("s", SessionState::Ended).await;
+        assert!(matches!(registry.in_force("s").await, InForce::Gone));
+        registry.deregister("plain").await;
+        assert!(matches!(registry.in_force("plain").await, InForce::Gone));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -15,7 +15,7 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
-use conversacion_support::{Client, Daemon, fixture, of_type, position};
+use conversacion_support::{Client, Daemon, fixture, of_type, position, with_history};
 use meltemi_proto::methods;
 
 /// Opens a conversation in `mode`, waits for its one turn and answers its id.
@@ -228,6 +228,248 @@ async fn naming_another_mode_on_a_conversation_that_is_alive_queues_nothing() {
     one.peer
         .notify(methods::SESSION_CANCEL, &json!({ "sessionId": stretch }));
     one.until_paused(&root, &first).await;
+    one.close();
+    other.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Two clients direct a paused conversation at the same moment, each naming
+/// what it names. Answers both results, the first client's first.
+async fn raced(
+    one: &Client,
+    other: &Client,
+    root: &Path,
+    id: &str,
+    modes: (Option<Value>, Option<Value>),
+) -> (Result<Value, String>, Result<Value, String>) {
+    let send = |client: Client, text: &'static str, mode: Option<Value>| {
+        let mut params = json!({
+            "sessionId": id, "instruction": text, "projectRoot": root, "detach": true
+        });
+        if let Some(mode) = mode {
+            params["mode"] = mode;
+        }
+        async move {
+            client
+                .call(methods::SESSION_DIRECT, params)
+                .await
+                .map_err(|refusal| format!("{refusal:?}"))
+        }
+    };
+    tokio::join!(
+        send(one.clone(), "from one", modes.0),
+        send(other.clone(), "from other", modes.1),
+    )
+}
+
+/// Pauses a conversation by a person's gesture on its live stretch.
+async fn paused(client: &Client, root: &Path, id: &str, stretch: &str) {
+    client
+        .until_state(root, stretch, "waiting_instruction")
+        .await;
+    client
+        .peer
+        .notify(methods::SESSION_CANCEL, &json!({ "sessionId": stretch }));
+    client.until_paused(root, id).await;
+}
+
+// Scenario: Nombrar otro modo sobre una sesión viva no encola nada
+// Scenario: Dos instrucciones a la vez abren un solo tramo
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_two_that_continue_it_at_once_in_different_modes_one_opens_it_and_the_other_is_refused()
+{
+    let root = fixture("mode-race", &["--load-session"]);
+    // With history there is a restore point to take, so the stretch takes
+    // instructions for a while before anything governs it.
+    with_history(&root);
+    let daemon = Daemon::spawn("mode-race").await;
+    let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
+    let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
+    let first = opened_in(&one, &root, Some("semi")).await;
+
+    for round in 0..6 {
+        let (manual, autonomous) = raced(
+            &one,
+            &other,
+            &root,
+            &first,
+            (Some(json!("manual")), Some(json!("autonomous"))),
+        )
+        .await;
+        // One of them opened the stretch, in the mode it named. The other,
+        // whichever it was and whenever it arrived, was refused and told the
+        // mode in force.
+        let (opened, mode, text, refusal, refused_text) = match (&manual, &autonomous) {
+            (Ok(opened), Err(refusal)) => (opened, "manual", "from one", refusal, "from other"),
+            (Err(refusal), Ok(opened)) => (opened, "autonomous", "from other", refusal, "from one"),
+            both => panic!("round {round}: one opens it and one is refused: {both:#?}"),
+        };
+        assert_eq!(opened["disposition"], "resumed", "{opened:#}");
+        assert!(
+            refusal.contains(&format!("is alive in mode `{mode}`"))
+                && refusal.contains("nothing was queued"),
+            "round {round}: {refusal}"
+        );
+        let stretch = opened["sessionId"]
+            .as_str()
+            .expect("the stretch")
+            .to_string();
+        one.until_state(&root, &stretch, "waiting_instruction")
+            .await;
+        assert_eq!(
+            one.ok(methods::PERMISSION_RULES, json!({ "sessionId": stretch }))
+                .await["mode"],
+            mode
+        );
+        // Nothing of the one that was refused is in the stretch: not queued,
+        // not sent.
+        let events = one.log(&root, &stretch).await;
+        let queued: Vec<&str> = of_type(&events, "instruction_queued")
+            .into_iter()
+            .map(|e| e["payload"]["instruction"].as_str().expect("a text"))
+            .collect();
+        assert_eq!(queued, [text], "round {round}: {events:#?}");
+        assert!(
+            of_type(&events, "prompt_sent")
+                .iter()
+                .all(|e| e["payload"]["text"] != refused_text),
+            "round {round}: {events:#?}"
+        );
+        paused(&one, &root, &first, &stretch).await;
+    }
+    assert_eq!(one.sessions(&root).await.len(), 7, "one stretch a round");
+    one.close();
+    other.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Dos instrucciones a la vez abren un solo tramo
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn of_two_that_continue_it_at_once_the_one_that_names_its_mode_or_none_is_queued() {
+    let root = fixture("mode-race-same", &["--load-session"]);
+    with_history(&root);
+    let daemon = Daemon::spawn("mode-race-same").await;
+    let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
+    let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
+    let first = opened_in(&one, &root, Some("manual")).await;
+
+    // Both name the mode it has; one names it and the other names nothing;
+    // one names "no mode" twice over a conversation left in none.
+    let rounds = [
+        (
+            Some(json!("manual")),
+            Some(json!("manual")),
+            json!("manual"),
+        ),
+        (Some(json!("manual")), None, json!("manual")),
+        (Some(Value::Null), Some(Value::Null), Value::Null),
+        (None, Some(Value::Null), Value::Null),
+    ];
+    for (round, (a, b, mode)) in rounds.into_iter().enumerate() {
+        let (a, b) = raced(&one, &other, &root, &first, (a, b)).await;
+        let (a, b) = match (a, b) {
+            (Ok(a), Ok(b)) => (a, b),
+            refused => panic!("round {round}: neither names another mode: {refused:#?}"),
+        };
+        let mut dispositions = [
+            a["disposition"].as_str().expect("a disposition"),
+            b["disposition"].as_str().expect("a disposition"),
+        ];
+        dispositions.sort_unstable();
+        assert_eq!(
+            dispositions,
+            ["queued", "resumed"],
+            "round {round}: {a:#} {b:#}"
+        );
+        assert_eq!(a["sessionId"], b["sessionId"], "one stretch");
+        let stretch = a["sessionId"].as_str().expect("the stretch").to_string();
+        // Both instructions run in it, in the mode neither changed.
+        for text in ["from one", "from other"] {
+            one.until_logged(&root, &stretch, "both prompts", |e| {
+                e["type"] == "prompt_sent" && e["payload"]["text"] == text
+            })
+            .await;
+        }
+        assert_eq!(
+            one.ok(methods::PERMISSION_RULES, json!({ "sessionId": stretch }))
+                .await["mode"],
+            mode,
+            "round {round}"
+        );
+        paused(&one, &root, &first, &stretch).await;
+    }
+    one.close();
+    other.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// Scenario: Nombrar otro modo sobre una sesión viva no encola nada
+#[tokio::test]
+async fn a_session_that_has_just_been_started_refuses_another_mode_before_its_agent_runs() {
+    let root = fixture("mode-start", &["--turn-delay-ms", "600"]);
+    with_history(&root);
+    let daemon = Daemon::spawn("mode-start").await;
+    let one = Client::connect(&daemon.endpoint, "e2e-conv-one").await;
+    let other = Client::connect(&daemon.endpoint, "e2e-conv-other").await;
+
+    for (round, (started_in, named)) in [("autonomous", json!("manual")), ("manual", Value::Null)]
+        .into_iter()
+        .enumerate()
+    {
+        // Answered as soon as the session exists: its agent is launched after.
+        let started = one
+            .ok(
+                methods::SESSION_START,
+                json!({
+                    "projectRoot": root, "instruction": "look around", "mode": started_in,
+                    "detach": true
+                }),
+            )
+            .await;
+        let session = started["sessionId"].as_str().expect("an id").to_string();
+        // Another client directs it at once, naming another mode. Whether or
+        // not anything governs the session yet, the answer is the same.
+        let refused = other
+            .call(
+                methods::SESSION_DIRECT,
+                json!({
+                    "sessionId": session, "instruction": "do it my way", "projectRoot": root,
+                    "mode": named
+                }),
+            )
+            .await
+            .expect_err("it was started in another mode");
+        assert!(
+            format!("{refused:?}").contains(&format!("is alive in mode `{started_in}`")),
+            "round {round}: {refused:?}"
+        );
+        // And the mode it was started in is just an instruction.
+        let queued = other
+            .ok(
+                methods::SESSION_DIRECT,
+                json!({
+                    "sessionId": session, "instruction": "and this", "projectRoot": root,
+                    "mode": started_in
+                }),
+            )
+            .await;
+        assert_eq!(queued["disposition"], "queued", "round {round}: {queued:#}");
+        let events = one
+            .until_logged(&root, &session, "the second prompt", |e| {
+                e["type"] == "prompt_sent" && e["payload"]["text"] == "and this"
+            })
+            .await;
+        assert!(
+            of_type(&events, "instruction_queued")
+                .iter()
+                .all(|e| e["payload"]["instruction"] != "do it my way"),
+            "round {round}: {events:#?}"
+        );
+        paused(&one, &root, &session, &session).await;
+    }
     one.close();
     other.close();
     daemon.stop();

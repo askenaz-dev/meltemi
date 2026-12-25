@@ -445,16 +445,27 @@ async fn refuse_another_mode_of(
     live: &str,
     params: &SessionDirectParams,
 ) -> Result<(), RpcError> {
+    use crate::session::InForce;
     let Some(named) = params.mode else {
         return Ok(());
     };
-    let Some(governed) = state.sessions.governed(live).await else {
-        return Ok(());
+    let in_force = match state.sessions.in_force(live).await {
+        InForce::Governed(governed) => {
+            if governed.governance.is_fixed() {
+                return Err(crate::full_mode::fixed_posture("session/direct"));
+            }
+            governed.governance.mode()
+        }
+        // It takes instructions and its agent has not been launched: nothing
+        // governs it yet, and the mode it was opened in is the one that will.
+        // Whoever lost the turn to open it and names another is refused as
+        // over any live session, not queued into a mode they did not name.
+        InForce::Opening(mode) => mode,
+        // A flow's session, which no instruction gives a mode to.
+        InForce::Undeclared => return Err(crate::full_mode::fixed_posture("session/direct")),
+        // It is over: the instruction opens the next stretch, and names its mode.
+        InForce::Gone => return Ok(()),
     };
-    if governed.governance.is_fixed() {
-        return Err(crate::full_mode::fixed_posture("session/direct"));
-    }
-    let in_force = governed.governance.mode();
     if in_force == named {
         return Ok(());
     }

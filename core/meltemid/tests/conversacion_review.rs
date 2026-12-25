@@ -20,9 +20,12 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use conversacion_support::{
-    Client, Daemon, fixture, fresh_root, mock_command, of_type, write_config,
+    Client, Daemon, DaemonProcess, fixture, fresh_root, mock_command, of_type, with_history,
+    write_config,
 };
 use meltemi_proto::methods;
+
+const MELTEMID: &str = env!("CARGO_BIN_EXE_meltemid");
 
 /// A project whose agent loads its sessions and that has no rules: every
 /// command asks a person until one makes a rule.
@@ -209,6 +212,88 @@ async fn a_stop_by_the_conversation_id_stops_its_live_stretch() {
     one.close();
     two.close();
     daemon.stop();
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Client A continues a paused conversation naming `autonomous`; client B, at
+/// the same moment, directs it naming `manual` ("ask me about everything").
+/// The contract: one stretch opens, and an instruction that names another mode
+/// than the one in force is refused and queued nowhere. The one that waits for
+/// the turn to open wakes when the other's stretch takes instructions and
+/// before it is governed (`refuse_another_mode_of` answers `Ok` when
+/// `governed` is `None`), so it is queued into a stretch of another mode.
+// The real daemon, as a process of its own: its runtime is the one `main.rs`
+// builds, and it does not share its threads with the clients of the test.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_racing_continuation_that_names_another_mode_is_refused() {
+    let root = fixture("rv-race", &["--load-session"]);
+    with_history(&root);
+    let daemon = DaemonProcess::spawn(MELTEMID, "rv-race", "rv-race").await;
+    let one = Client::connect(&daemon.endpoint, "rv-one").await;
+    let two = Client::connect(&daemon.endpoint, "rv-two").await;
+
+    let first = started(&one, &root, "look around", None).await;
+    pause(&one, &root, &first, &first).await;
+
+    let send = |client: Client, mode: &'static str, text: &'static str| {
+        let root = root.clone();
+        let first = first.clone();
+        async move {
+            client
+                .call(
+                    methods::SESSION_DIRECT,
+                    json!({
+                        "sessionId": first, "instruction": text, "projectRoot": root,
+                        "mode": mode, "detach": true
+                    }),
+                )
+                .await
+        }
+    };
+    let (manual, autonomous) = tokio::join!(
+        send(two.clone(), "manual", "COMMAND: npm test"),
+        send(one.clone(), "autonomous", "carry on"),
+    );
+    eprintln!("manual: {manual:?}\nautonomous: {autonomous:?}");
+    if let (Ok(manual), Ok(autonomous)) = (&manual, &autonomous) {
+        let stretch = manual["sessionId"].as_str().expect("a stretch").to_string();
+        assert_eq!(manual["sessionId"], autonomous["sessionId"], "one stretch");
+        let rules = one
+            .ok(methods::PERMISSION_RULES, json!({ "sessionId": stretch }))
+            .await;
+        // How the command of the instruction that named `manual` was decided:
+        // the first decision after its prompt went out.
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        let decision = loop {
+            let events = one.log(&root, &stretch).await;
+            let after = events
+                .iter()
+                .position(|e| {
+                    e["type"] == "prompt_sent" && e["payload"]["text"] == "COMMAND: npm test"
+                })
+                .and_then(|at| {
+                    events[at..]
+                        .iter()
+                        .find(|e| e["type"] == "permission_decided")
+                        .cloned()
+                });
+            if let Some(decision) = after {
+                break decision;
+            }
+            assert!(tokio::time::Instant::now() < deadline, "{events:#?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        };
+        let decided = &decision["payload"];
+        panic!(
+            "both were taken into one stretch running in mode `{}`:\n manual: {manual:#}\n \
+             autonomous: {autonomous:#}\nthe one that waited runs under a mode it did not \
+             name; `npm test` (named `manual`) was decided: {decided:#}",
+            rules["mode"]
+        );
+    }
+    one.close();
+    two.close();
+    drop(daemon);
     let _ = std::fs::remove_dir_all(&root);
 }
 
