@@ -2085,6 +2085,19 @@ real y el recorrido con un lector de pantalla.
 
 `flota-ampliada` queda viable tras ella: los agentes nuevos entran en el mismo árbol.
 
+### `conversacion-que-continua` — del diseño completo del 2026-12-19, aprobada e implementada el 2026-12-24, vía completa
+
+La conversación es lo que dura. Una sesión sin proceso queda en pausa, no termina, y
+escribir en ella abre un tramo nuevo que retoma la sesión del agente, la reintenta si
+nunca llegó a abrirse o, si el agente no sabe cargarla, sigue con un informe de
+traspaso que la persona ve antes de enviar. El compositor nunca se retira; lo que no
+salió queda «no enviado» con «Reenviar»; un fallo dice su causa. El tramo nuevo
+conserva la autonomía, las reglas de la sesión mientras viva el daemon, los servidores
+MCP, un punto de restauración propio y el modelo y el esfuerzo confirmados: medido con
+el CLI real, Claude Code vuelve con su modelo predeterminado tras un corte. En las
+cuatro superficies. Una revisión independiente encontró cinco huecos antes del merge,
+todos cerrados.
+
 ### Prerrequisitos de daemon del Agent Boss (antes de `companero-movil`, sirven a TUI/GUI hoy)
 
 | Change | Alcance |

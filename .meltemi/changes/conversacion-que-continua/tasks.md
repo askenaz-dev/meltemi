@@ -89,7 +89,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
 
 ## 6. Cierre
 
-- [ ] 6.1 `docs/sesion-libre.md`, `docs/agentes.md`, `docs/paridad-nucleo.md` y la
+- [x] 6.1 `docs/sesion-libre.md`, `docs/agentes.md`, `docs/paridad-nucleo.md` y la
   referencia, en sus dos idiomas; la fila «en pausa» en `docs/ux/design-system.md`;
   `docs/plan-de-cambios.md`; se anota en `sesion-con-agentes` y en
   `bifurcar-y-traspasar` lo que este cambio les toma
