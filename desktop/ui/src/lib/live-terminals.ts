@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: Apache-2.0
+// The terminals this window holds (terminal-en-el-panel D2, D5): each one an
+// emulator on screen and a shell in the desktop host, joined by a channel.
+//
+// A terminal outlives the component that shows it. Hiding the panel, putting
+// another tab in front or closing the conversation's tab takes its view away
+// and leaves the shell running; the tab's X ends it, and so does the window.
+// That is why they live here, by conversation and tab, and not in a component:
+// what shows one only lends it a place in the page.
+//
+// Nothing a terminal carries is kept: the bytes go from the channel to the
+// emulator, the keys from the emulator to the host, and neither is logged,
+// stored or sent anywhere else (D1).
+
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal, type ITerminalOptions } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { writable, type Readable, type Writable } from "svelte/store";
+import {
+  TERMINAL_CONTRAST,
+  TERMINAL_SCROLLBACK,
+  lengthPx,
+  refusalOf,
+  terminalTheme,
+  type TerminalRefusal,
+} from "./terminal";
+
+/** How a terminal stands, for the tab that shows it. */
+export type TerminalPhase =
+  | { phase: "waiting" }
+  | { phase: "running"; shell: string }
+  | { phase: "ended"; shell: string; code: number | null }
+  | { phase: "refused"; refusal: TerminalRefusal };
+
+/** What the host answers to `open`. */
+interface Opened {
+  id: number;
+  shell: string;
+  limit: number;
+}
+
+/** What arrives on a terminal's channel: bytes, and last how its shell ended. */
+type Message = ArrayBuffer | { exit: number | null };
+
+export interface LiveTerminal {
+  /** Its conversation and tab; a conversation that moves takes it along. */
+  key: string;
+  readonly folder: string;
+  readonly term: Terminal;
+  readonly state: Readable<TerminalPhase>;
+  /** The host's id, once the shell runs. */
+  id: number | null;
+}
+
+interface Held extends LiveTerminal {
+  readonly fit: FitAddon;
+  readonly element: HTMLDivElement;
+  readonly phase: Writable<TerminalPhase>;
+  opened: boolean;
+  starting: boolean;
+  ended: boolean;
+}
+
+const held = new Map<string, Held>();
+const count = writable(0);
+
+/** How many terminals this window holds, for the guard on closing it. */
+export const terminalCount: Readable<number> = count;
+
+/** The terminal of `key`, if this window holds it. */
+export function liveOf(key: string): LiveTerminal | undefined {
+  return held.get(key);
+}
+
+/** The key of a conversation's terminal tab. */
+export function keyOf(session: string, tab: string): string {
+  return `${session}/${tab}`;
+}
+
+const command = (name: string) => `plugin:terminal|${name}`;
+
+/** Reads a token of the design system as the page has it now. */
+function token(name: string): string {
+  return getComputedStyle(document.documentElement).getPropertyValue(name);
+}
+
+function options(): ITerminalOptions {
+  const rootPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
+  return {
+    // The interface's monospace, at the size its dense text uses.
+    fontFamily: token("--font-mono").trim() || "monospace",
+    fontSize: lengthPx(token("--fs-dense"), rootPx) ?? 13,
+    scrollback: TERMINAL_SCROLLBACK,
+    minimumContrastRatio: TERMINAL_CONTRAST,
+    theme: terminalTheme(token),
+    cursorBlink: true,
+    allowProposedApi: false,
+    // ConPTY repaints instead of reflowing; the emulator is told so.
+    ...(navigator.userAgent.includes("Windows") ? { windowsPty: { backend: "conpty" as const } } : {}),
+  };
+}
+
+/** The terminal of `key`, made the first time it is asked for. */
+export function liveTerminal(key: string, folder: string): LiveTerminal {
+  const found = held.get(key);
+  if (found) return found;
+  const element = document.createElement("div");
+  element.className = "terminalScreen";
+  const term = new Terminal(options());
+  const fit = new FitAddon();
+  term.loadAddon(fit);
+  const phase = writable<TerminalPhase>({ phase: "waiting" });
+  const made: Held = {
+    key, folder, term, fit, element, phase, state: phase,
+    id: null, opened: false, starting: false, ended: false,
+  };
+  term.onData((data) => {
+    if (made.id === null || made.ended) return;
+    void invoke(command("write"), { id: made.id, data }).catch(() => {});
+  });
+  term.onResize(({ cols, rows }) => {
+    if (made.id === null || made.ended) return;
+    void invoke(command("resize"), { id: made.id, cols, rows }).catch(() => {});
+  });
+  held.set(key, made);
+  count.set(held.size);
+  return made;
+}
+
+/**
+ * Lends the terminal a place in the page. The emulator is opened the first
+ * time, where it can measure its font; later it is only moved.
+ */
+export function attach(live: LiveTerminal, host: HTMLElement): void {
+  const terminal = held.get(live.key);
+  if (!terminal) return;
+  if (terminal.element.parentElement !== host) host.append(terminal.element);
+  if (!terminal.opened) {
+    terminal.term.open(terminal.element);
+    terminal.opened = true;
+  }
+}
+
+/** Takes the terminal's view away; its shell goes on. */
+export function detach(live: LiveTerminal): void {
+  held.get(live.key)?.element.remove();
+}
+
+/**
+ * Fits the terminal to its place, and starts its shell the first time it has
+ * a size: a tab behind another measures nothing, and a shell is not opened
+ * at a size of zero.
+ */
+export function fitTerminal(live: LiveTerminal): void {
+  const terminal = held.get(live.key);
+  if (!terminal || !terminal.opened || !terminal.element.isConnected) return;
+  if (terminal.element.clientWidth === 0 || terminal.element.clientHeight === 0) return;
+  try {
+    terminal.fit.fit();
+  } catch {
+    // A view that is measured while it is being moved: the next fit holds.
+    return;
+  }
+  if (!terminal.starting && terminal.id === null && !terminal.ended) void start(terminal);
+}
+
+async function start(terminal: Held): Promise<void> {
+  terminal.starting = true;
+  const events = new Channel<Message>();
+  events.onmessage = (message) => {
+    if (message instanceof ArrayBuffer) {
+      terminal.term.write(new Uint8Array(message));
+      return;
+    }
+    if (message && typeof message === "object" && "exit" in message) {
+      terminal.ended = true;
+      terminal.phase.update((now) => ({
+        phase: "ended",
+        shell: now.phase === "running" ? now.shell : "",
+        code: message.exit,
+      }));
+    }
+  };
+  try {
+    const opened = await invoke<Opened>(command("open"), {
+      cwd: terminal.folder,
+      cols: terminal.term.cols,
+      rows: terminal.term.rows,
+      events,
+    });
+    if (!held.has(terminal.key)) {
+      // Closed while it was opening: the shell that came up goes too.
+      void invoke(command("close"), { id: opened.id }).catch(() => {});
+      return;
+    }
+    terminal.id = opened.id;
+    if (!terminal.ended) terminal.phase.set({ phase: "running", shell: opened.shell });
+  } catch (error) {
+    terminal.ended = true;
+    terminal.phase.set({ phase: "refused", refusal: refusalOf(error) });
+  } finally {
+    terminal.starting = false;
+  }
+}
+
+/** Repaints every terminal with the tokens in force, after a change of theme. */
+export function retheme(): void {
+  const theme = terminalTheme(token);
+  for (const terminal of held.values()) terminal.term.options.theme = theme;
+}
+
+/** Ends a terminal: its shell and what it launched, then its emulator. */
+export async function endTerminal(key: string): Promise<void> {
+  const terminal = held.get(key);
+  if (!terminal) return;
+  held.delete(key);
+  count.set(held.size);
+  terminal.ended = true;
+  terminal.element.remove();
+  terminal.term.dispose();
+  if (terminal.id !== null) await invoke(command("close"), { id: terminal.id }).catch(() => {});
+}
+
+/** The keys of the terminals a conversation holds. */
+export function terminalsOf(session: string): string[] {
+  return [...held.keys()].filter((key) => key.startsWith(session + "/"));
+}
+
+/**
+ * A conversation that goes on in another session takes its terminals with
+ * it, as it takes its panel.
+ */
+export function moveTerminals(from: string, to: string): void {
+  for (const key of terminalsOf(from)) {
+    const terminal = held.get(key) as Held;
+    held.delete(key);
+    terminal.key = keyOf(to, key.slice(from.length + 1));
+    held.set(terminal.key, terminal);
+  }
+}

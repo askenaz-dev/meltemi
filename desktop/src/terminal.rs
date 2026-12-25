@@ -797,6 +797,17 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             tauri::RunEvent::Exit => app.state::<Terminals>().close_all(),
             _ => {}
         })
+        // A page that loads again — a reload — is a new page with no
+        // terminals of its own: the ones the last page held have nobody left
+        // to show them or to close them, and a shell nobody can see is what
+        // this module must never leave behind.
+        .on_page_load(|webview, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Started
+                && let Some(terminals) = webview.try_state::<Terminals>()
+            {
+                terminals.close_window(webview.window().label());
+            }
+        })
         .build()
 }
 

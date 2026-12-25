@@ -19,6 +19,7 @@
     maxPanelWidth,
     stepPanelWidth,
     stripTarget,
+    tabLabel,
     type PanelEntry,
     type PanelTab,
   } from "../side-panel";
@@ -64,6 +65,12 @@
   } = $props();
 
   let strip: HTMLDivElement | undefined = $state();
+
+  /** A tab's name, with the number of a terminal after the first. */
+  function nameOf(id: PanelTab): string {
+    const label = tabLabel(id);
+    return label.n === undefined ? $t(label.key) : $t(label.key, { n: label.n });
+  }
   /** Plain, not reactive: only the pointer handlers read it, mid-drag. */
   let edgeFrom: { x: number; width: number } | null = null;
 
@@ -151,6 +158,7 @@
     <div class="tabs" role="tablist" aria-label={$t("panel.tabs")} bind:this={strip}>
       {#each tabs as id (id)}
         {@const entry = entryOf(id)}
+        {@const name = nameOf(id)}
         <span class="tab" class:active={id === front}>
           <button
             role="tab"
@@ -159,17 +167,17 @@
             aria-controls="ppanel-{host}-{id}"
             aria-selected={id === front}
             tabindex={id === front ? 0 : -1}
-            title={$t(entry.label)}
+            title={name}
             onclick={() => onFront(id)}
             onkeydown={(event) => onTabKeys(event, id)}
           >
             <Icon name={entry.icon} size={14} />
-            <span class="text">{$t(entry.label)}</span>
+            <span class="text">{name}</span>
           </button>
           <button
             class="x ghost"
-            aria-label={$t("panel.closeTab", { name: $t(entry.label) })}
-            title={$t("panel.closeTab", { name: $t(entry.label) })}
+            aria-label={$t("panel.closeTab", { name })}
+            title={$t("panel.closeTab", { name })}
             onclick={() => onCloseTab(id)}
           >
             <Icon name="close" size={11} />

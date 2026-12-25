@@ -146,7 +146,21 @@ export const world = {
   notified: [],
   /** What the surface put on the clipboard. */
   copied: [],
+  /** The person's terminals, as the desktop host holds them (terminal-en-el-panel):
+      what each was opened with, what was typed into it, and which were closed. */
+  terminals: { next: 0, open: {}, closed: [], links: [] },
 };
+const encoder = new TextEncoder();
+/** Prints into a terminal of the fake host, as its shell would. */
+export function printed(id, text) {
+  world.terminals.open[id]?.events.onmessage(encoder.encode(text).buffer);
+}
+/** Ends a terminal's shell in the fake host, with its exit code. */
+export function exited(id, code) {
+  world.terminals.open[id]?.events.onmessage({ exit: code });
+}
+/** The terminals the fake host has open now. */
+export const openTerminals = () => Object.values(world.terminals.open);
 Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
   writeText: (text) => { world.copied.push(text); return Promise.resolve(); },
 } });
@@ -189,6 +203,26 @@ mockIPC((command, args) => {
   }
   if (command === "open_with") { world.opened.push([args.file, args.line ?? null]); return "code"; }
   if (command === "daemon_notify") { world.notified.push([args.method, args.params]); return null; }
+  // The person's terminal: the desktop host's plugin, which a browser cannot
+  // run. It answers as the host does and prints a prompt.
+  if (command.startsWith("plugin:terminal|")) {
+    const verb = command.slice("plugin:terminal|".length);
+    const terminals = world.terminals;
+    if (verb === "open") {
+      if (Object.keys(terminals.open).length >= 4) {
+        throw { kind: "limit", detail: "a window holds at most 4 terminals", limit: 4 };
+      }
+      const id = ++terminals.next;
+      terminals.open[id] = { id, cwd: args.cwd, cols: args.cols, rows: args.rows, events: args.events, typed: [] };
+      setTimeout(() => printed(id, "PS " + args.cwd + "> "), 0);
+      return { id, shell: "C:\\Program Files\\PowerShell\\7\\pwsh.exe", limit: 4 };
+    }
+    const held = terminals.open[args.id];
+    if (verb === "write") { held?.typed.push(args.data); return null; }
+    if (verb === "resize") { if (held) { held.cols = args.cols; held.rows = args.rows; } return null; }
+    if (verb === "close") { delete terminals.open[args.id]; terminals.closed.push(args.id); return null; }
+    return null;
+  }
   if (command !== "daemon_request") return null;
   const { method, params } = args;
   world.asked.push(method);

@@ -226,6 +226,42 @@ cercano a su intención. La medida completa está en
   entonces tendría que conceder uno a uno todos los que ya existen. Eso no es de
   este cambio.
 
+**La pestaña (tarea 2.3)**
+
+- **Pestañas numeradas.** Una conversación puede tener hasta cuatro terminales:
+  «Terminal», «Terminal 2», «Terminal 3» y «Terminal 4». Una nueva toma el número
+  libre más bajo.
+- **El acorde y el menú hacen cosas distintas.** Ctrl+` va a la terminal que está
+  al frente o, si no, a la última abierta, y abre una si no hay ninguna. La
+  entrada «Terminal» del menú «+» abre siempre una nueva. El tope de la ventana
+  se dice en un aviso antes de pedírselo al escritorio, y si el escritorio rehúsa
+  de todos modos, la pestaña lo dice.
+- **La terminal vive más que su vista.** Ocultar el panel, poner otra pestaña al
+  frente o cerrar la pestaña de la conversación deja el shell corriendo; al
+  volver se ve la misma terminal. La terminan la X de su pestaña, el cierre de la
+  ventana y la recarga de la página: el escritorio cierra las terminales de una
+  página que vuelve a cargar, porque ya no queda quién las muestre.
+- **Una pestaña de terminal no se guarda en disco.** El escritorio la quita del
+  estado de la interfaz al escribirlo, así que tras reiniciar no vuelve una
+  pestaña de un shell que ya no existe.
+- **La carpeta** es la que la sesión declara (`projectRoot`). La cabecera nombra
+  esa carpeta y **no la rama**: la maqueta dice «meltemi-ide · main», pero el
+  escritorio no tiene cómo leer la rama sin un `git` que no corre.
+- **Los colores.** El fondo, el texto y el cursor son los tokens de la interfaz;
+  los dieciséis colores que un programa puede pedir son tokens nuevos
+  (`--term-*`), en claro y en oscuro, con los seis que ya tienen significado en
+  la interfaz (rojo, verde, amarillo, azul, cian) tomados de ella. El emulador
+  mantiene un contraste mínimo de 4,5 con el fondo.
+- **La fuente** es `--font-mono` al tamaño de `--fs-dense`, que sigue la escala de
+  texto de Ajustes.
+- **En Windows** se le dice al emulador que el pseudoterminal es ConPTY, sin el
+  número de compilación: el emulador no reajusta las líneas al cambiar el ancho,
+  que es lo seguro en las versiones de Windows 10 que Meltemi admite.
+- **Escenario de navegador** (`npm run test:terminal-ui`) sobre un escritorio
+  simulado: un navegador no corre un shell, así que el plugin responde como el
+  escritorio y lo que se pinta, se teclea y se pega es real. El escenario del
+  panel recorre ahora la cuarta entrada del menú, porque la tercera es Terminal.
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de

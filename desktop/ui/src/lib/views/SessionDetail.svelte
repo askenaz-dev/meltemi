@@ -43,14 +43,20 @@
     clampPanelWidth,
     closePanelTab,
     fitsBeside,
+    isTerminalTab,
+    nextTerminalTab,
     offeredEntries,
     openPanelTab,
     panelOf,
     projectFile,
+    terminalToShow,
     togglePanel,
     type PanelMemory,
     type PanelTab,
   } from "../side-panel";
+  import { get } from "svelte/store";
+  import { endTerminal, keyOf as terminalKey, moveTerminals, terminalCount } from "../live-terminals";
+  import { TERMINAL_LIMIT } from "../terminal";
   import Home from "./Home.svelte";
   import type { SessionInfo } from "../stores";
   import {
@@ -75,6 +81,7 @@
   import PanelFiles from "../components/PanelFiles.svelte";
   import PanelMenu from "../components/PanelMenu.svelte";
   import PanelTasks from "../components/PanelTasks.svelte";
+  import PanelTerminal from "../components/PanelTerminal.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
   import SidePanel from "../components/SidePanel.svelte";
   import StatusBadge from "../components/StatusBadge.svelte";
@@ -237,6 +244,7 @@
     linkParticipant(scope, sessionId, id);
     // The conversation goes on in another session, and its panel with it.
     inheritPanel(sessionId, id);
+    moveTerminals(sessionId, id);
     participantDialog?.close();
     if (active) onOpenSession(id);
   }
@@ -689,6 +697,44 @@
     (shown?.querySelector<HTMLElement>("[data-panel-focus]") ?? shown)?.focus({ preventScroll: true });
   }
 
+  /**
+   * The terminal's chord (terminal-en-el-panel D5): to the terminal in front,
+   * or the last one opened, with the focus; pressed again with the focus in
+   * it, back to the composer. A conversation with none opens one.
+   */
+  async function showTerminal() {
+    const existing = terminalToShow(panel);
+    if (!existing) {
+      await newTerminal();
+      return;
+    }
+    const inside = panel.tabs.filter(isTerminalTab).some((tab) => panelBody(tab)?.contains(document.activeElement));
+    if (panel.open && inside) {
+      focusWriting();
+      return;
+    }
+    await showTab(existing);
+  }
+
+  /**
+   * A new terminal, from the menu: the next number this conversation has
+   * free, within the window's cap, which is said when it is reached.
+   */
+  async function newTerminal() {
+    const tab = nextTerminalTab(panel.tabs);
+    if (!tab || get(terminalCount) >= TERMINAL_LIMIT) {
+      pushNotice($t("terminal.refused.limit", { n: TERMINAL_LIMIT }), "warn");
+      return;
+    }
+    await showTab(tab);
+  }
+
+  /** What the "+" menu opens: a terminal is always a new one. */
+  function openFromMenu(tab: PanelTab) {
+    if (isTerminalTab(tab)) void newTerminal();
+    else void showTab(tab);
+  }
+
   /** A file somebody activated in the conversation, for the Files tab to open. */
   let fileAsked: { file: string; line?: number; nonce: number } | null = $state(null);
 
@@ -753,6 +799,8 @@
 
   async function closeTabOf(tab: PanelTab) {
     const inside = focusInPanel();
+    // A terminal's X ends its shell and what it launched (D5).
+    if (isTerminalTab(tab)) await endTerminal(terminalKey(sessionId, tab));
     const next = closePanelTab(panel, tab);
     setPanel(next);
     if (!inside) return;
@@ -776,6 +824,8 @@
         const inside = focusInPanel();
         setPanel(togglePanel(panel, panelEntries[0].id as PanelTab));
         if (inside) focusWriting();
+      } else if (isTerminalTab(what)) {
+        void showTerminal();
       } else if (panelEntries.some((entry) => entry.id === what)) {
         void showTab(what);
       }
@@ -1429,7 +1479,7 @@
       {#if !panel.open}
         <!-- The way into the panel while it is closed; open, its strip carries
              the same control. -->
-        <PanelMenu entries={panelEntries} {mac} onOpen={(tab) => void showTab(tab)} />
+        <PanelMenu entries={panelEntries} {mac} onOpen={openFromMenu} />
       {/if}
     </div>
   </div>
@@ -1872,7 +1922,7 @@
       entries={panelEntries}
       {mac}
       onFront={(tab) => setPanel({ ...panel, front: tab })}
-      onOpen={(tab) => void showTab(tab)}
+      onOpen={openFromMenu}
       onCloseTab={(tab) => void closeTabOf(tab)}
       onHide={hidePanel}
       onWidth={onPanelWidth}
@@ -1900,6 +1950,13 @@
             participants={members}
             {queued}
             {onOpenSession}
+          />
+        {:else if isTerminalTab(id) && projectRoot}
+          <PanelTerminal
+            host={sessionId}
+            tab={id}
+            folder={projectRoot}
+            shown={active && panel.open && panel.front === id}
           />
         {:else if id === "files" && projectRoot}
           <PanelFiles

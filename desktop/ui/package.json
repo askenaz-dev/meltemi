@@ -18,6 +18,7 @@
     "test:full-ui": "node scripts/forge-browser-smoke.mjs full",
     "test:notices-ui": "node scripts/forge-browser-smoke.mjs notices",
     "test:panels-ui": "node scripts/forge-browser-smoke.mjs panels",
+    "test:terminal-ui": "node scripts/forge-browser-smoke.mjs terminal",
     "gen:forms": "node scripts/gen-method-forms.mjs",
     "check:forms": "node scripts/gen-method-forms.mjs --check",
     "test": "node --test \"tests/*.test.ts\""
