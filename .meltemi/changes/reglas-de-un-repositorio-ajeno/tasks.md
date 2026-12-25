@@ -51,12 +51,12 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
 
 ## 3. Cierre
 
-- [ ] 3.1 Revisión independiente: otra sesión, sin ver este diseño, intenta que
+- [x] 3.1 Revisión independiente: otra sesión, sin ver este diseño, intenta que
   una regla del repositorio rija sin aceptación. Como mínimo: una regla igual salvo
   mayúsculas o espacios, el archivo detrás de un enlace, un cambio entre mirar y
   aceptar, la aceptación escrita por una edición, por un traslado de carpeta y por
   un comando, un worktree de tarea, y el proyecto abierto por otra ruta. Cada
-  hallazgo, con su prueba. Nota en `docs/qa/`
+  hallazgo, con su prueba. Nota en `docs/qa/2026-12-25-reglas-de-un-repositorio-ajeno-revision.md`: ninguna forma encontrada; 18 pruebas en la suite
 - [x] 3.2 Documentación en español e inglés: `docs/sesion-libre.md` y su par en
   `docs/es/`, qué ve quien actualiza, el design system y `docs/plan-de-cambios.md`
 - [ ] 3.3 Gates verdes, `meltemi validate` limpio y `meltemi verify` con todos los
