@@ -843,3 +843,82 @@ async fn what_governs_a_session_lists_what_waits_apart() {
     bench.answer(&request, "reject").await;
     bench.end();
 }
+
+#[tokio::test]
+async fn accepting_resolves_what_waited_and_withdrawing_asks_again() {
+    // Scenario: Aceptar resuelve lo que esperaba
+    // Scenario: Retirar devuelve la pregunta
+    let bench = Bench::new("live", THREE, None, false).await;
+    let session = bench.run("autonomous", &["npm test"]).await;
+    let request = bench.waiting(1).await.remove(0);
+    assert_eq!(request["command"], "npm test");
+
+    let seen = bench.project_rules().await;
+    let npm = seen["rules"][0]["rule"].clone();
+    let accepted = bench
+        .change_rules(&seen["fingerprint"], "accept", json!([npm]))
+        .await;
+    assert_eq!(accepted["sessions"], 1, "{accepted:#}");
+    assert_eq!(accepted["resolved"], 1, "{accepted:#}");
+    assert_eq!(accepted["listing"]["waiting"], 2, "the others keep waiting");
+    let decisions = bench.decided(&session, 1).await;
+    assert_eq!(decisions[0]["decidedBy"], "rule", "{decisions:#?}");
+    assert_eq!(decisions[0]["rule"], npm, "{decisions:#?}");
+    let logged = bench
+        .recorded(&session, "permission_rules_accepted", 1)
+        .await;
+    assert_eq!(logged[0]["rules"], json!([npm]));
+    assert!(
+        logged[0]["file"]
+            .as_str()
+            .is_some_and(|file| file.ends_with("permissions.toml")),
+        "{logged:#?}"
+    );
+    bench.parked(&session).await;
+
+    // Taken back: it governs no more from the next request.
+    let now = bench.project_rules().await;
+    let withdrawn = bench
+        .change_rules(&now["fingerprint"], "withdraw", json!([npm]))
+        .await;
+    assert_eq!(withdrawn["sessions"], 1, "{withdrawn:#}");
+    assert_eq!(withdrawn["listing"]["waiting"], 3);
+    let logged = bench
+        .recorded(&session, "permission_rules_withdrawn", 1)
+        .await;
+    assert_eq!(logged[0]["rules"], json!([npm]));
+    bench
+        .ask(
+            methods::SESSION_DIRECT,
+            json!({
+                "projectRoot": bench.root,
+                "sessionId": session,
+                "instruction": bench.work(&["npm test"], &[], None),
+                "detach": true
+            }),
+        )
+        .await;
+    let again = bench.waiting(1).await.remove(0);
+    assert_eq!(again["sessionId"], session.as_str());
+    assert_eq!(again["command"], "npm test");
+    bench.answer(&again, "reject").await;
+    bench.end();
+}
+
+#[tokio::test]
+async fn an_edit_of_the_file_in_a_live_session_grants_nothing_until_accepted() {
+    // What enters a live session is the rule accepted, not the file.
+    let bench = Bench::new("edited", "", None, false).await;
+    let session = bench.run("autonomous", &["npm test"]).await;
+    let request = bench.waiting(1).await.remove(0);
+    bench.rules(NPM_TEST);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(bench.waiting(1).await[0]["requestId"], request["requestId"]);
+    let seen = bench.project_rules().await;
+    let accepted = bench
+        .change_rules(&seen["fingerprint"], "accept", json!([]))
+        .await;
+    assert_eq!(accepted["resolved"], 1, "{accepted:#}");
+    assert_eq!(bench.decided(&session, 1).await[0]["decidedBy"], "rule");
+    bench.end();
+}

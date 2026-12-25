@@ -27,7 +27,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   huella; los dos eventos; `project/list` y `permission/rules` con las que esperan
   (D5, D6). Esquemas en `proto/schemas/v1/` y casos de conformidad, incluida la
   huella que no coincide
-- [ ] 1.7 Aceptar rige en las sesiones vivas del proyecto y resuelve lo que
+- [x] 1.7 Aceptar rige en las sesiones vivas del proyecto y resuelve lo que
   esperaba; retirar rige desde la siguiente petición (D5), con e2e
 - [ ] 1.8 CLI: `projects rules`, `projects accept <raíz> <huella> [<n>…]`,
   `projects withdraw`, la línea de `rules <sesión>`; ayuda y referencia

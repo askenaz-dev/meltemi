@@ -3791,13 +3791,63 @@ async fn handle_accept_rules(params: Value, state: &Arc<DaemonState>) -> Result<
 
 /// Puts what a person accepted in force in the live sessions of the project,
 /// and takes out what they withdrew. Answers how many sessions it reached and
-/// how many waiting requests it resolved.
+/// how many waiting requests it resolved (reglas-de-un-repositorio-ajeno D5).
+///
+/// What enters is the rule accepted, not the file: an edit of the file in the
+/// middle of a session still grants nothing. A session of one of the
+/// project's task worktrees is the project's. A flow with rules of its own is
+/// not reached.
 async fn reach_live_sessions(
-    _state: &Arc<DaemonState>,
-    _root: &std::path::Path,
-    _applied: &crate::accepted_rules::Applied,
+    state: &Arc<DaemonState>,
+    root: &std::path::Path,
+    applied: &crate::accepted_rules::Applied,
 ) -> (u32, u32) {
-    (0, 0)
+    if applied.accepted.is_empty() && applied.withdrawn.is_empty() {
+        return (0, 0);
+    }
+    let project = crate::paths::project_key(root);
+    let file = applied.listing.file.display().to_string();
+    let mut reached = 0;
+    let mut resolved = 0;
+    for (session_id, session) in state.sessions.all_governed().await {
+        if crate::paths::project_key(session.governance.project()) != project {
+            continue;
+        }
+        reached += 1;
+        for rule in &applied.withdrawn {
+            session.governance.withdraw(rule);
+        }
+        for rule in &applied.accepted {
+            session.governance.add(rule);
+        }
+        if !applied.withdrawn.is_empty() {
+            append(
+                &session.log,
+                meltemi_proto::SessionEventKind::PermissionRulesWithdrawn {
+                    rules: applied.withdrawn.clone(),
+                    file: file.clone(),
+                },
+            )
+            .await;
+        }
+        if !applied.accepted.is_empty() {
+            append(
+                &session.log,
+                meltemi_proto::SessionEventKind::PermissionRulesAccepted {
+                    rules: applied.accepted.clone(),
+                    file: file.clone(),
+                },
+            )
+            .await;
+            // What was waiting and an accepted rule now grants goes through,
+            // with the rule as what decided it.
+            resolved += state.pending.settle(&session_id, &session.governance).await;
+        }
+    }
+    (
+        u32::try_from(reached).unwrap_or(u32::MAX),
+        u32::try_from(resolved).unwrap_or(u32::MAX),
+    )
 }
 
 /// `permission/forget`: take back a rule of a live session.
