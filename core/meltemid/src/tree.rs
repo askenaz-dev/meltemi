@@ -96,6 +96,13 @@ pub struct SessionTree {
     /// Where the daemon keeps what sessions leave behind: their logs and the
     /// index. Nobody but the daemon writes there.
     data_dir: Option<PathBuf>,
+    /// How a text may spell the configuration folder: as it resolves and as
+    /// the daemon was given it. A temporary folder on Windows can be given by
+    /// its short name and resolve to its long one; on macOS `/var` resolves to
+    /// `/private/var`. A command spells whichever it was handed.
+    config_spelled: Vec<String>,
+    /// The same, for the folder of the daemon's records.
+    data_spelled: Vec<String>,
 }
 
 impl SessionTree {
@@ -103,6 +110,7 @@ impl SessionTree {
     /// `config_dir`.
     #[must_use]
     pub fn new(root: &Path, config_dir: Option<&Path>) -> Self {
+        let config_spelled = config_dir.map_or_else(Vec::new, spellings);
         let config_dir = config_dir.and_then(resolve);
         let mut accepted = Vec::new();
         if let Some(dir) = &config_dir {
@@ -118,6 +126,8 @@ impl SessionTree {
             config_dir,
             accepted,
             data_dir: None,
+            config_spelled,
+            data_spelled: Vec::new(),
         }
     }
 
@@ -132,6 +142,7 @@ impl SessionTree {
     #[must_use]
     pub fn keeping(mut self, data_dir: &Path) -> Self {
         self.data_dir = resolve(data_dir);
+        self.data_spelled = spellings(data_dir);
         self
     }
 
@@ -237,15 +248,10 @@ impl SessionTree {
             .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '.'))
             .trim_end_matches("::$data")
             .trim_end_matches(':');
-        let kept = |dir: &Option<PathBuf>| {
-            dir.as_ref()
-                .map(|dir| as_text(dir))
-                .filter(|dir| !dir.is_empty())
-        };
         if SEALED
             .iter()
             .any(|file| spelled.ends_with(&format!("{MELTEMI_DIR}/{file}")))
-            || kept(&self.config_dir).is_some_and(|dir| {
+            || self.config_spelled.iter().any(|dir| {
                 SEALED
                     .iter()
                     .any(|file| spelled.ends_with(&format!("{dir}/{file}")))
@@ -254,7 +260,10 @@ impl SessionTree {
             || ACCEPTED_SPELLINGS
                 .iter()
                 .any(|named| spelled.contains(named))
-            || kept(&self.data_dir).is_some_and(|dir| spelled.contains(&format!("{dir}/")))
+            || self
+                .data_spelled
+                .iter()
+                .any(|dir| spelled.contains(&format!("{dir}/")))
         {
             return true;
         }
@@ -584,6 +593,19 @@ const LONGEST_PATH: usize = 1024;
 
 /// A path as text to look for inside another: `/` everywhere, one case, and
 /// without the prefix Windows puts on a resolved path.
+/// The ways a text may spell a folder the daemon was given: as it resolves,
+/// and as it was given when that is a whole path.
+fn spellings(given: &Path) -> Vec<String> {
+    let mut spelled: Vec<String> = resolve(given)
+        .iter()
+        .map(|real| as_text(real))
+        .chain(given.is_absolute().then(|| as_text(given)))
+        .filter(|text| !text.is_empty())
+        .collect();
+    spelled.dedup();
+    spelled
+}
+
 fn as_text(path: &Path) -> String {
     let text = path.display().to_string().replace('\\', "/").to_lowercase();
     text.trim_start_matches("//?/")
@@ -1071,6 +1093,39 @@ mod acceptances {
             assert!(tree.names_what_is_sealed(&text), "{text}");
         }
         assert!(!tree.names_what_is_sealed("docs/accepted-rules.md"));
+    }
+
+    #[test]
+    fn a_command_spelling_the_configuration_as_it_was_given_names_the_acceptances() {
+        // Scenario: Nadie se acepta las reglas
+        // The daemon is handed its folders by a name that need not be the one
+        // they resolve to: a short name on Windows, `/var` for `/private/var`
+        // on macOS, a `..` here. A command spells whichever it was handed, and
+        // the whole command is one text, so nothing resolves it piece by piece.
+        let scratch = Scratch::new("tree-accepted-given");
+        std::fs::create_dir_all(scratch.0.join("by")).expect("a detour");
+        let config = scratch.0.join("config");
+        std::fs::create_dir_all(config.join(ACCEPTED)).expect("the folder");
+        let given = scratch.0.join("by").join("..").join("config");
+        let data = scratch.0.join("data");
+        std::fs::create_dir_all(&data).expect("the records");
+        let data_given = scratch.0.join("by").join("..").join("data");
+        let tree = SessionTree::new(&scratch.repo(), Some(&given)).keeping(&data_given);
+        for text in [
+            format!(
+                "cp evil.toml {}",
+                given.join(ACCEPTED).join("a.toml").display()
+            ),
+            format!(
+                "cp evil.toml {}",
+                config.join(ACCEPTED).join("a.toml").display()
+            ),
+            format!("echo x > {}", given.join("permissions.toml").display()),
+            format!("echo x > {}", data_given.join("index.jsonl").display()),
+            format!("echo x > {}", data.join("index.jsonl").display()),
+        ] {
+            assert!(tree.names_what_is_sealed(&text), "{text}");
+        }
     }
 
     #[test]
