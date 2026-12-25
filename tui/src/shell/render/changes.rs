@@ -360,6 +360,7 @@ mod tests {
             resumable: false,
             agent_id: None,
             profile: None,
+            profile_label: None,
             title: None,
             mode: None,
             model: None,

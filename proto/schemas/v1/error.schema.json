@@ -34,6 +34,45 @@
         "leverRefused": {
           "$ref": "#/$defs/leverRefusal",
           "description": "The lever a session refused when it opened, when the error is that refusal (2007): the same record its log keeps, so a surface can say it in its own words."
+        },
+        "subscriptionRefused": {
+          "$ref": "#/$defs/subscriptionRefusal",
+          "description": "Why linking, renaming or unlinking a subscription was refused (2005), and which request field it is about, so a surface can say it in its own language beside that field. detail and remedy carry the same in English prose, for whoever does not know the reason."
+        }
+      }
+    },
+    "subscriptionRefusal": {
+      "type": "object",
+      "description": "A refused subscription/link, subscription/rename or subscription/unlink, as data.",
+      "required": [
+        "reason"
+      ],
+      "properties": {
+        "reason": {
+          "type": "string",
+          "enum": [
+            "label_empty",
+            "label_too_long",
+            "label_invalid",
+            "label_taken",
+            "name_invalid",
+            "name_taken",
+            "context_var_required",
+            "context_var_invalid",
+            "agent_unknown",
+            "hand_written",
+            "not_found"
+          ],
+          "description": "label_empty: no free name, or only blanks, and no identifier either; label_too_long: more than 60 characters; label_invalid: a line break or another control character; label_taken: another configuration of the same agent reads the same, whatever the case; name_invalid: the identifier is not a safe kebab-case path component, or is a device name Windows reserves; name_taken: the identifier names a catalog agent or another profile; context_var_required: the agent declares no context variable and none was given; context_var_invalid: the variable given is not shaped like an environment variable, or is one of Meltemi's own; agent_unknown: the agent is not in the fleet catalog; hand_written: the profile lives in hand-written configuration, not in the managed store; not_found: no profile by that identifier. A client that meets a reason it does not know shows detail and remedy."
+        },
+        "field": {
+          "type": "string",
+          "enum": [
+            "label",
+            "name",
+            "contextVar"
+          ],
+          "description": "The request field the reason is about, by its contract name. Absent when the reason is about none."
         }
       }
     },
@@ -233,7 +272,7 @@
         },
         "2005": {
           "kind": "subscription_refused",
-          "description": "A subscription link or unlink was refused: the catalog entry declares no auth-context variable, the name is invalid or already linked, or the profile lives in hand-written configuration. The detail says which and the remedy says what to do instead."
+          "description": "A subscription link, rename or unlink was refused: the catalog entry declares no auth-context variable, the name or the identifier is invalid or already taken, or the profile lives in hand-written configuration. The detail says which and the remedy says what to do instead; data.subscriptionRefused carries the reason and the field it is about, as data."
         },
         "2006": {
           "kind": "lever_not_supported",

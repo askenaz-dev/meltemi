@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  configurationOf,
   BUCKET_ORDER,
   STOPPED_SHOWN,
   agentLabelOf,
@@ -225,4 +226,16 @@ test("the bucket order is the table, not a coincidence of the first input", () =
   // them from diverging reads THIS constant, so it has to be the one the
   // splitter uses.
   assert.deepEqual([...BUCKET_ORDER], ["decision", "instruction", "working", "stopped"]);
+});
+
+// Scenario: Renombrar se ve en las sesiones que ya corrieron
+test("a session is named by the name its configuration has today, or by its identifier", () => {
+  // The daemon resolves the name when it lists: a rename reaches every session
+  // that already ran, without this surface keeping a copy of any name.
+  assert.equal(configurationOf({ profile: "trabajo", profileLabel: "Cliente A" }), "Cliente A");
+  // The configuration no longer exists, or the daemon predates free names: the
+  // identifier, which is the truth that is left.
+  assert.equal(configurationOf({ profile: "trabajo" }), "trabajo");
+  // The agent's default: nothing to name.
+  assert.equal(configurationOf({}), null);
 });

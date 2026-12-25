@@ -870,6 +870,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
                 FleetAgent {
                     model: None,
@@ -893,6 +895,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
                 FleetAgent {
                     model: None,
@@ -916,6 +920,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
                 // A launch profile row: a catalog agent under a selected auth
                 // context (flota-multiproveedor).
@@ -941,6 +947,8 @@ fn fleet_conforms() {
                     legal_status: None,
                     legal_note: None,
                     auth_context_var: None,
+                    origin: None,
+                    context_vars: Vec::new(),
                 },
             ],
         },
@@ -985,6 +993,7 @@ fn session_list_and_log_conform() {
         // The additive resolution fields (multiproyecto-suscripciones D4).
         agent_id: Some("opencode".into()),
         profile: Some("work".into()),
+        profile_label: None,
         // And what the session is about (titulo-de-sesion D3).
         title: Some("Corregir el login del portal".into()),
     };
@@ -4045,6 +4054,7 @@ fn error_data_conforms() {
             remedy: Some("Set agent.command in your meltemi config.".into()),
             candidates: None,
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     assert_conforms(
@@ -4056,6 +4066,7 @@ fn error_data_conforms() {
             remedy: None,
             candidates: None,
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     // A lever refused when its session opened (2007) carries the record the
@@ -4074,6 +4085,7 @@ fn error_data_conforms() {
             more: 315,
             left: None,
         }),
+        subscription_refused: None,
     };
     assert_conforms("error", "errorData", &refused);
     let value = serde_json::to_value(&refused).unwrap();
@@ -4116,6 +4128,7 @@ fn resolution_refusals_carry_the_fleet_candidates() {
                     .collect(),
             ),
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     // A detected candidate needs no remedy at all.
@@ -4134,6 +4147,7 @@ fn resolution_refusals_carry_the_fleet_candidates() {
                 remedy_command: None,
             }]),
             lever_refused: None,
+            subscription_refused: None,
         },
     );
     // The fleet was consulted and nothing was found: an answer, not an omission.
@@ -4146,6 +4160,7 @@ fn resolution_refusals_carry_the_fleet_candidates() {
             remedy: Some("Install one of the supported CLIs.".into()),
             candidates: Some(vec![]),
             lever_refused: None,
+            subscription_refused: None,
         },
     );
 
@@ -4335,6 +4350,8 @@ fn a_fleet_row_may_declare_its_auth_context_variable() {
         legal_status: None,
         legal_note: None,
         auth_context_var: None,
+        origin: None,
+        context_vars: Vec::new(),
     };
     let declared = FleetAgent {
         model: None,
@@ -4383,6 +4400,8 @@ fn a_fleet_row_names_the_version_its_level_was_verified_against() {
         legal_status: None,
         legal_note: None,
         auth_context_var: None,
+        origin: None,
+        context_vars: Vec::new(),
     };
     assert_conforms("fleet", "fleetAgent", &verified);
     let value = serde_json::to_value(&verified).unwrap();
@@ -4415,8 +4434,8 @@ fn subscription_link_and_unlink_conform() {
         "linkParams",
         &SubscriptionLinkParams {
             agent: "provider-a".into(),
-            name: "work".into(),
-            context_var: None,
+            name: Some("work".into()),
+            ..Default::default()
         },
     );
     let gesture = LoginGesture {
@@ -4435,6 +4454,9 @@ fn subscription_link_and_unlink_conform() {
             profile: "work".into(),
             agent: "provider-a".into(),
             gesture,
+            label: None,
+            reuses_context_dir: false,
+            dry_run: false,
         },
     );
     assert_conforms(
@@ -4473,6 +4495,589 @@ fn subscription_link_and_unlink_conform() {
             "gesture": { "var": "", "value": "x", "hint": "h", "posix": "p", "powershell": "w" }
         }),
     );
+}
+
+/// What `subscription/link` required and answered before free names
+/// (vincular-suscripciones), frozen here: the older side of every case below.
+fn link_contract_before_free_names(def: &str) -> jsonschema::Validator {
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": format!("#/$defs/{def}"),
+        "$defs": {
+            "linkParams": {
+                "type": "object",
+                "required": ["agent", "name"],
+                "properties": {
+                    "agent": { "type": "string", "minLength": 1 },
+                    "name": { "type": "string", "minLength": 1, "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+                    "contextVar": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{0,79}$" }
+                }
+            },
+            "loginGesture": {
+                "type": "object",
+                "required": ["var", "value", "hint", "posix", "powershell"]
+            },
+            "linkResult": {
+                "type": "object",
+                "required": ["profile", "agent", "gesture"],
+                "properties": {
+                    "profile": { "type": "string", "minLength": 1 },
+                    "agent": { "type": "string", "minLength": 1 },
+                    "gesture": { "$ref": "#/$defs/loginGesture" }
+                }
+            }
+        }
+    });
+    jsonschema::options()
+        .build(&schema)
+        .expect("the frozen contract compiles")
+}
+
+fn link_gesture() -> LoginGesture {
+    LoginGesture {
+        var: "PROVIDER_CONTEXT_DIR".into(),
+        value: "/home/u/.local/share/meltemi/subscriptions/cuenta-del-trabajo".into(),
+        hint: "provider login".into(),
+        posix: "PROVIDER_CONTEXT_DIR='/home/u/ctx' provider login".into(),
+        powershell: "$env:PROVIDER_CONTEXT_DIR = '/home/u/ctx'; provider login".into(),
+    }
+}
+
+/// A configuration is linked by a free name, and the identifier is the daemon's
+/// to derive (flota-en-arbol design D4). `name` is still the identifier, and it
+/// is still accepted alone.
+// Scenario: El contrato conserva sus nombres
+#[test]
+fn a_configuration_is_linked_by_a_free_name_or_by_its_identifier() {
+    // The free name alone, as a new surface sends it.
+    let by_label = SubscriptionLinkParams {
+        agent: "provider-a".into(),
+        label: Some("Cuenta del trabajo".into()),
+        ..Default::default()
+    };
+    assert_conforms("subscription", "linkParams", &by_label);
+    let wire = serde_json::to_value(&by_label).unwrap();
+    assert!(
+        wire.get("name").is_none() && wire.get("dryRun").is_none(),
+        "what was not chosen is not sent: {wire}"
+    );
+
+    // The query that creates nothing, and the name with the identifier fixed.
+    assert_conforms(
+        "subscription",
+        "linkParams",
+        &SubscriptionLinkParams {
+            dry_run: true,
+            ..by_label.clone()
+        },
+    );
+    assert_conforms(
+        "subscription",
+        "linkParams",
+        &SubscriptionLinkParams {
+            name: Some("trabajo".into()),
+            ..by_label.clone()
+        },
+    );
+
+    // Quotes, a backslash, accents and an emoji are a name; a line break, an
+    // empty string and sixty-one characters are not.
+    for label in [r#"El "equipo" de C:\trabajo"#, "Ñandú 2 🚀", "it's mine"] {
+        assert_conforms(
+            "subscription",
+            "linkParams",
+            &json!({ "agent": "provider-a", "label": label }),
+        );
+    }
+    for bad in ["", "dos\nlíneas", "tab\tulado", &"x".repeat(61)] {
+        assert_rejected(
+            "subscription",
+            "linkParams",
+            &json!({ "agent": "provider-a", "label": bad }),
+        );
+    }
+    assert_conforms(
+        "subscription",
+        "linkParams",
+        &json!({ "agent": "provider-a", "label": "ñ".repeat(60) }),
+    );
+    // Neither a name nor an identifier is not a link.
+    assert_rejected(
+        "subscription",
+        "linkParams",
+        &json!({ "agent": "provider-a" }),
+    );
+
+    // The answer says the identifier, the name, and what it found.
+    let answer = SubscriptionLinkResult {
+        profile: "cuenta-del-trabajo".into(),
+        agent: "provider-a".into(),
+        gesture: link_gesture(),
+        label: Some("Cuenta del trabajo".into()),
+        reuses_context_dir: true,
+        dry_run: true,
+    };
+    assert_conforms("subscription", "linkResult", &answer);
+    let wire = serde_json::to_value(&answer).unwrap();
+    assert_eq!(wire["reusesContextDir"], true);
+    assert_eq!(wire["dryRun"], true);
+    let created = SubscriptionLinkResult {
+        reuses_context_dir: false,
+        dry_run: false,
+        ..answer
+    };
+    let wire = serde_json::to_value(&created).unwrap();
+    assert!(
+        wire.get("dryRun").is_none() && wire.get("reusesContextDir").is_none(),
+        "a real link of a fresh directory says neither: {wire}"
+    );
+}
+
+/// The two directions of an upgrade that does not happen everywhere at once.
+// Scenario: Un cliente anterior sigue vinculando con el identificador
+// Scenario: El contrato conserva sus nombres
+#[test]
+fn linking_holds_between_a_client_and_a_daemon_of_different_ages() {
+    // An older client against this daemon: what it sends is still a link, and
+    // it reads here as the identifier with no free name.
+    let from_older = json!({ "agent": "provider-a", "name": "work" });
+    assert!(link_contract_before_free_names("linkParams").is_valid(&from_older));
+    assert_conforms("subscription", "linkParams", &from_older);
+    let read: SubscriptionLinkParams = serde_json::from_value(from_older).unwrap();
+    assert_eq!(read.name.as_deref(), Some("work"));
+    assert_eq!(read.label, None);
+    assert!(!read.dry_run, "an older client never asks without doing");
+
+    // And what this daemon answers still has everything that client requires.
+    let answer = serde_json::to_value(SubscriptionLinkResult {
+        profile: "work".into(),
+        agent: "provider-a".into(),
+        gesture: link_gesture(),
+        label: Some("work".into()),
+        reuses_context_dir: true,
+        dry_run: false,
+    })
+    .unwrap();
+    assert!(
+        link_contract_before_free_names("linkResult").is_valid(&answer),
+        "the answer keeps profile, agent and gesture: {answer}"
+    );
+
+    // This client against an older daemon: its answer has no name of its own
+    // and says nothing about the directory, and both read as their absence.
+    let from_older_daemon = json!({
+        "profile": "work",
+        "agent": "provider-a",
+        "gesture": serde_json::to_value(link_gesture()).unwrap(),
+    });
+    assert_conforms("subscription", "linkResult", &from_older_daemon);
+    let read: SubscriptionLinkResult = serde_json::from_value(from_older_daemon).unwrap();
+    assert_eq!(read.label, None);
+    assert!(!read.reuses_context_dir && !read.dry_run);
+
+    // A free name, or a query, sent to a daemon that knows neither carries no
+    // `name`, so that daemon refuses the request instead of creating a link
+    // nobody asked for: an older daemon would ignore `dryRun`.
+    let query = serde_json::to_value(SubscriptionLinkParams {
+        agent: "provider-a".into(),
+        label: Some("Cuenta del trabajo".into()),
+        dry_run: true,
+        ..Default::default()
+    })
+    .unwrap();
+    assert!(
+        !link_contract_before_free_names("linkParams").is_valid(&query),
+        "an older daemon does not take this for a link: {query}"
+    );
+}
+
+/// Renaming changes the name a surface shows and nothing else (flota-en-arbol
+/// design D4): the answer carries the identifier that was asked for.
+// Scenario: Renombrar conserva el identificador y la carpeta
+#[test]
+fn subscription_rename_conforms() {
+    assert_eq!(methods::SUBSCRIPTION_RENAME, "subscription/rename");
+    assert_conforms(
+        "subscription",
+        "renameParams",
+        &SubscriptionRenameParams {
+            name: "trabajo".into(),
+            label: "Cliente «A»".into(),
+        },
+    );
+    assert_conforms(
+        "subscription",
+        "renameResult",
+        &SubscriptionRenameResult {
+            profile: "trabajo".into(),
+            agent: "provider-a".into(),
+            label: "Cliente «A»".into(),
+        },
+    );
+    // The new name follows the rules of a free name, by schema.
+    for bad in ["", "dos\nlíneas", &"x".repeat(61)] {
+        assert_rejected(
+            "subscription",
+            "renameParams",
+            &json!({ "name": "trabajo", "label": bad }),
+        );
+    }
+    // Both halves are required: a rename without a name is not a rename.
+    assert_rejected(
+        "subscription",
+        "renameParams",
+        &json!({ "name": "trabajo" }),
+    );
+    assert_rejected(
+        "subscription",
+        "renameParams",
+        &json!({ "label": "Cliente A" }),
+    );
+    assert_rejected(
+        "subscription",
+        "renameResult",
+        &json!({ "profile": "trabajo", "agent": "provider-a" }),
+    );
+}
+
+/// Every reason a subscription is refused for, with its word on the wire and
+/// the field it is about. One case each (flota-en-arbol design D5).
+const SUBSCRIPTION_REFUSALS: [(SubscriptionRefusalReason, &str, Option<&str>); 11] = [
+    (
+        SubscriptionRefusalReason::LabelEmpty,
+        "label_empty",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::LabelTooLong,
+        "label_too_long",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::LabelInvalid,
+        "label_invalid",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::LabelTaken,
+        "label_taken",
+        Some("label"),
+    ),
+    (
+        SubscriptionRefusalReason::NameInvalid,
+        "name_invalid",
+        Some("name"),
+    ),
+    (
+        SubscriptionRefusalReason::NameTaken,
+        "name_taken",
+        Some("name"),
+    ),
+    (
+        SubscriptionRefusalReason::ContextVarRequired,
+        "context_var_required",
+        Some("contextVar"),
+    ),
+    (
+        SubscriptionRefusalReason::ContextVarInvalid,
+        "context_var_invalid",
+        Some("contextVar"),
+    ),
+    (
+        SubscriptionRefusalReason::AgentUnknown,
+        "agent_unknown",
+        None,
+    ),
+    (SubscriptionRefusalReason::HandWritten, "hand_written", None),
+    (SubscriptionRefusalReason::NotFound, "not_found", None),
+];
+
+/// What an error carried before the reason travelled as data, frozen: the
+/// older side of the cases below.
+fn error_data_before_reasons() -> jsonschema::Validator {
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["kind", "detail"],
+        "properties": {
+            "kind": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+            "detail": { "type": "string" },
+            "remedy": { "type": "string" }
+        }
+    });
+    jsonschema::options()
+        .build(&schema)
+        .expect("the frozen contract compiles")
+}
+
+// Scenario: El nombre vacío nombra su campo
+// Scenario: La prosa se conserva para quien no conoce el motivo
+#[test]
+fn a_subscription_refusal_says_its_reason_and_its_field_as_data() {
+    for (reason, word, field) in SUBSCRIPTION_REFUSALS {
+        let data = ErrorData {
+            kind: "subscription_refused".into(),
+            detail: format!("what went wrong ({word})"),
+            remedy: Some("what to do instead".into()),
+            candidates: None,
+            lever_refused: None,
+            subscription_refused: Some(reason.into()),
+        };
+        assert_conforms("error", "errorData", &data);
+        let wire = serde_json::to_value(&data).unwrap();
+        assert_eq!(wire["subscriptionRefused"]["reason"], word);
+        match field {
+            Some(name) => assert_eq!(wire["subscriptionRefused"]["field"], name, "{word}"),
+            None => assert!(
+                wire["subscriptionRefused"].get("field").is_none(),
+                "{word} is about no field, and says none"
+            ),
+        }
+        // The prose is still there, and it is all an older client needs.
+        assert_eq!(wire["kind"], "subscription_refused");
+        assert_eq!(wire["detail"], format!("what went wrong ({word})"));
+        assert_eq!(wire["remedy"], "what to do instead");
+        assert!(
+            error_data_before_reasons().is_valid(&wire),
+            "an older client still reads this error: {wire}"
+        );
+        // And it reads back as what was sent.
+        let read: ErrorData = serde_json::from_value(wire).unwrap();
+        assert_eq!(read.subscription_refused, Some(reason.into()));
+    }
+
+    // The list above is the schema's list: a reason added to one and not to
+    // the other fails here, not in front of a person.
+    let schema = schema_doc("error");
+    let in_schema: Vec<&str> =
+        schema["$defs"]["subscriptionRefusal"]["properties"]["reason"]["enum"]
+            .as_array()
+            .expect("the reasons are an enum")
+            .iter()
+            .map(|word| word.as_str().expect("a string"))
+            .collect();
+    let in_rust: Vec<&str> = SUBSCRIPTION_REFUSALS
+        .iter()
+        .map(|(_, word, _)| *word)
+        .collect();
+    assert_eq!(in_schema, in_rust);
+    let description = schema["$defs"]["subscriptionRefusal"]["properties"]["reason"]["description"]
+        .as_str()
+        .unwrap();
+    for word in &in_rust {
+        assert!(
+            description.contains(&format!("{word}:")),
+            "the schema says what `{word}` means"
+        );
+    }
+
+    // By schema, a reason is one of those and a refusal always has one.
+    assert_rejected(
+        "error",
+        "errorData",
+        &json!({ "kind": "subscription_refused", "detail": "d", "subscriptionRefused": { "reason": "because" } }),
+    );
+    assert_rejected(
+        "error",
+        "errorData",
+        &json!({ "kind": "subscription_refused", "detail": "d", "subscriptionRefused": { "field": "label" } }),
+    );
+}
+
+/// A client and a daemon of different ages, around a refusal.
+// Scenario: La prosa se conserva para quien no conoce el motivo
+#[test]
+fn a_refusal_holds_between_a_client_and_a_daemon_of_different_ages() {
+    // An older daemon sends the prose alone: it reads here with no reason, and
+    // the surface shows the prose, which is what it did before.
+    let from_older = json!({
+        "kind": "subscription_refused",
+        "detail": "`Not A Name` is not a valid link name",
+        "remedy": "Use kebab-case: lowercase letters, digits and single hyphens."
+    });
+    assert_conforms("error", "errorData", &from_older);
+    let read: ErrorData = serde_json::from_value(from_older).unwrap();
+    assert_eq!(read.subscription_refused, None);
+    assert!(read.remedy.is_some());
+
+    // A newer daemon sends a reason, and a field, this build has never heard
+    // of: the error still reads, with its prose, instead of failing whole.
+    let from_newer = json!({
+        "kind": "subscription_refused",
+        "detail": "the key is not in the vault",
+        "remedy": "Store it first.",
+        "subscriptionRefused": { "reason": "key_missing", "field": "keyName" }
+    });
+    let read: ErrorData = serde_json::from_value(from_newer).unwrap();
+    assert_eq!(read.detail, "the key is not in the vault");
+    let refusal = read.subscription_refused.expect("the refusal is kept");
+    assert_eq!(refusal.reason, SubscriptionRefusalReason::Unknown);
+    assert_eq!(refusal.field, Some(SubscriptionRefusalField::Unknown));
+    assert_eq!(refusal.reason.field(), None);
+
+    // What this build does not know it never sends.
+    assert!(serde_json::to_value(SubscriptionRefusalReason::Unknown).is_err());
+    assert!(serde_json::to_value(SubscriptionRefusalField::Unknown).is_err());
+}
+
+/// A catalog row as `fleet/list` required it before a configuration said its
+/// origin (flota-por-suscripcion), frozen: the older side of the cases below.
+fn fleet_row_before_origins() -> jsonschema::Validator {
+    let schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "required": ["id", "displayName", "source", "integrationLevel", "detected", "configured"],
+        "properties": {
+            "id": { "type": "string", "minLength": 1 },
+            "displayName": { "type": "string", "minLength": 1 },
+            "source": { "type": "string", "enum": ["registry", "custom", "profile"] },
+            "integrationLevel": { "type": "integer", "minimum": 1, "maximum": 4 },
+            "detected": { "type": "boolean" },
+            "configured": { "type": "boolean" },
+            "underlyingAgent": { "type": "string", "minLength": 1 }
+        }
+    });
+    jsonschema::options()
+        .build(&schema)
+        .expect("the frozen contract compiles")
+}
+
+fn profile_row(origin: Option<FleetProfileOrigin>) -> FleetAgent {
+    FleetAgent {
+        id: "trabajo".into(),
+        display_name: "Cuenta del trabajo".into(),
+        source: FleetAgentSource::Profile,
+        integration_level: 2,
+        verified_level: None,
+        verified_at: None,
+        verified_version: None,
+        mcp_support: true,
+        detected: true,
+        binary_path: None,
+        configured: false,
+        underlying_agent: Some("claude-code".into()),
+        layers: Vec::new(),
+        install_state: Some(FleetInstallState::Ready),
+        remedy: None,
+        remedy_command: None,
+        legal_status: None,
+        legal_note: None,
+        auth_context_var: None,
+        model: None,
+        effort: None,
+        context_vars: if origin.is_some() {
+            vec!["CLAUDE_CONFIG_DIR".into()]
+        } else {
+            Vec::new()
+        },
+        origin,
+    }
+}
+
+/// `fleet/list` says where each configuration was declared, and shows it by its
+/// free name (flota-en-arbol design D8).
+// Scenario: Una creada desde Meltemi se declara gestionada
+// Scenario: La que declara un proyecto no se confunde con la del usuario
+// Scenario: El contrato conserva sus nombres
+#[test]
+fn a_profile_row_declares_its_origin_and_an_older_client_still_reads_it() {
+    for (origin, word) in [
+        (FleetProfileOrigin::Managed, "managed"),
+        (FleetProfileOrigin::User, "user"),
+        (FleetProfileOrigin::Project, "project"),
+    ] {
+        let row = profile_row(Some(origin));
+        assert_conforms("fleet", "fleetAgent", &row);
+        let wire = serde_json::to_value(&row).unwrap();
+        assert_eq!(wire["origin"], word);
+        assert_eq!(wire["contextVars"], json!(["CLAUDE_CONFIG_DIR"]));
+        // The identifier is still in `id` and the name in `displayName`: an
+        // older client reads this row as it read every profile row.
+        assert_eq!(wire["id"], "trabajo");
+        assert_eq!(wire["displayName"], "Cuenta del trabajo");
+        assert!(
+            fleet_row_before_origins().is_valid(&wire),
+            "an older client still reads this row: {wire}"
+        );
+    }
+    // The three words are the schema's three.
+    let schema = schema_doc("fleet");
+    assert_eq!(
+        schema["$defs"]["fleetProfileOrigin"]["enum"],
+        json!(["managed", "user", "project"])
+    );
+
+    // A row from an older daemon says neither, and both read as their absence.
+    let older = serde_json::to_value(profile_row(None)).unwrap();
+    assert!(older.get("origin").is_none() && older.get("contextVars").is_none());
+    assert_conforms("fleet", "fleetAgent", &older);
+    let read: FleetAgent = serde_json::from_value(older).unwrap();
+    assert_eq!(read.origin, None);
+    assert!(read.context_vars.is_empty());
+
+    // An origin a newer daemon learns does not break the whole catalog here.
+    let mut newer = serde_json::to_value(profile_row(Some(FleetProfileOrigin::User))).unwrap();
+    newer["origin"] = json!("team_vault");
+    let read: FleetAgent = serde_json::from_value(newer.clone()).unwrap();
+    assert_eq!(read.origin, Some(FleetProfileOrigin::Unknown));
+    assert_eq!(read.display_name, "Cuenta del trabajo");
+    assert!(serde_json::to_value(FleetProfileOrigin::Unknown).is_err());
+    // By schema it is not an origin, and a variable has a name.
+    assert_rejected("fleet", "fleetAgent", &newer);
+    let mut nameless = serde_json::to_value(profile_row(Some(FleetProfileOrigin::User))).unwrap();
+    nameless["contextVars"] = json!([""]);
+    assert_rejected("fleet", "fleetAgent", &nameless);
+}
+
+/// A session carries the name its configuration goes by today, beside the
+/// identifier it ran under (flota-en-arbol design D10).
+// Scenario: La lista trae el nombre vigente
+// Scenario: Una configuración que ya no existe deja el identificador
+#[test]
+fn a_session_carries_the_name_of_its_configuration() {
+    let named = SessionInfo {
+        mode: None,
+        model: None,
+        effort: None,
+        session_id: "sess-1".into(),
+        agent_command: vec!["mock-agent".into()],
+        project_root: "C:\\repos\\fixture".into(),
+        state: SessionState::Ended,
+        level: 1,
+        final_status: Some(TurnStatus::Completed),
+        started_at: "2026-07-11T12:00:00Z".into(),
+        ended_at: Some("2026-07-11T12:05:00Z".into()),
+        resumable: false,
+        agent_id: Some("claude-code".into()),
+        profile: Some("trabajo".into()),
+        profile_label: Some("Cliente A".into()),
+        title: None,
+    };
+    assert_conforms("session-list", "sessionInfo", &named);
+    let wire = serde_json::to_value(&named).unwrap();
+    assert_eq!(wire["profile"], "trabajo");
+    assert_eq!(wire["profileLabel"], "Cliente A");
+
+    // The configuration is gone: the identifier stays and no name is sent.
+    let gone = SessionInfo {
+        profile_label: None,
+        ..named.clone()
+    };
+    assert_conforms("session-list", "sessionInfo", &gone);
+    let wire = serde_json::to_value(&gone).unwrap();
+    assert_eq!(wire["profile"], "trabajo");
+    assert!(
+        wire.get("profileLabel").is_none(),
+        "an absent name is omitted, never sent as null: {wire}"
+    );
+    // Which is byte for byte what an older daemon sends, and it reads here.
+    let read: SessionInfo = serde_json::from_value(wire).unwrap();
+    assert_eq!(read.profile_label, None);
+    assert_eq!(read.profile.as_deref(), Some("trabajo"));
+    // An empty name is a broken record, not an unknown.
+    let mut empty = serde_json::to_value(&named).unwrap();
+    empty["profileLabel"] = json!("");
+    assert_rejected("session-list", "sessionInfo", &empty);
 }
 
 #[test]

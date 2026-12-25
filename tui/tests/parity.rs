@@ -141,10 +141,14 @@ fn every_surface_that_starts_a_free_session_can_name_the_agent() {
         reference.contains("session <instruction> [project-root] [--agent <id|profile>]"),
         "the CLI's free-session verb advertises --agent"
     );
+    // The listing is a tree now (flota-en-arbol D9): a configuration is named
+    // UNDER the agent it runs, by the module the shell's Fleet view shares,
+    // rather than with the agent written beside it.
     let cli = fs::read_to_string(root.join("tui/src/run.rs")).expect("read the CLI renderer");
     assert!(
-        cli.contains("(profile → {underlying})"),
-        "the CLI names a profile's underlying agent beside it"
+        cli.contains("let tree = crate::shell::fleet_tree::build(&rows);")
+            && cli.contains("for config in &node.configs {"),
+        "the CLI names a profile under the agent it runs"
     );
 
     // Desktop: the composer sends the chosen entry as the contract's optional

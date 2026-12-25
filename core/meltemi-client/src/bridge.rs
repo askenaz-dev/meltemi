@@ -206,16 +206,33 @@ pub struct BridgeError {
     pub kind: String,
     pub detail: Option<String>,
     pub remedy: Option<String>,
+    /// What only one class of refusal carries, flattened into the error as the
+    /// daemon sent it.
+    ///
+    /// Boxed on purpose: these payloads exist for two kinds of refusal, and
+    /// inline they put every `Result<_, BridgeError>` in the crate over
+    /// clippy's large-error threshold to carry them.
+    #[serde(flatten)]
+    pub payload: Option<Box<RefusalPayload>>,
+}
+
+/// The structured half of a refusal that a surface acts on rather than reads.
+#[derive(Debug, Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefusalPayload {
     /// The fleet candidates a resolution refusal carries (2000/2001). Passed
     /// through so the surface can offer a choice instead of transcribing the
     /// lament; ids, detection and remedies only — the daemon never puts
     /// anything shaped like a secret in here (constitution §2).
-    ///
-    /// Boxed on purpose: this payload exists for one class of refusal, and an
-    /// inline vector puts every `Result<_, BridgeError>` in the crate over
-    /// clippy's large-error threshold to carry it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub candidates: Option<Box<Vec<meltemi_proto::AgentCandidate>>>,
+    pub candidates: Option<Vec<meltemi_proto::AgentCandidate>>,
+    /// Why a subscription was refused (2005), as the daemon sent it: the
+    /// reason and the field it is about. Passed through untouched, so the
+    /// surface can say it beside that field in its own language — and so a
+    /// reason this build has never heard of still reaches a surface that may
+    /// know it (flota-en-arbol design D5).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subscription_refused: Option<Value>,
 }
 
 impl BridgeError {
@@ -226,7 +243,7 @@ impl BridgeError {
             kind: "unreachable".into(),
             detail: Some(detail.into()),
             remedy: None,
-            candidates: None,
+            payload: None,
         }
     }
 }
@@ -248,12 +265,24 @@ impl From<RpcError> for BridgeError {
             .as_ref()
             .and_then(|d| d.get("candidates"))
             .and_then(|value| serde_json::from_value(value.clone()).ok());
+        let subscription_refused = error
+            .data
+            .as_ref()
+            .and_then(|d| d.get("subscriptionRefused"))
+            .filter(|value| value.is_object())
+            .cloned();
+        let payload = (candidates.is_some() || subscription_refused.is_some()).then(|| {
+            Box::new(RefusalPayload {
+                candidates,
+                subscription_refused,
+            })
+        });
         Self {
             code: Some(error.code),
             kind: get("kind").unwrap_or_else(|| "contract".into()),
             detail: get("detail"),
             remedy: get("remedy"),
-            candidates,
+            payload,
             message: error.message,
         }
     }
@@ -765,5 +794,68 @@ mod tests {
             .await
             .expect("the actor stops when the host is gone")
             .expect("cleanly");
+    }
+
+    #[test]
+    fn a_refusal_reaches_the_surface_with_its_structured_half_at_the_top() {
+        // Scenario: El rehúso aparece junto a su campo y en el idioma de la interfaz
+        // A subscription refusal: the reason and its field pass through as
+        // sent, beside the prose, so the surface can say it by the field.
+        let refused = RpcError {
+            code: 2005,
+            message: "subscription refused".into(),
+            data: Some(serde_json::json!({
+                "kind": "subscription_refused",
+                "detail": "Claude Code already has a configuration called `Trabajo`",
+                "remedy": "Choose a different name, or rename the other one.",
+                "subscriptionRefused": { "reason": "label_taken", "field": "label" },
+            })),
+        };
+        let wire = serde_json::to_value(BridgeError::from(refused)).unwrap();
+        assert_eq!(wire["code"], 2005);
+        assert_eq!(wire["kind"], "subscription_refused");
+        assert_eq!(wire["subscriptionRefused"]["reason"], "label_taken");
+        assert_eq!(wire["subscriptionRefused"]["field"], "label");
+        assert!(wire["detail"].as_str().unwrap().contains("Trabajo"));
+        assert!(wire.get("candidates").is_none() && wire.get("payload").is_none());
+
+        // A reason this build has never heard of is not dropped on the way.
+        let newer = RpcError {
+            code: 2005,
+            message: "subscription refused".into(),
+            data: Some(serde_json::json!({
+                "kind": "subscription_refused",
+                "detail": "the key is not in the vault",
+                "subscriptionRefused": { "reason": "key_missing", "field": "keyName" },
+            })),
+        };
+        let wire = serde_json::to_value(BridgeError::from(newer)).unwrap();
+        assert_eq!(wire["subscriptionRefused"]["reason"], "key_missing");
+
+        // A resolution refusal keeps its candidates where they always were.
+        let unresolved = RpcError::application_with_candidates(
+            2001,
+            "agent not detected",
+            "agent_not_detected",
+            "the binary was not detected",
+            None,
+            vec![meltemi_proto::AgentCandidate {
+                id: "claude-code".into(),
+                detected: true,
+                install_state: meltemi_proto::FleetInstallState::Ready,
+                remedy: None,
+                remedy_command: None,
+            }],
+        );
+        let wire = serde_json::to_value(BridgeError::from(unresolved)).unwrap();
+        assert_eq!(wire["candidates"][0]["id"], "claude-code");
+        assert!(wire.get("subscriptionRefused").is_none());
+
+        // And an error with neither carries neither key.
+        let plain = serde_json::to_value(BridgeError::from(RpcError::invalid_params("x"))).unwrap();
+        assert!(plain.get("candidates").is_none() && plain.get("subscriptionRefused").is_none());
+        let local = serde_json::to_value(BridgeError::unreachable("no pipe")).unwrap();
+        assert_eq!(local["kind"], "unreachable");
+        assert!(local.get("candidates").is_none());
     }
 }

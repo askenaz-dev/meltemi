@@ -124,7 +124,13 @@ pub async fn execute(
             })
         }
         Command::Fleet => fleet(endpoint).await,
-        Command::Link { agent, name } => link(agent, name, endpoint).await,
+        Command::Link {
+            agent,
+            name,
+            id,
+            dry_run,
+        } => link(agent, name, id, dry_run, endpoint).await,
+        Command::Rename { id, name } => rename(id, name, endpoint).await,
         Command::Unlink { name } => unlink(name, endpoint).await,
         Command::Project { project_root } => project(project_root, endpoint).await,
         // `--follow` never reaches here: the dispatcher runs the streams where
@@ -588,35 +594,110 @@ fn render_session(result: &meltemi_proto::SessionStartResult) -> String {
     out
 }
 
-/// `link`: link a subscription of a catalog agent (`subscription/link`) and
-/// print the composed login gesture — the one thing the user must run.
-async fn link(agent: String, name: String, endpoint: &str) -> Result<Outcome, CliError> {
+/// `link`: add a configuration to a catalog agent (`subscription/link`) and
+/// print how to sign in to it — the one thing the person must run. The name
+/// travels as it was written; the daemon derives the identifier, or takes the
+/// one `--id` fixes. With `--dry-run` the daemon is asked and nothing exists
+/// afterwards.
+async fn link(
+    agent: String,
+    name: String,
+    id: Option<String>,
+    dry_run: bool,
+    endpoint: &str,
+) -> Result<Outcome, CliError> {
+    let mut params = json!({ "agent": agent, "label": name });
+    if dry_run {
+        params["dryRun"] = json!(true);
+    }
+    let (peer, background) = connect_and_init(endpoint).await?;
+    // A daemon that predates the query ignores `dryRun`, and with an
+    // identifier in hand it would take the request for a link and create it.
+    // So the identifier is only sent to a daemon that has already answered
+    // the query without one — which an older daemon refuses as malformed.
+    let mut response = match (&id, dry_run) {
+        (Some(_), true) => match peer.request(methods::SUBSCRIPTION_LINK, &params).await {
+            Err(error) if error.code == meltemi_client::rpc::codes::INVALID_PARAMS => {
+                background.finish(&peer).await;
+                return Err(CliError::contract(
+                    "this daemon predates `--dry-run` and would have created the configuration, \
+                     so the identifier was not sent. Update it, restart it with `meltemi stop`, \
+                     and try again",
+                ));
+            }
+            _ => None,
+        },
+        _ => None,
+    };
+    if response.is_none() {
+        if let Some(id) = &id {
+            params["name"] = json!(id);
+        }
+        response = Some(peer.request(methods::SUBSCRIPTION_LINK, &params).await);
+    }
+    background.finish(&peer).await;
+
+    let value = response
+        .expect("the request was sent")
+        .map_err(CliError::contract)?;
+    let id = value["profile"].as_str().unwrap_or("?");
+    let named = format!(
+        "\"{}\" ({id}) for {}",
+        value["label"].as_str().unwrap_or(id),
+        value["agent"].as_str().unwrap_or("?"),
+    );
+    let reuses = value["reusesContextDir"].as_bool() == Some(true);
+    let human = if dry_run {
+        format!(
+            "would create {named} — nothing was created{}",
+            if reuses {
+                "\nit would reuse the folder left by an earlier configuration, with the session it had"
+            } else {
+                ""
+            }
+        )
+    } else {
+        let gesture = &value["gesture"];
+        format!(
+            "created {named}{}
+sign in to it once, then it is ready:
+  PowerShell: {}
+  POSIX:      {}",
+            if reuses {
+                "\nit reuses the folder left by an earlier configuration, with the session it had"
+            } else {
+                ""
+            },
+            gesture["powershell"].as_str().unwrap_or("?"),
+            gesture["posix"].as_str().unwrap_or("?"),
+        )
+    };
+    Ok(Outcome { human, json: value })
+}
+
+/// `rename`: give a configuration another name (`subscription/rename`). The
+/// identifier, and the folder its CLI signed in to, do not change.
+async fn rename(id: String, name: String, endpoint: &str) -> Result<Outcome, CliError> {
     let (peer, background) = connect_and_init(endpoint).await?;
     let response = peer
         .request(
-            methods::SUBSCRIPTION_LINK,
-            &json!({ "agent": agent, "name": name }),
+            methods::SUBSCRIPTION_RENAME,
+            &json!({ "name": id, "label": name }),
         )
         .await;
     background.finish(&peer).await;
 
     let value = response.map_err(CliError::contract)?;
-    let gesture = &value["gesture"];
     let human = format!(
-        "linked `{}` -> {}
-authenticate it once, then it is ready:
-  PowerShell: {}
-  POSIX:      {}",
+        "renamed {} to \"{}\" — its identifier and its folder do not change",
         value["profile"].as_str().unwrap_or("?"),
-        value["agent"].as_str().unwrap_or("?"),
-        gesture["powershell"].as_str().unwrap_or("?"),
-        gesture["posix"].as_str().unwrap_or("?"),
+        value["label"].as_str().unwrap_or("?"),
     );
     Ok(Outcome { human, json: value })
 }
 
-/// `unlink`: undo a linked subscription (`subscription/unlink`). The context
-/// directory is never deleted, and the output says where it stays.
+/// `unlink`: remove a configuration (`subscription/unlink`). The folder its
+/// CLI signed in to is never deleted, and the output says where it stays.
 async fn unlink(name: String, endpoint: &str) -> Result<Outcome, CliError> {
     let (peer, background) = connect_and_init(endpoint).await?;
     let response = peer
@@ -626,7 +707,7 @@ async fn unlink(name: String, endpoint: &str) -> Result<Outcome, CliError> {
 
     let value = response.map_err(CliError::contract)?;
     let human = format!(
-        "unlinked `{}` — its auth context stays at {} (not deleted; remove it yourself if you mean to)",
+        "removed `{}` — the folder its CLI signed in to stays at {} (not deleted; remove it yourself if you mean to)",
         value["profile"].as_str().unwrap_or("?"),
         value["contextDir"].as_str().unwrap_or("?"),
     );
@@ -2713,7 +2794,7 @@ fn pilot_is_bundled(layers: &[meltemi_proto::FleetLayer]) -> bool {
 
 /// The verified level in words, with the version it was measured against when
 /// the run recorded one (codex-al-dia design D11).
-fn verified_words(agent: &meltemi_proto::FleetAgent) -> String {
+fn verified_words(agent: &crate::shell::live::FleetRow) -> String {
     match (agent.verified_level, &agent.verified_version) {
         (Some(level), Some(version)) => format!("verified L{level} with {version}"),
         (Some(level), None) => format!("verified L{level}"),
@@ -2721,89 +2802,164 @@ fn verified_words(agent: &meltemi_proto::FleetAgent) -> String {
     }
 }
 
-/// Human rendering of the fleet catalog: detection word, declared level,
-/// id, name, then the detected path and the configured marker.
+/// The state of an agent in one word or two, the same vocabulary `fleet/list`
+/// publishes.
+fn fleet_state_word(agent: &crate::shell::live::FleetRow) -> &'static str {
+    use meltemi_proto::FleetInstallState as State;
+    match agent.install_state {
+        Some(State::Ready) => "ready",
+        Some(State::AdapterMissing) => "adapter missing",
+        Some(State::CliMissing) => "provider CLI missing",
+        Some(State::NotLaunchable) => "installed, not launchable",
+        Some(State::NotDetected) => "not installed",
+        None if agent.detected => "ready",
+        None => "not installed",
+    }
+}
+
+/// One agent of the fleet: its state, its declared level and what it was
+/// verified with, its identifier and its name, then the detected path and the
+/// marker of the project's agent. Under it, when it is not ready, which layer
+/// is missing and how to fix it (flota-deteccion-guia D8): a bare "not
+/// installed" is not a diagnosis.
+fn render_fleet_agent(
+    out: &mut String,
+    agent: &crate::shell::live::FleetRow,
+    indent: &str,
+    id_width: usize,
+) {
+    use std::fmt::Write;
+    let _ = write!(
+        out,
+        "\n{indent}{:<25}  L{} ({})  {:<id_width$}  {}",
+        fleet_state_word(agent),
+        agent.level,
+        verified_words(agent),
+        agent.id,
+        agent.name
+    );
+    if let Some(path) = &agent.binary_path {
+        let _ = write!(out, " — {path}");
+        // Where the pilot binary came from, when it came with Meltemi: a
+        // path the user never installed deserves to say so
+        // (adaptadores-propios-acp D8).
+        if pilot_is_bundled(&agent.layers) {
+            let _ = write!(out, " (bundled with Meltemi)");
+        }
+    }
+    if agent.configured {
+        let _ = write!(out, " (configured)");
+    }
+    if agent
+        .install_state
+        .is_some_and(|state| state != meltemi_proto::FleetInstallState::Ready)
+    {
+        for layer in &agent.layers {
+            let kind = match layer.kind {
+                meltemi_proto::FleetLayerKind::Cli => "cli",
+                meltemi_proto::FleetLayerKind::Adapter => "adapter",
+            };
+            let found = if layer.detected {
+                if layer.evidence_only {
+                    "shim only"
+                } else if layer.source == Some(meltemi_proto::FleetLayerSource::Bundled) {
+                    "found (bundled)"
+                } else {
+                    "found"
+                }
+            } else if layer.bundled {
+                "missing (bundled with Meltemi)"
+            } else {
+                "missing"
+            };
+            let _ = write!(out, "\n{indent}    {kind:<8} {:<22} {found}", layer.bin);
+            if let Some(path) = &layer.binary_path {
+                let _ = write!(out, " — {path}");
+            }
+        }
+        if let Some(remedy) = &agent.remedy {
+            let _ = write!(out, "\n{indent}    remedy: {remedy}");
+        }
+        if let Some(note) = &agent.legal_note {
+            let _ = write!(out, "\n{indent}    note: {note}");
+        }
+    }
+}
+
+/// A configuration by its name and, when it differs, its identifier.
+fn config_named(config: &crate::shell::live::FleetRow) -> String {
+    if config.name == config.id {
+        config.name.clone()
+    } else {
+        format!("{} ({})", config.name, config.id)
+    }
+}
+
+/// Human rendering of the fleet catalog, grouped (flota-en-arbol design D9):
+/// each agent in sight followed by its configurations, with name and
+/// identifier, then the agents that are not installed, each with its remedy,
+/// and the configurations whose agent the catalog does not know. The same tree
+/// the Fleet view of the shell draws, built by the same module.
 fn render_fleet(fleet: &FleetListResult) -> String {
     use std::fmt::Write;
-    let detected = fleet.agents.iter().filter(|a| a.detected).count();
+    let rows: Vec<crate::shell::live::FleetRow> =
+        fleet.agents.iter().cloned().map(Into::into).collect();
+    let tree = crate::shell::fleet_tree::build(&rows);
     let mut out = String::new();
     let _ = write!(
         out,
-        "registry {} — {} agent(s), {} detected",
+        "registry {} — {} agent(s) installed, {} not installed",
         fleet.registry_version,
-        fleet.agents.len(),
-        detected
+        tree.installed(),
+        tree.absent.len()
     );
-    let id_width = fleet.agents.iter().map(|a| a.id.len()).max().unwrap_or(0);
-    for agent in &fleet.agents {
-        let word = if agent.detected {
-            "detected    "
-        } else {
-            "not-detected"
-        };
-        let verified = verified_words(agent);
-        let _ = write!(
-            out,
-            "\n  {word}  L{} ({verified})  {:<id_width$}  {}",
-            agent.integration_level, agent.id, agent.display_name
-        );
-        if let Some(path) = &agent.binary_path {
-            let _ = write!(out, " — {path}");
-            // Where the pilot binary came from, when it came with Meltemi: a
-            // path the user never installed deserves to say so
-            // (adaptadores-propios-acp D8).
-            if pilot_is_bundled(&agent.layers) {
-                let _ = write!(out, " (bundled with Meltemi)");
-            }
+    let id_width = rows
+        .iter()
+        .filter(|row| !row.profile)
+        .map(|row| row.id.len())
+        .max()
+        .unwrap_or(0);
+    let config_width = rows
+        .iter()
+        .filter(|row| row.profile)
+        .map(|row| config_named(row).chars().count())
+        .chain(["default".len()])
+        .max()
+        .unwrap_or(0);
+    for node in &tree.agents {
+        render_fleet_agent(&mut out, node.agent, "  ", id_width);
+        // The default first: the folder the CLI uses when it is told no other.
+        if node.installed {
+            let _ = write!(out, "\n      {:<config_width$}  account", "default");
         }
-        // Two-layer entries say which layer is missing and how to fix it
-        // (flota-deteccion-guia D8): a bare "not detected" is not a diagnosis.
-        if let Some(state) = agent.install_state
-            && state != meltemi_proto::FleetInstallState::Ready
-        {
-            let label = match state {
-                meltemi_proto::FleetInstallState::AdapterMissing => "adapter missing",
-                meltemi_proto::FleetInstallState::CliMissing => "provider CLI missing",
-                meltemi_proto::FleetInstallState::NotLaunchable => "installed, not launchable",
-                _ => "not detected",
-            };
-            let _ = write!(out, "\n      state: {label}");
-            for layer in &agent.layers {
-                let kind = match layer.kind {
-                    meltemi_proto::FleetLayerKind::Cli => "cli",
-                    meltemi_proto::FleetLayerKind::Adapter => "adapter",
-                };
-                let found = if layer.detected {
-                    if layer.evidence_only {
-                        "shim only"
-                    } else if layer.source == Some(meltemi_proto::FleetLayerSource::Bundled) {
-                        "found (bundled)"
-                    } else {
-                        "found"
-                    }
-                } else if layer.bundled {
-                    "missing (bundled with Meltemi)"
+        for config in &node.configs {
+            let _ = write!(
+                out,
+                "\n      {:<config_width$}  {}",
+                config_named(config),
+                if crate::shell::fleet_tree::is_hand_written(config) {
+                    "written by hand"
                 } else {
-                    "missing"
-                };
-                let _ = write!(out, "\n      {kind:<8} {:<22} {found}", layer.bin);
-                if let Some(path) = &layer.binary_path {
-                    let _ = write!(out, " — {path}");
+                    "account"
                 }
-            }
-            if let Some(remedy) = &agent.remedy {
-                let _ = write!(out, "\n      remedy: {remedy}");
-            }
-            if let Some(note) = &agent.legal_note {
-                let _ = write!(out, "\n      note: {note}");
-            }
+            );
         }
-        // A launch profile shows the underlying agent it runs (flota D4 parity).
-        if let Some(underlying) = &agent.underlying_agent {
-            let _ = write!(out, " (profile → {underlying})");
+    }
+    if !tree.absent.is_empty() {
+        let _ = write!(out, "\nnot installed ({})", tree.absent.len());
+        for agent in &tree.absent {
+            render_fleet_agent(&mut out, agent, "  ", id_width);
         }
-        if agent.configured {
-            let _ = write!(out, " (configured)");
+    }
+    if !tree.orphans.is_empty() {
+        let _ = write!(out, "\nno agent in the catalog ({})", tree.orphans.len());
+        for config in &tree.orphans {
+            let _ = write!(
+                out,
+                "\n      {:<config_width$}  points to {}, which is not in the catalog",
+                config_named(config),
+                config.underlying_agent.as_deref().unwrap_or("?")
+            );
         }
     }
     out
@@ -3561,6 +3717,110 @@ mod tests {
         let out = super::render_fleet(&fleet);
         assert!(out.contains("verified L2 with 0.156.1"), "{out}");
         assert!(out.contains("unverified"), "{out}");
+    }
+
+    #[test]
+    fn the_fleet_lists_each_configuration_under_its_agent() {
+        // Scenario: Las configuraciones se listan bajo su agente
+        let agent = |id: &str, name: &str, state: &str| {
+            serde_json::json!({
+                "id": id, "displayName": name, "source": "registry", "integrationLevel": 2,
+                "detected": state == "ready", "configured": id == "claude-code",
+                "installState": state,
+                "remedy": if state == "ready" { serde_json::Value::Null } else {
+                    serde_json::json!(format!("install {id} and refresh")) },
+            })
+        };
+        let config = |id: &str, name: &str, under: &str, origin: &str| {
+            serde_json::json!({
+                "id": id, "displayName": name, "source": "profile", "integrationLevel": 2,
+                "detected": true, "configured": false, "underlyingAgent": under,
+                "origin": origin, "installState": "ready",
+            })
+        };
+        let mut agents = vec![
+            agent("gemini-cli", "Gemini CLI", "not_detected"),
+            agent("claude-code", "Claude Code", "ready"),
+            agent("codex-cli", "Codex CLI", "adapter_missing"),
+            agent("aider", "Aider", "cli_missing"),
+            config("trabajo", "Cuenta del trabajo", "claude-code", "managed"),
+            config("equipo-b", "equipo-b", "claude-code", "user"),
+            config("fantasma", "fantasma", "un-agente", "user"),
+        ];
+        // `remedy: null` is not a remedy the contract sends: leave it out.
+        for row in &mut agents {
+            if row["remedy"].is_null() {
+                row.as_object_mut().unwrap().remove("remedy");
+            }
+        }
+        let fleet: super::FleetListResult = serde_json::from_value(serde_json::json!({
+            "registryVersion": "2026-10-28", "agents": agents,
+        }))
+        .expect("a fleet listing");
+        let out = super::render_fleet(&fleet);
+        let lines: Vec<&str> = out.lines().collect();
+        let at = |needle: &str| {
+            lines
+                .iter()
+                .position(|line| line.contains(needle))
+                .unwrap_or_else(|| panic!("no line holds `{needle}`:\n{out}"))
+        };
+        assert_eq!(
+            lines[0],
+            "registry 2026-10-28 — 2 agent(s) installed, 2 not installed"
+        );
+        // The installed agent, then its configurations: the default first and
+        // its own by name, each with its name and, when it differs, its
+        // identifier.
+        let claude = at("Claude Code");
+        assert!(
+            lines[claude].trim_start().starts_with("ready")
+                && lines[claude].contains("claude-code")
+                && lines[claude].ends_with("(configured)"),
+            "{}",
+            lines[claude]
+        );
+        assert_eq!(
+            [
+                lines[claude + 1].trim(),
+                lines[claude + 2].trim(),
+                lines[claude + 3].trim()
+            ]
+            .map(|line| line.split_whitespace().collect::<Vec<_>>().join(" ")),
+            [
+                "default account",
+                "Cuenta del trabajo (trabajo) account",
+                "equipo-b written by hand",
+            ]
+        );
+        // The one the person has and has to fix stays in sight, with how.
+        let codex = at("Codex CLI");
+        assert!(lines[codex].trim_start().starts_with("adapter missing"));
+        assert!(codex > claude && at("remedy: install codex-cli and refresh") == codex + 1);
+        assert_eq!(
+            lines[codex + 2].split_whitespace().collect::<Vec<_>>(),
+            ["default", "account"]
+        );
+        // The agents that are not installed come after, gathered, each with
+        // its remedy: in the order of the catalog.
+        let group = at("not installed (2)");
+        assert!(group > codex);
+        assert!(
+            at("Gemini CLI") == group + 1
+                && at("remedy: install gemini-cli and refresh") == group + 2
+        );
+        assert!(
+            lines[at("Aider")]
+                .trim_start()
+                .starts_with("provider CLI missing")
+        );
+        assert!(at("Aider") > at("Gemini CLI"));
+        // And a configuration whose agent is unknown is not dropped.
+        let orphans = at("no agent in the catalog (1)");
+        assert!(
+            lines[orphans + 1].contains("fantasma")
+                && lines[orphans + 1].contains("points to un-agente")
+        );
     }
 
     use super::*;

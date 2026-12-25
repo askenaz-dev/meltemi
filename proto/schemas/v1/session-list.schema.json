@@ -99,6 +99,11 @@
           "type": "string",
           "minLength": 1
         },
+        "profileLabel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The name the session's profile is shown by today, resolved when listing: its free name, or its identifier when it has none. Absent when the session ran under no profile, and when that profile no longer exists: profile still says which it was."
+        },
         "title": {
           "type": "string",
           "minLength": 1,

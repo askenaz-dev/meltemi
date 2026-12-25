@@ -460,6 +460,7 @@ async fn shell_changes(endpoint: &str, session: &str, root: &Path) -> String {
         resumable: false,
         agent_id: None,
         profile: None,
+        profile_label: None,
         title: None,
         mode: None,
         model: None,

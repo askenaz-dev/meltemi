@@ -390,6 +390,7 @@ fn held_an_id_that_only_looks_bundled_and_a_command_beside_the_id_are_not_believ
             env: vec![],
             model: None,
             effort: None,
+            ..Default::default()
         }],
         ..Config::default()
     };

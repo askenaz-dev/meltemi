@@ -83,7 +83,8 @@ Three persistent zones (gui-clase-mundial; reference mockup
 - **Status bar** (`--panel`): connection state, current project and the session/permission summary. Technical connection details stay in diagnostics.
 
 A detail **drawer** (268 px, `--panel`) opens from a selected row without
-losing the list; Esc closes the drawer before acting on the view.
+losing the list; Esc closes the drawer before acting on the view and gives the
+keyboard back to the row it was opened from.
 
 Inside each project node of the sidebar, sessions are grouped into four buckets
 in signal order — waiting on your decision, ready for your instruction, working,
@@ -141,8 +142,8 @@ The vertical tab list uses the arrow keys, Home and End. At 1040 px and below
 a native selector replaces the list. Hidden panels stay mounted to retain
 drafts and diagnostic results. Appearance offers three theme previews,
 two languages, three text sizes and two densities. Meltemi account opens
-the identity service in the browser. Fleet manages agent profiles and
-Connections manages machines.
+the identity service in the browser. Fleet manages the configurations of each
+agent and Connections manages machines.
 
 | Token | Value | Use |
 |---|---|---|
@@ -272,6 +273,59 @@ ASCII twin `<>` and the words "internal tool". The mark goes before the kind and
 the title, which are the agent's to write, and both are drawn with the mark's
 glyph escaped: a title cannot draw the mark for itself.
 
+### A tree of rows
+
+The Fleet is a tree that is also a table: agents, and under each its
+configurations, in three columns — name, state, actions (`flota-en-arbol` D1).
+It is the pattern for any list of this surface whose rows hang from other rows.
+
+- **A `treegrid`, on a table.** Every row says its level, its place among its
+  sisters and, when it has rows under it, whether it is open (`aria-level`,
+  `aria-posinset`, `aria-setsize`, `aria-expanded`). A row that belongs to
+  another says whose it is in its accessible name; the indent only accompanies.
+- **One tab stop**: the row the keyboard is on, and its own controls. `↓` and
+  `↑` walk the rows in sight, `→` unfolds and then goes to the first child, `←`
+  folds and then goes to the parent, `Home` and `End` go to the ends, `Enter`
+  opens the row's detail, and `Tab` goes through the row's controls and leaves
+  the tree. The walk is `treegrid.ts`, which knows nothing of the fleet.
+- **The focus is drawn on the cells**, as an inset ring of `--focus`: an
+  outline on a table row is not painted by every webview.
+- **The mark that folds is for the pointer.** It is not a control and not a tab
+  stop; the row itself says whether it is open.
+- **What is born open and what is born folded.** What the person has is born
+  open. What they do not have is gathered in a group that says how many it holds
+  and is born folded — unless it is all there is to show. What the person folds
+  is kept with the other preferences.
+- **Fixed columns.** A name is cut with an ellipsis, a state wraps and the
+  actions wrap inside their cell, so nothing leaves the view when the drawer
+  opens beside the tree in the smallest window.
+- **An empty state is a sentence and an action**, and an empty list is a wait
+  until the daemon has answered: «the catalog brings no agent» is said only
+  when the daemon said so.
+
+In the terminal the same tree is drawn in text, with `├` and `└` for the
+branches and the ASCII twins `|-` and `` `- ``, and one line for what is folded
+that names the key that unfolds it.
+
+### Technical detail
+
+A detail drawer leads with what the person came for, in words, and folds the
+rest (`flota-en-arbol` D7).
+
+- **A sentence first**: how Meltemi handles the agent; what a configuration has
+  and where it inherits what it has not.
+- **A section that folds**, born folded and titled «Detalle técnico», for paths,
+  identifiers, origins and protocol support. What the person has to act on — a
+  remedy, its command, a legal note — is never inside it.
+- **A label over its value**, so an identifier or a variable has the whole
+  width of the drawer and is not cut in two.
+- **A path reads whole and breaks only after one of its separators.** It is
+  laid out in pieces that end at a separator, each a unit; nothing is inserted
+  into the text, and a button copies it.
+- **A form says what is wrong beside the field**, with a symbol and a sentence,
+  tied to the field for a screen reader. Its button is never born disabled — it
+  answers the press — and what was written stays.
+
 ## Entity identity
 
 Each agent shows an **initials avatar** whose tone is stable for its id: the
@@ -293,7 +347,9 @@ Shared with the TUI so both surfaces speak one language. Each status renders
 glyph + label (localized); the glyph has an ASCII twin (TUI rule) and the
 desktop uses the same shapes in its iconography. Two rows were added by
 `sesiones-en-la-barra` (2026-09-15), when the bar started heading a bucket for
-each of them, and the last two by `identidad-propia` (2026-10-01).
+each of them, two by `identidad-propia` (2026-10-01) and the last three by
+`flota-en-arbol` (2026-12-24), when the fleet became a tree whose every agent
+says its state.
 
 Presence is about a **machine of the user's mesh**, not about a session, and it
 is read-only: a machine being online says nothing about being able to do anything
@@ -312,6 +368,9 @@ table so neither meaning drifts when the other changes.
 | error / unreachable | `▲` | `!` | `--danger` |
 | mesh machine online | `●` + word | `*` | `--ok` |
 | mesh machine offline | `○` + word | `o` | `--text-faint` |
+| fleet agent ready | `●` + word | `*` | `--ok` |
+| fleet agent to fix (adapter missing, not launchable) | `▲` + word | `!` | `--warn` |
+| fleet agent not installed | `○` + word | `o` | `--text-faint` |
 
 ## Signal priority
 
