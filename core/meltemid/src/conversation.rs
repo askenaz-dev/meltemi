@@ -823,7 +823,7 @@ const LOG_PAGE: usize = 200;
 /// Whether an id is safe as the name of a log file: the alphabet of the ids
 /// the daemon mints. An id read from a file is checked before it becomes a
 /// path.
-fn safe_id(id: &str) -> bool {
+pub(crate) fn safe_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128
         && id
@@ -998,7 +998,13 @@ pub async fn watch(
 /// The conversations of one project, by the key its sessions are logged under.
 #[must_use]
 pub fn of_project(data_dir: &Path, project_key: &str) -> Vec<Conversation> {
-    fold(session_index::records_for_project(data_dir, project_key))
+    // A stretch is a session this daemon opened, and its id is one the daemon
+    // minted. A line of the index that names any other is no stretch of
+    // anything: it is not listed, its id never becomes a path, and nothing is
+    // continued from it.
+    let mut records = session_index::records_for_project(data_dir, project_key);
+    records.retain(|record| safe_id(&record.session_id));
+    fold(records)
 }
 
 /// Finds the conversation `session_id` names — by its own id or by the id of

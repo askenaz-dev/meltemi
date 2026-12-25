@@ -86,6 +86,85 @@ fn append_line(path: &Path, line: &str) {
 }
 
 // ---------------------------------------------------------------------------
+// Findings: each of these failed when the review wrote it, and passes since
+// the fix that came with it.
+// ---------------------------------------------------------------------------
+
+/// A stretch id read from the index becomes a path in the report without the
+/// check that `conversation/log` and the levers apply: a record whose id
+/// climbs out of the project's folder pulls another project's log into the
+/// report, which is shown by `conversation/handoff-report` and sent to the
+/// agent at the head of a handoff.
+#[tokio::test]
+async fn a_handoff_report_reads_no_log_outside_its_project() {
+    let one = fixture("rv-climb-one", &[]);
+    let two = fresh_root("rv-climb-two");
+    let daemon = Daemon::spawn("rv-climb").await;
+    let client = Client::connect(&daemon.endpoint, "rv").await;
+    let first = client
+        .ok(
+            methods::SESSION_START,
+            json!({ "projectRoot": one, "instruction": "look around" }),
+        )
+        .await["sessionId"]
+        .as_str()
+        .expect("an id")
+        .to_string();
+
+    // Another project's log.
+    let key_two = meltemid::paths::project_key(&two);
+    append_line(
+        &sessions_dir(&daemon, &two).join("victim.jsonl"),
+        &json!({
+            "v": 1, "ts": "2026-12-24T10:00:00Z", "type": "instruction_queued",
+            "payload": { "instruction": "PROJECT-TWO-PRIVATE-PLAN", "id": "v1" }
+        })
+        .to_string(),
+    );
+    // A line of project one's index whose stretch id climbs to it.
+    append_line(
+        &sessions_dir(&daemon, &one).join("index.jsonl"),
+        &json!({
+            "sessionId": format!("../../{key_two}/sessions/victim"),
+            "agentCommand": ["agent"], "projectRoot": one, "level": 1,
+            "startedAt": "2099-01-01T00:00:00Z", "resumedFrom": first,
+            "conversationId": first, "openedBy": "person"
+        })
+        .to_string(),
+    );
+
+    let report = client
+        .ok(
+            methods::CONVERSATION_HANDOFF_REPORT,
+            json!({ "conversationId": first, "projectRoot": one }),
+        )
+        .await;
+    let text = report["report"].as_str().expect("the report");
+    // `conversation/log` refuses to read that stretch: the same id is not a
+    // safe file name there.
+    let log = client
+        .ok(
+            methods::CONVERSATION_LOG,
+            json!({ "conversationId": first, "projectRoot": one, "limit": 5000 }),
+        )
+        .await;
+    let log_has_it = log["lines"].as_array().expect("lines").iter().any(|line| {
+        line.as_str()
+            .unwrap_or("")
+            .contains("PROJECT-TWO-PRIVATE-PLAN")
+    });
+    assert!(!log_has_it, "conversation/log checks the id");
+    assert!(
+        !text.contains("PROJECT-TWO-PRIVATE-PLAN"),
+        "the report of project one's conversation carries another project's log:\n{text}"
+    );
+    client.close();
+    daemon.stop();
+    let _ = std::fs::remove_dir_all(&one);
+    let _ = std::fs::remove_dir_all(&two);
+}
+
+// ---------------------------------------------------------------------------
 // Held: these passed when the review wrote them.
 // ---------------------------------------------------------------------------
 
