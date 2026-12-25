@@ -42,7 +42,7 @@ entonces su fila en `docs/paridad-nucleo.md` lo declara pendiente.
   con pruebas de módulo y los dos idiomas
 - [x] 2.3 Escritorio: la línea del menú de autonomía, la frase en la petición y
   el aviso de reglas nuevas
-- [ ] 2.4 Android: la frase en la petición de `Mobile.svelte`, sin acción de
+- [x] 2.4 Android: la frase en la petición de `Mobile.svelte`, sin acción de
   aceptar (D7); delta de `mobile-companion`
 - [ ] 2.5 TUI: `reglas del proyecto` en la paleta, sus teclas y la frase en la
   bandeja, con gemelo ASCII

@@ -782,3 +782,48 @@ fn the_companion_shows_the_notices_and_they_leave_by_themselves() {
         );
     }
 }
+
+// Scenario: El teléfono explica por qué pregunta y no acepta
+#[test]
+fn the_phone_says_a_rule_waits_on_the_computer_and_accepts_nothing() {
+    // The same question component on the phone, with its touch controls: it
+    // says that a rule of the project would allow it and that rules are
+    // accepted on the computer, and it offers no way to the rules
+    // (reglas-de-un-repositorio-ajeno D7).
+    let ask = read("desktop/ui/src/lib/components/PermissionAsk.svelte");
+    assert!(ask.contains("{$t(\"rules.ask.waiting\")}{#if touch} {$t(\"rules.ask.phone\")}{/if}"));
+    assert!(
+        ask.contains("{#if onReviewRules && !touch}"),
+        "the action to review the rules is never drawn on a phone"
+    );
+    let mobile = read("desktop/ui/src/Mobile.svelte");
+    let question = mobile
+        .split("<PermissionAsk")
+        .nth(1)
+        .and_then(|rest| rest.split("/>").next())
+        .expect("the phone asks with the shared component");
+    assert!(question.contains("touch"), "{question}");
+    assert!(
+        !question.contains("onReviewRules"),
+        "the phone leads nowhere to accept rules: {question}"
+    );
+    // Deciding the request and making the rule the daemon offers stay.
+    assert!(question.contains("onDecide="), "{question}");
+    for absent in [
+        "acceptRules",
+        "projectRules",
+        "ProjectRules",
+        "permission/accept-rules",
+        "permission/project-rules",
+        "announceProjectRules",
+        "reviewRules",
+    ] {
+        assert!(
+            !mobile.contains(absent),
+            "the companion has nothing to accept rules with: {absent}"
+        );
+    }
+    // And it is never told to announce a project's rules: the desktop does.
+    let stores = read("desktop/ui/src/lib/stores.ts");
+    assert!(stores.contains("let announcesRules = false;"));
+}
