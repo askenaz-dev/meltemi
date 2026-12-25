@@ -84,3 +84,15 @@ proveedor debería ser el mejor sitio del mundo para cambiar de vela.
 - Chat lateral sobre la misma sesión.
 - Leer los transcripts privados que cada agente guarda en disco (§2).
 - Fusionar dos ramas de conversación.
+
+## Lo que `conversacion-que-continua` toma de este cambio
+
+Nota del 24 de diciembre de 2026. `conversacion-que-continua` (D9) trajo al frente el informe de
+traspaso, para continuar una conversación cuyo agente no carga su sesión: el compositor del daemon
+(`conversation/handoff-report`, acotado a 200 líneas y 16 KiB, saneado como en el aprobador), el
+campo `handoff` de `session/direct`, la disposición `handed_off` y su continuidad en
+`session_started`. Lo usa solo para el mismo agente y la misma configuración. Este cambio conserva
+bifurcar desde un turno, traspasar a otro agente y la genealogía, y reutiliza ese compositor. En el
+escritorio el informe se lee y edita en un diálogo hasta que exista el panel lateral de
+`paneles-a-un-gesto`; «Continuar en una conversación nueva…», cuando la configuración ya no existe,
+abre hoy una conversación nueva con el informe en el campo, y será el traspaso de este cambio.

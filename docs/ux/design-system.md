@@ -234,7 +234,15 @@ Shared with the TUI so both surfaces speak one language. Each status renders
 glyph + label (localized); the glyph has an ASCII twin (TUI rule) and the
 desktop uses the same shapes in its iconography. Two rows were added by
 `sesiones-en-la-barra` (2026-09-15), when the bar started heading a bucket for
-each of them, and the last two by `identidad-propia` (2026-10-01).
+each of them, the two of the mesh by `identidad-propia` (2026-10-01), and the
+pause by `conversacion-que-continua` (2026-12-24).
+
+A **conversation** with no process is paused, never ended: a stretch ends, the
+conversation pauses, and writing into it continues it. It is said with its own
+row; a pause that is a failure (a start, a turn or a process that failed) uses
+the error row with the word "failed". Between two stretches of a thread, a
+separator (`role="separator"`) says since when it was paused, why, and how it
+went on.
 
 Presence is about a **machine of the user's mesh**, not about a session, and it
 is read-only: a machine being online says nothing about being able to do anything
@@ -251,6 +259,7 @@ table so neither meaning drifts when the other changes.
 | ended / done | `■` | `x` | `--text-muted` |
 | interrupted (stopped) | `■` | `x` | `--text-muted` |
 | error / unreachable | `▲` | `!` | `--danger` |
+| paused (a conversation with no process) | `‖` | `=` | `--text-muted` |
 | mesh machine online | `●` + word | `*` | `--ok` |
 | mesh machine offline | `○` + word | `o` | `--text-faint` |
 

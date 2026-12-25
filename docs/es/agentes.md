@@ -221,9 +221,11 @@ componen las dos cosas aún no se ha medido con una sesión real.
 
 Abre una conversación y pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta
 con instrucciones, historial y permisos propios. Coordina las ediciones sobre los mismos
-archivos. El selector permite volver a cada conversación, incluidas las terminadas.
-El escritorio guarda juntos solo sus identificadores en el estado de la interfaz.
-**Finalizar agente** detiene el proceso elegido.
+archivos. El selector permite volver a cada conversación, también a las que están en pausa. Cada
+participante es una conversación, la hayas retomado las veces que sea: el escritorio guarda
+juntos sus identificadores en el estado de la interfaz, y un grupo guardado con el
+identificador de un tramo anterior abre su conversación. **Pausar** cierra el proceso del
+agente elegido; la conversación queda y se retoma al escribir.
 
 **Cambiar perfil** abre otra conversación con los ajustes editables. Escribe el contexto
 que quieras compartir. Claude Code recibe modelo y esfuerzo al arrancar (comprobado con
@@ -231,6 +233,24 @@ que quieras compartir. Claude Code recibe modelo y esfuerzo al arrancar (comprob
 devuelva el CLI. La elección rige desde el próximo turno y puede afectar a la caché y al
 costo. Si el modelo actual queda fuera de la lista, puede seguir activo sin ofrecer
 un selector de esfuerzo.
+
+## Cómo continúa una conversación en pausa
+
+Lo que hace escribir en una conversación en pausa depende de lo que puede su agente, y Meltemi lo
+dice antes de enviar (consulta [sesiones libres](sesion-libre.md)):
+
+| El agente | Escribir en una pausa |
+|---|---|
+| Anuncia carga de sesiones, y un tramo de la conversación abrió una sesión suya | Retoma: el agente carga su propia sesión y recuerda |
+| Nunca llegó a abrir una sesión | Lo intenta de nuevo, como la primera vez |
+| No anuncia carga de sesiones, o rehusó cargarla | Continúa con un informe: una sesión nueva del mismo agente, a la que se cuenta lo hecho |
+
+Claude Code anuncia carga de sesiones. El adaptador de Codex todavía no, así que una conversación
+con Codex continúa con un informe hasta que lo haga. Una sesión que abrió un flujo del método se
+continúa desde su flujo. Meltemi guarda el identificador de la sesión del agente en cuanto el agente
+contesta, así que una conversación se puede retomar tras un turno fallido, una caída o un reinicio
+del daemon. El modelo y el esfuerzo se vuelven a pedir al agente al abrir un tramo, y las reglas
+hechas para la conversación siguen rigiendo mientras el daemon siga vivo.
 
 ## Modelo y esfuerzo por sesión
 

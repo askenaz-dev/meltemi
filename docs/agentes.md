@@ -224,14 +224,34 @@ not been measured with a real session yet.
 
 Open a conversation and select **Add agent**. Each agent works in the same project folder
 with its own instructions, history and permissions. Coordinate edits to the same files.
-The selector switches between conversations, including ones that ended. The desktop saves
-only their IDs together in its UI state. **End agent** stops the selected process.
+The selector switches between conversations, paused ones included. Each participant is one
+conversation, however many times it was resumed: the desktop saves their IDs together in its UI
+state, and a group saved with the ID of an older stretch opens its conversation. **Pause** closes
+the selected agent's process; the conversation stays and resumes when you write.
 
 **Change profile** opens another conversation with editable launch settings. Write the context
 you want the new agent to receive. Claude Code uses launch flags for model and effort
 (verified with 2.1.336). With Codex, choose from the models and effort levels returned by
 the CLI between turns. A change applies to the next turn and can affect cache use and cost.
 A model outside the returned list can stay active without offering an effort selector.
+
+## How a paused conversation continues
+
+What writing into a paused conversation does depends on what its agent can do, and Meltemi says it
+before you send (see [free sessions](sesion-libre.md)):
+
+| The agent | Writing into a pause |
+|---|---|
+| Announces session load, and a stretch of the conversation opened a session of it | Resumes: the agent loads its own session and remembers |
+| Never got to open a session | Tries again, as the first time |
+| Does not announce session load, or refused to load it | Continues with a report: a new session of the same agent, told what was done |
+
+Claude Code announces session load. The Codex adapter does not yet, so a conversation with Codex
+continues with a report until it does. A session that a flow of the method opened is continued from
+its flow. Meltemi keeps the agent's session ID as soon as the agent answers, so a conversation can
+be resumed after a failed turn, a crash or a restart of the daemon. The model and the effort are
+asked of the agent again when a stretch opens, and the rules made for the conversation keep
+applying while the daemon runs.
 
 ## Model and effort per session
 

@@ -30,3 +30,15 @@ Los participantes pueden editar la misma carpeta. Conservar los bloqueos de edic
 La agrupación es una función del escritorio. El evento adicional se documenta y se comprueba con todos los clientes. No cambia el transporte local ni la autenticación de los CLI. Una versión anterior puede presentar historiales independientes. Antes de retroceder, respaldar el estado local y conservar registros y perfiles. Verificar que el cliente nuevo lee registros sin procedencia.
 
 Coordinar con `perfiles-forge-por-sesion`, `selector-de-modelo-que-sabe` y `codex-reanudar-y-mcp`. La primera entrega conserva la selección explícita de contexto y no depende de que esas propuestas se archiven. Queda abierta la causa del incidente de Claude. El criterio de cierre requiere evidencia específica.
+
+## Lo que `conversacion-que-continua` toma de este cambio
+
+Nota del 24 de diciembre de 2026. `conversacion-que-continua` (D10) cambia dos cosas de este diseño,
+sin tocar sus decisiones:
+
+- Un participante es una conversación. Un tramo retomado no suma un participante ni abre otra
+  pestaña: el escritorio deja de seguir el `session_started` con `resumedFrom` para abrir el tramo
+  nuevo (D3 de este cambio) y lo lee en el mismo hilo, con un separador. Los grupos guardados con el
+  id de un tramo anterior se leen como su conversación, sin reescribir el estado guardado.
+- El texto «Este agente terminó» (`conv.closed`) desaparece: el compositor de una conversación en
+  pausa dice qué hará escribir. «Finalizar agente» pasa a «Pausar».

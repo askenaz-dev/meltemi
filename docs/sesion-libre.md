@@ -33,8 +33,8 @@ meltemi watch <session>
 meltemi log <session>
 ```
 
-A direction can be queued behind a running turn or resume an ended session when that agent
-supports resumption. If it cannot, Meltemi reports why. `watch` follows the log; Ctrl+C stops
+A direction can be queued behind a running turn, or continue a paused conversation as described
+in [a conversation that goes on](#a-conversation-that-goes-on). `watch` follows the log; Ctrl+C stops
 following without cancelling the session. Use `meltemi cancel <session>` to cancel it.
 
 ## Where the agent works
@@ -209,6 +209,42 @@ Keys typed before a readable question, or pasted together, do not answer it. Exp
 decided requests are withdrawn. In a script or pipe, unresolved requests are denied rather than
 waiting for input. Configure explicit permission rules in the project's
 `.meltemi/permissions.toml` or your user configuration when unattended work needs them.
+
+## A conversation that goes on
+
+A conversation is what lasts. When its agent's process stops — the wait ran out, no window was
+connected, you paused it, Meltemi closed, or the agent failed — the conversation is **paused**,
+never finished: `‖ paused` on the desktop and the phone, `= paused` in an ASCII terminal, and
+`▲ failed` when the pause is a failure. Its history stays one thread, with a line at each pause
+that says since when, why and how it went on. The composer stays where it is.
+
+Writing into a paused conversation continues it in the same tab, and Meltemi says what will happen
+before you send:
+
+- **Resume.** The agent loads its own session and remembers.
+- **Try again.** The agent never got to start, so nothing is lost by starting over.
+- **Continue with a report.** The agent cannot load its session, so a new session of the same agent
+  starts with a report of what was done, composed by Meltemi from its own log. The agent does not
+  remember: it is told. On the desktop you can read and edit the report before sending, or send
+  without it; on the phone and in the terminal it is read and not edited.
+
+A message that was accepted and never sent says **not sent** and why, and can be sent again or
+edited while nothing was sent after it. A failure is said in words by its cause, with the agent's
+own text one gesture away. The autonomy of the next stretch is chosen in the pause, and raising it
+asks first. **Pause** closes the process of a conversation that waits for you; writing resumes it.
+
+```bash
+meltemi conversations
+meltemi continue <conversation>
+meltemi continue <conversation> "keep going" --mode manual
+meltemi continue --last --report
+meltemi log <session> --thread
+```
+
+`continue` without an instruction says what one would do and opens nothing. Any stretch's id names
+its conversation. In the terminal UI the footer over a paused conversation says what Enter does;
+`i` reads the report, `d` shows what the agent said of a failure, and `r` sends again what did not
+go out.
 
 ## Notices
 

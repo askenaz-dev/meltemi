@@ -380,3 +380,35 @@ código obligó a concretar o a apartarse.
 - Las fases `turn` y `exit` no se ejercitaron contra el proveedor simulado de los
   adaptadores, solo contra el agente simulado. La fase `open` sí, con el adaptador real.
 - Retomar una sesión con perfil de Forge sigue sin ejercitarse.
+
+**Superficies** (tareas 1.5, 1.6, grupo 4, 5.2 y 5.3)
+
+- La fila de una conversación es su tramo actual —el vivo, o el último— con la pausa que declara
+  `conversation/list`; así los verbos de una sesión viva conservan el id que necesitan. La pestaña,
+  el grupo y el participante guardan el id de la conversación, y cualquier id de tramo lleva a ella.
+- Las pestañas nunca se guardaron entre arranques. Lo guardado que pasa a conversaciones son los
+  grupos de trabajo: se leen como conversaciones al usarlos, sin reescribir el estado guardado.
+- «había más de 3 conversaciones esperando» pasa a «otras conversaciones esperaban y esta era la más
+  antigua»: la cota no viaja en el contrato. «15 min sin actividad» se calcula en el hilo con el
+  registro (del último evento al cierre); donde no hay registro a mano se dice «sin actividad».
+- El separador no cuenta las reglas que siguen vigentes ni dice que se perdieron: el registro no
+  anota qué reglas pasaron de un tramo a otro y el daemon no lo informa. Las reglas de sesión en
+  vigor se siguen viendo en el menú de autonomía del compositor.
+- La configuración ausente se reconoce por el rehúso del daemon, que la nombra; el contrato no le da
+  un código propio. «Abrir el registro» cambia la conversación a su lectura de registro hasta que
+  exista la pestaña «Registro» del panel. «Enviar sin informe» elige no enviar informe y cierra el
+  diálogo; el envío lo hace el control del compositor, que dice «Continuar con un informe».
+- El aviso «{título}: {agente} no arrancó» renueva el aviso que deja el final del tramo, que tiene
+  la misma clave: no se apilan dos.
+- La cabecera dice «Empezó el …» con el inicio del primer tramo que lista `session/list`, y «desde
+  hace …» con la pausa. El rótulo de una pestaña sin título usa el inicio del tramo actual.
+- La TUI dice los instantes en UTC, y lo dice: no hay zona horaria que leer sin una dependencia.
+  `Enter` sobre una conversación en pausa abre su hilo y el campo que la continúa. Sigue sin
+  desacoplar (`detach` ausente), como antes: el tramo que abre termina con su turno y la
+  conversación vuelve a la pausa. El drill-in de una conversación viva muestra el flujo del tramo
+  vivo; los tramos anteriores se leen en el hilo cuando está en pausa, o con `log --thread`.
+- El CLI habla inglés, con las mismas palabras que el catálogo de la TUI en inglés
+  (`shell/thread.rs`). `continue --last` toma la conversación más reciente del proyecto del
+  directorio actual.
+- Pruebas de navegador: `npm run test:conversation-ui`; capturas con
+  `node scripts/conversation-shots.mjs <carpeta>`, en claro y oscuro.

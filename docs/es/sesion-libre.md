@@ -36,8 +36,8 @@ meltemi watch <session>
 meltemi log <session>
 ```
 
-Una instrucción puede quedar en cola detrás de un turno activo o reanudar una sesión terminada
-si el agente admite reanudación. Si no puede hacerlo, Meltemi explica por qué. `watch` sigue el
+Una instrucción puede quedar en cola detrás de un turno activo, o continuar una conversación en
+pausa como se explica en [una conversación que continúa](#una-conversación-que-continúa). `watch` sigue el
 registro; Ctrl+C deja de seguirlo sin cancelar la sesión. Usa `meltemi cancel <session>` para
 cancelarla.
 
@@ -218,6 +218,43 @@ Las teclas escritas antes de poder leer la pregunta, o pegadas juntas, no la res
 petición vencida o resuelta desde otra superficie se retira. En un script o tubería se deniegan
 las peticiones sin resolver en vez de esperar entrada. Configura reglas explícitas en
 `.meltemi/permissions.toml` del proyecto o en tu configuración de usuario para trabajo desatendido.
+
+## Una conversación que continúa
+
+Lo que dura es la conversación. Cuando el proceso de su agente se detiene —venció la espera, no
+había ninguna ventana conectada, la pausaste, Meltemi se cerró o el agente falló—, la conversación
+queda **en pausa** y nunca terminada: `‖ en pausa` en el escritorio y en el teléfono, `= en pausa`
+en una terminal ASCII, y `▲ falló` cuando la pausa es un fallo. Su historial sigue siendo un solo
+hilo, con una línea en cada pausa que dice desde cuándo, por qué y cómo continuó. El compositor
+sigue en su sitio.
+
+Escribir en una conversación en pausa la continúa en la misma pestaña, y Meltemi dice qué pasará
+antes de enviar:
+
+- **Retomar.** El agente carga su propia sesión y recuerda.
+- **Reintentar.** El agente no llegó a arrancar, así que empezar de nuevo no pierde nada.
+- **Continuar con un informe.** El agente no puede cargar su sesión, así que una sesión nueva del
+  mismo agente empieza con un informe de lo hecho, que Meltemi compone con su propio registro. El
+  agente no recuerda: se le cuenta. En el escritorio puedes leer y editar el informe antes de
+  enviar, o enviar sin él; en el teléfono y en la terminal se lee y no se edita.
+
+Un mensaje aceptado que nunca se envió dice **no enviada** y por qué, y se puede reenviar o editar
+mientras no se haya enviado nada después. Un fallo se dice con palabras según su causa, con el texto
+del agente a un gesto. La autonomía del siguiente tramo se elige en la pausa, y subirla pide
+confirmación. **Pausar** cierra el proceso de una conversación que te espera; escribir la retoma.
+
+```bash
+meltemi conversations
+meltemi continue <conversation>
+meltemi continue <conversation> "keep going" --mode manual
+meltemi continue --last --report
+meltemi log <session> --thread
+```
+
+`continue` sin instrucción dice qué haría una y no abre nada. El id de cualquier tramo nombra su
+conversación. En la interfaz de terminal, el pie sobre una conversación en pausa dice qué hará
+Enter; `i` lee el informe, `d` muestra lo que dijo el agente de un fallo y `r` reenvía lo que no
+salió.
 
 ## Avisos
 
