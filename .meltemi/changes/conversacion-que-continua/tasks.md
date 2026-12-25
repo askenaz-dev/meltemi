@@ -93,7 +93,7 @@ primero, el 3.2 espera a P4, el 4.3 a P5 y el 5 a P3.
   referencia, en sus dos idiomas; la fila «en pausa» en `docs/ux/design-system.md`;
   `docs/plan-de-cambios.md`; se anota en `sesion-con-agentes` y en
   `bifurcar-y-traspasar` lo que este cambio les toma
-- [ ] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con los escenarios
+- [x] 6.2 Gates verdes, `meltemi validate` limpio y `meltemi verify` con los escenarios
   enlazados
 - [ ] 6.3 Con una sesión real de Claude Code: dejar vencer la espera y retomar
   escribiendo; matar el proceso a mitad de turno y retomar; reiniciar el daemon y
