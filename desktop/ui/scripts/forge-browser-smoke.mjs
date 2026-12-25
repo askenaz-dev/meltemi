@@ -19,6 +19,7 @@ const SCENARIOS = {
   fleet: "Passed the fleet as a tree: its roles and its one tab stop, the keys, what was folded, the panel of an agent with paths that break at their separators, a new configuration with its identifier and its refusals, its panel — renamed, removed, or pointing at its file — and the three empty states.",
   notices: "Passed the notices that leave by themselves: an error gone at ten seconds and kept in the tray, twelve permissions as one notice, nothing over the composer or a question, the finished turn, the way to the question, the pause, and the settings with their rehearsal.",
   full: "Passed the mode that stops asking: a session started in it, its warning, Enter and the first half second, the reach, the signal in three places, each grant, the account, the way back, and the two steps on the phone.",
+  panels: "Passed the side panel of a session: born closed, its menu by keyboard, each tab by its chord and the way back to the composer, the changes, the files, the log, the tasks and the session, the header in one row, the edge and its bounds, the narrow window with the panel over the conversation and back, and what each conversation remembers.",
 };
 const scenario = process.argv[2] ?? "forge";
 if (!SCENARIOS[scenario]) throw Error("Unknown scenario: " + scenario);

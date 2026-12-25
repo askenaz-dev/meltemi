@@ -229,9 +229,10 @@ componen las dos cosas aún no se ha medido con una sesión real.
 
 ## Trabajar con varios agentes en el escritorio
 
-Abre una conversación y pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta
-con instrucciones, historial y permisos propios. Coordina las ediciones sobre los mismos
-archivos. El selector permite volver a cada conversación, incluidas las terminadas.
+Abre una conversación, abre **Sesión** en [su panel](sesion-libre.md#el-panel-de-la-sesión) y
+pulsa **Añadir agente**. Cada agente trabaja en la misma carpeta con instrucciones, historial y
+permisos propios. Coordina las ediciones sobre los mismos archivos. La pestaña **Tareas** lista
+los agentes del trabajo, incluidos los terminados, y abre cada conversación.
 El escritorio guarda juntos solo sus identificadores en el estado de la interfaz.
 **Finalizar agente** detiene el proceso elegido.
 
@@ -344,10 +345,13 @@ Si un agente que instalaste aparece como no detectado:
 ## Lead Agent
 
 En el compositor del IDE, abre un proyecto Git y selecciona **Lead Agent**.
-Elige una configuración de Claude Code para coordinar y nombra las configuraciones de
-Claude Code o Codex que deban trabajar. El compositor lista los coordinadores activos.
-La sesión muestra las preguntas, los permisos pendientes y las sesiones de
-los trabajadores. En la TUI, usa las flechas izquierda y derecha para elegir
+Elige una configuración de Claude Code para coordinar y nombra las configuraciones
+de Claude Code o Codex que deban trabajar. El compositor lista los coordinadores activos.
+La pestaña **Tareas** del panel de la sesión muestra las preguntas, los permisos
+pendientes y cada trabajador con su estado, su agente, su rama y su resultado.
+Abre la sesión de cada uno y permite detener a un trabajador, o al coordinador
+con su equipo. La cabecera de la sesión cuenta lo que sigue en marcha y lleva a
+la pestaña. En la TUI, usa las flechas izquierda y derecha para elegir
 un trabajador y Enter para abrirlo.
 
 En la configuración de usuario, `[lead]` admite

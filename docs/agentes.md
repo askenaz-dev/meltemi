@@ -231,9 +231,10 @@ not been measured with a real session yet.
 
 ## Working with several agents on desktop
 
-Open a conversation and select **Add agent**. Each agent works in the same project folder
-with its own instructions, history and permissions. Coordinate edits to the same files.
-The selector switches between conversations, including ones that ended. The desktop saves
+Open a conversation, open **Session** in [its panel](sesion-libre.md#the-sessions-panel) and
+select **Add agent**. Each agent works in the same project folder with its own instructions,
+history and permissions. Coordinate edits to the same files. The **Tasks** tab lists the agents of
+the work, including ones that ended, and opens each conversation. The desktop saves
 only their IDs together in its UI state. **End agent** stops the selected process.
 
 **Change configuration** opens another conversation with editable launch settings. Write the context
@@ -349,9 +350,11 @@ In the desktop composer, open a Git project and select **Lead Agent**. Choose a
 Claude Code configuration for the coordinator. In the instruction, name the Claude
 Code or Codex configurations to use for specific tasks. The coordinator can send two
 workers at a time, each in its own worktree based on the starting commit.
-The session panel shows questions, approvals waiting for you, and worker results.
-It links to each worker's session and lets you stop the coordinator and its
-workers. The launcher lists active coordinators across projects. In the TUI
+The **Tasks** tab of the session's panel shows questions, approvals waiting for
+you, and each worker with its state, its agent, its branch and its result. It
+opens each worker's session and lets you stop one worker, or the coordinator and
+its workers. The session's header counts what is still running and leads to the
+tab. The launcher lists active coordinators across projects. In the TUI
 session view, use the left and right arrows to select a worker and Enter to open it.
 
 In user config, `[lead]` accepts `depth = 1` (up to 3), `parallel = 2`

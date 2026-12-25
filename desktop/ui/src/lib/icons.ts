@@ -29,7 +29,9 @@ export type IconName =
   | "save"
   | "diff"
   | "bell"
-  | "alert";
+  | "alert"
+  | "log"
+  | "tasks";
 
 /** Path data for a 24×24 viewBox, stroked (never filled). */
 export const ICONS: Record<IconName, string> = {
@@ -71,4 +73,7 @@ export const ICONS: Record<IconName, string> = {
   // The tray of notices, and the notice that something waits for a decision.
   bell: "M6.5 16.5v-5a5.5 5.5 0 0111 0v5l1.5 2h-14zM10 20.5h4",
   alert: "M20 12a8 8 0 11-16 0 8 8 0 0116 0zM12 8v4.5M12 15.5v.5",
+  // The session's record, line by line, and what runs beside its turn.
+  log: "M5 6h14M5 12h14M5 18h9",
+  tasks: "M4 6.5l1.5 1.5L8 5.5M4 12.5l1.5 1.5L8 11.5M4 18.5l1.5 1.5L8 17.5M11.5 7H20M11.5 13H20M11.5 19H20",
 };

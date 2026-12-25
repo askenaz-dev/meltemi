@@ -75,6 +75,56 @@ La sesión puede iniciarse aunque no haya una instantánea disponible:
 | La carpeta no es un repositorio Git | `no restore point: this root is not a git repository` | Inicializa Git si quieres un historial de versiones |
 | El repositorio no tiene commits | `no restore point: this repository has no history yet` | Crea el primer commit cuando corresponda |
 
+## El panel de la sesión
+
+Una sesión se abre como su conversación, con el compositor debajo. A su lado, cuando lo pides, el
+escritorio muestra un panel con pestañas. Ábrelo con el **+** del final de la cabecera de la
+sesión, con un acorde, o desde el menú **Ver** o la paleta. Nunca se abre solo, y cada conversación
+recuerda las pestañas que tenía.
+
+| Pestaña | Qué muestra | Acorde |
+|---|---|---|
+| **Cambios** | Los archivos que cambiaron en la carpeta de la sesión desde su punto de restauración | `Ctrl+Mayús+D` |
+| **Archivos** | El árbol del proyecto, una búsqueda y un lector que solo lee | `Ctrl+Mayús+F` |
+| **Registro** | Cada evento de la sesión como se registró, con su cuenta | `Ctrl+Mayús+L` |
+| **Tareas** | Lo que corre además del turno: los trabajadores de un coordinador, los otros agentes del trabajo y los mensajes en espera | |
+| **Sesión** | **Añadir agente**, **Cambiar perfil**, el perfil de Forge y los detalles de la sesión | |
+
+`Ctrl+Alt+B` muestra y oculta el panel. En macOS usa `Cmd` en lugar de `Ctrl`. Un acorde abre su
+pestaña y lleva el foco a ella. Púlsalo otra vez para volver al compositor. La pestaña sigue
+abierta, y se cierra con su **x**.
+
+**Cambios** compara la carpeta con la instantánea que Meltemi tomó antes del primer turno. Dice
+desde cuándo, e incluye lo que tú cambiaste en la carpeta desde entonces: no se pueden separar.
+Cada archivo lleva un signo y una palabra (`A` añadido, `M` modificado, `D` borrado, `R`
+renombrado) y sus líneas añadidas y quitadas. Elige un archivo para leer su diff. Desde ahí puedes
+abrirlo en tu editor, llevar su ruta al compositor con **Mencionar** o copiarla. No se prepara ni
+se confirma nada. La lista se actualiza cuando el agente termina de editar un archivo y cuando
+pulsas **Actualizar**. Una orden que el agente ejecuta en una terminal no la actualiza.
+
+Sin punto de restauración no hay diff. La pestaña lista entonces los archivos que el agente
+escribió, según el registro, y dice por qué, por ejemplo que la carpeta no es un repositorio Git o
+que el repositorio aún no tiene ninguna confirmación. Un diff demasiado grande muestra solo el
+principio y lo dice. Un archivo binario, y uno cuyo nombre indica que suele guardar secretos, no
+muestran contenido.
+
+En **Archivos**, una ruta de una fila de herramienta de la conversación se abre ahí cuando el
+archivo está dentro del proyecto. Para editar, pulsa **Abrir en el Editor** o **Abrir con…**.
+
+La cabecera de la sesión cuenta lo que **Tareas** lista y lleva a ella. Un mensaje que envías con
+un turno en curso espera ahí hasta que el turno termina. Todavía no se puede retirar de la cola.
+
+Arrastra el borde izquierdo del panel para cambiar su ancho, o dale el foco y usa las flechas,
+Inicio y Fin. La conversación conserva siempre su ancho mínimo. En una ventana estrecha el panel
+se abre sobre la conversación, con el compositor a la vista. **Volver a la conversación** o Esc lo
+cierra.
+
+En la terminal, `meltemi changes <sesión>` imprime la misma lista y `--diff` los mismos diffs. En
+la interfaz de terminal pulsa `c` dentro de una sesión. En el compañero Android, el **+** de una
+sesión abierta ofrece Cambios, Registro y Tareas, cada una a pantalla completa con su forma de
+volver. Desde el teléfono puedes detener a un trabajador tras confirmarlo, y nada más en esas
+pantallas cambia algo.
+
 ## Elegir agente, modelo y esfuerzo
 
 Usa `--agent <id|profile>` o el control de agente del compositor de escritorio. Sin selección,
