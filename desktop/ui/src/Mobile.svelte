@@ -23,6 +23,7 @@
   import MobileSessionChanges from "./lib/components/MobileSessionChanges.svelte";
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
   import MobileSessionRecord from "./lib/components/MobileSessionRecord.svelte";
+  import MobileSessionTasks from "./lib/components/MobileSessionTasks.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
   import PermissionAsk from "./lib/components/PermissionAsk.svelte";
   import Notices from "./lib/components/Notices.svelte";
@@ -770,6 +771,8 @@
                 <MobileSessionChanges session={openedSession} />
               {:else if sheet === "log"}
                 <MobileSessionRecord session={openedSession} />
+              {:else}
+                <MobileSessionTasks session={openedSession} />
               {/if}
             {/key}
           {/if}

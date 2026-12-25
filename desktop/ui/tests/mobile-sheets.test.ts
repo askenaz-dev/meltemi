@@ -12,8 +12,8 @@ import { SESSION_SHEETS, sheetLabel } from "../src/lib/mobile-sheets.ts";
 // Scenario: Los cambios se leen desde el teléfono
 test("a session offers its changes and its log, and nothing the phone does not have", () => {
   const sheets = SESSION_SHEETS.map((sheet) => sheet.id as string);
-  assert.equal(sheets[0], "changes");
-  assert.ok(sheets.includes("log"));
+  // The three the design names, in its order.
+  assert.deepEqual(sheets, ["changes", "log", "tasks"]);
   assert.ok(!sheets.includes("files") && !sheets.includes("terminal"));
   // Each is named from the catalogue, by the desktop's own name for it.
   for (const sheet of SESSION_SHEETS) {

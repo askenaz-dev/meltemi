@@ -45,6 +45,7 @@ const SHOTS = {
   "phone-diff-dark": ["phone-diff", 390, 800, "dark", "mobile"],
   "phone-log-dark": ["phone-log", 390, 800, "dark", "mobile"],
   "phone-tasks-dark": ["phone-tasks", 390, 800, "dark", "mobile"],
+  "phone-stop-dark": ["phone-stop", 390, 800, "dark", "mobile"],
 };
 const wanted = asked.length ? asked : Object.keys(SHOTS);
 for (const name of wanted) if (!SHOTS[name]) throw Error("Unknown shot: " + name);
@@ -53,6 +54,14 @@ const server = await createServer({
   root, configFile: false, logLevel: "error", plugins: [svelte(), {
     name: "panels-shots",
     configureServer(vite) {
+      // A desktop browser has no window as narrow as a phone: the companion is
+      // drawn in a frame of the phone's size, which is then its whole viewport.
+      vite.middlewares.use("/panels-phone", (req, res) => {
+        const query = req.url.includes("?") ? req.url.slice(req.url.indexOf("?")) : "";
+        const size = new URLSearchParams(query);
+        res.setHeader("Content-Type", "text/html");
+        res.end(`<!doctype html><html><head><style>html,body{margin:0;background:#000}iframe{display:block;border:0}</style></head><body><iframe width="${Number(size.get("w")) || 390}" height="${Number(size.get("h")) || 800}" src="/panels-shot${query}"></iframe></body></html>`);
+      });
       vite.middlewares.use("/panels-shot", (_, res) => {
         res.setHeader("Content-Type", "text/html");
         res.end(`<!doctype html><html lang="es"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;height:100%}#session{height:100%}</style></head><body><div id="session"></div><p id="result" hidden></p><script type="module" src="/tests/panels-shots.mjs"></script></body></html>`);
@@ -68,7 +77,8 @@ try {
   for (const name of wanted) {
     const [state, width, height, theme, surface = "desktop"] = SHOTS[name];
     const file = resolve(folder, name + ".png");
-    const url = `http://127.0.0.1:${port}/panels-shot?state=${state}&theme=${theme}&surface=${surface}`;
+    const page = surface === "mobile" ? "panels-phone" : "panels-shot";
+    const url = `http://127.0.0.1:${port}/${page}?state=${state}&theme=${theme}&surface=${surface}&w=${width}&h=${height}`;
     const browser = spawn(chrome, ["--headless", `--window-size=${width},${height}`, "--hide-scrollbars",
       "--disable-background-networking", "--no-first-run", "--disable-gpu", "--disable-dev-shm-usage",
       "--user-data-dir=" + userData, "--virtual-time-budget=20000", "--screenshot=" + file, url],

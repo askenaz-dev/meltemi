@@ -734,8 +734,9 @@ fn the_changes_of_a_session_are_read_on_the_phone_with_the_companions_own_reader
     );
     assert!(
         nav.contains(r#"{ id: "changes", label: "panel.tab.changes" },"#)
-            && nav.contains(r#"{ id: "log", label: "panel.tab.log" },"#),
-        "it offers the changes and the log, under the desktop's own names"
+            && nav.contains(r#"{ id: "log", label: "panel.tab.log" },"#)
+            && nav.contains(r#"{ id: "tasks", label: "panel.tab.tasks" },"#),
+        "it offers the changes, the log and the tasks, under the desktop's own names"
     );
     assert!(
         !nav.contains(r#"id: "files""#) && !nav.contains(r#"id: "terminal""#),
@@ -871,6 +872,97 @@ fn coming_back_from_a_sheet_lands_in_the_session_where_one_was_reading() {
         "The session's log did not open as a sheet.",
         "An event that arrived did not reach the open log.",
         "The way back from the log did not return to the session.",
+    ] {
+        assert!(
+            browser.contains(witness),
+            "missing browser assertion: {witness}"
+        );
+    }
+}
+
+// Scenario: Detener un trabajador se confirma
+#[test]
+fn stopping_a_worker_from_the_phone_asks_first() {
+    let sheet = read("desktop/ui/src/lib/components/MobileSessionTasks.svelte");
+    // The control only names the worker to the confirmation; it stops nothing.
+    assert!(
+        sheet.contains("<button onclick={() => (stopping = worker)}>"),
+        "asking to stop opens the question"
+    );
+    let confirmation = sheet
+        .split("<ConfirmDialog")
+        .nth(1)
+        .expect("the confirmation")
+        .split("/>")
+        .next()
+        .expect("its attributes");
+    assert!(
+        confirmation.contains(r#"title={$t("mobile.tasks.stop.ask", { task: worker.task })}"#)
+            && confirmation.contains("onCancel={() => (stopping = null)}")
+            && confirmation.contains("onConfirm={() => void stop(worker)}"),
+        "the question names the worker, and only its yes stops it"
+    );
+    // The one place the daemon is told to stop anything: after the yes.
+    assert_eq!(
+        sheet.matches("session/cancel").count(),
+        1,
+        "the worker's turn is cancelled from one place"
+    );
+    let stop = sheet
+        .split("async function stop(worker: LeadWorker) {")
+        .nth(1)
+        .expect("what the yes does")
+        .split("\n  }")
+        .next()
+        .expect("its body");
+    assert!(
+        stop.contains(r#"await invoke("daemon_notify", { method: "session/cancel", params: { sessionId: worker.sessionId } });"#),
+        "the yes cancels the worker's own session's turn"
+    );
+    // The shared confirmation rests on the safe answer.
+    let dialog = read("desktop/ui/src/lib/components/ConfirmDialog.svelte");
+    assert!(
+        dialog.contains("cancelButton?.focus();") && dialog.contains(r#"role="alertdialog""#),
+        "the confirmation is the shared accessible one, and its focus lands on Cancel"
+    );
+    // The rest of the sheet reads: the team is the coordinator's own account,
+    // and the queue is what the log holds as written and not sent.
+    assert!(
+        sheet.contains("return followLead({ sessionId: session.sessionId, projectRoot: session.projectRoot }, (status) => {")
+            && sheet.contains("const queued = $derived(queuedOf(fold(events)));"),
+        "the workers and the queue are read as the desktop reads them"
+    );
+    for forbidden in ["lead/stop", "session/direct", "<textarea", "<input"] {
+        assert!(
+            !sheet.contains(forbidden),
+            "the tasks sheet does nothing else: `{forbidden}`"
+        );
+    }
+    assert!(
+        sheet.contains("min-height: var(--touch-min);"),
+        "its controls measure at least the touch target"
+    );
+    let matrix = read("docs/paridad-nucleo.md");
+    assert!(
+        matrix.contains("lead/status") && matrix.contains("session/cancel"),
+        "and what it consumes has a home on every surface"
+    );
+    let browser = read("desktop/ui/tests/mobile-browser.mjs");
+    for witness in [
+        "A session with nothing else running does not say so on the phone.",
+        "The workers of a coordinator are not on the phone.",
+        "A worker does not say its state in a glyph and a word: ",
+        "A message that waits for the turn is not on the phone.",
+        "A worker that is not running is offered to stop.",
+        "The tasks sheet offers more than its way back and stopping a worker: ",
+        "Stopping a worker did not ask for confirmation.",
+        "The worker was stopped before the person confirmed.",
+        "The confirmation does not name the worker.",
+        "The confirmation rests on the destructive answer.",
+        "Cancelling the confirmation stopped the worker.",
+        "Confirming did not stop the worker.",
+        "Stopping a worker cancelled another session: ",
+        "The way back from the tasks did not return to the session.",
     ] {
         assert!(
             browser.contains(witness),

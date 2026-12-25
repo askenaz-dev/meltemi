@@ -378,6 +378,16 @@ No contradice D3: lo precisa.
 - **Medido a cuatro anchos** en la prueba de navegador: panel cerrado, con la cuenta,
   con la conversación en su mínimo junto al panel más ancho, y en la ventana mínima.
 
+**Tareas en el teléfono (tarea 4.3).**
+
+- **Trabajadores y cola, de solo lectura.** No lista participantes ni detiene al
+  coordinador: el requisito del compañero nombra trabajadores y cola.
+- **Detener un trabajador pide confirmación** con el diálogo compartido, que nombra
+  la tarea y deja el foco en «Cancelar».
+- **La cola se busca en los últimos 500 eventos** del registro, y la hoja lo dice
+  cuando el registro tiene más. El daemon no ofrece la cola de otra forma.
+- **Sin «Quitar»**, por lo mismo que en el escritorio.
+
 **Catálogo y retirada (tarea 1.6).**
 
 - Los textos del panel van en un solo bloque al final de cada idioma, bajo

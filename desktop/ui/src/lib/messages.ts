@@ -1402,6 +1402,9 @@ const es = {
   "mobile.back.session": "Volver a la sesión",
   "mobile.changes.back": "Volver a los archivos",
   "mobile.record.recent": "Se muestran los últimos {n} de {total} eventos.",
+  "mobile.tasks.recent": "La cola se busca en los últimos {n} eventos de la sesión.",
+  "mobile.tasks.stop.ask": "¿Detener «{task}»?",
+  "mobile.tasks.stop.scope": "Se cancela el turno en curso de este trabajador.",
 } as const;
 
 const en: Record<MessageKey, string> = {
@@ -2800,6 +2803,9 @@ const en: Record<MessageKey, string> = {
   "mobile.back.session": "Back to the session",
   "mobile.changes.back": "Back to the files",
   "mobile.record.recent": "Showing the last {n} of {total} events.",
+  "mobile.tasks.recent": "The queue is looked for in the session's last {n} events.",
+  "mobile.tasks.stop.ask": "Stop “{task}”?",
+  "mobile.tasks.stop.scope": "This worker's turn in flight is cancelled.",
 };
 
 export type MessageKey = keyof typeof es;

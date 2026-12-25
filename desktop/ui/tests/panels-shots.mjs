@@ -27,8 +27,6 @@ async function open(label) {
 
 /** The companion, connected, with the first conversation open. */
 async function openOnThePhone() {
-  // A desktop browser has no window as narrow as a phone: the page is.
-  root.style.width = "390px";
   mount(Mobile, { target: root });
   await until(() => button("Conectar"), "The companion did not offer to connect");
   const destination = root.querySelector("input");
@@ -64,6 +62,15 @@ async function reach() {
       await until(() => root.querySelector("button[data-changed]"), "The changes did not list their files");
       root.querySelector("button[data-changed]").click();
       await until(() => root.querySelector(".patch"), "The diff did not show on the phone");
+    } else if (state === "phone-tasks" || state === "phone-stop") {
+      world.lead[FRONT] = TEAM;
+      await logged(FRONT, "instruction_queued", { instruction: "Después, revisa la bandeja." });
+      await openSheet("Tareas");
+      await until(() => root.querySelector("li[data-worker]"), "The tasks did not list the workers on the phone");
+      if (state === "phone-stop") {
+        root.querySelector("li[data-worker] button").click();
+        await until(() => root.querySelector('[role="alertdialog"]'), "The phone did not ask before stopping");
+      }
     } else if (state === "phone-log") {
       await openSheet("Registro");
       await until(() => root.querySelector("ol li"), "The log did not show on the phone");

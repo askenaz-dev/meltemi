@@ -6,7 +6,7 @@
 
 import type { MessageKey } from "./messages";
 
-export type SessionSheet = "changes" | "log";
+export type SessionSheet = "changes" | "log" | "tasks";
 
 export interface SheetEntry {
   id: SessionSheet;
@@ -18,6 +18,7 @@ export interface SheetEntry {
 export const SESSION_SHEETS: SheetEntry[] = [
   { id: "changes", label: "panel.tab.changes" },
   { id: "log", label: "panel.tab.log" },
+  { id: "tasks", label: "panel.tab.tasks" },
 ];
 
 /** The name of a sheet, as a message key. */

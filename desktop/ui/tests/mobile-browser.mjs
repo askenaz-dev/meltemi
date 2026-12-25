@@ -55,6 +55,9 @@ const diffs = {
   "assets/atlas.png": { diff: "", binary: true },
 };
 const compared = [];
+// A coordinator's team, once the session has one, and what was told to stop.
+let team = null;
+const notified = [];
 let waiting = [];
 let isOnline = false;
 let failPermissions = false;
@@ -71,6 +74,7 @@ const published = () => emit("daemon:incoming", {
   method: "session/event", params: { sessionId, event: { type: "prompt_sent" } },
 });
 mockIPC(async (command, { method, params } = {}) => {
+  if (command === "daemon_notify") { notified.push([method, params]); return; }
   if (command === "companion_key") return "ssh-ed25519 fixture meltemi-mobile";
   if (command === "companion_destination") return null;
   if (command === "companion_pair") { await connection("connected"); return endpoint; }
@@ -99,6 +103,7 @@ mockIPC(async (command, { method, params } = {}) => {
         };
       });
     case "worktree/list": return { worktrees: [] };
+    case "lead/status": return team ?? { enabled: false };
     case "session/changes":
       if (params.sessionId !== sessionId || params.projectRoot !== session.projectRoot) {
         throw Error("asked for the changes of the wrong session");
@@ -397,6 +402,60 @@ try {
   button("Back to the session").click();
   await until(() => !app.querySelector("#mobile-sheet-title") && shown(app.querySelector("textarea")),
     "The way back from the log did not return to the session.");
+
+  // --- the tasks: read, except stopping a worker, which is asked about first ---
+  const workerLine = (id) => app.querySelector('li[data-worker="' + id + '"]');
+  const dialog = () => app.querySelector('[role="alertdialog"]');
+  more().click();
+  await until(() => button("Tasks"), "The control did not offer the session's tasks.");
+  target(button("Tasks"), "The entry of the tasks");
+  button("Tasks").click();
+  await until(() => sheetTitle() === "Tasks" && visible("This session has nothing running besides its turn."),
+    "A session with nothing else running does not say so on the phone.");
+  team = { enabled: true, running: true, stopping: false, questions: [], workers: [
+    { id: "w-1", task: "Redraw the map", agent: "mock-agent", status: "running", sessionId: "session-worker" },
+    { id: "w-2", task: "Check the legend", agent: "mock-agent", status: "queued" },
+  ] };
+  await emit("daemon:incoming", { method: "session/event", params: { sessionId, event: { type: "lead_worker" } } });
+  log.push(JSON.stringify({ ts: "2026-12-11T00:10:00Z", type: "instruction_queued", payload: { instruction: "Then check the scale." } }));
+  await published();
+  await until(() => workerLine("w-1") && workerLine("w-2"), "The workers of a coordinator are not on the phone.");
+  const running = workerLine("w-1").textContent.replace(/\s+/g, " ").trim();
+  if (!running.startsWith("▸") || !running.includes("Redraw the map") || !running.includes("Running")) {
+    throw Error("A worker does not say its state in a glyph and a word: " + running);
+  }
+  if (!workerLine("w-2").textContent.includes("Queued")) throw Error("A waiting worker does not say so on the phone.");
+  await until(() => visible("Then check the scale."), "A message that waits for the turn is not on the phone.");
+  // Only what runs can be stopped, and nothing else in the sheet acts.
+  if (workerLine("w-2").querySelector("button")) throw Error("A worker that is not running is offered to stop.");
+  const stopControl = workerLine("w-1").querySelector("button");
+  target(stopControl, "The control that stops a worker");
+  const inSheet = [...app.querySelectorAll("main button")].filter(shown).map((node) => node.textContent.trim());
+  if (inSheet.length !== 2 || !inSheet.includes("Back to the session")) {
+    throw Error("The tasks sheet offers more than its way back and stopping a worker: " + inSheet.join(" | "));
+  }
+  // Asking to stop asks first; the safe answer has the focus and sends nothing.
+  stopControl.click();
+  await until(() => dialog(), "Stopping a worker did not ask for confirmation.");
+  if (notified.length !== 0) throw Error("The worker was stopped before the person confirmed.");
+  if (!dialog().textContent.includes("Redraw the map")) throw Error("The confirmation does not name the worker.");
+  if (document.activeElement?.textContent.trim() !== "Cancel") throw Error("The confirmation rests on the destructive answer.");
+  for (const answer of dialog().querySelectorAll("button")) target(answer, "An answer of the confirmation");
+  document.activeElement.click();
+  await until(() => !dialog(), "Cancelling did not close the confirmation.");
+  await pause(120);
+  if (notified.length !== 0) throw Error("Cancelling the confirmation stopped the worker.");
+  // Confirmed, the worker's own turn is cancelled, and nobody else's.
+  workerLine("w-1").querySelector("button").click();
+  await until(() => dialog(), "The confirmation did not open a second time.");
+  [...dialog().querySelectorAll("button")].find((node) => node.textContent.trim() === "Stop").click();
+  await until(() => notified.length === 1, "Confirming did not stop the worker.");
+  if (notified[0][0] !== "session/cancel" || notified[0][1].sessionId !== "session-worker") {
+    throw Error("Stopping a worker cancelled another session: " + JSON.stringify(notified[0]));
+  }
+  button("Back to the session").click();
+  await until(() => !app.querySelector("#mobile-sheet-title") && shown(app.querySelector("textarea")),
+    "The way back from the tasks did not return to the session.");
   result.textContent = "MOBILE-BROWSER-PASS";
 } catch (error) {
   result.textContent = String(error);
