@@ -21,6 +21,7 @@
   import {
     type BucketId,
     agentLabelOf,
+    configurationOf,
     bucketSessions,
     groupSessions,
     projectName as leafOf,
@@ -669,7 +670,7 @@
                     <Avatar id={agentLabelOf(session)} size={16} />
                     <span class="agent">{rowLabel(session)}</span>
                     {#if session.profile}
-                      <span class="pill sub">{session.profile}</span>
+                      <span class="pill sub">{configurationOf(session)}</span>
                     {/if}
                     {#if session.mode === "full"}<FullMark />{/if}
                     {#if openIds.has(session.sessionId)}

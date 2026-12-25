@@ -11,7 +11,8 @@
   import { request } from "../daemon";
   import { fileSections, hunksOf } from "../diff";
   import { openWith } from "../editor/files";
-  import { allSessions, onSessionEvent, pushNotice, type SessionInfo } from "../stores";
+  import { allSessions, fleet, onSessionEvent, pushNotice, refreshFleet, type SessionInfo } from "../stores";
+  import { configNameOf } from "../fleet-tree";
   import { REGISTRY } from "../registry";
   import type { MessageKey } from "../messages";
   import EmptyState from "../components/EmptyState.svelte";
@@ -110,6 +111,12 @@
    * board learns the session id from the stream rather than from the answer.
    */
   let ownTurns = $state(new Set<string>());
+
+  // A lane names its configuration by identifier; the catalog knows what it
+  // is called today. Without it the identifier is shown, which is the truth.
+  $effect(() => {
+    void refreshFleet().catch(() => {});
+  });
 
   /**
    * Follow the turns this board can follow. A turn that ends on a lane of the
@@ -399,7 +406,7 @@
                   {lane.source ? $t(("race.source." + lane.source) as never) : $t("race.unknown")}
                 </span>
                 <span class="tag">
-                  {$t("race.profile")}: {lane.profile ?? $t("race.unknown")}
+                  {$t("race.profile")}: {lane.profile ? configNameOf(lane.profile, $fleet) : $t("race.unknown")}
                 </span>
                 <span class="tag">
                   {$t("race.level")}: {lane.level ? "L" + lane.level : $t("race.unknown")}

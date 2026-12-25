@@ -20,15 +20,19 @@
   import ConfirmDialog from "./lib/components/ConfirmDialog.svelte";
   import FullMark from "./lib/components/FullMark.svelte";
   import MobileAutonomy from "./lib/components/MobileAutonomy.svelte";
+  import MobileSessionChanges from "./lib/components/MobileSessionChanges.svelte";
   import MobileSessionLog from "./lib/components/MobileSessionLog.svelte";
+  import MobileSessionRecord from "./lib/components/MobileSessionRecord.svelte";
+  import MobileSessionTasks from "./lib/components/MobileSessionTasks.svelte";
   import MobileReviewDiff from "./lib/components/MobileReviewDiff.svelte";
   import PermissionAsk from "./lib/components/PermissionAsk.svelte";
   import Notices from "./lib/components/Notices.svelte";
   import { NOTICE_LIVES, type NoticeTarget } from "./lib/notices";
   import { noticeSettings } from "./lib/notice-settings";
   import { setNoticeLifeChoice, uiState } from "./lib/ui-state";
-  import { agentLabelOf, agentNameOf } from "./lib/tree";
+  import { agentLabelOf, agentNameOf, configurationOf } from "./lib/tree";
   import { DESTINATIONS, TOUCH_MIN_PX, type MobileView } from "./lib/mobile-nav";
+  import { SESSION_SHEETS, sheetLabel, type SessionSheet } from "./lib/mobile-sheets";
   import { actions, pairing, worthSending } from "./lib/mobile-pair";
   import {
     activeProject,
@@ -415,14 +419,46 @@
   async function openSession(sessionId: string) {
     sessionScroll = content?.scrollTop ?? 0;
     openedSessionId = sessionId;
+    sheet = null;
+    sheetMenu = false;
     await tick();
     content?.scrollTo(0, 0);
     document.getElementById("mobile-session-title")?.focus({ preventScroll: true });
   }
 
+  /** What of the opened session is on screen in its place: one of its sheets. */
+  let sheet: SessionSheet | null = $state(null);
+  let sheetMenu = $state(false);
+  let sheetScroll = 0;
+
+  /** Shows or hides what the session offers besides itself. Where one was
+      reading is taken before the entries move the page under the thumb. */
+  function toggleSheetMenu() {
+    if (!sheetMenu) sheetScroll = content?.scrollTop ?? 0;
+    sheetMenu = !sheetMenu;
+  }
+
+  async function openSheet(which: SessionSheet) {
+    sheetMenu = false;
+    sheet = which;
+    await tick();
+    content?.scrollTo(0, 0);
+    document.getElementById("mobile-sheet-title")?.focus({ preventScroll: true });
+  }
+
+  /** Back to the session, where one was reading it. */
+  async function closeSheet() {
+    sheet = null;
+    await tick();
+    content?.scrollTo(0, sheetScroll);
+    document.getElementById("mobile-session-more")?.focus({ preventScroll: true });
+  }
+
   async function closeSession() {
     const id = openedSessionId;
     openedSessionId = null;
+    sheet = null;
+    sheetMenu = false;
     await tick();
     content?.scrollTo(0, sessionScroll);
     document.getElementById("mobile-session-" + id)?.focus({ preventScroll: true });
@@ -723,16 +759,52 @@
     <main bind:this={content}>
       {#if view === "sessions"}
         {#if openedSession}
+          {#if sheet}
+            <!-- One thing of the session, full screen, with its way back. -->
+            <div class="actions">
+              <button onclick={() => void closeSheet()}>{$t("mobile.back.session")}</button>
+            </div>
+            <h1 id="mobile-sheet-title" tabindex="-1">{$t(sheetLabel(sheet))}</h1>
+            <p class="hint detail">{openedSession.title || openedSession.sessionId}</p>
+            {#key openedSession.sessionId + sheet}
+              {#if sheet === "changes"}
+                <MobileSessionChanges session={openedSession} />
+              {:else if sheet === "log"}
+                <MobileSessionRecord session={openedSession} />
+              {:else}
+                <MobileSessionTasks session={openedSession} />
+              {/if}
+            {/key}
+          {/if}
+          <!-- The session stays under its sheet, as it was: coming back finds
+               what was being read, and what was being written, where it was. -->
+          <div hidden={sheet !== null}>
           <div class="actions">
             <button onclick={() => void closeSession()}>{$t("mobile.back.sessions")}</button>
+            <button id="mobile-session-more" class="more" aria-haspopup="menu" aria-expanded={sheetMenu}
+              aria-label={$t("mobile.session.more")} onclick={toggleSheetMenu}>
+              <Icon name="plus" size={18} />
+            </button>
           </div>
+          {#if sheetMenu}
+            <div class="actions wrap" role="menu" tabindex="-1" aria-label={$t("mobile.session.more")}
+              onkeydown={(event) => {
+                if (event.key !== "Escape") return;
+                sheetMenu = false;
+                document.getElementById("mobile-session-more")?.focus();
+              }}>
+              {#each SESSION_SHEETS as entry (entry.id)}
+                <button role="menuitem" onclick={() => void openSheet(entry.id)}>{$t(entry.label)}</button>
+              {/each}
+            </div>
+          {/if}
           <h1 id="mobile-session-title" tabindex="-1">{openedSession.title || openedSession.sessionId}</h1>
           <StatusBadge state={openedSession.state} />
           {#if openedSession.mode === "full"}
             <span class="unasked"><FullMark size={16} />{$t("mode.full")}</span>
           {/if}
           <p class="hint detail">
-            {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${openedSession.profile}` : ""} · {openedSession.projectRoot}
+            {agentLabelOf(openedSession)}{openedSession.profile ? ` · ${configurationOf(openedSession)}` : ""} · {openedSession.projectRoot}
           </p>
           {#if sessionPermission}
             {@const requestId = sessionPermission.requestId}
@@ -762,6 +834,7 @@
                 onclick={() => void direct(id)}>{$t("mobile.direct.send")}</button>
             </div>
           {/if}
+          </div>
         {:else}
           <h1>{$t("mobile.nav.sessions")}</h1>
           {@render dataStatus($sessionListStatus, () => void refreshSessions().catch(() => {}))}
@@ -805,7 +878,7 @@
               <li>
                 <p class="hint detail">
                   {session?.title || waiting.sessionId} · {session?.projectRoot || $t("mobile.permissions.unknown")} ·
-                  {session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${session.profile}` : ""}
+                  {session ? agentLabelOf(session) : $t("mobile.permissions.unknown")}{session?.profile ? ` · ${configurationOf(session)}` : ""}
                 </p>
                 {#if waiting.expired}
                   <span class="name">{waiting.summary}</span>
@@ -1092,6 +1165,13 @@
   .actions button.primary {
     border-color: var(--accent);
     color: var(--accent);
+  }
+  /* A control of one sign is still a whole target. */
+  .actions button.more {
+    min-width: var(--touch-min);
+    justify-content: center;
+    padding: 0;
+    margin-left: auto;
   }
   .actions button:disabled {
     opacity: 0.5;

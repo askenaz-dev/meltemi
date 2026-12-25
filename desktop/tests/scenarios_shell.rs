@@ -1147,11 +1147,12 @@ fn the_transcript_expands_searches_and_survives_an_unknown_event() {
         detail.contains("transcript.search"),
         "the transcript is searchable"
     );
-    // Search highlights lines of the operator log, so opening it goes there
-    // rather than leaving a field that finds what the reading cannot show.
+    // Search highlights lines of the operator log, so opening it opens the log
+    // beside the conversation rather than leaving a field that finds what
+    // nothing on screen can show (paneles-a-un-gesto D5).
     assert!(
-        detail.contains("void switchReading(\"log\");"),
-        "searching takes the reader to the reading that can show the hits"
+        detail.contains("setPanel(openPanelTab(panel, \"log\"));"),
+        "searching opens the reading that can show the hits"
     );
     // An unknown event type renders instead of throwing: the style table is
     // consulted with a fallback, never indexed blindly.
@@ -1744,111 +1745,6 @@ fn the_review_compares_competitors_and_acts_per_hunk_and_per_line() {
         review.contains("openExternally(\n                                    activeDiff.path,\n                                    section.file,\n                                    line.newLine,\n                                  )")
             || review.contains("line.newLine,"),
         "and it passes that line, not the head of the file"
-    );
-}
-
-// Scenario: Vincular desde la ficha del agente
-// Scenario: El gesto de login queda a un clic de copiar
-// Scenario: La entrada sin variable señala la vía manual
-#[test]
-fn the_agent_drawer_links_a_subscription_where_the_registry_declares_the_variable() {
-    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
-    // The flow is gated on the registry's own datum, never on a provider name.
-    assert!(
-        fleet.contains("{#if selected.authContextVar}"),
-        "linking is offered exactly where the variable is declared"
-    );
-    let link_box = fleet
-        .split("{#snippet linkForm(manual: boolean)}")
-        .nth(1)
-        .expect("shared link form")
-        .split("{/snippet}")
-        .next()
-        .expect("link form body");
-    let (automatic_fields, manual_fields) = link_box
-        .split_once("{#if manual}")
-        .expect("the provider variable is only requested for a manual profile");
-    assert_eq!(automatic_fields.matches("<input").count(), 1);
-    assert_eq!(manual_fields.matches("<input").count(), 1);
-    assert!(automatic_fields.contains("bind:value={linkName}"));
-    assert!(manual_fields.contains("bind:value={contextVar}"));
-    assert!(fleet.contains("{@render linkForm(false)}"));
-    assert!(fleet.contains("{@render linkForm(true)}"));
-    assert!(link_box.contains("(manual && !contextVar.trim())"));
-    // The request is the contract's, and the catalog re-reads without reload.
-    assert!(
-        fleet.contains("request<") && fleet.contains("\"subscription/link\""),
-        "the link goes through the contract"
-    );
-    let link_fn = fleet
-        .split("async function linkSubscription()")
-        .nth(1)
-        .expect("link action")
-        .split(
-            "
-  }",
-        )
-        .next()
-        .expect("body");
-    assert!(
-        link_fn.contains("await refreshFleet()"),
-        "the new row appears without reloading the app: {link_fn}"
-    );
-    // The gesture lands beside the copy action the fleet already has.
-    assert!(
-        link_box.contains("{#if gesture}")
-            && link_box.contains("copyCommand(gesture!.powershell)")
-            && link_box.contains("copyCommand(gesture!.posix)"),
-        "the login gesture is one click from copied, in both shells"
-    );
-    // No declared variable: the manual path is named, not a dead control.
-    assert!(
-        fleet.contains("fleet.link.manualHint"),
-        "an entry without the variable points at the manual path"
-    );
-    let es = read("desktop/ui/src/lib/messages.ts");
-    assert!(
-        es.contains("config.toml") && es.contains("[[fleet.profile]]"),
-        "the manual hint names the real file and block"
-    );
-}
-
-// Scenario: Desvincular dice lo que no borra
-#[test]
-fn unlinking_from_the_drawer_says_the_context_stays() {
-    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
-    // The unlink control lives on profile rows, beside the words that matter.
-    assert!(
-        fleet.contains("{:else if selected.source === \"profile\"}")
-            && fleet.contains("unlinkSubscription()")
-            && fleet.contains("fleet.unlink.keeps"),
-        "profile rows offer unlink with the it-stays declaration beside it"
-    );
-    // The declaration exists in both languages, and the done-notice names the
-    // directory left behind.
-    let messages = read("desktop/ui/src/lib/messages.ts");
-    assert!(
-        messages.contains("queda intacto") && messages.contains("stays intact"),
-        "the it-stays words exist in both locales"
-    );
-    assert!(
-        messages.contains("{dir}"),
-        "the unlink notice names the directory left behind"
-    );
-    // And the row disappears by re-reading the catalog, not by pretending.
-    let unlink_fn = fleet
-        .split("async function unlinkSubscription()")
-        .nth(1)
-        .expect("unlink action")
-        .split(
-            "
-  }",
-        )
-        .next()
-        .expect("body");
-    assert!(
-        unlink_fn.contains("\"subscription/unlink\"") && unlink_fn.contains("await refreshFleet()"),
-        "unlink goes through the contract and refreshes: {unlink_fn}"
     );
 }
 
@@ -4546,79 +4442,25 @@ fn the_strips_measurements_have_a_single_owner() {
     }
 }
 
-// Scenario: Varias suscripciones del mismo agente se leen juntas
-// Scenario: La suscripción sin agente conocido no desaparece
-// Scenario: La relación no depende de la sangría
 // Scenario: Declarado no es verificado
 #[test]
-fn the_fleet_reads_by_agent_and_by_subscription() {
-    // The grouping and the orphan are executed by `fleet-groups.test.ts`; this
-    // pins that the cases exist and that the view consumes that module rather
-    // than sorting inline where the executed test cannot see it.
-    let tests = read("desktop/ui/tests/fleet-groups.test.ts");
-    for case in [
-        "each agent is followed by its own subscriptions, counted, in name order",
-        "a subscription whose agent is not in the catalog is listed, marked, at the end",
-        "agents keep the order the catalog gave them",
-    ] {
-        assert!(tests.contains(case), "the executed case is missing: {case}");
-    }
-
-    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
-    assert!(
-        fleet.contains("import { groupFleet, levelState } from \"../fleet-groups\"")
-            && fleet.contains("$derived(groupFleet($fleet))"),
-        "the table consumes the tested grouping"
-    );
-    assert!(
-        fleet.contains("{#each rows as row (row.agent.id)}"),
-        "the table iterates the grouped rows, not the flat listing"
-    );
-
-    // The relation is TEXT. A screen reader and a copied table must carry it,
-    // so the indent may only accompany what the row already says.
-    assert!(
-        fleet.contains("$t(\"fleet.subscription.of\", { agent: row.belongsTo ?? \"\" })"),
-        "a subscription row names its agent in its own content"
-    );
-    assert!(
-        fleet.contains("$t(\"fleet.subscription.orphan\", { agent: row.belongsTo || \"—\" })"),
-        "and one whose agent is unknown says so, with the id it declares"
-    );
-    assert!(
-        fleet.contains("$t(\"fleet.subscriptions\", { n: String(row.subscriptions) })")
-            && fleet.contains("row.subscriptions === 1")
-            && fleet.contains("$t(\"fleet.subscriptions.one\")"),
-        "an agent declares how many, and one is not \"1 subscriptions\""
-    );
-    let styles = fleet.split("<style>").nth(1).expect("styles");
-    // After `.agent`, or its `padding: 0` wins on equal specificity — a rule
-    // that looks right and does nothing, which the packaged build showed.
-    let agent_at = styles
-        .find(
-            "
-  .agent {",
-        )
-        .expect("the agent rule");
-    let child_at = styles
-        .find(".agent.childAgent {")
-        .expect("the child indent, qualified so it can win");
-    assert!(
-        child_at > agent_at && styles.contains("padding-left"),
-        "the indent is declared where it actually applies"
-    );
-
+fn the_fleet_says_declared_and_verified_in_words() {
+    // How the fleet reads by agent and by configuration is the tree's business
+    // now, and is linked in `scenarios_fleet.rs` (flota-en-arbol). What stays
+    // here is the level.
+    //
     // The level distinction is a WORD, which is what the living requirement
     // asks for: a bare check mark is exactly what it forbids. The words live in
     // the tested module — with the version the level was measured against
-    // (codex-al-dia D11) — and the view says them through it, in the table and
-    // in the detail.
-    let groups = read("desktop/ui/src/lib/fleet-groups.ts");
+    // (codex-al-dia D11) — and the view says them through it, in the detail.
+    let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
+    let tree = read("desktop/ui/src/lib/fleet-tree.ts");
+    let tests = read("desktop/ui/tests/fleet-tree.test.ts");
     assert!(
-        groups.contains("export function levelState(")
-            && groups.contains("t(\"fleet.level.verified\")")
-            && groups.contains("t(\"fleet.level.declared\")")
-            && groups.contains("t(\"fleet.level.verifiedWith\""),
+        tree.contains("export function levelState(")
+            && tree.contains("t(\"fleet.level.verified\")")
+            && tree.contains("t(\"fleet.level.declared\")")
+            && tree.contains("t(\"fleet.level.verifiedWith\""),
         "declared and verified are said in words"
     );
     assert_eq!(
@@ -4943,13 +4785,22 @@ fn every_notice_says_its_class_and_a_form_keeps_its_error_beside_its_field() {
             && !home.contains("pushNotice($t(\"session.new.noProject\")"),
         "an instruction with no project says so beside the composer"
     );
+    // The fleet's forms are the dialog that adds a configuration and the one
+    // that renames it (flota-en-arbol): a refusal is read into the form and
+    // said beside the field it is about, and the dialog pushes no notice.
+    let dialog = read("desktop/ui/src/lib/components/FleetConfigDialog.svelte");
+    assert!(
+        dialog.contains("await show(readRefusal(raw));")
+            && dialog.contains("<p class=\"error\" id=\"fleet-new-name-error\">")
+            && dialog.contains("<p class=\"error\" role=\"alert\">")
+            && !dialog.contains("pushNotice("),
+        "a configuration that was refused says so beside its form"
+    );
     let fleet = read("desktop/ui/src/lib/views/Fleet.svelte");
     assert!(
-        fleet.contains("linkError = `${e?.message ?? String(raw)}${detail}${remedy}`;")
-            && fleet.contains(
-                "{#if linkError}<p class=\"fieldError\" role=\"alert\">{linkError}</p>{/if}"
-            ),
-        "a link that was refused says so beside its form"
+        fleet.contains("renameRefusal = readRefusal(raw);")
+            && fleet.contains("<p class=\"error\" id=\"fleet-rename-error\">"),
+        "a name that was refused says so beside its field"
     );
     let review = read("desktop/ui/src/lib/views/Review.svelte");
     for (state, markup) in [
@@ -5746,8 +5597,10 @@ fn each_lane_shows_its_agent_its_subscription_its_state_and_its_diff() {
         board.contains("$t(\"race.unknown\")"),
         "a lane the daemon said nothing about is marked unknown, not left empty"
     );
+    // A lane that has one is named by what its configuration is called today
+    // (flota-en-arbol D2); one that has none still says so.
     assert!(
-        board.contains("lane.profile ?? $t(\"race.unknown\")"),
+        board.contains("lane.profile ? configNameOf(lane.profile, $fleet) : $t(\"race.unknown\")"),
         "a lane with no subscription says so instead of borrowing one"
     );
     // State is signal plus word in all three rows, never colour alone.
@@ -6120,7 +5973,17 @@ fn every_action_of_the_shell_is_reachable_from_the_keyboard() {
                     // nothing is unreachable; `the_tab_strip_is_traversable_by_
                     // arrow_keys` is what pays for this exemption.
                     let roving_tab = tag.contains("role=\"tab\"");
-                    if interactive && !roving_tab {
+                    // A second exemption, as narrow as the first and for the
+                    // same reason: the WAI-ARIA treegrid pattern makes a tree
+                    // ONE tab stop — the row the keyboard is on — and puts the
+                    // controls of that row, and of no other, in the tab order.
+                    // Every row is reached with the arrows and its controls
+                    // with Tab from it, so nothing is unreachable;
+                    // `the_fleet_is_a_tree_grid_with_one_tab_stop`, in
+                    // `scenarios_fleet.rs`, is what pays for this one and keeps
+                    // the mark inside the fleet's tree (flota-en-arbol D1).
+                    let row_control = tag.contains("data-row-control");
+                    if interactive && !roving_tab && !row_control {
                         offenders.push(format!("{}:{}", path.display(), index + 1));
                     }
                 }
@@ -6340,9 +6203,15 @@ fn the_conversation_is_a_fold_over_the_log_that_drops_nothing() {
         detail.contains("fold(") && detail.contains("from \"../conversation\""),
         "the conversation view reads the fold, not its own parse of the events"
     );
+    // The operator log is a tab of the session's panel, read beside the
+    // conversation instead of in its place (paneles-a-un-gesto D5).
     assert!(
-        detail.contains("reading === \"conversation\"") && detail.contains("conv.reading.log"),
-        "the operator log stays one switch away"
+        detail.contains("{#snippet logTab()}") && detail.contains("{#if id === \"log\"}"),
+        "the operator log stays one gesture away"
+    );
+    assert!(
+        !detail.contains("conv.reading.") && !detail.contains("class:log="),
+        "and no switch in the header replaces one reading with the other"
     );
 }
 
@@ -6432,14 +6301,23 @@ fn switching_readings_keeps_every_event_and_the_reader_s_place() {
         detail.contains("lines.filter((line) => !line.cut)"),
         "the connection-cut marker is excluded from the count and from the fold"
     );
-    // Switching is a change of lens, not a reload: the reader's offset survives.
-    let switcher = detail
-        .split("async function switchReading")
+    // The log is read beside the conversation, so opening it is not a switch:
+    // the conversation stays where its reader left it, and nothing that opens a
+    // tab of the panel moves it (paneles-a-un-gesto D5).
+    let opener = detail
+        .split("async function showTab")
         .nth(1)
-        .expect("the switch is a function, not an inline toggle");
+        .expect("a tab of the panel is opened by a function")
+        .split("\n  function ")
+        .next()
+        .expect("the function's body");
     assert!(
-        switcher.contains("scrollTop") && switcher.contains("wasAtBottom"),
-        "the switch restores the offset, and following the tail keeps following it"
+        !opener.contains("scroller") && !opener.contains("scrollTop"),
+        "opening the log leaves the conversation's reader where they were"
+    );
+    assert!(
+        !detail.contains("function switchReading"),
+        "there is no switch left to lose one's place in"
     );
 }
 
@@ -8562,6 +8440,265 @@ fn the_rules_that_are_pure_are_executed_where_they_live() {
     }
 }
 
+// ---- one word for what hangs from an agent (flota-en-arbol D2) ----------------
+
+/// The entries of one language of the message catalog, key and value. An entry
+/// is written on one line, or with its value alone on the next.
+fn catalog_entries(chunk: &str) -> Vec<(String, String)> {
+    fn text_of(literal: &str) -> Option<String> {
+        let inner = literal
+            .trim()
+            .trim_end_matches(',')
+            .strip_prefix('"')?
+            .strip_suffix('"')?;
+        Some(inner.replace("\\\"", "\""))
+    }
+    let lines: Vec<&str> = chunk.lines().collect();
+    let mut entries = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(rest) = line.strip_prefix("  \"") else {
+            continue;
+        };
+        let Some((key, value)) = rest.split_once("\":") else {
+            continue;
+        };
+        let literal = if value.trim().is_empty() {
+            lines.get(index + 1).copied().unwrap_or_default()
+        } else {
+            value
+        };
+        if let Some(text) = text_of(literal) {
+            entries.push((key.to_string(), text));
+        }
+    }
+    entries
+}
+
+/// The words of a message, lowercased, without what is put in at run time.
+fn message_words(text: &str) -> Vec<String> {
+    let mut plain = String::new();
+    let mut depth = 0usize;
+    for c in text.chars() {
+        match c {
+            '{' => depth += 1,
+            '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => plain.push(c),
+            _ => {}
+        }
+    }
+    plain
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|word| !word.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Whether a Spanish word is one of the four that used to name the node.
+fn old_word_es(word: &str) -> bool {
+    word.starts_with("suscrip")
+        || matches!(word, "perfil" | "perfiles" | "cuenta" | "cuentas")
+        || word.contains("vincul")
+        || word.contains("víncul")
+}
+
+/// Whether an English word is one of the four that used to name the node.
+fn old_word_en(word: &str) -> bool {
+    word.starts_with("subscri")
+        || matches!(
+            word,
+            "profile"
+                | "profiles"
+                | "account"
+                | "accounts"
+                | "link"
+                | "links"
+                | "linked"
+                | "linking"
+                | "unlink"
+                | "unlinks"
+                | "unlinked"
+                | "unlinking"
+        )
+}
+
+/// The messages that say one of those words about SOMETHING ELSE, each with
+/// what it is about. A message that is not here and says one of them is naming
+/// what hangs from an agent, and that has one name: «configuración».
+const OTHER_THINGS: &[(&str, &str)] = &[
+    // The Meltemi account, and the profile a person has in it.
+    ("prefs.account", "the Meltemi account"),
+    ("prefs.manage", "the Meltemi account"),
+    (
+        "prefs.webHint",
+        "the person's profile in the Meltemi account",
+    ),
+    ("remote.account.title", "the Meltemi account"),
+    ("remote.account.hint", "the Meltemi account"),
+    ("settings.privacy.noAccounts", "the Meltemi account"),
+    ("mobile.settings.noaccounts", "the Meltemi account"),
+    // The Forge profile.
+    ("forge.profile", "the Forge profile"),
+    ("forge.choose", "the Forge profile"),
+    ("work.forgeError", "the Forge profile"),
+    ("palette.m.forge.profiles", "the Forge profile"),
+    ("palette.m.forge.session", "the Forge profile"),
+    // Pairing a phone with this machine.
+    ("mobile.nochannel.how", "pairing the phone"),
+    ("lan.qr.title", "pairing the phone"),
+    ("lan.qr.review", "pairing the phone"),
+    ("lan.qr.approve", "pairing the phone"),
+    ("lan.qr.manual", "pairing the phone"),
+    ("mobile.qr.compare", "pairing the phone"),
+    ("mobile.qr.unavailable", "pairing the phone"),
+    ("lan.title", "pairing the phone"),
+    // Linking this machine to the person's mesh.
+    ("nav.identity.link", "linking this machine to the mesh"),
+    (
+        "settings.identity.gesture",
+        "linking this machine to the mesh",
+    ),
+    (
+        "palette.m.identity.link",
+        "linking this machine to the mesh",
+    ),
+    // «Cuenta» as the kind of access of a configuration: the account the
+    // person has with the provider, which the delta keeps the word for.
+    ("fleet.config.account", "the kind of access"),
+    ("fleet.new.access", "the kind of access"),
+    ("fleet.new.var.help", "the account with the provider"),
+    ("fleet.config.access.own", "the kind of access"),
+    ("fleet.config.access.default", "the kind of access"),
+    ("work.optionError", "the account with the provider"),
+    (
+        "usage.disclosure.no-quota-balance-or-billing",
+        "the account with the provider",
+    ),
+    // Spanish homographs: «por su cuenta» is "on its own", «la cuenta» a count.
+    ("conv.emptyTurn.remedy", "an idiom: on its own"),
+    ("settings.notices.hint", "a count"),
+];
+
+// Scenario: Ningún mensaje nombra el nodo con otra palabra
+#[test]
+fn what_hangs_from_an_agent_has_one_name_in_every_view() {
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    let (es, en) = messages
+        .split_once("const en: Record<MessageKey, string> = {")
+        .expect("the catalog declares both languages");
+    let es = catalog_entries(es);
+    let en = catalog_entries(en);
+    assert!(
+        es.len() > 1000 && es.len() == en.len(),
+        "both catalogs were read whole: {} and {}",
+        es.len(),
+        en.len()
+    );
+
+    // Neither catalog names it «suscripción», «perfil», «cuenta» or «vínculo» —
+    // nor subscription, profile, account or link — outside the list above.
+    let mut said: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut offenders = Vec::new();
+    for (language, entries, is_old) in [
+        ("es", &es, old_word_es as fn(&str) -> bool),
+        ("en", &en, old_word_en as fn(&str) -> bool),
+    ] {
+        for (key, text) in entries {
+            let Some(word) = message_words(text).into_iter().find(|word| is_old(word)) else {
+                continue;
+            };
+            said.insert(key.clone());
+            if !OTHER_THINGS.iter().any(|(other, _)| other == key) {
+                offenders.push(format!("{language} `{key}` says «{word}»: {text}"));
+            }
+        }
+    }
+    assert!(
+        offenders.is_empty(),
+        "a message names a configuration with another word, or names something else and is not \
+         in the list of what else these words name:\n{}",
+        offenders.join("\n")
+    );
+    // The list does not outlive what it excuses: an entry that no longer says
+    // one of the words is a hole left open for the next message.
+    for (key, about) in OTHER_THINGS {
+        assert!(
+            said.contains(*key),
+            "`{key}` ({about}) no longer says any of those words: take it off the list"
+        );
+    }
+
+    // The words keep naming what is theirs.
+    let value = |entries: &[(String, String)], key: &str| {
+        entries
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, text)| text.clone())
+            .unwrap_or_else(|| panic!("`{key}` is in the catalog"))
+    };
+    assert_eq!(value(&es, "prefs.account"), "Cuenta Meltemi");
+    assert_eq!(value(&en, "prefs.account"), "Meltemi account");
+    assert_eq!(value(&es, "forge.profile"), "Perfil Forge");
+    assert_eq!(value(&en, "forge.profile"), "Forge profile");
+
+    // And each view that names the node says the one word, through the key it
+    // shows: the Fleet, the composer, the sessions, the usage, the race and
+    // Settings.
+    for (view, key, spanish, english) in [
+        (
+            "views/Fleet.svelte",
+            "fleet.config.add",
+            "Añadir configuración",
+            "Add configuration",
+        ),
+        (
+            "views/Home.svelte",
+            "session.new.agent",
+            "Agente o configuración",
+            "Agent or configuration",
+        ),
+        (
+            "views/Sessions.svelte",
+            "sessions.subscription",
+            "Configuración",
+            "Configuration",
+        ),
+        (
+            "views/Usage.svelte",
+            "usage.col.profile",
+            "Configuración",
+            "Configuration",
+        ),
+        (
+            "views/Review.svelte",
+            "race.profile",
+            "configuración",
+            "configuration",
+        ),
+        (
+            "views/Settings.svelte",
+            "prefs.agents",
+            "Configuraciones de agentes",
+            "Agent configurations",
+        ),
+    ] {
+        assert!(
+            read(&format!("desktop/ui/src/lib/{view}")).contains(&format!("$t(\"{key}\")")),
+            "{view} no longer shows `{key}`"
+        );
+        assert_eq!(value(&es, key), spanish, "`{key}` in Spanish");
+        assert_eq!(value(&en, key), english, "`{key}` in English");
+    }
+    // The three labels of the Fleet that collided with the word are gone (D2).
+    for gone in ["Configurado\"", "\"Configurar\"", "Ver cómo configurarlo"] {
+        assert!(
+            !messages.contains(gone),
+            "the label `{gone}` is back in the catalog"
+        );
+    }
+    assert_eq!(value(&es, "fleet.projectAgent"), "Agente de este proyecto");
+    assert_eq!(value(&es, "fleet.howToInstall"), "Cómo instalarlo");
+}
 // Scenario: Una herramienta interna concedida dice por qué no se preguntó
 // Scenario: Pregunta todo explica la herramienta interna
 // Scenario: El menú de autonomía nombra las herramientas internas

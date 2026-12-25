@@ -113,10 +113,24 @@ pub enum Command {
         project_root: String,
         instruction: String,
     },
-    /// Link a subscription (`subscription/link`); the name travels verbatim.
+    /// Add a configuration to an agent (`subscription/link`). The free name
+    /// travels verbatim; the daemon derives the identifier.
     LinkSubscription {
         agent: String,
-        name: String,
+        label: String,
+    },
+    /// Ask what identifier a name would get, creating nothing
+    /// (`subscription/link` with `dryRun`). `input` is the capture field the
+    /// question was read from.
+    PreviewLink {
+        input: String,
+        agent: String,
+        label: String,
+    },
+    /// Give a configuration another name (`subscription/rename`).
+    RenameSubscription {
+        id: String,
+        label: String,
     },
     /// Unlink a subscription (`subscription/unlink`).
     UnlinkSubscription(String),
@@ -480,30 +494,63 @@ async fn serve_connection(
                     let _ = updates.send(Update::Notice(notice));
                 }
                 Some(Command::ProjectList) => refresh_projects(&peer, updates).await,
-                Some(Command::LinkSubscription { agent, name }) => {
-                    let params = serde_json::json!({ "agent": agent, "name": name });
+                Some(Command::LinkSubscription { agent, label }) => {
+                    let params = serde_json::json!({ "agent": agent, "label": label });
                     let notice = match peer.request(methods::SUBSCRIPTION_LINK, &params).await {
                         // The gesture is the one thing the user must run; the
                         // notice leads with the platform's own shell form.
                         Ok(value) => {
                             let gesture = if cfg!(windows) {
-                                value["gesture"]["powershell"].as_str().unwrap_or("").to_string()
+                                value["gesture"]["powershell"].as_str().unwrap_or("")
                             } else {
-                                value["gesture"]["posix"].as_str().unwrap_or("").to_string()
+                                value["gesture"]["posix"].as_str().unwrap_or("")
                             };
-                            match lang {
-                                Lang::Es => format!(
-                                    "vinculada `{}`; autentícala una vez: {gesture}",
-                                    value["profile"].as_str().unwrap_or("?")
-                                ),
-                                Lang::En => format!(
-                                    "linked `{}`; authenticate it once: {gesture}",
-                                    value["profile"].as_str().unwrap_or("?")
-                                ),
-                            }
+                            let id = value["profile"].as_str().unwrap_or("?");
+                            text(Msg::LinkCreated, lang)
+                                .replace("{name}", value["label"].as_str().unwrap_or(id))
+                                .replace("{id}", id)
+                                .replace("{gesture}", gesture)
                         }
-                        // Display now carries the daemon's detail and remedy.
-                        Err(error) => format!("subscription/link: {error}"),
+                        Err(error) => text(Msg::LinkNotCreated, lang)
+                            .replace("{name}", &label)
+                            .replace("{why}", &subscription_refusal(&error, &agent, &label, lang)),
+                    };
+                    let _ = updates.send(Update::Notice(notice));
+                    refresh_fleet(&peer, updates, scope.as_deref()).await;
+                }
+                Some(Command::PreviewLink {
+                    input,
+                    agent,
+                    label,
+                }) => {
+                    // The query that creates nothing. Without an identifier of
+                    // its own it is no link to a daemon that predates the
+                    // query: that daemon refuses it, and nothing is shown.
+                    let params =
+                        serde_json::json!({ "agent": agent, "label": label, "dryRun": true });
+                    let answer = peer.request(methods::SUBSCRIPTION_LINK, &params).await.ok();
+                    let asked = answer
+                        .as_ref()
+                        .filter(|value| value["dryRun"].as_bool() == Some(true));
+                    let _ = updates.send(Update::LinkPreview(crate::shell::live::LinkPreview {
+                        input,
+                        id: asked
+                            .and_then(|value| value["profile"].as_str())
+                            .map(str::to_string),
+                        reuses_folder: asked
+                            .is_some_and(|value| value["reusesContextDir"].as_bool() == Some(true)),
+                    }));
+                }
+                Some(Command::RenameSubscription { id, label }) => {
+                    let params = serde_json::json!({ "name": id, "label": label });
+                    let notice = match peer.request(methods::SUBSCRIPTION_RENAME, &params).await {
+                        Ok(value) => text(Msg::ConfigRenamed, lang)
+                            .replace("{id}", value["profile"].as_str().unwrap_or(&id))
+                            .replace("{name}", value["label"].as_str().unwrap_or(&label)),
+                        Err(error) => text(Msg::ConfigNotRenamed, lang)
+                            .replace("{id}", &id)
+                            .replace("{name}", &label)
+                            .replace("{why}", &subscription_refusal(&error, &id, &label, lang)),
                     };
                     let _ = updates.send(Update::Notice(notice));
                     refresh_fleet(&peer, updates, scope.as_deref()).await;
@@ -511,19 +558,12 @@ async fn serve_connection(
                 Some(Command::UnlinkSubscription(name)) => {
                     let params = serde_json::json!({ "name": name });
                     let notice = match peer.request(methods::SUBSCRIPTION_UNLINK, &params).await {
-                        Ok(value) => match lang {
-                            Lang::Es => format!(
-                                "desvinculada `{}`; su contexto queda en {}",
-                                value["profile"].as_str().unwrap_or("?"),
-                                value["contextDir"].as_str().unwrap_or("?")
-                            ),
-                            Lang::En => format!(
-                                "unlinked `{}`; its context stays at {}",
-                                value["profile"].as_str().unwrap_or("?"),
-                                value["contextDir"].as_str().unwrap_or("?")
-                            ),
-                        },
-                        Err(error) => format!("subscription/unlink: {error}"),
+                        Ok(value) => text(Msg::ConfigRemoved, lang)
+                            .replace("{id}", value["profile"].as_str().unwrap_or("?"))
+                            .replace("{dir}", value["contextDir"].as_str().unwrap_or("?")),
+                        Err(error) => text(Msg::ConfigNotRemoved, lang)
+                            .replace("{id}", &name)
+                            .replace("{why}", &subscription_refusal(&error, &name, &name, lang)),
                     };
                     let _ = updates.send(Update::Notice(notice));
                     refresh_fleet(&peer, updates, scope.as_deref()).await;
@@ -1518,6 +1558,37 @@ fn lever_refusal(error: &RpcError, lang: Lang) -> Option<String> {
 }
 
 /// A refused direction, behind the surface's own label.
+/// Why a configuration was refused, in the language of the shell when the
+/// daemon says its reason as data (flota-en-arbol design D5). `whose` is the
+/// agent — or, for a configuration that exists, its identifier — and `name` is
+/// what the person typed. A reason this shell has no words for, and a daemon
+/// that sends none, are said with the daemon's own detail and remedy.
+fn subscription_refusal(error: &RpcError, whose: &str, name: &str, lang: Lang) -> String {
+    let reason = error
+        .data
+        .as_ref()
+        .and_then(|data| data.get("subscriptionRefused"))
+        .and_then(|refused| refused.get("reason"))
+        .and_then(Value::as_str);
+    let msg = match reason {
+        Some("label_empty") => Msg::RefusedLabelEmpty,
+        Some("label_too_long") => Msg::RefusedLabelTooLong,
+        Some("label_invalid") => Msg::RefusedLabelInvalid,
+        Some("label_taken") => Msg::RefusedLabelTaken,
+        Some("name_invalid") => Msg::RefusedNameInvalid,
+        Some("name_taken") => Msg::RefusedNameTaken,
+        Some("context_var_required") => Msg::RefusedContextVarRequired,
+        Some("context_var_invalid") => Msg::RefusedContextVarInvalid,
+        Some("agent_unknown") => Msg::RefusedAgentUnknown,
+        Some("hand_written") => Msg::RefusedHandWritten,
+        Some("not_found") => Msg::RefusedNotFound,
+        _ => return refusal_line(error),
+    };
+    text(msg, lang)
+        .replace("{whose}", whose)
+        .replace("{name}", name)
+}
+
 fn refusal_notice(error: &RpcError, lang: Lang) -> String {
     format!(
         "{}: {}",
@@ -1637,6 +1708,93 @@ mod tests {
         }
     }
     use meltemi_proto::{DirectDisposition, FullTally, SessionDirectResult, TurnStatus};
+
+    // Scenario: El rehúso llega en el idioma del shell
+    #[test]
+    fn a_refused_configuration_is_said_in_the_language_of_the_shell() {
+        let refused = |reason: Option<&str>| RpcError {
+            code: 2005,
+            message: "subscription refused".into(),
+            data: Some(match reason {
+                Some(reason) => serde_json::json!({
+                    "kind": "subscription_refused",
+                    "detail": "the daemon's own detail",
+                    "remedy": "The daemon's own remedy.",
+                    "subscriptionRefused": { "reason": reason },
+                }),
+                None => serde_json::json!({
+                    "kind": "subscription_refused",
+                    "detail": "the daemon's own detail",
+                    "remedy": "The daemon's own remedy.",
+                }),
+            }),
+        };
+        // The reason as data becomes a sentence of the shell, with what the
+        // person typed in it: nothing typed is dropped in silence.
+        assert_eq!(
+            subscription_refusal(
+                &refused(Some("label_taken")),
+                "claude-code",
+                "Trabajo",
+                Lang::Es
+            ),
+            "`claude-code` ya tiene una configuración llamada «Trabajo»"
+        );
+        assert_eq!(
+            subscription_refusal(
+                &refused(Some("label_taken")),
+                "claude-code",
+                "Trabajo",
+                Lang::En
+            ),
+            "`claude-code` already has a configuration called “Trabajo”"
+        );
+        assert_eq!(
+            subscription_refusal(&refused(Some("agent_unknown")), "no-such", "x", Lang::Es),
+            "`no-such` no está en el catálogo: mira los agentes con `fleet`"
+        );
+
+        // Every reason of the contract has words here, in both languages: none
+        // falls back on the daemon's English.
+        let schema: Value = serde_json::from_str(
+            &std::fs::read_to_string(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../proto/schemas/v1/error.schema.json"),
+            )
+            .expect("the error schema is beside the crate"),
+        )
+        .expect("the schema is JSON");
+        let reasons = schema["$defs"]["subscriptionRefusal"]["properties"]["reason"]["enum"]
+            .as_array()
+            .expect("the reasons are an enum");
+        assert_eq!(reasons.len(), 11);
+        for reason in reasons {
+            let reason = reason.as_str().expect("a word");
+            for lang in [Lang::Es, Lang::En] {
+                let said = subscription_refusal(&refused(Some(reason)), "agent", "name", lang);
+                assert!(
+                    !said.contains("the daemon's own") && !said.is_empty(),
+                    "`{reason}` has no words in {lang:?}: {said}"
+                );
+            }
+            assert_ne!(
+                subscription_refusal(&refused(Some(reason)), "agent", "name", Lang::Es),
+                subscription_refusal(&refused(Some(reason)), "agent", "name", Lang::En),
+                "`{reason}` is said the same in both languages"
+            );
+        }
+
+        // A reason this shell has never heard of, and a daemon that sends
+        // none: the daemon's own detail and remedy, which are always there.
+        for unknown in [refused(Some("key_missing")), refused(None)] {
+            let said = subscription_refusal(&unknown, "agent", "name", Lang::Es);
+            assert!(
+                said.contains("the daemon's own detail")
+                    && said.contains("The daemon's own remedy."),
+                "{said}"
+            );
+        }
+    }
 
     // Scenario: Instrucción dirigida desde el drill-in
     #[test]

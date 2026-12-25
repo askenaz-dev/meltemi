@@ -96,6 +96,20 @@ const places = () => [composer(), root.querySelector("main"), root.querySelector
   .join(" | ");
 const pushed = (method, params) => emit("daemon:incoming", { method, params });
 const state = (sessionId, next) => pushed("session/state", { sessionId, state: next });
+/**
+ * Copies the whole log of the session in front: the action whose outcome the
+ * notices say. It lives in the log tab of the session's panel, so the panel is
+ * opened for it and closed again, leaving the screen as it was.
+ */
+async function copyAll() {
+  root.querySelector('header .panelMenu button[aria-haspopup="menu"]').click();
+  await until(() => root.querySelector('.panelMenu [data-entry="log"]'), "The session's menu did not offer its log");
+  root.querySelector('.panelMenu [data-entry="log"]').click();
+  await until(() => button("Copiar todo"), "The log tab did not open");
+  button("Copiar todo").click();
+  root.querySelector('[data-side-panel] button.hide').click();
+  await until(() => !root.querySelector("[data-side-panel]"), "The panel did not close");
+}
 const bell = () => root.querySelector("footer button.bell");
 const tray = () => root.querySelector("footer .tray");
 
@@ -117,7 +131,7 @@ try {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: {
     writeText: () => (clipboard.fails ? Promise.reject(Error("denied")) : Promise.resolve()),
   } });
-  button("Copiar todo").click();
+  await copyAll();
   await until(() => card("no se pudo copiar"), "A failed action raised no notice");
   typing.focus();
   const failure = card("no se pudo copiar");
@@ -148,7 +162,7 @@ try {
 
   // A confirmation keeps its six seconds, whatever the life.
   clipboard.fails = false;
-  button("Copiar todo").click();
+  await copyAll();
   await until(() => cards().length === 1, "A confirmation raised no notice");
   await pause(6_300);
   assert(cards().length === 0, "A confirmation outlived its six seconds");
@@ -193,7 +207,7 @@ try {
   await pushed("permission/timeout", { sessionId: OTHER });
   await until(() => card("Venció un permiso en Crear tres agentes"), "An expired permission was not said by its session");
   clipboard.fails = true;
-  button("Copiar todo").click();
+  await copyAll();
   await until(() => button("+1 más", region()), "The fourth notice was not counted");
   assert(cards().length === 3, "The region showed " + cards().length + " notices");
   button("+1 más", region()).click();
@@ -217,7 +231,7 @@ try {
   assert(decided === 0, "Following a notice decided a permission");
 
   // --- a hand on a notice stops every clock ------------------------------------------
-  button("Copiar todo").click();
+  await copyAll();
   await until(() => card("no se pudo copiar"), "The error to hold was not raised");
   region().dispatchEvent(new PointerEvent("pointerenter"));
   await pause(25_000);

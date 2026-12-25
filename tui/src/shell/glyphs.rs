@@ -128,6 +128,24 @@ pub const FULL: Glyph = Glyph {
     ascii: "/!\\",
 };
 
+/// Something the person has and has to fix: a fleet entry whose CLI is there
+/// and whose adapter is not, or that cannot be launched. The shape the design
+/// system gives to an error, with the ASCII twin it gives it.
+pub const ATTENTION: Glyph = Glyph {
+    unicode: "▲",
+    ascii: "!",
+};
+/// A branch of a tree drawn in text: a row that has sisters after it
+/// (flota-en-arbol design D9).
+pub const BRANCH: Glyph = Glyph {
+    unicode: "├",
+    ascii: "|-",
+};
+/// The last branch of its node.
+pub const BRANCH_END: Glyph = Glyph {
+    unicode: "└",
+    ascii: "`-",
+};
 /// A tool of the agent's own, which only organises its work: beside a request
 /// that waits for being one, and beside the line that says one passed without
 /// asking (herramientas-internas-del-agente, Pantallas). Always with its word.
@@ -165,7 +183,7 @@ pub const RULE_BROAD: Glyph = Glyph {
 /// Every glyph in the table, for the twin-invariant test and audits.
 pub const ALL: &[Glyph] = &[
     FOCUS, SELECT, PERMISSION, OK, ABSENT, ERROR, PENDING, STARTING, ACTIVE, WAITING, IDLE, ENDED,
-    GROUP, FULL, INTERNAL,
+    GROUP, FULL, ATTENTION, BRANCH, BRANCH_END, INTERNAL,
 ];
 
 /// The glyphs of the rules a project brings, held to the same invariant as

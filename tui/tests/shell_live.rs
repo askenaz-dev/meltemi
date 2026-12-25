@@ -293,12 +293,12 @@ async fn a_dispatch_runs_a_whole_turn_without_stopping_the_shell() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-// Scenario: El rehúso llega con su remedio al shell
+// Scenario: El rehúso llega en el idioma del shell
 #[tokio::test]
-async fn a_refused_link_reaches_the_shell_with_the_daemons_remedy() {
-    // Linking an agent the catalog does not know: the refusal crosses the
-    // wire with its diagnosis AND its remedy, and the shell shows both — a
-    // typed name is never dropped into silence.
+async fn a_refused_configuration_reaches_the_shell_in_its_language_with_what_was_typed() {
+    // Adding a configuration to an agent the catalog does not know: the daemon
+    // says why as data, and the shell says it in its own language, with the
+    // name that was typed — a typed name is never dropped into silence.
     let (endpoint, daemon) = spawn_daemon("shell-link").await;
 
     let (cmd_tx, cmd_rx) = unbounded_channel::<Command>();
@@ -308,7 +308,7 @@ async fn a_refused_link_reaches_the_shell_with_the_daemons_remedy() {
     cmd_tx
         .send(Command::LinkSubscription {
             agent: "no-such-provider".into(),
-            name: "work".into(),
+            label: "Cuenta del trabajo".into(),
         })
         .expect("the actor is listening");
 
@@ -316,7 +316,7 @@ async fn a_refused_link_reaches_the_shell_with_the_daemons_remedy() {
     let collect = async {
         while let Some(update) = upd_rx.recv().await {
             if let Update::Notice(text) = update
-                && text.contains("subscription/link")
+                && text.contains("no se creó")
             {
                 refusal = Some(text);
                 break;
@@ -327,13 +327,168 @@ async fn a_refused_link_reaches_the_shell_with_the_daemons_remedy() {
         .await
         .expect("the refusal reached the surface within 10s");
     let refusal = refusal.expect("a refusal notice");
-    assert!(
-        refusal.contains("not in the fleet catalog"),
-        "the diagnosis travels: {refusal}"
+    assert_eq!(
+        refusal,
+        "«Cuenta del trabajo» no se creó: `no-such-provider` no está en el catálogo: mira los \
+         agentes con `fleet`",
+        "the reason is said in the language of the shell, with what was typed"
     );
     assert!(
-        refusal.contains("meltemi fleet"),
-        "and the remedy with it: {refusal}"
+        !refusal.contains("not in the fleet catalog"),
+        "the daemon's English is not what the person reads: {refusal}"
+    );
+
+    drop(cmd_tx);
+    let _ = tokio::time::timeout(Duration::from_secs(5), actor).await;
+    daemon.abort();
+}
+
+/// Waits for the first update `pick` accepts.
+async fn next_update<T>(
+    updates: &mut tokio::sync::mpsc::UnboundedReceiver<Update>,
+    mut pick: impl FnMut(Update) -> Option<T>,
+) -> T {
+    let found = async {
+        loop {
+            let update = updates.recv().await.expect("the actor is alive");
+            if let Some(found) = pick(update) {
+                return found;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), found)
+        .await
+        .expect("the update arrived within 10s")
+}
+
+// Scenario: El verbo de vínculo captura el nombre tal cual
+// Scenario: El identificador se ve antes de confirmar
+// Scenario: Renombrar desde la paleta conserva el identificador
+#[tokio::test]
+async fn a_free_name_is_asked_about_created_and_renamed_from_the_shell() {
+    let (endpoint, daemon) = spawn_daemon("shell-free-name").await;
+    let (cmd_tx, cmd_rx) = unbounded_channel::<Command>();
+    let (upd_tx, mut upd_rx) = unbounded_channel::<Update>();
+    let actor = tokio::spawn(connection_actor(endpoint.clone(), Lang::Es, cmd_rx, upd_tx));
+    let config = |snapshot: &meltemi::shell::live::FleetSnapshot, id: &str| {
+        snapshot
+            .rows
+            .iter()
+            .find(|row| row.profile && row.id == id)
+            .map(|row| (row.name.clone(), row.underlying_agent.clone()))
+    };
+
+    // While it is typed, the daemon is asked what identifier the name would
+    // get — and answers without creating anything.
+    let typed = "claude-code Cuenta del trabajo";
+    cmd_tx
+        .send(Command::PreviewLink {
+            input: typed.into(),
+            agent: "claude-code".into(),
+            label: "Cuenta del trabajo".into(),
+        })
+        .expect("the actor is listening");
+    let preview = next_update(&mut upd_rx, |update| match update {
+        Update::LinkPreview(preview) => Some(preview),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        preview.input, typed,
+        "the answer says what it was asked about"
+    );
+    assert_eq!(preview.id.as_deref(), Some("cuenta-del-trabajo"));
+    assert!(!preview.reuses_folder);
+    cmd_tx
+        .send(Command::FleetList)
+        .expect("the actor is listening");
+    let fleet = next_update(&mut upd_rx, |update| match update {
+        Update::Fleet(snapshot) => Some(snapshot),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        config(&fleet, "cuenta-del-trabajo"),
+        None,
+        "asking created no configuration"
+    );
+
+    // Enter: the name travels as it was typed, capitals and spaces included,
+    // and the notice brings the identifier and how to sign in.
+    cmd_tx
+        .send(Command::LinkSubscription {
+            agent: "claude-code".into(),
+            label: "Cuenta del trabajo".into(),
+        })
+        .expect("the actor is listening");
+    let notice = next_update(&mut upd_rx, |update| match update {
+        Update::Notice(text) if text.contains("creada") => Some(text),
+        _ => None,
+    })
+    .await;
+    assert!(
+        notice.starts_with("configuración «Cuenta del trabajo» (cuenta-del-trabajo) creada; inicia sesión en ella una vez: "),
+        "{notice}"
+    );
+    assert!(
+        notice.contains("CLAUDE_CONFIG_DIR") && notice.contains("cuenta-del-trabajo"),
+        "the notice carries the command to sign in: {notice}"
+    );
+    let fleet = next_update(&mut upd_rx, |update| match update {
+        Update::Fleet(snapshot) => Some(snapshot),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        config(&fleet, "cuenta-del-trabajo"),
+        Some(("Cuenta del trabajo".into(), Some("claude-code".into()))),
+        "the Fleet lists it under its agent, by the name that was typed"
+    );
+
+    // Renamed from the palette: the Fleet shows the new name with the same
+    // identifier.
+    cmd_tx
+        .send(Command::RenameSubscription {
+            id: "cuenta-del-trabajo".into(),
+            label: "Cliente A".into(),
+        })
+        .expect("the actor is listening");
+    let notice = next_update(&mut upd_rx, |update| match update {
+        Update::Notice(text) if text.contains("ahora se llama") => Some(text),
+        _ => None,
+    })
+    .await;
+    assert_eq!(notice, "`cuenta-del-trabajo` ahora se llama «Cliente A»");
+    let fleet = next_update(&mut upd_rx, |update| match update {
+        Update::Fleet(snapshot) => Some(snapshot),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        config(&fleet, "cuenta-del-trabajo"),
+        Some(("Cliente A".into(), Some("claude-code".into())))
+    );
+    assert_eq!(
+        config(&fleet, "cliente-a"),
+        None,
+        "renaming made no new identifier"
+    );
+
+    // A name the agent already has is refused in the language of the shell.
+    cmd_tx
+        .send(Command::LinkSubscription {
+            agent: "claude-code".into(),
+            label: "cliente a".into(),
+        })
+        .expect("the actor is listening");
+    let notice = next_update(&mut upd_rx, |update| match update {
+        Update::Notice(text) if text.contains("no se creó") => Some(text),
+        _ => None,
+    })
+    .await;
+    assert_eq!(
+        notice,
+        "«cliente a» no se creó: `claude-code` ya tiene una configuración llamada «cliente a»"
     );
 
     drop(cmd_tx);

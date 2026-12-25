@@ -418,15 +418,17 @@ async fn what_is_queued_behind_the_turn_runs_in_the_mode_the_session_had() {
 
     let entered = bench.full(&session, "turn").await;
     assert_eq!(entered["resolved"], 1);
-    let governing = bench.governing(&session).await;
-    assert_eq!(governing["mode"], "full");
-    assert_eq!(governing["until"], "turn");
-    assert_eq!(governing["returnsTo"], "semi");
+    // Entering it granted the command that waited, so the turn can end at
+    // once and the mode with it: what was in force is read from the record,
+    // which does not move on, and not from the session, which may have.
 
     // The second turn asks for its command: the mode ended with the first.
     let request = bench.waiting(1).await.remove(0);
     assert_eq!(request["command"], "git push", "{request:#}");
     let changes = bench.recorded(&session, "autonomy_changed", 2).await;
+    assert_eq!(changes[0]["from"], "semi", "{changes:#?}");
+    assert_eq!(changes[0]["to"], "full");
+    assert_eq!(changes[0]["until"], "turn");
     assert_eq!(changes[1]["from"], "full");
     assert_eq!(changes[1]["to"], "semi");
     assert_eq!(changes[1]["cause"], "turn_ended");

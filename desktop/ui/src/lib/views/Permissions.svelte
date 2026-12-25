@@ -17,7 +17,7 @@
     setAutonomy,
     type PermissionRule,
   } from "../stores";
-  import { agentNameOf } from "../tree";
+  import { agentNameOf, configurationOf } from "../tree";
   import EmptyState from "../components/EmptyState.svelte";
   import PermissionAsk from "../components/PermissionAsk.svelte";
   import ProjectRules from "../components/ProjectRules.svelte";
@@ -112,7 +112,7 @@
       {@const coordinator = $allSessions.find((session) => session.sessionId === item.coordinatorSessionId)}
       <li class:expired={item.expired}>
         <p class="meta">
-          <span title={item.sessionId}>{owner?.title || owner?.profile || owner?.agentId || $t("conv.agent")}</span>
+          <span title={item.sessionId}>{owner?.title || (owner && configurationOf(owner)) || owner?.agentId || $t("conv.agent")}</span>
           {#if item.coordinatorSessionId} · {$t("lead.title")} {coordinator?.title ?? item.coordinatorSessionId.slice(0, 8)}{/if} ·
           {$t("permissions.waitingFor", { s: item.waitingSeconds })}
           {#if item.expired}

@@ -32,7 +32,7 @@
         "displayName": {
           "type": "string",
           "minLength": 1,
-          "description": "Human-readable agent name."
+          "description": "Human-readable agent name. For a profile row, the free name it was given, or its identifier when it has none."
         },
         "source": {
           "$ref": "#/$defs/fleetAgentSource"
@@ -117,8 +117,28 @@
         "effort": {
           "type": "string",
           "description": "The effort level this entry runs by default, on the same terms."
+        },
+        "origin": {
+          "$ref": "#/$defs/fleetProfileOrigin"
+        },
+        "contextVars": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "For a profile row, the names of the environment variables it sets for the agent's process: the ones that point the provider's CLI at this profile's own context. Names only, never a value and never a path."
         }
       }
+    },
+    "fleetProfileOrigin": {
+      "type": "string",
+      "enum": [
+        "managed",
+        "user",
+        "project"
+      ],
+      "description": "For a profile row, which file declares it: `managed` is the daemon-owned store (created from Meltemi with subscription/link), `user` is the user's own config.toml, `project` is the configuration of the project at projectRoot. Only a managed profile is renamed and unlinked from a surface; the others are changed in their file. Absent on registry and custom rows."
     },
     "params": {
       "type": "object",
