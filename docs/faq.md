@@ -78,6 +78,14 @@ that the agent runs without submitting a request do not pass through that
 decision. The [agents guide](agentes.md) explains each integration's limits.
 Inspect the session log and the agent's own configuration before continuing.
 
+## Is the terminal governed?
+
+No, and on purpose. The **Terminal** of the session's panel is your own shell, running in the
+desktop app as you. What you type there does not go through Meltemi's permissions and is not kept
+in the session's log, and the agent and the daemon cannot read it or write to it. What the agent
+runs still goes through the permission proxy. [Free sessions](sesion-libre.md#your-terminal) has
+the detail.
+
 ## The session ended without saying anything
 
 A turn in which the agent neither wrote nor used a tool is reported as an

@@ -35,7 +35,7 @@ trailers de co-autoría. Depende de `paneles-a-un-gesto` grupo 1.
   - Hecho: el modo de lector de pantalla (el sistema en Windows, la casilla de Ajustes en
     todas) y el cursor quieto con movimiento reducido, con sus pruebas.
   - Falta: el recorrido con un lector de pantalla real en Windows y macOS.
-- [ ] 3.4 Catálogo de mensajes en español e inglés; guía del escritorio y
+- [x] 3.4 Catálogo de mensajes en español e inglés; guía del escritorio y
   `docs/faq.md` («¿La terminal está gobernada?») y sus pares en inglés
 - [ ] 3.5 `docs/ux/design-system.md`: los colores de la terminal y su foco
 - [ ] 3.6 Prueba manual con `vim`, `git log`, `npm test` y un servidor de desarrollo, en

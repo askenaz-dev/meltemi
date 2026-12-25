@@ -76,6 +76,14 @@ herramientas que el agente ejecuta sin enviar una solicitud no pasan por esa dec
 [guía de agentes](agentes.md) explica los límites de cada integración. Revisa el registro de la
 sesión y la configuración del propio agente antes de continuar.
 
+## ¿La terminal está gobernada?
+
+No, y es a propósito. La **Terminal** del panel de la sesión es tu propio shell, que corre en la
+aplicación de escritorio como tú. Lo que escribes ahí no pasa por los permisos de Meltemi ni queda
+en el registro de la sesión, y ni el agente ni el daemon pueden leerla ni escribir en ella. Lo que
+ejecuta el agente sigue pasando por el proxy de permisos. El detalle está en
+[Sesiones libres](sesion-libre.md#tu-terminal).
+
 ## La sesión terminó sin decir nada
 
 Un turno en el que el agente no escribe ni usa herramientas se informa como turno vacío, y la

@@ -277,6 +277,58 @@ fn the_terminal_reads_for_a_screen_reader_and_stills_its_cursor() {
 }
 
 #[test]
+fn the_terminal_is_said_in_both_languages_and_its_guides() {
+    // Every word of the terminal goes through the catalogue, in Spanish and in
+    // English; the i18n lint and the surface's parity test hold the rest.
+    let messages = read("desktop/ui/src/lib/messages.ts");
+    let (es, en) = messages
+        .split_once("const en: Record<MessageKey, string> = {")
+        .expect("the catalogue declares both languages");
+    for key in [
+        "\"terminal.yours\"",
+        "\"terminal.toComposer\"",
+        "\"terminal.paste.title\"",
+        "\"terminal.close.running\"",
+        "\"terminal.quit.many\"",
+        "\"terminal.refused.limit\"",
+        "\"settings.terminal.shell\"",
+        "\"settings.terminal.screenReader\"",
+        "\"panel.tab.terminalN\"",
+    ] {
+        assert!(
+            es.contains(key) && en.contains(key),
+            "{key} is not in both languages"
+        );
+    }
+    // The guide says what the terminal is, and the FAQ says it is not governed.
+    witnessed(
+        "docs/sesion-libre.md",
+        &[
+            "### Your terminal",
+            "The terminal is yours, not the agent's.",
+        ],
+    );
+    witnessed(
+        "docs/es/sesion-libre.md",
+        &["### Tu terminal", "La terminal es tuya, no del agente."],
+    );
+    witnessed(
+        "docs/faq.md",
+        &[
+            "## Is the terminal governed?",
+            "sesion-libre.md#your-terminal",
+        ],
+    );
+    witnessed(
+        "docs/es/faq.md",
+        &[
+            "## ¿La terminal está gobernada?",
+            "sesion-libre.md#tu-terminal",
+        ],
+    );
+}
+
+#[test]
 fn the_surface_and_the_host_agree_on_the_cap() {
     // The surface says the cap before the host refuses; both must say the same.
     assert!(

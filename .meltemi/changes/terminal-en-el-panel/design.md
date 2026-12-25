@@ -352,6 +352,16 @@ cercano a su intención. La medida completa está en
 - **El recorrido con un lector real** en Windows y macOS no se hizo: la tarea
   3.3 queda abierta por eso.
 
+**Catálogo y guías (tarea 3.4)**
+
+- Cada texto de la terminal se escribió en el catálogo en español e inglés con la
+  tarea que lo trajo; la prueba de paridad del catálogo y el lint de
+  internacionalización lo sostienen.
+- La guía del escritorio es `docs/sesion-libre.md` y su gemela
+  `docs/es/sesion-libre.md`: ganan la fila **Terminal** en la tabla del panel y
+  la sección «Your terminal» / «Tu terminal». `docs/faq.md` y `docs/es/faq.md`
+  ganan «Is the terminal governed?» / «¿La terminal está gobernada?».
+
 **La frontera, probada (tarea 2.7)**
 
 - `core/meltemid/tests/terminal_boundary.rs` recorre los esquemas de
